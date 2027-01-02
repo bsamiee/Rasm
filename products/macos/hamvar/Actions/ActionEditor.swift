@@ -1,5 +1,6 @@
+internal import Applications
 internal import CasePaths
-internal import Desktop
+internal import CoreHID
 internal import Encoding
 internal import Foundation
 internal import IdentifiedCollections
@@ -7,217 +8,189 @@ internal import InputMapping
 internal import Interface
 internal import Keyboard
 internal import Pointer
-internal import Processes
 internal import SwiftUI
 internal import Tagged
 internal import UniformTypeIdentifiers
-internal import WindowControl
-
-private import struct Subprocess.Configuration
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct ActionEditor: View {
     @Binding var action: ActionValue
     var excluding: Set<UUID> = []
-    @Environment(Session.self) private var session
-    @State private var importing = false
-    @State private var gridWidth: CGFloat = 0
-    @Environment(\.theme.spacing) private var spacing
+    @Environment(Session.self) var session
+    @State private var isImporting = false
+    @State private var shortcuts: [String] = []
 
-    var body: some View {
-        switch action {
-        case .key(let chord): ShortcutRecorder("Keystroke", shortcut: Binding(get: { chord }, set: { action = .key($0 ?? chord) }), requiresPrimaryModifier: false)
-        case .usage:
-            if let codes = $action[case: \.usage] {
-                HStack {
-                    TextField("Page", value: codes.page, format: .number)
-                    TextField("Usage", value: codes.usage, format: .number)
-                }
-            }
-        case .modifiers, .sticky:
-            if let modifiers = $action[case: \.modifiers] ?? $action[case: \.sticky] {
-                HStack { ForEach(Modifier.allCases, id: \.self) { flag in Toggle(flag.symbol, isOn: modifiers[dynamicMember: \.[contains: flag]]) } }.toggleStyle(.button)
-            }
-        case .capsLockLED: $action[case: \.capsLockLED].map { Toggle("On", isOn: $0) }
-        case .shortcut, .transformSelection: if let name = $action[case: \.shortcut] ?? $action[case: \.transformSelection] { ShortcutField(name: name) }
-        case .text, .message, .command: if let text { TextField(action.kind.title, text: text, axis: .vertical).lineLimit(1...5) }
-        case .application:
-            if let app = $action[case: \.application] {
-                ApplicationPicker(selection: Binding(get: { app.0.wrappedValue.isEmpty ? nil : app.0.wrappedValue }, set: { app.0.wrappedValue = $0 ?? "" }))
-                Picker("Place window", selection: app.placement) {
-                    Text("Leave in place").tag(WindowCommand.Placement?.none)
-                    ForEach(PlacementPreset.catalog) { entry in Text(entry.title).tag(WindowCommand.Placement.frame(by: entry.preset.action)) }
-                }
-            }
-        case .url: if let url = $action[case: \.url] { TextField("URL", value: url, format: .url) }
-        case .file(let url):
-            Button(url.lastPathComponent, systemImage: "folder") { importing = true }.fileImporter(isPresented: $importing, allowedContentTypes: [.item]) { result in
-                do { action = .file(try result.get()) } catch CocoaError.userCancelled { return } catch { session.report(error) }
-            }
-        case .click:
-            if let click = $action[case: \.click] {
-                HStack {
-                    Picker("Button", selection: click.0) { ForEach(MouseButton.available, id: \.self) { button in Text(InputTrigger.button(button).title).tag(button) } }
-                    Stepper("Clicks \(click.count.wrappedValue)", value: click.count, in: 1...Int.max)
-                }
-            }
-        case .move, .scroll:
-            if let delta = $action[case: \.move] ?? $action[case: \.scroll] {
-                HStack {
-                    TextField("Horizontal", value: delta.x, format: .number)
-                    TextField("Vertical", value: delta.y, format: .number)
-                }
-            }
-        case .window(let command): window(command)
-        case .inputSource:
-            if let source = $action[case: \.inputSource] {
-                let sources = KeyboardLayout.InputSource.selectable.map { Identified($0, id: \.id) }
-                SearchPicker("Source", sources, selection: source, prompt: "Unavailable input source") { item in
-                    PickerOption(item.value.localizedName ?? item.id, keywords: item.value.languages + [item.id])
-                }
-            }
-        case .level: if let level = $action[case: \.level] { ValueSlider("\(level.wrappedValue.0.title)", value: level.1, scale: ActionValue.Level.scale, unit: Text("%")) }
-        case .sequence:
-            if let id = $action[case: \.sequence] {
-                let macros = session.store.preferences.macros.entries.elements.filter { !excluding.contains($0.id) }
-                SearchPicker("Macro", macros, selection: id, prompt: "Unavailable macro") { PickerOption($0.known.name) }
-            }
-        case .variable:
-            if let assignment = $action[case: \.variable] {
-                HStack {
-                    TextField("Variable", text: assignment.0).textInputSuggestions(session.input.context.variables.keys.sorted(), id: \.self) { variable in Text(variable).textInputCompletion(variable)
-                    }
-                    TextField("Value", value: assignment.1, format: .number)
-                }
-            }
-        case .connect, .disconnect:
-            if let id = $action[case: \.connect] ?? $action[case: \.disconnect] {
-                Picker("Device", selection: id) {
-                    let devices = session.devices.all.filter { $0.canToggleConnection || $0.id.rawValue == id.wrappedValue }
-                    if !devices.contains(where: { $0.id.rawValue == id.wrappedValue }) { Text("Missing device").tag(id.wrappedValue) }
-                    ForEach(devices) { device in Text(device.name).tag(device.id.rawValue) }
-                }
-            }
-        case .configuration:
-            if let name = $action[case: \.configuration] {
-                let choices = session.store.configurations.map { Identified($0, id: $0.deletingPathExtension().lastPathComponent) }
-                SearchPicker("Configuration", choices, selection: name, prompt: "Missing configuration") { PickerOption($0.id) }
-            }
-        case .system, .muteInput, .ring, .panel, .status: EmptyView()
+    var body: some View { ActionValue.catalog.edit(self) }
+
+    func text<Tag>(_ value: Binding<Tagged<Tag, String>?>) -> some View { TextField(action.descriptor.kind.title, text: value.rawValue[omitting: ""], axis: .vertical) }
+
+    func shortcut(_ name: Binding<Tagged<Applications.Shortcuts, String>?>) -> some View {
+        TextField("Shortcut", text: name.rawValue[omitting: ""]).textInputSuggestions(shortcuts, id: \.self) { Text(verbatim: $0).textInputCompletion($0) }.task {
+            do { shortcuts = try await session.shortcuts.names() } catch { session.report(error) }
         }
     }
 
-    private var text: Binding<String>? {
-        switch action {
-        case .text: $action[case: \.text]
-        case .message: $action[case: \.message]
-        case .command: $action[case: \.command]
-        default: nil
+    func file(_ url: Binding<URL?>) -> some View {
+        Button {
+            isImporting = true
+        } label: {
+            Label {
+                url.wrappedValue.map { Text(verbatim: $0.lastPathComponent) } ?? Text("Choose file…")
+            } icon: {
+                Image(systemName: "folder")
+            }
+        }.fileImporter(isPresented: $isImporting, allowedContentTypes: [.item]) { chosen in do { url.wrappedValue = try chosen.get() } catch { session.report(error) } }
+    }
+
+    func modifiers(_ flags: Binding<Set<Modifier>>) -> some View {
+        TabRow("Modifiers", Modifier.allCases.map { Identified($0, id: \.self) }, selection: .init(flags)) { PickerOption($0.value.symbol) }.buttonSizing(.fitted)
+    }
+
+    @ViewBuilder func usage(_ code: Binding<(page: UInt16, usage: UInt16)>) -> some View {
+        let choice = Binding<UsageName?>(get: { UsageName(HIDUsage(page: code.wrappedValue.page, usage: code.wrappedValue.usage)) }, set: { $0.map { code.wrappedValue = ($0.page.code, $0.usage) } })
+        SearchPicker("Key", Self.usages, selection: .init(choice), prompt: "Custom usage") { item in
+            PickerOption(item.value.name ?? Trigger(item.value.hid).title, keywords: [item.value.page.rawValue])
+        }
+        NumberFields(("Page", code.page), ("Usage", code.usage), format: .number.grouping(.never))
+    }
+
+    private static let usages = Set(UsageName.Page.allCases.filter { $0 != .button }.flatMap { $0.names.values }).sorted { ($0.name ?? "") < ($1.name ?? "") }.map { Identified($0, id: \.self) }
+
+    func button(_ click: Binding<(MouseButton, count: Int)>) -> some View {
+        HStack {
+            buttons("Button", selection: .init(click.0), including: [click.0.wrappedValue], quartzOnly: click.count.wrappedValue > 1)
+            Stepper("Clicks \(click.count.wrappedValue)", value: click.count, in: 1...Int.max).disabled(click.0.wrappedValue.cgMouseButton == nil)
         }
     }
 
-    @ViewBuilder private func window(_ command: WindowCommand) -> some View {
-        switch command {
-        case .place(.grid(let cell)):
-            if let grid = Binding($action.grid) {
-                let columns = max(cell.columns, 1)
-                let rows = max(cell.rows, 1)
-                VStack {
-                    if CGFloat(max(columns, rows)) * (spacing.lg + spacing.item) <= gridWidth {
-                        GridPicker("Grid cell", selection: grid.origin, columns: columns) {
-                            ForEach(0..<(columns * rows), id: \.self) { index in
-                                let point = SIMD2(index % columns, index / columns)
-                                let center = CGPoint(x: (Double(point.x) + 0.5) / Double(columns), y: (Double(point.y) + 0.5) / Double(rows))
-                                Rectangle().fill(.primary.opacity(cell.region.contains(center) ? 0.7 : 0.1)).frame(height: spacing.lg).accessibilityLabel("Row \(point.y + 1), column \(point.x + 1)")
-                                    .tag(point)
-                            }
-                        }
-                    } else {
-                        HStack {
-                            Stepper("Column \(cell.column + 1)", value: grid.origin.x, in: 0...(columns - 1))
-                            Stepper("Row \(cell.row + 1)", value: grid.origin.y, in: 0...(rows - 1))
-                        }
-                    }
-                    HStack {
-                        Stepper("Columns \(cell.columnSpan)", value: grid.columnSpan, in: 1...max(1, columns - max(0, cell.column)))
-                        Stepper("Rows \(cell.rowSpan)", value: grid.rowSpan, in: 1...max(1, rows - max(0, cell.row)))
-                    }
-                }.frame(maxWidth: .infinity).onGeometryChange(for: CGFloat.self, of: \.size.width) { gridWidth = $0 }
-            }
-        case .space, .moveToSpace, .display:
-            Picker("Destination", selection: $action) {
-                ForEach(ActionValue.commands.filter { $0.kind.id == action.kind.id }, id: \.self) { item in Text(item.title).tag(item) }
-                Text("By number").tag(ActionValue.window(command.at(slot: action.slot ?? 1)))
-            }
-            if let slot = Binding($action.slot) { Stepper("Number \(slot.wrappedValue)", value: slot, in: 1...Int.max) }
-        default: Picker("Window", selection: $action) { ForEach(ActionValue.commands.filter { $0.kind.group == .windows }, id: \.self) { item in Text(item.title).tag(item) } }
+    func delta(_ value: Binding<SIMD2<Double>>, _ x: LocalizedStringResource = "Horizontal", _ y: LocalizedStringResource = "Vertical") -> some View {
+        NumberFields((x, value.x), (y, value.y), format: .number)
+    }
+
+    func device(_ id: Binding<Device.ID>) -> some View {
+        SearchPicker("Device", session.devices.all.elements.filter { $0.canToggleConnection || $0.id == id.wrappedValue }, selection: .init(id), prompt: "Missing device") { PickerOption($0.name) }
+    }
+
+    @ViewBuilder func assignment(_ value: Binding<VariableAssignment>) -> some View {
+        TextField("Variable", text: value.name).textInputSuggestions(session.input.context.variables.keys.sorted(), id: \.self) { Text(verbatim: $0).textInputCompletion($0) }
+        MutationField(title: "On press", value: value.down)
+        optional("On release", value.up, initial: .unset) { MutationField(title: "On release", value: $0) }
+    }
+
+    static func choice<Value: Hashable>(_ title: LocalizedStringResource, _ selection: Binding<Value>, _ options: (Value, LocalizedStringResource)...) -> some View {
+        Picker(title, selection: selection) { ForEach(options, id: \.0) { value, label in Text(label).tag(value) } }
+    }
+
+    @ViewBuilder func optional<Value, Row: View>(_ title: LocalizedStringResource, _ selection: Binding<Value?>, initial: Value, @ViewBuilder content: (Binding<Value>) -> Row) -> some View {
+        Toggle(title, isOn: selection.isPresent(or: initial))
+        Binding(selection).map(content)
+    }
+
+    @ViewBuilder private static func rows<Value: Hashable & Sendable, Row: View>(
+        _ title: LocalizedStringResource, _ values: Binding<[Value]>, adding initial: Value, @ViewBuilder content: @escaping (Binding<Value>) -> Row
+    ) -> some View {
+        ReorderableList(values: values) { value in content(value) }
+        Button(title, systemImage: "plus") { values.wrappedValue.append(initial) }
+    }
+
+    private struct MutationField: View {
+        let title: LocalizedStringResource
+        @Binding var value: VariableAssignment.Mutation
+
+        var body: some View {
+            ActionEditor.choice(
+                title, $value, (.set(value[case: \.set] ?? 1), "Set"), (.expression(value[case: \.expression] ?? RuleExpression(constant: 0)), "Expression"),
+                (.sequence(value[case: \.sequence] ?? [value]), "Sequence"), (.unchanged, "Unchanged"), (.unset, "Unset"))
+            $value[case: \.set].map { VariableValueEditor(value: $0) }
+            $value[case: \.expression].map { RuleExpressionEditor(expression: $0) }
+            $value[case: \.sequence].map { edits in ActionEditor.rows("Add change", edits, adding: .set(1)) { MutationField(title: "Change", value: $0) } }
         }
+    }
+
+    @ViewBuilder func sticky(_ value: Binding<ActionValue.StickyKey>) -> some View {
+        let keys = Set(UsageName.Flag.names.values).filter { key in
+            switch key {
+            case .capsLock, .modifier(.function, .any), .modifier(_, .left), .modifier(_, .right): true
+            case .any, .modifier(_, .any): false
+            }
+        }
+        Picker("Key", selection: value.key) { ForEach(keys.sorted { ($0.name ?? "") < ($1.name ?? "") }, id: \.self) { key in Text(verbatim: key.name ?? "").tag(key) } }
+        Self.choice("Change", value.change, (.on, "On"), (.off, "Off"), (.toggle, "Toggle"))
+    }
+
+    private static let pointingButtons = Set(UsageName.Page.button.names.values.compactMap { MouseButton($0.hid) }).union(MouseButton.quartzButtons)
+
+    func buttons(_ title: LocalizedStringResource, selection: OptionSelection<MouseButton>, including selected: Set<MouseButton>, quartzOnly: Bool = false) -> some View {
+        let choices = Self.pointingButtons.union(selected).filter { !quartzOnly || $0.cgMouseButton != nil }.sorted()
+        return SearchPicker(title, choices.map { Identified($0, id: \.self) }, selection: selection) { PickerOption(Trigger.button($0.value).title) }
+    }
+
+    func axes(_ title: LocalizedStringResource, _ axes: Binding<PointerAxes>) -> some View {
+        DisclosureGroup(title) {
+            Toggle("Swap axes", isOn: axes.isSwapped)
+            delta(axes.scale, "Horizontal scale", "Vertical scale")
+            NumberField("Rotation", value: axes.rotation, unit: Text("rad"))
+            Toggle("Discard horizontal", isOn: axes.discarded[dynamicMember: \.[contains: .horizontal]])
+            Toggle("Discard vertical", isOn: axes.discarded[dynamicMember: \.[contains: .vertical]])
+        }
+    }
+
+    func duration(_ title: LocalizedStringResource, _ value: Binding<Duration>) -> some View {
+        NumberField(title, value: value.units(of: .milliseconds(1)), scale: .durations(in: .milliseconds(1)), unit: Text("ms"))
+    }
+
+    func index(_ title: LocalizedStringResource, _ selection: Binding<Int>) -> some View { NumberField(title, value: selection.real, scale: .init(in: 0 ... .infinity, step: 1)) }
+
+    func coordinate(_ title: LocalizedStringResource, _ axis: Binding<MappingAction.Coordinate>) -> some View {
+        let amount = axis.wrappedValue.amount
+        return HStack {
+            TextField(title, value: axis.amount, format: .number.grouping(.never))
+            Self.choice(title, axis, (.points(amount), "Points"), (.percent(amount), "Percent")).labelsHidden()
+        }
+    }
+
+    @ViewBuilder func userCommand(_ value: Binding<ActionValue.UserCommand>) -> some View {
+        TextField("Socket path", text: value.endpoint[omitting: ""], prompt: Text("Default user socket"))
+        EditableCell(
+            Text("JSON payload"),
+            value: Binding(
+                get: { (try? String(decoding: value.wrappedValue.data, as: UTF8.self)) ?? "" },
+                set: { text in do { value.payload.wrappedValue = try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8)) } catch { session.report(error) } }))
+    }
+
+    func sources(_ sources: Binding<[InputSourcePattern]>) -> some View {
+        Self.rows("Add input source", sources, adding: .init()) { source in
+            VStack {
+                pattern("Language", source.language)
+                pattern("Source ID", source.id)
+                pattern("Mode ID", source.modeID)
+            }
+        }
+    }
+
+    private func pattern(_ title: LocalizedStringResource, _ value: Binding<TextPattern?>) -> some View {
+        patterns(title, Binding(get: { [value.wrappedValue].compactMap(\.self) }, set: { value.wrappedValue = $0.first }), limit: 1)
+    }
+
+    func patterns(_ title: LocalizedStringResource, _ values: Binding<[TextPattern]>, limit: Int? = nil) -> some View {
+        TokenField(title, tokens: values, limit: limit, separators: .newlines, label: \.source, parse: { try? TextPattern($0) })
     }
 }
 
-struct ShortcutField: View {
-    @Binding var name: String
-    @Environment(Session.self) private var session
-    @State private var choices: [String] = []
-
-    var body: some View {
-        TextField("Shortcut", text: $name).textInputSuggestions(choices, id: \.self) { choice in Text(choice).textInputCompletion(choice) }.task {
-            do {
-                let output = try await session.shortcuts(["list"]).output()
-                choices = output.split(whereSeparator: \.isNewline).map(String.init)
-            } catch where Task.isCancelled { return } catch { session.report(error) }
-        }
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension ActionValue {
-    fileprivate var slot: Int? {
+nonisolated extension MappingAction.Coordinate {
+    fileprivate var amount: Int {
         get {
             switch self {
-            case .window(.display(.index(let number))), .window(.space(.index(let number))), .window(.moveToSpace(.index(let number))): number
-            default: nil
+            case .points(let value), .percent(let value): value
             }
         }
         set {
-            switch (self, newValue) {
-            case (.window(let command), let number?): self = .window(command.at(slot: number))
-            default: break
-            }
-        }
-    }
-
-    fileprivate var grid: GridCell? {
-        get {
-            switch self {
-            case .window(.place(.grid(let cell))): cell
-            default: nil
-            }
-        }
-        set { self = newValue.map { .window(.place(.grid($0))) } ?? self }
-    }
-}
-
-nonisolated extension WindowCommand {
-    fileprivate func at(slot: Int) -> Self {
-        switch self {
-        case .display: .display(.index(slot: slot))
-        case .space: .space(.index(slot: slot))
-        case .moveToSpace: .moveToSpace(.index(slot: slot))
-        default: self
-        }
-    }
-}
-
-nonisolated extension GridCell {
-    fileprivate var origin: SIMD2<Int> {
-        get { SIMD2(column, row) }
-        set {
-            (column, row) = (newValue.x, newValue.y)
-            columnSpan = min(columnSpan, columns - column)
-            rowSpan = min(rowSpan, rows - row)
+            self =
+                switch self {
+                case .points: .points(newValue)
+                case .percent: .percent(newValue)
+                }
         }
     }
 }

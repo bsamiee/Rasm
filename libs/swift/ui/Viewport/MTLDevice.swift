@@ -43,8 +43,8 @@ extension MTLDevice {
         let start = SIMD3<Float>(shading_rgb_to_oklab(packed_float3(cool)))
         let end = SIMD3<Float>(shading_rgb_to_oklab(packed_float3(warm)))
         return try toneTable(columns: columns, rows: 1) { place in
-            let color = shading_oklab_to_rgb(packed_float3(simd_mix(start, end, SIMD3(repeating: place.x))))
-            return SIMD4(simd_max(SIMD3<Float>(color), .zero), 1)
+            let color = shading_oklab_to_rgb(packed_float3(simd.mix(start, end, t: place.x)))
+            return SIMD4(pointwiseMax(SIMD3<Float>(color), .zero), 1)
         }
     }
 }

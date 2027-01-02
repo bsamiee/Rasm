@@ -1,5 +1,6 @@
 internal import Algorithms
 internal import AppKit
+private import CasePathsCore
 public import Foundation
 public import SwiftUI
 
@@ -57,12 +58,7 @@ struct TokenList<Token: Hashable> {
     let label: (Token) -> String
     let parse: (String) -> Token?
 
-    func entry(for text: String) -> Any {
-        switch parse(text.trimmingCharacters(in: .whitespacesAndNewlines)) {
-        case let token?: Entry(token: token)
-        case nil: text
-        }
-    }
+    func entry(for text: String) -> Any { parse(text.trimmingCharacters(in: .whitespacesAndNewlines)).map { token -> Any in Entry(token: token) } ?? text }
 
     func title(of entry: Any) -> String? { (entry as? Entry).map { entry in label(entry.token) } ?? entry as? String }
 
@@ -98,25 +94,30 @@ private struct TokenFieldHost<Token: Hashable>: NSViewRepresentable {
         private var kept: [Token] { (shown ?? []).filter { token in token != replaced } }
 
         func show(_ tokens: [Token], in field: NSTokenField) {
-            let entries = tokens == shown || (field.currentEditor() as? NSTextView)?.hasMarkedText() == true ? nil : tokens.map(TokenList<Token>.Entry.init(token:))
-            entries.map { entries in
+            switch shown {
+            case tokens?: return
+            case _ where (field.currentEditor() as? NSTextView)?.hasMarkedText() == true: return
+            case .some, nil:
                 (shown, replaced) = (tokens, nil)
-                field.objectValue = entries
+                field.objectValue = tokens.map(TokenList<Token>.Entry.init(token:))
             }
         }
 
-        func controlTextDidChange(_ notification: Notification) {
+        func controlTextDidChange(_ notification: Notification) { receive(notification) }
+
+        func controlTextDidEndEditing(_ notification: Notification) { receive(notification) }
+
+        private func receive(_ notification: Notification) {
             let field = notification.object as? NSTokenField
             switch (field, field?.currentEditor() as? NSTextView) {
+            case (let field?, _) where notification.name == NSControl.textDidEndEditingNotification: store(field.objectValue as? [Any] ?? [], from: field)
             case (let field?, let editor?) where !editor.hasMarkedText():
                 let text = editor.string
                 host.$refusal.commit(text.utf16.allSatisfy { Int($0) == NSTextAttachment.character } ? host.refusal : nil)
                 store(host.list.finished(field.objectValue as? [Any] ?? [], in: text), from: field)
-            default: break
+            case (_, _): return
             }
         }
-
-        func controlTextDidEndEditing(_ notification: Notification) { (notification.object as? NSTokenField).map { field in store(field.objectValue as? [Any] ?? [], from: field) } }
 
         func control(_: NSControl, textView _: NSTextView, doCommandBy command: Selector) -> Bool {
             replaced = command == #selector(NSResponder.cancelOperation) ? nil : replaced
@@ -157,7 +158,7 @@ private struct TokenFieldHost<Token: Hashable>: NSViewRepresentable {
         private func store(_ entries: [Any], from field: NSTokenField) {
             let tokens = shown == host.tokens ? host.list.admitting(entries).entries.map(\.token) : nil
             replaced = nil
-            tokens.map(host.$tokens.commit)
+            host.$tokens.commit(tokens ?? host.tokens)
             shown = tokens?.count == entries.count ? tokens : nil
             show(host.tokens, in: field)
             field.invalidateIntrinsicContentSize()

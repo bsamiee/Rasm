@@ -3,43 +3,61 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+public struct OutlineRow<Label: View, Content: View>: View {
+    private let isExpanded: Binding<Bool>?
+    private let content: Content?
+    private let label: Label
+
+    @Environment(\.reservesDisclosure) private var reservesDisclosure
+    @State private var isOpen = false
+
+    public init(isExpanded: Binding<Bool>? = nil, @ContentBuilder content: () -> Content? = { EmptyView?.none }, @ContentBuilder label: () -> Label) {
+        (self.isExpanded, self.content, self.label) = (isExpanded, content(), label())
+    }
+
+    public var body: some View {
+        switch content {
+        case let content?:
+            DisclosureGroup(isExpanded: isExpanded ?? $isOpen) {
+                content
+            } label: {
+                label
+            }
+        case nil: label.frame(maxWidth: .infinity, alignment: .leading).disclosureInset(reservesDisclosure ?? true)
+        }
+    }
+}
+
 public struct OutlineRows<Item: Identifiable, Row: View>: View where Item.ID: Sendable {
     private struct Level: View {
         let root: OutlineRows
-        let parent: Outline<Item>.Row?
-
-        @State private var isOpen = true
-        @State private var present: [Item.ID] = []
+        let parent: Item.ID?
 
         var body: some View {
-            switch parent {
-            case let entry?:
-                let isFiltered = root.shown != nil
-                DisclosureGroup(isExpanded: isFiltered ? $isOpen : root.$expanded[contains: entry.id]) {
-                    rows(entry.children ?? [])
-                } label: {
-                    root.row(entry.item).springLoadingBehavior(.enabled).reorderItem(entry.id)
-                }.onChange(of: isFiltered) { isOpen = true }
-            case nil: rows(root.outline.children(of: nil))
-            }
-        }
-
-        private func rows(_ siblings: [Item.ID]) -> some View {
-            let visible = siblings.compactMap { id in root.shown?.contains(id) == false ? nil : root.outline[id] }
+            let siblings = root.outline.children(of: parent)
             let move: ((IndexSet, Int) -> Void)? = root.onMove.map { perform in
                 { sources, target in
-                    let moved = sources.filter(siblings.indices.contains).map { siblings[$0] }
                     let anchor = siblings.indices.dropFirst(max(0, target)).first { !sources.contains($0) }.map { siblings[$0] }
-                    let current = !sources.isEmpty && moved.count == sources.count && (0...siblings.count).contains(target) && present == siblings
-                    (current ? perform : nil)?(moved, .init(position: anchor.map { .before($0) } ?? .end, collectionID: parent?.id))
+                    perform(sources.filter(siblings.indices.contains).map { siblings[$0] }, .init(position: anchor.map { .before($0) } ?? .end, collectionID: parent))
                 }
             }
-            return ForEach(visible) { entry in
-                switch entry.children {
-                case .some: Level(root: root, parent: entry)
-                case nil: root.row(entry.item).reorderItem(entry.id)
-                }
-            }.onMove(perform: move).onChange(of: root.onMove == nil ? [] : siblings, initial: true) { _, current in present = current }.onDisappear { present = [] }
+            ForEach(siblings.compactMap { id in root.shown?.contains(id) == false ? nil : root.outline[id] }) { Entry(root: root, row: $0) }.onMove(perform: move)
+        }
+    }
+
+    private struct Entry: View {
+        let root: OutlineRows
+        let row: Outline<Item>.Row
+
+        @State private var isOpen = true
+
+        var body: some View {
+            let isFiltered = root.shown != nil
+            OutlineRow(isExpanded: isFiltered ? $isOpen : root.$expanded[contains: row.id]) {
+                row.isBranch ? Level(root: root, parent: row.id) : nil
+            } label: {
+                root.row(row.item).springLoadingBehavior(row.isBranch ? .enabled : .automatic).reorderItem(row.id)
+            }.onChange(of: isFiltered) { isOpen = true }
         }
     }
 

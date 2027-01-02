@@ -40,9 +40,15 @@ class Capture extends Schema.Opaque<Capture>()(
                 annotations: Schema.Array(Schema.Struct({ frame: InterfaceElement.Frame, label: Schema.String, window: Schema.optionalKey(InterfaceElement.WindowNumber) })).pipe(Schema.withConstructorDefault(Effect.succeed([]))),
                 annotationStyle: Schema.optionalKey(Schema.Struct({ ...Struct.Record(['fillColor', 'textColor'], Schema.optionalKey(Color)), ...Struct.Record(['fontSize', 'lineWidth'], Schema.optionalKey(Positive)), horizontalPadding: Spacing })),
                 ...Struct.Record(['text', 'names'], Schema.optionalKey(Schema.Boolean)),
-                labelPolicy: Schema.optionalKey(Schema.Struct({ margin: Spacing, maxConcurrent: Schema.optionalKey(PositiveInteger), instructions: Schema.optionalKey(Schema.String) })),
+                labelPolicy: Schema.optionalKey(Schema.Struct({ margin: Spacing, ...Struct.Record(['maxConcurrent', 'maxWords'], Schema.optionalKey(PositiveInteger)), instructions: Schema.optionalKey(Schema.String) })),
             },
-            recording: { keyFrameLimit: PositiveInteger, duration: Positive.pipe(Schema.decodeTo(Schema.Duration, SchemaTransformation.durationFromMillis)), movie: Schema.optionalKey(Schema.URL), ...Struct.Record(['showsCursor', 'showMouseClicks'], Schema.optionalKey(Schema.Boolean)) },
+            recording: {
+                keyFrameLimit: PositiveInteger,
+                duration: Positive.pipe(Schema.decodeTo(Schema.Duration, SchemaTransformation.durationFromMillis)),
+                movie: Schema.optionalKey(Schema.URL),
+                ...Struct.Record(['showsCursor', 'showMouseClicks'], Schema.optionalKey(Schema.Boolean)),
+                maxFrameRate: Schema.optionalKey(Positive),
+            },
         }),
     }),
 ) {

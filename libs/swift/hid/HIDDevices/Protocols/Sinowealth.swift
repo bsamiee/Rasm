@@ -15,20 +15,24 @@ public struct Sinowealth: HIDConnection.Peripheral {
 
         public var slot: UInt8 { report[2] }
 
-        func reread(on turn: HIDConnection.Turn) async throws(DeviceError) -> Self { try await turn.activeProfile() }
+        func reread(on transaction: HIDConnection.Transaction) async throws(DeviceError) -> Self { try await transaction.activeProfile() }
     }
+
+    private static let commandID = HIDReportID(rawValue: 5)
+    fileprivate static let length = 6
 
     struct Session: HIDConnection.Session {
         static func open(_ descriptor: HIDConnection.Descriptor) -> Self? {
             let isConfigured = [4, 6].contains { descriptor.wireLength(.feature, id: HIDReportID(rawValue: $0)) != nil }
-            let isFramed = descriptor.wireLength(.feature, id: HIDReportID(rawValue: 5)) == 6
+            let isFramed = descriptor.wireLength(.feature, id: commandID) == length
             return isConfigured && isFramed && collections.contains { $0.matches(descriptor) } ? Self() : nil
         }
 
         func replies(to request: HIDReport, at _: HIDConnection.Target) -> [HIDConnection.Expectation]? {
-            switch (request.type, request.id?.rawValue, request.payload.first, request.payload.dropFirst().first) {
-            case (.feature, 5, 2, let slot?) where slot != 0: []
-            case (.feature, 5, let command?, _) where command == 1 || command == 2: [.init(use: .get(after: .zero), alternatives: [.fields([command], id: 5, length: 6, offset: 1)])]
+            switch (request.type, request.id, request.payload.first, request.payload.dropFirst().first) {
+            case (.feature, commandID, 2, let slot?) where slot != 0: []
+            case (.feature, commandID, let command?, _) where command == 1 || command == 2:
+                [.init(use: .get(after: .zero), alternatives: [.init(fields: [command], id: request.id, length: length, offset: 1)])]
             default: nil
             }
         }
@@ -41,7 +45,7 @@ public struct Sinowealth: HIDConnection.Peripheral {
     public static let collections: [HIDDiscovery.ReportCollection] = models.map { .init(vendorID: 0x258A, productID: $0.productID, usage: .genericDesktop(.keyboard)) }
 
     public func activeProfile(until deadline: ContinuousClock.Instant) async throws(DeviceError) -> Profile {
-        try await turn(until: deadline) { turn async throws(DeviceError) in try await turn.activeProfile() }
+        try await transaction(until: deadline) { transaction async throws(DeviceError) in try await transaction.activeProfile() }
     }
 
     public func selectProfile(_ slot: UInt8, expecting profile: Profile, until deadline: ContinuousClock.Instant) async throws(DeviceError) -> HIDConnection.Edit<Profile, UInt8> {
@@ -52,16 +56,16 @@ public struct Sinowealth: HIDConnection.Peripheral {
         }
     }
 
-    fileprivate static func request(_ payload: [UInt8]) -> HIDReport { HIDReport(.feature, id: 5, length: 6, payload: payload) }
+    fileprivate static func request(_ payload: [UInt8]) -> HIDReport { HIDReport(.feature, id: commandID, length: length, payload: payload) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension HIDConnection { public func sinowealth() throws(DeviceError) -> Sinowealth { try Sinowealth(target: recognized(Sinowealth.Session.self).target, connection: self) } }
+extension Sinowealth { public init(_ connection: HIDConnection) throws(DeviceError) { self.init(target: try connection.recognized(Session.self).target, connection: connection) } }
 
-extension HIDConnection.Turn {
+extension HIDConnection.Transaction {
     fileprivate func activeProfile() async throws(DeviceError) -> Sinowealth.Profile {
-        let firmware = try await query(Sinowealth.request([1])).bytes(2..<6)
+        let firmware = try await query(Sinowealth.request([1])).bytes(2..<Sinowealth.length)
         let slots = Sinowealth.models.first { $0.productID == connection.descriptor.productID && $0.firmware == firmware }?.slots
         return Sinowealth.Profile(target: target, firmware: firmware, slots: slots, report: try await query(Sinowealth.request([2])))
     }

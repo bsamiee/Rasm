@@ -30,15 +30,13 @@ struct OverlayTests {
         expectNoDifference(item.normalizedRect(within: CGRect(x: 0, y: 0, width: 800, height: 600)), CGRect(x: 0.25, y: 1.0 / 6, width: 0.5, height: 0.5))
     }
 
-    @Test func aWindowDraggedDownInQuartzMovesDownInAppKit() { expectNoDifference(CGPoint(x: 100, y: 500).moved(byQuartz: CGSize(width: 40, height: 25)), CGPoint(x: 140, y: 475)) }
-
     // --- [MENU]
 
     @Test(arguments: [(0, -90.0), (2, 0), (4, 90), (6, 180)]) func theMenuLightsTheSlotItRuns(slot: Int, middle: Double) throws {
-        let state = RadialState(origin: .zero, slotCount: 8, currentSlot: slot)
-        let appearance = OverlayAppearance(menu: { part, _ in part == .slot(slot, isLit: true) ? [LayerBody(surface: nil, styles: [.fill(.white)])] : [] })
-        let sectors = RadialSector.ring((0..<8).map(DesktopPolicy.RadialPlacement.slot), metrics: .standard)
-        let groups = state.groups(in: CGSize(width: 240, height: 240), metrics: .standard, RadialMenuConfiguration(), sectors: sectors, lit: slot, appearance: appearance)
+        let (appearance, style) = (OverlayAppearance(menu: { part, _, _ in part == .slot(slot, isLit: true) ? [LayerBody(surface: nil, styles: [.fill(.white)])] : [] }), RadialMenuStyle.Sectors())
+        var state = RadialMenuSession<Int>.Tracking((0..<8).map { slot in RadialItem(slot) }, style: .init(metrics: .standard, targeting: .sector))
+        _ = state.receive(.activate(slot))
+        let groups = state.groups(in: CGSize(width: 240, height: 240), style: style, layers: { part in appearance.menu(part, style, nil) })
         let lit = groups.flatMap { group -> [LayerFigure] in
             switch group.layer.outline {
             case .figures(let figures, _, _): figures
@@ -104,6 +102,14 @@ struct OverlayTests {
 
     // --- [MOVES]
 
+    @Test func aPixelBudgetBuysWholeWindowsInOrder() {
+        let frame = CGRect(x: 0, y: 0, width: 1, height: 1)
+        let moves = ([1, 2, 3] as [WindowSnapshot.ID]).map { id in WindowMove(window: WindowSnapshot(id, frame: frame), to: frame) }
+        let requests = WindowTransitionOverlay.requests(for: moves, on: [], sharing: 2, density: 1)
+        expectNoDifference(requests.map(\.move.id), [1, 2])
+        expectNoDifference(requests.map(\.pixels), [1, 1])
+    }
+
     @Test(arguments: [(Self.move.from, CGAffineTransform(a: 0.75, b: 0, c: 0, d: 0.75, tx: -12.5, ty: 306.25)), (Self.move.to, CGAffineTransform(a: 1.5, b: 0, c: 0, d: 1.5, tx: 12.5, ty: -306.25))])
     func aWindowIsShownHalfwayFromWhereverItStands(current: CGRect, transform: CGAffineTransform) { expectNoDifference(Self.move.transform(at: 0.5, from: current), transform) }
 
@@ -136,22 +142,22 @@ struct OverlayTests {
         )
     { expectNoDifference(Self.move.original.conflict(with: found) { _ throws(WindowServerError) in try living.get() }, conflict) }
 
-    // --- [PEEK]
+    // --- [EDGE MARGINS]
 
-    @Test(arguments: [(0, [2: .right]), (740, [0: .left]), (1_440, [0: .left, 1: .left])] as [(Double, [Int: Direction])]) func aColumnScrolledOutOfViewPeeksAtTheEdgeItLeftBy(
-        offset: Double, peeks: [Int: Direction]
+    @Test(arguments: [(0, [2: .right]), (740, [0: .left]), (1_440, [0: .left, 1: .left])] as [(Double, [Int: Direction])]) func aColumnScrolledOutOfViewIsMarkedAtTheEdgeItLeftBy(
+        offset: Double, margins: [Int: Direction]
     ) {
         let columns = (101...103).map { member in StripColumn(members: [member], width: .points(value: 700)) }
-        let workspace = StripWorkspace(columns: columns, viewport: StripViewport(offset: offset), in: CGSize(width: 1_000, height: 800), policy: StripLayoutPolicy(gap: 16))
-        expectNoDifference(Dictionary(uniqueKeysWithValues: workspace.edgePeeks().map { peek in (peek.index, peek.edge) }), peeks)
+        let workspace = StripWorkspace(columns: columns, viewport: StripViewport(offset: offset), in: CGSize(width: 1_000, height: 800), policy: StripLayoutPolicy(gap: CGSize(width: 16, height: 16)))
+        expectNoDifference(Dictionary(uniqueKeysWithValues: workspace.edgeMargins().map { margin in (margin.index, margin.edge) }), margins)
     }
 
     @Test(
         arguments: [
             (.left, CGRect(x: 0, y: 80, width: 4, height: 640)), (.right, CGRect(x: 996, y: 80, width: 4, height: 640)), (.up, CGRect(x: 100, y: 0, width: 800, height: 4)),
             (.down, CGRect(x: 100, y: 796, width: 800, height: 4))
-        ] as [(Direction, CGRect)]) func aPeekLiesAlongItsEdgeBetweenTheMargins(edge: Direction, band: CGRect)
-    { expectNoDifference(WorkspaceNavigationConfiguration(peekSize: 4, marginRatio: 0.1).band(along: edge, of: CGSize(width: 1_000, height: 800)), band) }
+        ] as [(Direction, CGRect)]) func aMarkerLiesAlongItsEdgeBetweenTheMargins(edge: Direction, band: CGRect)
+    { expectNoDifference(WorkspaceNavigationConfiguration(marginWidth: 4, marginRatio: 0.1).band(along: edge, of: CGSize(width: 1_000, height: 800)), band) }
 
     // --- [EDITORS]
 

@@ -54,7 +54,7 @@ extension Display {
     public func menuBarClearance(menus: [CGRect] = [], statusItems: [CGRect] = [], maximumStatusItemWidthFraction: Double? = nil, minimumHeight: Double = 0) -> MenuBarClearance {
         let bounds = configuration.bounds
         let visible = menuBarBounds
-        let bar = minimumHeight > visible.height ? bounds.divided(atDistance: minimumHeight, from: .minYEdge).slice : visible
+        let bar = bounds.divided(atDistance: min(bounds.height, max(visible.height, minimumHeight)), from: .minYEdge).slice
         let limit = maximumStatusItemWidthFraction.map { $0 * bar.width } ?? .infinity
         let left = menus.lazy.filter(bar.intersects).map(\.maxX).max() ?? bar.minX
         let right = statusItems.lazy.filter { $0.width < limit && bar.intersects($0) }.map(\.minX).min() ?? bar.maxX

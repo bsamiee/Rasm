@@ -11,10 +11,8 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private func touch(_ id: Int, at x: CGFloat, y: CGFloat = 0.5, device: Int = 1, isBegan: Bool = false, isResting: Bool = false, isEnded: Bool = false) -> TrackpadTouchInput {
-    TrackpadTouchInput(
-        id: id, normalizedPosition: CGPoint(x: x, y: y), deviceSize: CGSize(width: 100, height: 80), deviceID: device, isBegan: isBegan, isTouching: !isEnded, isResting: isResting,
-        isEndedOrCancelled: isEnded)
+private func touch(_ id: Int, at x: CGFloat, y: CGFloat = 0.5, device: Int = 1, phase: TrackpadTouchInput.Phase = .active) -> TrackpadTouchInput {
+    TrackpadTouchInput(id: id, normalizedPosition: CGPoint(x: x, y: y), deviceSize: CGSize(width: 100, height: 80), deviceID: device, phase: phase)
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -92,10 +90,17 @@ struct DragAndInputTests {
             Contact(start: CGPoint(x: 10, y: 10), location: CGPoint(x: x, y: 10), localLocation: .zero, velocity: .zero, timestamp: timestamp, duration: timestamp - 1, modifiers: [])
         }
         var drag = Drag(configuration: .init(minimumDistance: 2))
-        expectNoDifference(drag.receive(contact(at: 10, 1), ending: false).change?.phase, .pending)
+        let start = drag.receive(contact(at: 10, 1), ending: false)
+        expectNoDifference(start, [.transition(.init(phase: .pending, sample: nil))])
         let released = drag.receive(x.map { x in contact(at: x, 1.05) }, ending: true)
-        expectNoDifference(released.click, isClick)
-        expectNoDifference([released.change?.phase, released.end?.phase], [change, end])
+        #expect(released.contains(.click) == isClick)
+        let phases = released.compactMap { step -> Drag.Phase? in
+            switch step {
+            case .transition(let transition): transition.phase
+            case .click: nil
+            }
+        }
+        expectNoDifference(phases, [change, end].compactMap { $0 })
     }
 
     @MainActor
@@ -144,7 +149,8 @@ struct DragAndInputTests {
     {
         let tablet = Tablet()
         let tools = moves.map { type, isEntering in
-            tablet.receive(Tablet.Tool(deviceType: type), of: 7, isEntering: isEntering)
+            let tool = Tablet.Tool(deviceType: type)
+            tablet.receive(isEntering ? .entering(tool) : .exiting(tool), of: 7)
             return tablet.tools[7]?.deviceType
         }
         #expect(tools == near)
@@ -159,13 +165,22 @@ struct DragAndInputTests {
 
     // --- [TRACKPAD]
 
+    @Test func cancellingTheTrackedDeviceEndsItsLastFrameOnce() throws {
+        var reducer = TrackpadTouchReducer()
+        reducer.receive([touch(1, at: 0.25, phase: .began)])
+        let frame = try #require(reducer.current)
+        #expect(reducer.receive([touch(2, at: 0.8, device: 2, phase: .cancelled)]).isEmpty)
+        expectNoDifference(reducer.receive([touch(1, at: 0.25, phase: .cancelled)]), [.termination(.cancelled(frame))])
+        #expect(reducer.cancel().isEmpty)
+    }
+
     @Test(
         arguments: [
-            ([[touch(1, at: 0.25, isBegan: true), touch(2, at: 0.75, isResting: true)], [touch(1, at: 0.5)]], [0, 25]),
-            ([[touch(1, at: 0.25, isBegan: true)], [touch(1, at: 0.5), touch(2, at: 0.75, isBegan: true)]], [0, 0]),
-            ([[touch(1, at: 0.25, isBegan: true), touch(2, at: 0.75, isBegan: true)], [touch(1, at: 0.5), touch(2, at: 0.75, isEnded: true)]], [0, 0]),
-            ([[touch(1, at: 0.25, isBegan: true)], [touch(1, at: 0.75, device: 2, isBegan: true)], [touch(1, at: 0.5)]], [0, 0, 25]),
-            ([[touch(1, at: 0.25, isBegan: true)], [touch(1, at: 0.5, isEnded: true)]], [0, nil]), ([[touch(1, at: 0.25)]], [nil])
+            ([[touch(1, at: 0.25, phase: .began), touch(2, at: 0.75, phase: .resting)], [touch(1, at: 0.5)]], [0, 25]),
+            ([[touch(1, at: 0.25, phase: .began)], [touch(1, at: 0.5), touch(2, at: 0.75, phase: .began)]], [0, 0]),
+            ([[touch(1, at: 0.25, phase: .began), touch(2, at: 0.75, phase: .began)], [touch(1, at: 0.5), touch(2, at: 0.75, phase: .ended)]], [0, 0]),
+            ([[touch(1, at: 0.25, phase: .began)], [touch(1, at: 0.75, device: 2, phase: .began)], [touch(1, at: 0.5)]], [0, 0, 25]),
+            ([[touch(1, at: 0.25, phase: .began)], [touch(1, at: 0.5, phase: .ended)]], [0, nil]), ([[touch(1, at: 0.25)]], [nil])
         ] as [([[TrackpadTouchInput]], [CGFloat?])]) func aSwipeIsMeasuredFromWhereItsFingersLanded(events: [[TrackpadTouchInput]], displacements: [CGFloat?])
     {
         let frames = events.reductions(into: TrackpadTouchReducer()) { reducer, touches in reducer.receive(touches) }
@@ -173,7 +188,7 @@ struct DragAndInputTests {
     }
 
     @Test func theCenterOfTheFingersIsInTheSizeOfTheTrackpad() {
-        let frame = TrackpadTouchReducer().evaluating([touch(1, at: 0.25, isBegan: true), touch(2, at: 0.75, y: 1, isBegan: true)])
+        let frame = TrackpadTouchReducer().evaluating([touch(1, at: 0.25, phase: .began), touch(2, at: 0.75, y: 1, phase: .began)])
         expectNoDifference(frame?.centroid, CGPoint(x: 50, y: 60))
     }
 }

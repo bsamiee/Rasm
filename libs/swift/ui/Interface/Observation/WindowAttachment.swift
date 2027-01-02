@@ -30,6 +30,13 @@ public import SwiftUI
         turn = turn ?? Task { @MainActor [weak self] in self?.attach() }
     }
 
+    fileprivate func reconcileWindow(_ window: NSWindow?) {
+        switch window {
+        case let window where window === observation?.observer.window: return
+        case .some, nil: schedule()
+        }
+    }
+
     private func attach() {
         let window = unsafe host?.window
         turn = nil
@@ -46,14 +53,17 @@ public import SwiftUI
     private func receive(_ event: WindowEvent, _ state: WindowState) {
         let (current, isShown) = (observation, live != nil)
         live = event == .willClose ? nil : live
-        let deliver = turn == nil ? onEvent : nil
-        deliver?(event, state)
-        switch event {
-        case _ where turn != nil || observation !== current: ()
-        case .willClose where live == nil: show(nil)
-        case _ where !isShown && event.reveals(state): show(current?.observer.window)
-        default: ()
+        switch turn {
+        case .some: return
+        case nil: onEvent?(event, state)
         }
+        let changes: [NSWindow?] =
+            switch (turn == nil && observation === current, event) {
+            case (true, .willClose) where live == nil: [nil]
+            case (true, _) where !isShown && event.effects(in: state).reveals: [current?.observer.window]
+            case (true, _), (false, _): []
+            }
+        changes.forEach(show)
     }
 }
 
@@ -65,10 +75,7 @@ private struct WindowAttachmentView: NSViewRepresentable {
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            switch attachment {
-            case let owner? where (unsafe window) !== owner.observation?.observer.window: owner.schedule()
-            case .some, nil: ()
-            }
+            attachment?.reconcileWindow(unsafe window)
         }
     }
 

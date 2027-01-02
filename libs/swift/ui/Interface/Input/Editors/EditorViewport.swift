@@ -20,14 +20,17 @@ final class EditorViewport: NSScrollView {
     var leadingGutterView: NSView? {
         didSet {
             oldValue?.removeFromSuperview()
-            leadingGutterView.map(addSubview)
+            switch leadingGutterView {
+            case let gutter?: addSubview(gutter)
+            case nil: gutterWidth = 0
+            }
             refreshGutterWidth()
             tile()
         }
     }
 
     var isRightToLeft = false { didSet { tile() } }
-    private var gutterWidth: CGFloat = 0
+    private var gutterWidth: CGFloat = 0 { didSet { tile() } }
     private var observations: [NotificationCenter.ObservationToken] = []
     private var shownMatch: NSRange?
     private var isSettling = false
@@ -78,37 +81,23 @@ final class EditorViewport: NSScrollView {
 
     override func tile() {
         super.tile()
-        leadingGutterView.map(place)
+        place()
     }
 
-    func refreshGutterWidth() {
-        switch max(0, leadingGutterView?.fittingSize.width ?? 0) {
-        case gutterWidth: ()
-        case let width:
-            gutterWidth = width
-            tile()
-        }
-    }
+    func refreshGutterWidth() { assign(max(0, leadingGutterView?.fittingSize.width ?? 0), to: \.gutterWidth) }
 
     func resizeDocument() {
         let (viewport, usable) = (contentView.bounds.width, contentView.bounds.width - 2 * textView.textContainerInset.width)
         let wraps = !textView.isHorizontallyResizable
         resizeContainer(to: wraps ? max(1, usable) : .greatestFiniteMagnitude)
-        switch wraps && usable > 0 ? viewport : textView.frame.width {
-        case textView.frame.width: ()
-        case let width: textView.setFrameSize(CGSize(width: width, height: textView.frame.height))
-        }
+        textView.assign(wraps && usable > 0 ? viewport : nil, to: \.frame.size.width)
     }
 
     func overscroll(by share: CGFloat) {
         let line = textView.font.map { font in font.ascender - font.descender + font.leading } ?? 0
         let room = textView.frame.height > bounds.height ? max(0, bounds.height * share - line) : 0
-        switch contentInsets.bottom {
-        case room: ()
-        default:
-            contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: room, right: 0)
-            scrollerInsets = NSEdgeInsets(top: 0, left: 0, bottom: -room, right: 0)
-        }
+        assign(room, to: \.contentInsets.bottom)
+        assign(-room, to: \.scrollerInsets.bottom)
     }
 
     func height(fitting width: CGFloat, limit: CGFloat) -> CGFloat {
@@ -124,14 +113,16 @@ final class EditorViewport: NSScrollView {
         return height + 2 * insets.height
     }
 
-    private func place(_ gutter: NSView) {
-        let width = min(bounds.width, gutterWidth)
-        let content = NSRect(x: isRightToLeft ? bounds.minX : bounds.minX + width, y: bounds.minY, width: bounds.width - width, height: bounds.height)
-        let (vertical, horizontal) = (verticalScroller?.frame.width ?? 0, horizontalScroller?.frame.height ?? 0)
-        gutter.frame = NSRect(x: isRightToLeft ? content.maxX : bounds.minX, y: bounds.minY, width: width, height: bounds.height)
-        contentView.frame = content
-        verticalScroller?.frame = NSRect(x: isRightToLeft ? bounds.minX : content.maxX - vertical, y: bounds.minY, width: vertical, height: bounds.height)
-        horizontalScroller?.frame = NSRect(x: content.minX, y: bounds.maxY - horizontal, width: content.width, height: horizontal)
+    private func place() {
+        switch leadingGutterView {
+        case let gutter?:
+            let (strip, content) = bounds.divided(atDistance: min(bounds.width, gutterWidth), from: isRightToLeft ? .maxXEdge : .minXEdge)
+            gutter.frame = strip
+            contentView.frame = content
+            verticalScroller?.frame = content.divided(atDistance: verticalScroller?.frame.width ?? 0, from: isRightToLeft ? .minXEdge : .maxXEdge).slice
+            horizontalScroller?.frame = content.divided(atDistance: horizontalScroller?.frame.height ?? 0, from: .maxYEdge).slice
+        case nil: return
+        }
     }
 
     private func boundsDidChange() {
@@ -139,12 +130,7 @@ final class EditorViewport: NSScrollView {
         textView.controller?.viewportDidChange()
     }
 
-    private func resizeContainer(to width: CGFloat) {
-        switch textContainer.size.width {
-        case width: ()
-        default: textContainer.size = CGSize(width: width, height: .greatestFiniteMagnitude)
-        }
-    }
+    private func resizeContainer(to width: CGFloat) { textContainer.assign(CGSize(width: width, height: .greatestFiniteMagnitude), to: \.size) }
 
     // --- [SCROLLING]
 
@@ -157,51 +143,54 @@ final class EditorViewport: NSScrollView {
         }
     }
 
-    func begin(at place: EditorSession.ScrollPosition) { (destination, shownMatch) = (Destination(place: place), nil) }
+    func begin(at place: EditorSession.ScrollPosition?) { (destination, shownMatch) = place.map { (Destination(place: $0), nil) } ?? (destination, shownMatch) }
 
     func settle(find match: NSRange?, isReady: Bool) {
-        let isShown = unsafe isReady && !isSettling && window != nil && !contentView.bounds.isEmpty
-        switch destination {
-        case let due where isShown && (due.place != nil || due.request != nil || shownMatch != match):
-            isSettling = true
-            defer { isSettling = false }
-            let restored = due.place.map(restore) ?? true
-            switch destination.place {
-            case .some where !restored: break
-            default:
-                destination.place = nil
-                destination.request.take().map { request in scroll(to: request.target, motion: request.motion) }
-                let previous = exchange(&shownMatch, with: match)
-                (previous == match ? nil : match).map(show)
-            }
-        default: break
-        }
+        let wasSettling = exchange(&isSettling, with: true)
+        defer { isSettling = wasSettling }
+        let isShown = unsafe isReady && !wasSettling && window != nil && !contentView.bounds.isEmpty
+        let isDue = isShown && (destination.place != nil || destination.request != nil || shownMatch != match)
+        let placed = isDue && (destination.place.map(restore) ?? true)
+        destination.place = placed ? nil : destination.place
+        let scroll = placed ? destination.request.take() : nil
+        let shown = placed && exchange(&shownMatch, with: match) != match ? match : nil
+        let effects: [(@MainActor () -> Void)?] = [
+            scroll.map { request in { @MainActor in self.scroll(to: request.target, motion: request.motion) } }, shown.map { range in { @MainActor in self.show(range) } }
+        ]
+        effects.compacted().forEach { $0() }
     }
 
     func scroll(to target: EditorSession.ScrollTarget, motion: Motion.Timing) {
-        switch target {
-        case .bottom: layOut(at: .max)
-        case .top, .leading, .trailing, .selection, .point, .rect: ()
+        func origin(at point: (_ visible: CGRect, _ bounds: CGRect, _ leading: CGFloat, _ trailing: CGFloat) -> CGPoint) -> CGPoint {
+            layoutSubtreeIfNeeded()
+            let (visible, bounds) = (contentView.bounds, textView.bounds)
+            let trailing = max(bounds.minX, bounds.maxX - visible.width)
+            let edges = isRightToLeft ? (leading: trailing, trailing: bounds.minX) : (leading: bounds.minX, trailing: trailing)
+            return point(visible, bounds, edges.leading, edges.trailing)
         }
-        layoutSubtreeIfNeeded()
-        let (visible, bounds) = (contentView.bounds, textView.bounds)
-        let trailingX = max(bounds.minX, bounds.maxX - visible.width)
-        let proposed: CGPoint? =
-            switch target {
-            case .top: CGPoint(x: visible.minX, y: bounds.minY)
-            case .bottom: CGPoint(x: visible.minX, y: bounds.maxY - visible.height)
-            case .leading: CGPoint(x: isRightToLeft ? trailingX : bounds.minX, y: visible.minY)
-            case .trailing: CGPoint(x: isRightToLeft ? bounds.minX : trailingX, y: visible.minY)
-            case .selection: nil
-            case .point(let point): point
-            case .rect(let rect):
-                CGPoint(x: rect.minX < visible.minX ? rect.minX : max(visible.minX, rect.maxX - visible.width), y: rect.minY < visible.minY ? rect.minY : max(visible.minY, rect.maxY - visible.height))
-            }
-        switch proposed {
-        case let proposed?: move(to: contentView.constrainBoundsRect(CGRect(origin: proposed, size: visible.size)).origin, motion: motion)
-        case nil: show(textView.selectedRange())
+        switch target {
+        case .selection:
+            layoutSubtreeIfNeeded()
+            show(textView.selectedRange())
+        case .top: move(to: origin { visible, bounds, _, _ in CGPoint(x: visible.minX, y: bounds.minY) }, motion: motion)
+        case .bottom:
+            layOut(at: .max)
+            move(to: origin { visible, bounds, _, _ in CGPoint(x: visible.minX, y: bounds.maxY - visible.height) }, motion: motion)
+        case .leading: move(to: origin { visible, _, leading, _ in CGPoint(x: leading, y: visible.minY) }, motion: motion)
+        case .trailing: move(to: origin { visible, _, _, trailing in CGPoint(x: trailing, y: visible.minY) }, motion: motion)
+        case .point(let point):
+            layoutSubtreeIfNeeded()
+            move(to: point, motion: motion)
+        case .rect(let rect):
+            move(
+                to: origin { visible, _, _, _ in
+                    CGPoint(
+                        x: rect.minX < visible.minX ? rect.minX : max(visible.minX, rect.maxX - visible.width), y: rect.minY < visible.minY ? rect.minY : max(visible.minY, rect.maxY - visible.height))
+                }, motion: motion)
         }
     }
+
+    private func constrained(_ origin: CGPoint) -> CGPoint { contentView.constrainBoundsRect(CGRect(origin: origin, size: contentView.bounds.size)).origin }
 
     private func restore(_ place: EditorSession.ScrollPosition) -> Bool {
         layoutSubtreeIfNeeded()
@@ -210,18 +199,20 @@ final class EditorViewport: NSScrollView {
             case .top: CGPoint(x: textView.frame.minX, y: textView.frame.minY - contentInsets.top)
             case .fragment(let offset, let distance, let x): layOut(at: offset).map { frame in CGPoint(x: x, y: frame.minY + textView.textContainerOrigin.y - distance) }
             }
-        origin.map { origin in
-            contentView.scroll(to: contentView.constrainBoundsRect(CGRect(origin: origin, size: contentView.bounds.size)).origin)
+        switch origin {
+        case let origin?:
+            contentView.scroll(to: constrained(origin))
             reflectScrolledClipView(contentView)
+            return true
+        case nil: return false
         }
-        return origin != nil
     }
 
     private func show(_ range: NSRange) {
         layOut(at: range.location)
         textView.scrollRangeToVisible(range)
         switch range.length {
-        case 0: ()
+        case 0: return
         default: textView.showFindIndicator(for: range)
         }
     }
@@ -236,7 +227,8 @@ final class EditorViewport: NSScrollView {
         }
     }
 
-    private func move(to origin: CGPoint, motion timing: Motion.Timing) {
+    private func move(to point: CGPoint, motion timing: Motion.Timing) {
+        let origin = constrained(point)
         switch motion.scale.animation(timing, policy: motion.policy, fallback: .cut) {
         case let animation?: NSAnimationContext.animate(animation) { contentView.animator().setBoundsOrigin(origin) }
         case nil:
@@ -252,6 +244,21 @@ final class EditorTextView: NSTextView {
     struct Mark: Equatable {
         let range: NSRange
         let color: NSColor
+
+        @MainActor func draw(in view: EditorTextView, clippedTo rect: NSRect) {
+            let origin = view.textContainerOrigin
+            let pixel = view.convertFromBacking(CGSize(width: 1, height: 1)).width
+            color.setFill()
+            let segments = view.textLayoutManager.flatMap { manager in manager.textRange(range.lowerBound..<range.upperBound) }
+            switch segments {
+            case let segments?:
+                view.textLayoutManager?.enumerateTextSegments(in: segments, type: .selection, options: .rangeNotRequired) { _, frame, _, _ in
+                    NSRect(x: frame.minX + origin.x, y: frame.minY + origin.y, width: max(pixel, frame.width), height: frame.height).intersection(rect).fill()
+                    return true
+                }
+            case nil: return
+            }
+        }
     }
 
     struct Placement: Equatable {
@@ -270,15 +277,14 @@ final class EditorTextView: NSTextView {
         let read: @MainActor (_ board: NSPasteboard, _ insert: (String) -> Bool) -> Bool?
     }
 
-    private static let assistances: [(stated: WritableKeyPath<TextAssistance, Bool>, native: ReferenceWritableKeyPath<NSTextView, Bool>)] = [
-        (\.correctsSpelling, \.isAutomaticSpellingCorrectionEnabled), (\.replacesText, \.isAutomaticTextReplacementEnabled), (\.substitutesQuotes, \.isAutomaticQuoteSubstitutionEnabled),
-        (\.substitutesDashes, \.isAutomaticDashSubstitutionEnabled), (\.checksSpelling, \.isContinuousSpellCheckingEnabled), (\.checksGrammar, \.isGrammarCheckingEnabled),
-        (\.completes, \.isAutomaticTextCompletionEnabled), (\.spacesPastedWords, \.smartInsertDeleteEnabled), (\.detectsLinks, \.isAutomaticLinkDetectionEnabled),
-        (\.detectsData, \.isAutomaticDataDetectionEnabled)
+    private static let assistances: [TextAssistance.Feature: ReferenceWritableKeyPath<NSTextView, Bool>] = [
+        .spellingCorrection: \.isAutomaticSpellingCorrectionEnabled, .textReplacement: \.isAutomaticTextReplacementEnabled, .smartQuotes: \.isAutomaticQuoteSubstitutionEnabled,
+        .smartDashes: \.isAutomaticDashSubstitutionEnabled, .spelling: \.isContinuousSpellCheckingEnabled, .grammar: \.isGrammarCheckingEnabled, .completion: \.isAutomaticTextCompletionEnabled,
+        .smartInsertDelete: \.smartInsertDeleteEnabled, .links: \.isAutomaticLinkDetectionEnabled, .data: \.isAutomaticDataDetectionEnabled
     ]
 
     weak var controller: EditorTextController? { didSet { updateToolTip() } }
-    private var tooltip: NSView.ToolTipTag?
+    private var removeTooltip: (@MainActor () -> Void)?
     weak var documentUndoManager: UndoManager?
     @Invalidating(.display) var currentLineColor: NSColor? = nil
     @Invalidating(.display) var findMark: Mark? = nil
@@ -287,14 +293,8 @@ final class EditorTextView: NSTextView {
     var promptColor = NSColor.placeholderTextColor
     var completionTriggers: Set<Character> = []
 
-    var readers: [PasteboardReader] = [] {
-        didSet {
-            switch readers.map(\.type) {
-            case oldValue.map(\.type): ()
-            default: updateDragTypeRegistration()
-            }
-        }
-    }
+    private var registeredTypes: [NSPasteboard.PasteboardType] = [] { didSet { updateDragTypeRegistration() } }
+    var readers: [PasteboardReader] = [] { didSet { assign(readers.map(\.type), to: \.registeredTypes) } }
 
     var writers: [NSPasteboard.PasteboardType: @MainActor (String) -> String?] = [:]
     var assistsInPlace = true { didSet { settleAssistance() } }
@@ -326,8 +326,11 @@ final class EditorTextView: NSTextView {
     }
 
     private func updateToolTip() {
-        tooltip.map(removeToolTip)
-        tooltip = controller.map { owner in unsafe addToolTip(bounds, owner: owner, userData: nil) }
+        removeTooltip?()
+        removeTooltip = controller.map { owner in
+            let tag = unsafe addToolTip(bounds, owner: owner, userData: nil)
+            return { [weak self] in self?.removeToolTip(tag) }
+        }
     }
 
     override func drawBackground(in rect: NSRect) {
@@ -339,22 +342,12 @@ final class EditorTextView: NSTextView {
             }
         }
         line?.color.setFill()
-        line.map { line in NSRect(x: rect.minX, y: line.frame.minY + origin.y, width: rect.width, height: line.frame.height).intersection(rect).fill() }
-
-        let pixel = convertFromBacking(CGSize(width: 1, height: 1)).width
-        findMark.map { mark in
-            mark.color.setFill()
-            textLayoutManager.flatMap { manager in manager.textRange(mark.range.lowerBound..<mark.range.upperBound) }.map { range in
-                textLayoutManager?.enumerateTextSegments(in: range, type: .selection, options: .rangeNotRequired) { _, frame, _, _ in
-                    NSRect(x: frame.minX + origin.x, y: frame.minY + origin.y, width: max(pixel, frame.width), height: frame.height).intersection(rect).fill()
-                    return true
-                }
-            }
-        }
-
+        line.map { line in NSRect(x: rect.minX, y: line.frame.minY + origin.y, width: rect.width, height: line.frame.height).intersection(rect) }?.fill()
+        findMark?.draw(in: self, clippedTo: rect)
         let inset = origin.x + (unsafe textContainer?.lineFragmentPadding ?? 0)
         let attributes: [NSAttributedString.Key: Any] = [.font: font ?? .systemFont(ofSize: NSFont.systemFontSize), .foregroundColor: promptColor, .paragraphStyle: defaultParagraphStyle ?? .default]
-        (isBlank ? prompt as NSString? : nil)?.draw(in: NSRect(x: inset, y: origin.y, width: max(0, bounds.width - 2 * inset), height: bounds.height), withAttributes: attributes)
+        let placeholder = isBlank ? prompt : nil
+        (placeholder as NSString?)?.draw(in: NSRect(x: inset, y: origin.y, width: max(0, bounds.width - 2 * inset), height: bounds.height), withAttributes: attributes)
     }
 
     override func viewDidMoveToWindow() {
@@ -395,8 +388,9 @@ final class EditorTextView: NSTextView {
 
     private func settleAssistance() {
         let active = assistsInPlace ? assistance : .source
-        Self.assistances.filter { entry in self[keyPath: entry.native] != active[keyPath: entry.stated] }.forEach { entry in self[keyPath: entry.native] = active[keyPath: entry.stated] }
-        inlinePredictionType = active.completes ? .default : .no
+        let view: NSTextView = self
+        Self.assistances.forEach { feature, path in view.assign(active.features.contains(feature), to: path) }
+        inlinePredictionType = active.features.contains(.completion) ? .default : .no
         mathExpressionCompletionType = inlinePredictionType
     }
 
@@ -404,7 +398,8 @@ final class EditorTextView: NSTextView {
         let assistedInPlace = assistsInPlace
         assistsInPlace = true
         toggle()
-        let chosen = Self.assistances.reduce(into: assistance) { chosen, entry in chosen[keyPath: entry.stated] = self[keyPath: entry.native] }
+        var chosen = assistance
+        chosen.features = Set(Self.assistances.compactMap { feature, path in self[keyPath: path] ? feature : nil })
         assistance = controller?.accept(chosen) ?? chosen
         assistsInPlace = assistedInPlace
     }
@@ -424,10 +419,10 @@ final class EditorTextView: NSTextView {
 
     private var hasMultipleSelections: Bool { textLayoutManager?.textSelections.lazy.filter { selection in !selection.isTransient }.dropFirst().first != nil }
 
-    func install(_ next: [EditorSession.Selection]) {
+    @discardableResult func install(_ next: [EditorSession.Selection]) -> Bool {
         switch (next.first, textLayoutManager) {
-        case (nil, _): ()
-        case _ where next == selections: ()
+        case (nil, _): return false
+        case _ where next == selections: return false
         case (let main?, nil): select(main)
         case (.some, let manager?):
             manager.textSelections = next.compactMap { selection in
@@ -443,6 +438,7 @@ final class EditorTextView: NSTextView {
             }
             needsDisplay = true
         }
+        return true
     }
 
     private func select(_ selection: EditorSession.Selection) {
@@ -485,20 +481,17 @@ final class EditorTextView: NSTextView {
     override func insertText(_ string: Any, replacementRange: NSRange) {
         let replacesSelection = replacementRange.location == NSNotFound && !hasMarkedText()
         handleInput { replacesSelection ? atEachSelection { replaceSelection(with: string) } : super.insertText(string, replacementRange: replacementRange) }
-        switch (string as? String)?.last {
-        case let typed? where actionName == nil && completionTriggers.contains(typed): complete(nil)
-        case .some, nil: ()
-        }
+        let typed = (string as? String)?.last
+        completionTriggers.lazy.filter { $0 == typed && self.actionName == nil }.forEach { _ in complete(nil) }
     }
 
     func performAtEachSelection(_ command: Selector) -> Bool {
-        let isShared = hasMultipleSelections
         switch command {
-        case _ where !isShared: ()
+        case _ where !hasMultipleSelections: return false
         case #selector(NSResponder.cancelOperation(_:)): handleInput { install(Array(selections.prefix(1))) }
         default: atEachSelection { doCommand(by: command) }
         }
-        return isShared
+        return true
     }
 
     override func becomeFirstResponder() -> Bool {
@@ -524,8 +517,8 @@ final class EditorTextView: NSTextView {
 
     override func keyDown(with event: NSEvent) {
         switch controller {
-        case let owner? where owner.receive(event): break
-        default: super.keyDown(with: event)
+        case let controller? where controller.receive(event): return
+        case .some, nil: super.keyDown(with: event)
         }
     }
 
@@ -591,14 +584,18 @@ final class EditorTextView: NSTextView {
 
     private func insert(_ text: String, at place: Placement) -> Bool {
         let range = controller?.placement == place ? (!hasMultipleSelections && selectedRanges.count == 1 ? place.range : NSRange(location: NSNotFound, length: 0)) : nil
-        range.map { range in insertText(text, replacementRange: range) }
-        return range != nil
+        return range.map { range in
+            insertText(text, replacementRange: range)
+            return true
+        } ?? false
     }
 
     private func readText(from board: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
         let text = hasMultipleSelections && type == .string ? board.string(forType: type) : nil
-        text.map { text in insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0)) }
-        return text != nil || super.readSelection(from: board, type: type)
+        return text.map { text in
+            insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+            return true
+        } ?? super.readSelection(from: board, type: type)
     }
 
     private func naming<Result>(_ name: LocalizedStringResource, _ edit: () -> Result) -> Result {

@@ -65,14 +65,16 @@ extension Logging.Logger.MetadataValue {
 
 extension DiagnosticReport {
     fileprivate func context(stack: CallStackTree?) -> [String: Logging.Logger.MetadataValue?] {
-        let running = environment.signpostData.lazy.map { signpost in "\(signpost.category).\(signpost.name)" }
+        let running: [Logging.Logger.MetadataValue] = environment.signpostData.map { signpost in
+            .dictionary(["category": .stringConvertible(signpost.category), "name": .stringConvertible(signpost.name)])
+        }
         let states: [Logging.Logger.MetadataValue] = environment.states.map { state in
             .dictionary(["domain": .string(state.domain), "label": .string(state.label), "duration_ms": .stringConvertible(state.duration.converted(to: .milliseconds).value)])
         }
         return [
             "time_range": .interval(timeRange), OTelAttribute.service.version: .shown(environment.applicationVersion), OTelAttribute.process.pid: environment.pid.map { .stringConvertible($0) },
             OTelAttribute.os.buildId: .shown(environment.osVersion.buildNumber), "low_power": .stringConvertible(environment.lowPowerModeEnabled),
-            "operations": running.isEmpty ? nil : .shown(running.joined(separator: ", ")), "states": states.isEmpty ? nil : .array(states), OTelAttribute.code.stacktrace: .shown(stack?.heaviest)
+            "operations": running.isEmpty ? nil : .array(running), "states": states.isEmpty ? nil : .array(states), OTelAttribute.code.stacktrace: .shown(stack?.heaviest)
         ]
     }
 }
@@ -140,12 +142,8 @@ extension MetricReport {
             let hitch = Self.hitch(metric.totalHitchTime, metric.totalAnimationTime, metric.hitchTimeRatio)
             return .dictionary(fields.merging(hitch) { stated, _ in stated }.compactMapValues(\.self))
         }
-        let names: String = signposts.map { metric in "\(metric.signpostCategory).\(metric.signpostName)" }.joined(separator: ", ")
         let total = signposts.reduce(Int128.zero) { count, metric in count + Int128(metric.totalCount) }
-        return [
-            "signpost.interval_count": .stringConvertible(intervals.count), "signpost.total_count": .stringConvertible(total), "signpost.names": .attributed(names, attributes: [LogPrivacy.public]),
-            "signpost.intervals": .array(intervals)
-        ]
+        return ["signpost.interval_count": .stringConvertible(intervals.count), "signpost.total_count": .stringConvertible(total), "signpost.intervals": .array(intervals)]
     }
 
     private static func hitch(_ time: Measurement<UnitDuration>?, _ animation: Measurement<UnitDuration>?, _ ratio: Measurement<HitchTimeRatio>?) -> [String: Logging.Logger.MetadataValue?] {

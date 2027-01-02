@@ -78,15 +78,13 @@ package struct PhysicalKeys: Equatable, Sendable {
         let current = changed == .function ? reported : reported.subtracting(.function).union(previous.intersection(.function))
         lastModifiers = current
         let gained = current.subtracting(previous).intersection(changed)
-        switch gained {
-        case []: return []
-        default:
-            let sides = NSEvent.ModifierFlags(CGEventFlags(changed).modifierSides)
-            return current.isDisjoint(with: sides) || !gained.isDisjoint(with: sides) ? gained : []
-        }
+        let sides = NSEvent.ModifierFlags(CGEventFlags(changed).modifierSides)
+        return current.isDisjoint(with: sides) || !gained.isDisjoint(with: sides) ? gained : []
     }
 
-    @discardableResult package mutating func press(_ key: UInt16) -> Bool {
+    @discardableResult package mutating func press(_ key: UInt16, replacing: Bool = false) -> Bool {
+        let previous = replacing ? pressedIndex(for: key) : nil
+        pressed.removeSubrange(previous.map { $0..<($0 + 1) } ?? pressed.endIndex..<pressed.endIndex)
         let underlying = Self.underlyingKey(for: key, functionHeld: modifiers.contains(.function))
         switch key {
         case Key.unmappedCode: return false
@@ -102,12 +100,8 @@ package struct PhysicalKeys: Equatable, Sendable {
     @discardableResult package mutating func release(_ key: UInt16) -> UInt16? { pressedIndex(for: key).map { pressed.remove(at: $0).reported } }
 
     private func pressedIndex(for key: UInt16) -> Int? {
-        switch pressed.firstIndex(where: { $0.reported == key }) ?? pressed.firstIndex(where: { $0.underlying == key }) {
-        case let index?: return index
-        case nil:
-            let translated = Self.underlyingKey(for: key, functionHeld: modifiers.contains(.function))
-            return translated == key ? nil : pressed.firstIndex { $0.underlying == translated }
-        }
+        let translated = Self.underlyingKey(for: key, functionHeld: modifiers.contains(.function))
+        return pressed.firstIndex { $0.reported == key } ?? pressed.firstIndex { $0.underlying == key } ?? pressed.firstIndex { $0.underlying == translated }
     }
 
     static func underlyingKey(for key: UInt16, functionHeld: Bool) -> UInt16 {

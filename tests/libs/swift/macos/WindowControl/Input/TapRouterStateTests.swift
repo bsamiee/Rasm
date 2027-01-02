@@ -16,8 +16,8 @@ internal import WindowServer
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct TapRouterStateTests {
-    private static let sender = GestureSender(id: 42, registrationID: secondaryDisplay.uuid, inventory: 1)
-    private static let binding = (GestureBinding.swipe(direction: .left, fingerCount: 3), GestureBinding.Action.execute(.tile(.balance)))
+    private static let sender = GestureSender(id: 42, registrationID: secondaryDisplay.uuid, generation: 1)
+    private static let binding = (GestureBinding(.left, fingerCount: 3), GestureBinding.Action.execute(.tile(.balance)))
 
     private static func state(_ edit: (inout EventTapPolicy) -> Void = { _ in }) -> TapRouterState {
         var policy = EventTapPolicy(systemGestureHoldDuration: .milliseconds(40), drag: nil)
@@ -96,7 +96,7 @@ struct TapRouterStateTests {
         let session = TrackpadGestureEvent.Session(
             id: primaryDisplay.uuid, registrationID: sender.registrationID, sender: sender, onset: .milliseconds(90), threshold: .milliseconds(threshold),
             decision: .binding(binding.0, binding.1, origin))
-        return TrackpadGestureEvent(deviceID: 1, kind: .swipe(direction: .left, fingerCount: 3), transition: transition, session: session, receivedAt: .milliseconds(receivedAt))
+        return TrackpadGestureEvent(transition, in: session, receivedAt: .milliseconds(receivedAt))
     }
 
     private static func dock(_ phase: GesturePhase, at stamp: Int, decided: Int, from sender: UInt64 = sender.id, in state: inout TapRouterState) -> TapRouting {
@@ -106,14 +106,56 @@ struct TapRouterStateTests {
 
     // --- [RAISES]
 
-    @Test(arguments: [true, false]) func anOrphanChangeRaisesOnlyWhenRoutingAdmitsIt(admits: Bool) {
+    @Test(arguments: [true, false]) func anImmediateObservationNeverHoldsOrPostsInput(click: Bool) throws(any Error) {
+        var state = Self.raising { policy in
+            policy.clickThrough = [.left]
+            policy.scrollToRaise = true
+        }
+        var context = state.context
+        context.desktop.focusVerificationTimeout = .zero
+        context.desktop.projection.focused = Self.targets[1]
+        _ = state.adopt(context)
+        let down = TapEventSample(kind: .leftMouseDown, location: CGPoint(x: 150, y: 50), buttonChange: .button(.left, .down), data: Data([1]))
+        let sample = click ? down : Self.scroll(.began, over: Self.targets[0], copy: 1)
+        expectNoDifference(state.step(sample, at: sample.timestamp).routing, .passThrough)
+        let pending = state.replay.takeBatch()
+        let batch = try #require(pending)
+        expectNoDifference(batch.raises.map(\.window.id), [1])
+        let request = try #require(batch.raises.first)
+        #expect(batch.packets.isEmpty)
+        #expect(state.replay.deadline == nil)
+        expectNoDifference(state.replay.focusAction(for: request, at: .seconds(5)), .readFocus)
+        state.replay.decide(request.id)
+        #expect(state.replay.focusAction(for: request, at: .seconds(6)) == nil)
+        #expect(Self.replayed(by: &state).isEmpty)
+    }
+
+    @Test(arguments: [true, false]) func aChangeWithoutABeginningRaisesOnlyWhenRoutingAdmitsIt(admits: Bool) {
         var state = Self.raising { policy in
             policy.scrollToRaise = true
-            policy.wheelRouting.admitsOrphanChange = admits
+            policy.wheelRouting.admitsChangeWithoutBegan = admits
         }
         let sample = Self.scroll(.changed, over: Self.targets[0], copy: 1)
         expectNoDifference(state.step(sample, at: sample.timestamp).routing, admits ? .swallow : .passThrough)
         expectNoDifference(state.replay.raises.map(\.window.id), admits ? [1] : [])
+    }
+
+    @Test func anOldTapCannotDecideTheReplacementTapsScroll() throws(any Error) {
+        var old = Self.raising { $0.scrollToRaise = true }
+        var next = Self.raising { $0.scrollToRaise = true }
+        let sample = Self.scroll(.began, over: Self.targets[0], copy: 1)
+        _ = old.step(sample, at: sample.timestamp)
+        _ = next.step(sample, at: sample.timestamp)
+        let previous = try #require(old.replay.raises.first)
+        let pending = try #require(next.replay.raises.first)
+        #expect(previous.tapID != pending.tapID)
+        _ = old.interrupt()
+        next.replay.decide(previous.id)
+        #expect(old.replay.focusAction(for: previous, at: sample.timestamp) == nil)
+        #expect(next.replay.focusAction(for: pending, at: sample.timestamp) != nil)
+        #expect(Self.replayed(by: &next).isEmpty)
+        next.replay.decide(pending.id)
+        expectNoDifference(Self.replayed(by: &next), [1])
     }
 
     @Test(arguments: [true, false]) func aScrollRaisesWhatItBeganOverAndReplaysInTheOrderItCame(raises: Bool) throws {

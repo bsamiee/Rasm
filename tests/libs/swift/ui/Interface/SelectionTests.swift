@@ -105,6 +105,13 @@ struct SelectionTests {
 
     // --- [INTERACTION]
 
+    @Test func selectionAndInputContributeIndependentStates() {
+        let control = ControlState(isEnabled: false, isFocused: true, isPressed: true, selection: .mixed)
+        #expect(control == [.disabled, .focused, .pressed, .mixed])
+        let drag = InteractionState<String>(pointer: .dragging, selection: .selected, execution: .failed("Stopped"))
+        #expect(drag.controlState == [.hovered, .pressed, .dragged, .selected, .failed])
+    }
+
     @Test(
         arguments: [
             (InteractionState<String>(isEnabled: false, pointer: .pressed, execution: .running(progress: 0.5)), "disabled"),

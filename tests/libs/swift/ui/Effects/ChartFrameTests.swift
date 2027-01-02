@@ -7,6 +7,14 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct ChartFrameTests {
+    @Test func theLastSlotFitsEvenWhenTheExclusiveEndDoesNotFitInUInt32() {
+        let last = Int(UInt32.max)
+        #expect(ChartColumn.slotCount(first: last, count: 1, capacity: 0) == last + 1)
+        #expect(ChartColumn.slotCount(first: last, count: 2, capacity: 0) == nil)
+        #expect(ChartColumn.slotCount(first: last, count: 1, capacity: last) == nil)
+        #expect(ChartColumn.slotCount(first: last - 1, count: 2, capacity: last) == last)
+    }
+
     private static let area = CGRect(x: 20, y: 10, width: 600, height: 300)
 
     @Test(arguments: [(0.0, UInt32.max), (0.25 - 0x1p32, 0), (0x1p32 - 0.25, 0xFFFF_FFFE)] as [(Double, UInt32)]) func aSingletonBucketKeepsItsSignedEpochAcrossWrap(origin: Double, anchor: UInt32) {

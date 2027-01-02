@@ -2,6 +2,7 @@ internal import AppKit
 internal import Clocks
 package import Foundation
 internal import Keyboard
+package import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -32,29 +33,27 @@ internal import Keyboard
     ) -> EventMonitor? {
         let events = owner == nil ? mask : mask.union(.keyDown)
         let global = window == nil
-        weak var claim: EventMonitor?
-        weak let panel = window as? SurfacePanelWindow
+        weak var installed: EventMonitor?
+        let panel = window as? SurfacePanelWindow
         let accepts = { @MainActor [weak window] (event: NSEvent) in window.map { isEscape(event, in: $0, since: timestamp) } ?? (global && event.isUnmodifiedEscape && event.timestamp >= timestamp) }
         let monitor =
             events.isEmpty
             ? nil
-            : local(matching: events) { event in
+            : local(matching: events) { [weak panel] event in
                 let offered =
-                    event.isUnmodifiedEscape ? accepts(event) && (owner == nil || claim.flatMap { panel?.acceptsEscape(event, for: $0) } != false) : event.type != .keyDown || mask.contains(.keyDown)
+                    event.isUnmodifiedEscape
+                    ? accepts(event) && (owner == nil || installed.flatMap { panel?.acceptsEscape(event, for: $0) } != false) : event.type != .keyDown || mask.contains(.keyDown)
                 return offered && consume(event) ? nil : event
             }
-        claim = monitor
-        switch (monitor, owner) {
-        case (let monitor?, let owner?): panel?.registerEscapeMonitor(monitor, for: owner, accepting: accepts)
-        default: ()
-        }
+        installed = monitor
+        panel?.registerEscapeMonitor(monitor, for: owner, accepting: accepts)
         return monitor
     }
 
     func cancel() {
         switch token.take() {
-        case let installed?: NSEvent.removeMonitor(installed)
-        case nil: ()
+        case let token?: NSEvent.removeMonitor(token)
+        case nil: return
         }
     }
 }
@@ -124,28 +123,40 @@ enum WindowInputInterruption {
     case application
     case display
 
-    @MainActor static func classify(_ event: WindowEvent, state: WindowState, window: NSWindow?) -> Self? {
-        switch event {
-        case .willClose, .resignedKey, .willEnterFullScreen, .liveResizeBegan, .willBeginSheet: .window
-        case .willMiniaturize: .visibility
-        case .activeSpaceChanged where window?.isOnActiveSpace != true: .visibility
-        case .changedOcclusion where state.isOccluded: .visibility
-        case .willResignActive where window?.styleMask.contains(.nonactivatingPanel) != true || window?.hidesOnDeactivate == true || !state.visibility.isEffectivelyVisible: .application
-        case .screenParametersChanged: .display
-        default: nil
+    @MainActor static func classify(_ event: WindowEvent, state: WindowState, window: NSWindow?) -> Self? { event.effects(in: state, window: window).interruptions.first }
+}
+
+private struct DelayedTask<ID: Equatable>: ViewModifier {
+    @Environment(\.continuousClock) private var clock
+
+    let id: ID
+    let delay: Duration?
+    let action: @MainActor () -> Void
+
+    func body(content: Content) -> some View {
+        content.task(id: id) { @MainActor [clock, delay, action] in
+            switch delay {
+            case let delay?:
+                do {
+                    try await clock.sleep(for: delay)
+                    try Task.checkCancellation()
+                    action()
+                } catch { return }
+            case nil: return
+            }
         }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension View { package func task(id: some Equatable, after delay: Duration?, _ action: @escaping @MainActor () -> Void) -> some View { modifier(DelayedTask(id: id, delay: delay, action: action)) } }
+
 extension Task where Success == Never, Failure == Never {
     @MainActor package static func queued(at deadline: SuspendingClock.Instant? = nil, _ perform: @escaping @MainActor () -> Void) -> Task<Void, any Error> {
         Task<Void, any Error> { @MainActor in
-            switch deadline {
-            case let instant?: try await SuspendingClock().sleep(until: instant)
-            case nil: ()
-            }
+            let wait = deadline.map { instant in { try await SuspendingClock().sleep(until: instant) } }
+            try await wait?()
             try checkCancellation()
             perform()
         }
@@ -171,6 +182,6 @@ extension NSWindow { var isBlockedByModalInput: Bool { attachedSheet != nil || N
 
 extension WindowObservation {
     convenience init(for window: NSWindow, onInterruption handle: @escaping @MainActor (WindowInputInterruption) -> Void) {
-        self.init(for: window) { [weak window] event, state in WindowInputInterruption.classify(event, state: state, window: window).map(handle) }
+        self.init(for: window) { [weak window] event, state in event.effects(in: state, window: window).interruptions.forEach(handle) }
     }
 }

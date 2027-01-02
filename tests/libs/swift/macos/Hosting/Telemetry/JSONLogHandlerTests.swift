@@ -20,11 +20,11 @@ private let acceptances: [(level: Logging.Logger.Level, stated: Logging.Logger.L
 
 private func handler(
     file: RotatingFile? = nil, export: InMemoryLogHandler? = nil, terminal: InMemoryLogHandler? = nil, level: Logging.Logger.Level = .trace, metadata: Logging.Logger.MetadataProvider? = nil,
-    unified: @Sendable (String?, String) -> UnifiedLogSink = { _, _ in .init(isEnabled: { _ in false }, write: { _, _, _, _ in }) }
+    configuration: JSONLogHandler.Configuration = .init(), unified: @Sendable (String?, String) -> UnifiedLogSink = { _, _ in .init(isEnabled: { _ in false }, write: { _, _, _, _ in }) }
 ) -> JSONLogHandler {
     JSONLogHandler(
         label: "Fixture.Quota", to: (file, export, terminal), filter: LogFilter(roots: [], rules: .init(others: level)), resource: ["service.name": "\("tests", privacy: .public)"],
-        metadataProvider: metadata, unifiedLog: unified)
+        metadataProvider: metadata, configuration: configuration, unifiedLog: unified)
 }
 
 private func records(_ text: String) throws -> [[String: JSONValue]] { try text.split(separator: "\n").map { line in try JSONDecoder().decode([String: JSONValue].self, from: Data(line.utf8)) } }
@@ -39,12 +39,14 @@ private func records(_ text: String) throws -> [[String: JSONValue]] { try text.
             read.append(())
             return [:]
         }
-        var handler = handler(export: export, level: .warning, metadata: provider) { _, _ in UnifiedLogSink(isEnabled: { _ in isUnified }, write: { _, message, _, _ in written.append(message) }) }
-        switch stated {
-        case let level?: handler.logLevel = level
-        case nil: ()
-        }
-        handler.log(event: .init(level: level, message: "quota", error: nil, metadata: nil, source: nil, file: #fileID, function: #function, line: #line))
+        let defaults = handler(export: export, level: .warning, metadata: provider) { _, _ in UnifiedLogSink(isEnabled: { _ in isUnified }, write: { _, message, _, _ in written.append(message) }) }
+        let configured =
+            stated.map { level in
+                var copy = defaults
+                copy.logLevel = level
+                return copy
+            } ?? defaults
+        configured.log(event: .init(level: level, message: "quota", error: nil, metadata: nil, source: nil, file: #fileID, function: #function, line: #line))
         expectNoDifference([read.elements.count, export.entries.count, written.elements.count], [reads, exported, unified])
     }
 
@@ -53,7 +55,7 @@ private func records(_ text: String) throws -> [[String: JSONValue]] { try text.
         let export = InMemoryLogHandler()
         var terminal = InMemoryLogHandler()
         terminal.logLevel = .warning
-        let handler = handler(file: file, export: export, terminal: terminal)
+        let handler = handler(file: file, export: export, terminal: terminal, configuration: .init(includesPrivateMetadataInFiles: true))
         Logging.Logger(label: "") { _ in handler }.info(
             "opened", metadata: ["trace_id": "4bf92f3577b34da6", "span_id": "00f067aa0ba902b7", "count": .stringConvertible(3), "path": "/Users/a/b", "tool": "\("view", privacy: .public)"])
         let written = try records(String(contentsOf: file.url, encoding: .utf8)).map { record in record.filter { key, _ in key != "timestamp" } }
@@ -68,6 +70,16 @@ private func records(_ text: String) throws -> [[String: JSONValue]] { try text.
             ])
         expectNoDifference(export.entries.map { entry in entry.metadata.mapValues(\.description) }, [["count": "3", "path": "<private>", "tool": "view"]])
         expectNoDifference(terminal.entries, [])
+    }
+
+    @Test func ordinaryFilesExcludePrivateActivityAndIdentifiers() throws {
+        let file = try RotatingFile(TemporaryFolder.current.url.appending(component: "records.log"))
+        let recorder = handler(file: file)
+        Logging.Logger(label: "") { _ in recorder }.info("playback", metadata: ["title": "Song", "trace_id": "private", "category": "\("audio", privacy: .public)"])
+        let record = try #require(records(String(contentsOf: file.url, encoding: .utf8)).first)
+        expectNoDifference(record["attributes"]?["title"], .string("<private>"))
+        expectNoDifference(record["attributes"]?["category"], .string("audio"))
+        #expect(record["trace_id"] == nil)
     }
 
     @Test func tellsTheUnifiedLogWhichFieldsArePublic() {

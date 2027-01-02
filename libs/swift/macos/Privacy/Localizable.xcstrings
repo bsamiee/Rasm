@@ -2,8 +2,14 @@
   "sourceLanguage": "en",
   "version": "1.0",
   "strings": {
-    "Access to %@ is restricted on this Mac.": {
-      "comment": "Recovery when macOS restricts a capability. The argument is the capability name."
+    "%@ has no state to read right now.": {
+      "comment": "The system cannot state whether access is allowed. The argument names the setting."
+    },
+    "%@ needs %@.": {
+      "comment": "Access is missing. The first argument names the app, the second the setting."
+    },
+    "A restriction on this Mac blocks %@.": {
+      "comment": "A device policy blocks access. The argument names the setting."
     },
     "Accessibility": {
       "comment": "Capability name for controlling other applications or posting input events."
@@ -20,17 +26,21 @@
     "Developer Tools": {
       "comment": "Capability name for running unsigned developer tools."
     },
-    "Files & Folders": {
-      "comment": "Capability name for access to protected folders and volumes."
-    },
-    "Full Disk Access": {
-      "comment": "Capability name for access to protected files across the Mac."
-    },
     "Input Monitoring": {
       "comment": "Capability name for listening to keyboard and pointer input events."
     },
+    "Listen for input events": {},
+    "Local Network": {
+      "comment": "Capability name for reaching devices on the local network."
+    },
+    "Login Items & Extensions": {
+      "comment": "Name of the page of System Settings that lists background items."
+    },
     "Microphone": {
       "comment": "Capability name for microphone access."
+    },
+    "Notifications": {
+      "comment": "Capability name for delivering notifications, and the System Settings page that lists them."
     },
     "Paste from Other Apps": {
       "comment": "Capability name for programmatic pasteboard access."
@@ -38,11 +48,34 @@
     "Screen & System Audio Recording": {
       "comment": "Capability name for screen capture."
     },
-    "Turn on %@ for %@ in System Settings, under Privacy & Security.": {
-      "comment": "Recovery for a missing capability. The first argument is the capability name, the second the responsible application."
+    "System & App Protection Override": {
+      "comment": "Name of the setting macOS 27.3 gives apps that control other apps or post input events."
     },
-    "Turn on %@ for this app in System Settings, under Privacy & Security.": {
-      "comment": "Recovery for a missing capability. The argument is the capability name."
-    }
+    "System Settings › General › Login Items & Extensions": {
+      "comment": "Path to the page of System Settings that lists background items."
+    },
+    "System Settings › Notifications": {
+      "comment": "Path to the page of System Settings that lists notifications."
+    },
+    "System Settings › Notifications › %@": {
+      "comment": "Path to the notification settings of one app. The argument is the name of the app."
+    },
+    "System Settings › Privacy & Security › %@": {
+      "comment": "Path to a page of System Settings. The argument names the privacy setting."
+    },
+    "The request was cancelled.": {
+      "comment": "A request for access ended before an answer."
+    },
+    "This app needs %@.": {
+      "comment": "Access is missing. The argument names the setting."
+    },
+    "Time Sensitive Notifications": {
+      "comment": "Setting name for notifications that may break through Focus."
+    },
+    "Try again or review access in System Settings.": {},
+    "Turn it on in %@.": {
+      "comment": "Recovery from missing access. The argument is a path in System Settings."
+    },
+    "macOS could not complete the request.": {}
   }
 }

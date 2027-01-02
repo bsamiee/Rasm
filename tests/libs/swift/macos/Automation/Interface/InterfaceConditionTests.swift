@@ -67,4 +67,21 @@ private actor Slots {
         }
         expectNoDifference(ended, .system(.noSuchProcess))
     }
+
+    @Test func aReplacementCannotUseTheAnswerOfAHeldRead() async {
+        let slots = Slots()
+        let (started, release) = (Deferred<Void, Never>(), Deferred<Void, Never>())
+        let answer = Task {
+            await waited(on: slots) { _ async throws(AutomationError) in
+                started.resolve()
+                _ = await release.wait()
+                return true
+            }
+        }
+        _ = await started.outcome()
+        await slots.bind(14)
+        release.resolve()
+        let outcome = await answer.value
+        expectNoDifference(outcome, .notOpen(nearest: nil))
+    }
 }

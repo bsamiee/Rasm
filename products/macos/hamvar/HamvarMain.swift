@@ -1,24 +1,15 @@
+internal import Foundation
 internal import Hamvar
 internal import Hosting
-internal import ServiceManagement
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 @main enum HamvarMain {
-    @MainActor static func main() {
+    @MainActor static func main() async throws(any Error) {
         switch CommandLine.arguments.dropFirst() {
         case ["--refresh-services"]:
-            var lifecycle = AppLifecycle(scopes: [Self.self], observability: .inherited) { [] }
-            lifecycle.loginItems = { items in
-                items.filter { service in
-                    switch service.kind {
-                    case .daemon: service.status == .enabled
-                    case .agent, .loginItem, .mainApp: false
-                    }
-                }
-            }
-            lifecycle.registrationResults = { _ in }
-            lifecycle.main()
+            let registration = try await LaunchdService.daemon().service.register(.refresh)
+            print(String(decoding: try JSONEncoder().encode(registration), as: UTF8.self))
         default: Hamvar.Application.main()
         }
     }

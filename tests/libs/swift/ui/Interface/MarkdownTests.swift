@@ -3,12 +3,26 @@ internal import CustomDump
 internal import Foundation
 internal import SwiftUI
 internal import Testing
+internal import UniformTypeIdentifiers
 
 @testable internal import Interface
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct MarkdownTests {
+    @Test func aSingleHTMLParagraphIsADocumentEvenWhenPastePrefersPlainText() async throws {
+        let source = "<head><title>Hidden</title></head><body><p>See <a href=\"notes\">changes</a>.</p></body>"
+        #expect(HTMLNode.markdown(from: source) == nil)
+        let base = try #require(URL(string: "https://example.org/releases/"))
+        let (sections, _) = await MarkdownSection.sections(of: source, contentType: .html, baseURL: base, reusing: [:])
+        let text = try #require(sections.first?.nodes.first?.text)
+        expectNoDifference(String(text.characters), "See changes.")
+        let links: [URL] = text.runs.compactMap { $0.link?.absoluteURL }
+        expectNoDifference(links, [base.appending(path: "notes")])
+        let (plain, _) = await MarkdownSection.sections(of: source, contentType: .plainText, baseURL: base, reusing: [:])
+        #expect(plain.first?.nodes.first?.text == AttributedString(source))
+    }
+
     @Test(
         arguments: [
             ([40, 60], [100, 300], 1_000, [100, 300]), ([40, 60], [100, 300], 100, [40, 60]), ([40, 60], [100, 300], 20, [40, 60]), ([40, 60], [140, 260], 250, [90, 160]), ([50], [30], 10, [50])

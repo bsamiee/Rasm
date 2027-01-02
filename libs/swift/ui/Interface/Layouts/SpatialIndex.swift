@@ -30,7 +30,7 @@ public struct SpatialIndex<ID: Hashable & Sendable>: Sendable {
 
     public init() {}
 
-    public init(_ items: some Sequence<(id: ID, bounds: CGRect)>) { rebuild(OrderedDictionary(items.lazy.map { ($0.id, $0.bounds) }) { _, last in last }) }
+    public init(_ items: some Sequence<(id: ID, bounds: CGRect)>) { self.init(OrderedDictionary(items.lazy.map { ($0.id, $0.bounds) }) { _, last in last }) }
 
     public init(points: some Sequence<(id: ID, point: CGPoint)>) { self.init(points.lazy.map { (id: $0.id, bounds: CGRect(origin: $0.point, size: .zero)) }) }
 
@@ -101,7 +101,7 @@ public struct SpatialIndex<ID: Hashable & Sendable>: Sendable {
             leaves[id].map { place in !bounds.isIndexable || entries[place.entry].bounds != bounds.standardized } ?? bounds.isIndexable
         }
         let moves = changes.compactMap { id, bounds in bounds.isIndexable ? leaves[id].map { place in (place: place, bounds: bounds.standardized) } : nil }
-        moves.count == changes.count ? move(moves) : rebuild(OrderedDictionary(uniqueKeysWithValues: entries.lazy.map { ($0.id, $0.bounds) }).merging(changes) { _, changed in changed })
+        self = moves.count == changes.count ? moving(moves) : Self(OrderedDictionary(uniqueKeysWithValues: entries.lazy.map { ($0.id, $0.bounds) }).merging(changes) { _, changed in changed })
     }
 
     public mutating func remove(_ ids: some Sequence<ID>) {
@@ -109,13 +109,14 @@ public struct SpatialIndex<ID: Hashable & Sendable>: Sendable {
         self = removed.isEmpty ? self : Self(entries.lazy.filter { !removed.contains($0.id) }.map { (id: $0.id, bounds: $0.bounds) })
     }
 
-    private mutating func move(_ moves: [(place: (node: Int, entry: Int), bounds: CGRect)]) {
+    private consuming func moving(_ moves: [(place: (node: Int, entry: Int), bounds: CGRect)]) -> Self {
         moves.forEach { place, bounds in
             nodes[place.node].bounds = bounds
             entries[place.entry] = Entry(id: entries[place.entry].id, bounds: bounds, order: place.entry)
         }
         let ancestors = Set(moves.lazy.flatMap { [nodes] move in sequence(first: move.place.node) { nodes[$0].parent }.dropFirst() })
         ancestors.sorted(by: >).forEach { refit($0) }
+        return self
     }
 
     private mutating func refit(_ index: Int) {
@@ -123,36 +124,43 @@ public struct SpatialIndex<ID: Hashable & Sendable>: Sendable {
         nodes[index].bounds = nodes[left].bounds.union(nodes[right].bounds)
     }
 
-    private mutating func rebuild(_ items: OrderedDictionary<ID, CGRect>) {
+    private init(_ items: OrderedDictionary<ID, CGRect>) {
         entries = items.lazy.filter { $0.value.isIndexable }.enumerated().map { order, item in Entry(id: item.key, bounds: item.value.standardized, order: order) }
-        nodes = []
-        nodes.reserveCapacity(max(0, entries.count * 2 - 1))
-        leaves = Dictionary(minimumCapacity: entries.count)
-        var order = Array(entries.indices)
-        build(order.indices, of: &order, under: nil)
+        (nodes, leaves) = Self.buildTree(entries)
     }
 
-    private mutating func build(_ range: Range<Int>, of order: inout [Int], under parent: Int?) {
-        let node = nodes.count
-        switch range.count {
-        case 0: break
-        case 1:
-            let entry = order[range.lowerBound]
-            leaves[entries[entry].id] = (node, entry)
-            nodes.append(Node(parent: parent, entry: entry, end: node + 1, bounds: entries[entry].bounds))
-        default:
-            nodes.append(Node(parent: parent, entry: nil, end: node + 2 * range.count - 1, bounds: .null))
-            func spread(_ center: KeyPath<CGRect, CGFloat>) -> CGFloat {
-                let centers = order[range].lazy.map { [entries] index in entries[index].bounds[keyPath: center] }
-                return centers.minAndMax().map { ends in ends.max - ends.min } ?? 0
+    private static func buildTree(_ entries: [Entry]) -> ([Node], [ID: (node: Int, entry: Int)]) {
+        var nodes: [Node] = []
+        nodes.reserveCapacity(max(0, entries.count * 2 - 1))
+        var leaves = [ID: (node: Int, entry: Int)](minimumCapacity: entries.count)
+        var order = Array(entries.indices)
+        func build(_ range: Range<Int>, under parent: Int?) -> CGRect {
+            let node = nodes.count
+            switch range.count {
+            case 0: return .null
+            case 1:
+                let entry = order[range.lowerBound]
+                leaves[entries[entry].id] = (node, entry)
+                nodes.append(Node(parent: parent, entry: entry, end: node + 1, bounds: entries[entry].bounds))
+                return entries[entry].bounds
+            default:
+                nodes.append(Node(parent: parent, entry: nil, end: node + 2 * range.count - 1, bounds: .null))
+                func spread(_ center: KeyPath<CGRect, CGFloat>) -> CGFloat {
+                    let centers = order[range].lazy.map { [entries] index in entries[index].bounds[keyPath: center] }
+                    return centers.minAndMax().map { ends in ends.max - ends.min } ?? 0
+                }
+                let axis: KeyPath<CGRect, CGFloat> = spread(\.midX) >= spread(\.midY) ? \.midX : \.midY
+                order[range].sort { [entries] lhs, rhs in (entries[lhs].bounds[keyPath: axis], lhs) < (entries[rhs].bounds[keyPath: axis], rhs) }
+                let middle = range.lowerBound + range.count / 2
+                let left = build(range.lowerBound..<middle, under: node)
+                let right = build(middle..<range.upperBound, under: node)
+                let bounds = left.union(right)
+                nodes[node].bounds = bounds
+                return bounds
             }
-            let axis: KeyPath<CGRect, CGFloat> = spread(\.midX) >= spread(\.midY) ? \.midX : \.midY
-            order[range].sort { [entries] lhs, rhs in (entries[lhs].bounds[keyPath: axis], lhs) < (entries[rhs].bounds[keyPath: axis], rhs) }
-            let middle = range.lowerBound + range.count / 2
-            build(range.lowerBound..<middle, of: &order, under: node)
-            build(middle..<range.upperBound, of: &order, under: node)
-            refit(node)
         }
+        _ = build(order.indices, under: nil)
+        return (nodes, leaves)
     }
 }
 

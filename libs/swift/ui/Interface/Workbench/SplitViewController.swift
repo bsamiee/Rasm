@@ -41,16 +41,9 @@ final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: Vie
         self?.needsInitialLayout == false
     }
 
-    fileprivate var look = Look() {
-        didSet {
-            switch look {
-            case oldValue: ()
-            default: applySplitPositions(refreshing: look)
-            }
-        }
-    }
+    fileprivate var look = Look() { didSet { applySplitPositions(refreshing: look) } }
     private var rootController: NSViewController?
-    private var animation: FramePacer? { didSet { oldValue?.stop() } }
+    private var animation: FramePacer?
     private var renderActivity = RenderActivity.active
     private var needsInitialLayout = false
     private var isPositioning = false
@@ -88,18 +81,18 @@ final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: Vie
 
     private func attach(to window: NSWindow?) {
         switch window {
-        case .some: ()
-        case nil: settle()
-        }
-        windowObservation = window.map { window in
-            WindowObservation(for: window) { [weak self] event, state in
+        case let window?:
+            windowObservation = WindowObservation(for: window) { [weak self] event, state in
                 switch event {
                 case .becameKey, .didEndSheet: self?.focus.schedule()
                 case .willClose, .miniaturized: self?.settle()
                 case .changedOcclusion where state.isOccluded: self?.settle()
-                default: ()
+                default: return
                 }
             }
+        case nil:
+            windowObservation = nil
+            settle()
         }
         focus.attach(to: window)
     }
@@ -130,7 +123,8 @@ final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: Vie
     }
 
     private func buildSplit(_ split: SplitTree<Pane>.Split) -> SplitBranchController {
-        let items = [split.first, split.second].map { node in
+        let items = SplitTree<Pane>.Branch.allCases.map { branch in
+            let node = split[branch]
             let item = NSSplitViewItem(viewController: buildNode(node))
             update(item, for: node)
             return item
@@ -189,31 +183,22 @@ final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: Vie
 
     // --- [LAYOUT]
 
-    func applyTree(_ updated: SplitTree<Pane>, animated: Bool = false) {
+    func applyTree(_ updated: SplitTree<Pane>, animated: Bool = false, onChange: (@MainActor (SplitTree<Pane>) -> Void)? = nil) {
         switch updated {
         case tree where environment.motionPolicy == .disabled: settle()
-        case tree: ()
-        default: replaceTree(with: updated, animated: animated)
+        case tree: return
+        default:
+            replaceTree(with: updated, animated: animated)
+            onChange?(updated)
         }
     }
 
-    func equalizeSplitSizes(_ splitID: SplitTree<Pane>.Split.ID? = nil, animated: Bool = true) {
-        switch tree.equalized(splitID) {
-        case tree: ()
-        case let next:
-            applyTree(next, animated: animated)
-            onTreeChanged?(next)
-        }
-    }
+    func equalizeSplitSizes(_ splitID: SplitTree<Pane>.Split.ID? = nil, animated: Bool = true) { applyTree(tree.equalized(splitID), animated: animated, onChange: onTreeChanged) }
 
     override func viewDidLayout() {
         super.viewDidLayout()
-        switch animation {
-        case nil where needsInitialLayout && !isPositioning && rootSplit?.splitView.bounds.isEmpty != true:
-            needsInitialLayout = false
-            applySplitPositions()
-        case .some, nil: ()
-        }
+        let initial = needsInitialLayout && animation == nil && !isPositioning && rootSplit?.splitView.bounds.isEmpty != true
+        needsInitialLayout = needsInitialLayout && !(initial && (rootSplit == nil || applySplitPositions()))
         focus.layoutChanged()
     }
 
@@ -236,16 +221,11 @@ final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: Vie
         switch (isViewLoaded, keepsHierarchy) {
         case (true, true): resolvePositions(from: previous, animated: animated)
         case (true, false): rebuildHierarchy()
-        case (false, _): ()
+        case (false, _): return
         }
     }
 
-    private func settle() {
-        switch animation.take() {
-        case .some: applySplitPositions()
-        case nil: ()
-        }
-    }
+    @discardableResult private func settle() -> Bool { animation.take() != nil && applySplitPositions() }
 
     private func resolvePositions(from previous: SplitTree<Pane>, animated: Bool) {
         let (motion, motionPolicy) = (environment.theme.motion, environment.motionPolicy)
@@ -253,60 +233,56 @@ final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: Vie
         switch animated && motionPolicy != .disabled && !renderActivity.isPaused && duration > 0 ? (unsafe view.window)?.screen : nil {
         case let screen?:
             let pacer = FramePacer(activity: renderActivity) { [weak self] tick in
-                let progress = min(max(tick.elapsed / duration, 0), 1)
+                let progress = (tick.elapsed / duration)[within: 0...1]
                 self?.applySplitPositions(from: previous, progress: motion.decelerateCurve.value(at: progress))
-                switch progress {
-                case 1...: self?.animation = nil
-                default: ()
-                }
+                self?.animation = progress >= 1 ? nil : self?.animation
             }
             animation = pacer
-            pacer.attach(to: screen)
+            pacer.attach(to: .screen(screen))
         case nil: applySplitPositions()
         }
     }
 
-    private func applySplitPositions(from previous: SplitTree<Pane>? = nil, progress: Double = 1, refreshing look: Look? = nil) {
-        func position(_ node: SplitTree<Pane>.Node, previous: SplitTree<Pane>.Node?, in controller: NSViewController) {
-            switch (node, controller as? SplitBranchController) {
-            case (.split(let split), let host?):
-                let prior = previous?.split.flatMap { $0.id == split.id ? $0 : nil }
-                let start = prior?.ratio ?? split.ratio
-                let branches = zip(host.splitViewItems, [(split.first, prior?.first), (split.second, prior?.second)])
-                look.map { appearance in
-                    host.divider.assign(appearance.divider, to: \.style)
-                    branches.forEach { item, branch in update(item, for: branch.0) }
-                }
-                host.position(at: start + (split.ratio - start) * progress, collapsing: split.collapsedBranch.map { $0 == .first ? 0 : 1 })
-                host.prefer(split.ratio)
-                branches.forEach { item, branch in position(branch.0, previous: branch.1, in: item.viewController) }
-            case (_, _): ()
+    @discardableResult private func applySplitPositions(from previous: SplitTree<Pane>? = nil, progress: Double = 1, refreshing look: Look? = nil) -> Bool {
+        func position(_ split: SplitTree<Pane>.Split, previous: SplitTree<Pane>.Node?, in host: SplitBranchController) {
+            let prior = previous?.split.flatMap { $0.id == split.id ? $0 : nil }
+            let start = prior?.ratio ?? split.ratio
+            let branches = zip(host.splitViewItems, SplitTree<Pane>.Branch.allCases)
+            host.divider.assign(look?.divider, to: \.style)
+            branches.lazy.filter { _ in look != nil }.forEach { item, branch in self.update(item, for: split[branch]) }
+            host.position(at: start + (split.ratio - start) * progress, collapsing: split.collapsedBranch.flatMap { SplitTree<Pane>.Branch.allCases.firstIndex(of: $0) })
+            host.prefer(split.ratio)
+            branches.compactMap { item, branch in (item.viewController as? SplitBranchController).flatMap { child in split[branch].split.map { ($0, prior?[branch], child) } } }.forEach {
+                split, previous, child in position(split, previous: previous, in: child)
             }
         }
-        switch rootSplit {
-        case let controller? where !isPositioning:
+        switch (rootSplit, tree.root.split) {
+        case (let controller?, let root?) where !isPositioning:
             isPositioning = true
-            position(tree.root, previous: previous?.root, in: controller)
+            position(root, previous: previous?.root, in: controller)
             isPositioning = false
-        case .some, nil: ()
+            return true
+        case (_, _): return false
         }
     }
 
     private func commitDivider(_ splitID: SplitTree<Pane>.Split.ID, at placement: SplitDividerView.Placement, in controller: SplitBranchController) {
         let available = controller.availableExtent
         let ratio = available > 0 ? placement.extent / available : 0
-        let collapsed: SplitTree<Pane>.Branch? = placement.collapsedIndex.map { $0 == 0 ? .first : .second }
-        switch available > 0 && !isPositioning && !needsInitialLayout ? tree.resizing(splitID: splitID, ratio: ratio, collapsedBranch: collapsed) : tree {
-        case tree: ()
+        let branches = SplitTree<Pane>.Branch.allCases
+        let collapsed = placement.collapsedIndex.flatMap { branches.indices.contains($0) ? branches[$0] : nil }
+        let ready = available > 0 && !isPositioning && !needsInitialLayout
+        switch ready ? tree.resizing(splitID: splitID, ratio: ratio, collapsedBranch: collapsed) : tree {
+        case tree: return
         case let next:
             animation = nil
             tree = next
-            switch collapsed {
-            case nil where !SplitTree<Pane>.ratioLimits.contains(ratio): applySplitPositions()
-            case nil: controller.prefer(ratio)
-            case .first, .second: ()
+            defer { onTreeChanged?(next) }
+            switch (collapsed, ratio) {
+            case (.some, _): return
+            case (nil, SplitTree<Pane>.ratioLimits): controller.prefer(ratio)
+            case (nil, _): applySplitPositions()
             }
-            onTreeChanged?(next)
         }
     }
 }
@@ -343,17 +319,15 @@ struct WorkbenchRepresentable<Pane: Hashable & Sendable, Content: View>: NSViewC
         controller.environment = environment
         controller.environment.workbenchConfiguration.sceneBridging = hostsTabs ? requested : []
         controller.updateActivity(environment.renderActivity)
-        controller.look = .init(
-            sizes: sizes,
-            divider: SplitDividerStyle(
-                metrics: environment.workbenchMetrics.divider, dividerStyle: configuration.dividerStyle, feedback: configuration.dividerFeedback, help: configuration.dividerHelp,
-                resting: resting.color(in: environment), active: active.color(in: environment), locale: environment.locale))
+        controller.assign(
+            .init(
+                sizes: sizes,
+                divider: SplitDividerStyle(
+                    metrics: environment.workbenchMetrics.divider, dividerStyle: configuration.dividerStyle, feedback: configuration.dividerFeedback, help: configuration.dividerHelp,
+                    resting: resting.color(in: environment), active: active.color(in: environment), locale: environment.locale)), to: \.look)
         controller.applyTree(tree, animated: transaction.animation != nil && !transaction.disablesAnimations)
         controller.refreshVisibleHosts(bridging: hostsTabs ? [] : requested, of: activePane, transaction: transaction)
-        switch activePane {
-        case controller.focus.requested: ()
-        default: controller.focus.request(activePane)
-        }
+        controller.focus.request(activePane)
     }
 
     static func dismantleNSViewController(_ controller: WorkbenchSplitViewController<Pane, Content>, coordinator _: Void) { controller.retire() }
@@ -391,8 +365,9 @@ struct WorkbenchRepresentable<Pane: Hashable & Sendable, Content: View>: NSViewC
     }
 
     func request(_ pane: Pane?) {
-        (requested, pending) = (pane, pane)
-        schedule()
+        let changed = exchange(&requested, with: pane) != pane
+        pending = changed ? pane : pending
+        schedule(when: changed)
     }
 
     func retain(_ panes: Set<Pane>, visible: [Pane], keepsHierarchy: Bool) {
@@ -400,28 +375,29 @@ struct WorkbenchRepresentable<Pane: Hashable & Sendable, Content: View>: NSViewC
         remembered = remembered.filter { pane, _ in panes.contains(pane) }
     }
 
-    func layoutChanged() { pending.map { _ in schedule() } }
+    func layoutChanged() { schedule(when: pending != nil) }
 
-    func schedule() { task = task ?? window.map { _ in Task.queued { [weak self] in self?.reconcile() } } }
+    func schedule(when requested: Bool = true) { task = task ?? (requested && window != nil ? Task.queued { [weak self] in self?.reconcile() } : nil) }
 
     // --- [RESOLUTION]
 
     private func reconcile() {
         task = nil
         let roots = roots()
-        var current = focused(in: roots)
+        let focusedPane = focused(in: roots)
+        let current: Pane?
         switch (window, pending, pending.flatMap { roots[$0] }) {
         case (let window?, let pane?, let root?) where isSettled() && FocusTrap.inputWindow(for: root) === window:
-            current = current == pane || restore(pane, in: root, of: window) ? pane : focused(in: roots)
+            current = focusedPane == pane || restore(pane, in: root, of: window) ? pane : focused(in: roots)
             pending = current == nil ? pane : nil
-        default: ()
+        default: current = focusedPane
         }
         (current ?? requested).flatMap { roots[$0] }.map(Self.tabSlots)?.forEach { slot in slot.scheduleFocus() }
         switch current {
         case let pane? where window?.isKeyWindow == true && window?.attachedSheet == nil && pending == nil && (pane != reported || pane != requested):
             reported = pane
             onChange?(pane)
-        case .some, nil: ()
+        default: return
         }
     }
 
@@ -498,14 +474,12 @@ private final class SplitDividerView: NSSplitView, NSGestureRecognizerDelegate {
 
     func dividerMoved() {
         followPointer()
-        switch (pull, branch?.placement) {
-        case (let before?, let after?) where before.collapsedIndex != after.collapsedIndex:
-            pull?.collapsedIndex = after.collapsedIndex
-            switch style.feedback {
-            case let pattern?: NSHapticFeedbackManager.defaultPerformer.perform(pattern, performanceTime: .now)
-            case nil: ()
-            }
-        case (_, _): ()
+        let after = branch?.placement
+        let changed = pull != nil && after != nil && pull?.collapsedIndex != after?.collapsedIndex
+        pull?.collapsedIndex = after?.collapsedIndex
+        switch (pull, after, style.feedback) {
+        case (.some, .some, let pattern?) where changed: NSHapticFeedbackManager.defaultPerformer.perform(pattern, performanceTime: .now)
+        default: return
         }
     }
 
@@ -518,11 +492,9 @@ private final class SplitDividerView: NSSplitView, NSGestureRecognizerDelegate {
         case .began: pull = branch?.placement.map { ($0, $0.collapsedIndex) }
         case .ended: commit(from: pull.take()?.initial)
         case .cancelled, .failed:
-            switch pull.take()?.initial {
-            case let before?: branch?.restore(before)
-            case nil: ()
-            }
-        default: ()
+            let previous = pull.take()?.initial
+            branch?.restore(previous)
+        default: return
         }
     }
 
@@ -538,9 +510,12 @@ private final class SplitDividerView: NSSplitView, NSGestureRecognizerDelegate {
     // --- [POINTER]
 
     private var grabArea: NSRect {
-        let edge = arrangedSubviews.map { view in isVertical ? view.frame.maxX : view.frame.maxY }.min() ?? 0
+        let axis: Axis = isVertical ? .horizontal : .vertical
+        let edge = arrangedSubviews.lazy.map { view in view.frame.origin[axis] + view.frame.size[axis] }.min() ?? 0
         let (start, length) = (edge - style.metrics.halo, dividerThickness + 2 * style.metrics.halo)
-        return isVertical ? NSRect(x: start, y: 0, width: length, height: bounds.height) : NSRect(x: 0, y: start, width: bounds.width, height: length)
+        let (x, y) = axis.oriented(start, 0)
+        let (width, height) = axis.oriented(length, bounds.size[axis.dimensions.cross])
+        return NSRect(x: x, y: y, width: width, height: height)
     }
 
     override func updateTrackingAreas() {
@@ -560,18 +535,15 @@ private final class SplitDividerView: NSSplitView, NSGestureRecognizerDelegate {
 
     private func followPointer() {
         let area = grabArea
-        switch pointedArea?.rect {
-        case area: ()
-        case .some, nil: track(area)
-        }
-    }
-
-    private func track(_ area: NSRect) {
-        isPointed = (unsafe window).map { window in window.isKeyWindow && area.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)) } ?? false
-        pointedArea.map(removeTrackingArea)
-        let next = NSTrackingArea(rect: area, options: [.activeInKeyWindow, .mouseEnteredAndExited, .enabledDuringMouseDrag, isPointed ? .assumeInside : []], owner: self, userInfo: nil)
-        addTrackingArea(next)
-        pointedArea = next
+        pointedArea =
+            pointedArea.flatMap { $0.rect == area ? $0 : nil }
+            ?? {
+                isPointed = (unsafe window).map { window in window.isKeyWindow && area.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)) } ?? false
+                trackingAreas.filter { $0 === pointedArea }.forEach(removeTrackingArea)
+                let next = NSTrackingArea(rect: area, options: [.activeInKeyWindow, .mouseEnteredAndExited, .enabledDuringMouseDrag, isPointed ? .assumeInside : []], owner: self, userInfo: nil)
+                addTrackingArea(next)
+                return next
+            }()
     }
 
     // --- [ACCESSIBILITY]
@@ -638,9 +610,16 @@ private final class SplitBranchController: NSSplitViewController {
         let available = availableExtent
         let items = splitViewItems
         let extent = items.count == 2 && available > 0 && !items.contains(where: \.isCollapsed) ? extent(at: ratio, in: available, items: items) : nil
-        switch extent {
-        case let extent? where extent != firstExtent: divider.setPosition(extent, ofDividerAt: 0)
-        case .some, nil: ()
+        setExtent(extent)
+    }
+
+    @discardableResult private func setExtent(_ proposed: CGFloat?) -> CGFloat {
+        let current = firstExtent
+        switch proposed {
+        case let extent? where current != extent:
+            divider.setPosition(extent, ofDividerAt: 0)
+            return firstExtent
+        case .some, nil: return current
         }
     }
 
@@ -651,15 +630,17 @@ private final class SplitBranchController: NSSplitViewController {
 
     override func splitView(_ splitView: NSSplitView, effectiveRect proposedEffectiveRect: NSRect, forDrawnRect drawnRect: NSRect, ofDividerAt dividerIndex: Int) -> NSRect {
         let effective = super.splitView(splitView, effectiveRect: proposedEffectiveRect, forDrawnRect: drawnRect, ofDividerAt: dividerIndex)
-        let halo = divider.style.metrics.halo
-        return splitView.isVertical ? effective.insetBy(dx: -halo, dy: 0) : effective.insetBy(dx: 0, dy: -halo)
+        let axis: Axis = splitView.isVertical ? .horizontal : .vertical
+        let (dx, dy) = axis.oriented(-divider.style.metrics.halo, 0)
+        return effective.insetBy(dx: dx, dy: dy)
     }
 
-    fileprivate func restore(_ placement: SplitDividerView.Placement) {
-        collapse(placement.collapsedIndex)
-        switch placement.collapsedIndex {
-        case .some: ()
-        case nil: divider.setPosition(placement.extent, ofDividerAt: 0)
+    fileprivate func restore(_ placement: SplitDividerView.Placement?) {
+        switch placement {
+        case let previous?:
+            collapse(previous.collapsedIndex)
+            setExtent(previous.collapsedIndex == nil ? previous.extent : nil)
+        case nil: return
         }
     }
 

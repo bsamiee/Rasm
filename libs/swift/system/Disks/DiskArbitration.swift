@@ -385,41 +385,39 @@ extension Disk {
         through arbitration: Arbitration<Native, Handle>, deadline: ContinuousClock.Instant?, submit: @escaping @Sendable (Handle, UnsafeMutableRawPointer?) -> Void,
         release: (@Sendable (Handle) -> Void)?, _ operation: @Sendable () async throws(DiskError) -> Value
     ) async throws(DiskError) -> Value {
-        let ready = Deferred<Session, DiskError>()
+        let opened = Mutex<Session?>(nil)
         let outcome = Deferred<Void, DiskError>()
-        let pending = Atomic(true)
         let registration = Self.completions.register((id: id, outcome: outcome))
         let queue = DispatchSerialQueue(label: String(reflecting: Refusal.self))
         defer {
-            await ready.result?.success?.close()
+            await opened.withLock { $0.take() }?.close()
             await registration.retire()
-        }
-        let start = { @Sendable () throws(DiskError) -> Session in
-            try DiskError.require(pending.load(ordering: .acquiring), .cancelled)
-            let native = try arbitration.session()
-            let handle = try arbitration.confirmed(self, in: native)
-            try DiskError.require(deadline.map { .now < $0 } ?? true, .timedOut(self.id))
-            try DiskError.require(pending.exchange(false, ordering: .acquiringAndReleasing), .cancelled)
-            unsafe submit(handle, registration.context)
-            let schedule: (@Sendable (Native, DispatchQueue?) -> Void)? =
-                switch (outcome.result, release) {
-                case (.failure?, _), (.success?, nil): nil
-                default: arbitration.schedule
-                }
-            schedule?(native, queue)
-            return Session(on: queue) {
-                let unclaim = outcome.result?.success == nil ? nil : release
-                unclaim?(handle)
-                schedule?(native, nil)
-            }
         }
         try await Self.withDeadline(deadline, for: id) { () async throws(DiskError) in
             try await withTaskCancellationHandler { () async throws(DiskError) in
-                queue.async { ready.resolve(with: Result(catching: start)) }
-                _ = try await ready.value()
-                try await outcome.value()
+                let session = try await withTaskExecutorPreference(queue, isolation: nil) { @Sendable () async throws(DiskError) -> Session in
+                    try DiskError.checkCancellation()
+                    let native = try arbitration.session()
+                    let handle = try arbitration.confirmed(self, in: native)
+                    try DiskError.require(deadline.map { .now < $0 } ?? true, .timedOut(self.id))
+                    try DiskError.checkCancellation()
+                    unsafe submit(handle, registration.context)
+                    let schedule: (@Sendable (Native, DispatchQueue?) -> Void)? =
+                        switch (outcome.result, release) {
+                        case (.failure?, _), (.success?, nil): nil
+                        default: arbitration.schedule
+                        }
+                    schedule?(native, queue)
+                    return Session(on: queue) {
+                        let unclaim = outcome.result?.success == nil ? nil : release
+                        unclaim?(handle)
+                        schedule?(native, nil)
+                    }
+                }
+                opened.withLock { $0 = session }
+                try await outcome.wait().get()
             } onCancel: {
-                _ = pending.exchange(false, ordering: .acquiringAndReleasing)
+                outcome.resolve(with: .failure(.cancelled))
             }
         }
         return try await operation()

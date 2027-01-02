@@ -1,3 +1,4 @@
+private import CasePathsCore
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -6,6 +7,13 @@ public struct HeaderDisclosureGroupStyle: DisclosureGroupStyle {
     public enum Target: Hashable, Sendable {
         case header
         case indicator
+
+        fileprivate var traits: (toggle: AccessibilityTraits, label: AccessibilityTraits, hidesIndicator: Bool) {
+            switch self {
+            case .header: (.isHeader, [], true)
+            case .indicator: ([], .isHeader, false)
+            }
+        }
     }
 
     private enum Part { case toggle, content }
@@ -33,7 +41,7 @@ public struct HeaderDisclosureGroupStyle: DisclosureGroupStyle {
         VStack(alignment: .leading, spacing: theme.spacing.sm) {
             switch target {
             case .header: toggle(configuration) { header(configuration) { indicator(configuration) }.contentShape(.rect) }
-            case .indicator: header(configuration) { toggle(configuration) { indicator(configuration).padding(theme.spacing.xs).contentShape(.rect) }.accessibilityLabel { _ in configuration.label } }
+            case .indicator: header(configuration) { toggle(configuration) { indicator(configuration).disclosureControl(in: theme) }.accessibilityLabel { _ in configuration.label } }
             }
 
             configuration.isExpanded
@@ -48,7 +56,7 @@ public struct HeaderDisclosureGroupStyle: DisclosureGroupStyle {
             expand(!configuration.isExpanded, configuration)
         } label: {
             label()
-        }.buttonStyle(.plain).focused($focused, equals: .toggle).accessibilityFocused($spoken, equals: .toggle).accessibilityAddTraits(target == .header ? .isHeader : []).accessibilityValue(
+        }.buttonStyle(.plain).focused($focused, equals: .toggle).accessibilityFocused($spoken, equals: .toggle).accessibilityAddTraits(target.traits.toggle).accessibilityValue(
             configuration.isExpanded ? Text(.expanded) : Text(.collapsed)
         ).onFieldKey([.leftArrow, .rightArrow], phases: .down) { press in
             isEnabled && press.heldModifiers.isEmpty && (press.key == opening) != configuration.isExpanded && expand(press.key == opening, configuration)
@@ -65,7 +73,7 @@ public struct HeaderDisclosureGroupStyle: DisclosureGroupStyle {
     private func header(_ configuration: Configuration, @ContentBuilder indicator: () -> some View) -> some View {
         HStack(spacing: theme.spacing.xs) {
             edge == .leading ? indicator() : nil
-            configuration.label.textRole(heading).foregroundStyle(theme.colors.primary).accessibilityAddTraits(target == .indicator ? .isHeader : [])
+            configuration.label.textRole(heading).foregroundStyle(theme.colors.primary).accessibilityAddTraits(target.traits.label)
             Spacer(minLength: 0)
             edge == .trailing ? indicator() : nil
         }
@@ -74,7 +82,21 @@ public struct HeaderDisclosureGroupStyle: DisclosureGroupStyle {
     private func indicator(_ configuration: Configuration) -> some View {
         (symbol ?? defaultSymbol).disclosureIndicator(isExpanded: configuration.isExpanded, in: theme).opacity(
             hidesIndicator && !isHovered && focused != .toggle && spoken != .toggle && !configuration.isExpanded ? 0 : 1
-        ).accessibilityHidden(target == .header)
+        ).accessibilityHidden(target.traits.hidesIndicator)
+    }
+}
+
+private struct DisclosureInset: ViewModifier {
+    let isReserved: Bool
+
+    @Environment(\.disclosureSymbol) private var symbol
+    @Environment(\.theme) private var theme
+
+    func body(content: Content) -> some View {
+        HStack(spacing: theme.spacing.xs) {
+            isReserved ? symbol.disclosureIndicator(isExpanded: false, in: theme).disclosureControl(in: theme).hidden().accessibilityHidden(true) : nil
+            content
+        }
     }
 }
 
@@ -87,15 +109,20 @@ extension SystemSymbol {
     }
 }
 
+extension View {
+    fileprivate func disclosureControl(in theme: Theme) -> some View { padding(theme.spacing.xs).contentShape(.rect) }
+
+    func disclosureInset(_ isReserved: Bool) -> some View { modifier(DisclosureInset(isReserved: isReserved)) }
+}
+
 extension EnvironmentValues {
     @Entry public var disclosureSymbol: SystemSymbol = SystemSymbol("chevron.right")
     @Entry public var disclosureIndentation: CGFloat?
+    @Entry public var reservesDisclosure: Bool?
 }
 
 extension DisclosureGroupStyle where Self == HeaderDisclosureGroupStyle {
-    public static var header: Self { header(edge: .leading) }
-
     public static func header(
-        edge: HorizontalEdge, target: HeaderDisclosureGroupStyle.Target = .header, hidesIndicator: Bool = false, symbol: String? = nil, heading: Typography.Role = .headline
-    ) -> Self { Self(edge: edge, target: target, hidesIndicator: hidesIndicator, symbol: symbol.map { SystemSymbol($0) }, heading: heading) }
+        edge: HorizontalEdge = .leading, target: HeaderDisclosureGroupStyle.Target = .header, hidesIndicator: Bool = false, symbol: SystemSymbol? = nil, heading: Typography.Role = .headline
+    ) -> Self { Self(edge: edge, target: target, hidesIndicator: hidesIndicator, symbol: symbol, heading: heading) }
 }

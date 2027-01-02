@@ -607,6 +607,8 @@ final class PreparedResources: Sendable {
         }
     }
 
+    static func cache(limit: Int) -> BoundedCache<Key, Outputs> { BoundedCache(costLimit: limit) { _, output in (output.bytes, false) } }
+
     private static let finished = Mutex<[ObjectIdentifier: BoundedCache<Key, Outputs>]>([:])
     private static let pressure = Task.detached(priority: .utility) {
         await MemoryPressure.levels(from: .warning).forEach { _ in extendLifetime(finished.withLock { finished in exchange(&finished, with: [:]) }) }
@@ -629,15 +631,15 @@ final class PreparedResources: Sendable {
         let (success, retired) = pending.withLock { pending in
             let success = completing && producer.succeed()
             let retired = pending.firstIndex { batch in batch.producer === producer }.map { index in
-                let batch = pending.remove(at: index)
-                let made = success && current ? batch.made : [:]
-                let displaced = Self.finished.withLock { [device, limit] finished in
-                    made.flatMap { key, outputs -> [(key: Key, value: Outputs)] in
+                let made = pending[index].made
+                func publish(into cache: inout BoundedCache<Key, Outputs>) -> [(key: Key, value: Outputs)] { made.flatMap { key, output in cache.insert(output, forKey: key).displaced } }
+                let displaced =
+                    success && current && !made.isEmpty
+                    ? Self.finished.withLock { [device, limit] finished in
                         _ = Self.pressure
-                        return finished[device, default: BoundedCache(costLimit: limit) { _, outputs in (outputs.bytes, false) }].insert(outputs, forKey: key).displaced
-                    }
-                }
-                return (batch, displaced)
+                        return publish(into: &finished[device, default: Self.cache(limit: limit)])
+                    } : []
+                return (pending.remove(at: index), displaced)
             }
             return (success, retired)
         }

@@ -1,13 +1,37 @@
 internal import Algorithms
+internal import AppKit
 internal import CoreGraphics
 internal import CustomDump
 internal import Foundation
-internal import Interface
 internal import SwiftUI
 internal import TestSupport
 internal import Testing
 
 @testable internal import Canvas
+@testable internal import Interface
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+extension OffscreenWindow {
+    var contacts: [ContactRecognizer] {
+        func contacts(in view: NSView) -> [ContactRecognizer] { view.gestureRecognizers.compactMap { $0 as? ContactRecognizer } + view.subviews.flatMap { contacts(in: $0) } }
+        layoutIfNeeded()
+        return contentView.map { contacts(in: $0) } ?? []
+    }
+}
+
+extension ContactRecognizer {
+    func drag(from start: CGPoint, to end: CGPoint, modifiers: EventModifiers = [], cancel: Bool = false, moving: () -> Void = {}) throws {
+        let down = Contact(start: start, location: start, localLocation: .zero, timestamp: 1, modifiers: modifiers)
+        try #require(shouldBegin?(down) == true)
+        changed?(down)
+        let travel = CGSize(width: end.x - start.x, height: end.y - start.y)
+        let moved = Contact(start: start, location: end, localLocation: .zero, translation: travel, timestamp: 2, duration: 1, modifiers: modifiers)
+        changed?(moved)
+        moving()
+        ended?(cancel ? nil : moved)
+    }
+}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -30,6 +54,37 @@ struct DiagramTests {
         let nodes = ids.enumerated().map { index, id in node(id, x: index * 200) }
         let edges = ids.adjacentPairs().map { source, target in edge("\(source)-\(target)", from: source, to: target) }
         return GraphModel(nodes: nodes, edges: edges, groups: groups)
+    }
+
+    // --- [CONTACTS]
+
+    @MainActor @Test(arguments: [false, true]) func aPortDragConnectsOnlyOnReleaseAndAMarqueeCanRestoreItsBaseline(cancel: Bool) throws {
+        let size = CGSize(width: 480, height: 240)
+        let nodes = [("a", 40, Edge.trailing, GraphPortDirection.output), ("b", 240, Edge.leading, GraphPortDirection.input)].map { id, x, edge, direction in
+            GraphNodeSpec(id: id, frame: CGRect(x: x, y: 60, width: 100, height: 50), ports: [GraphPort(id: id, edge: edge, kind: "value", direction: direction)])
+        }
+        var graph = GraphModel<String, String, String, String>(nodes: nodes, edges: [])
+        var viewport = try #require(CanvasViewport(viewportSize: size))
+        let canvas = GraphCanvas(
+            model: Binding(get: { graph }, set: { graph = $0 }), viewport: Binding(get: { viewport }, set: { viewport = $0 }), connections: GraphConnections(makeEdgeID: +),
+            nodeLabel: { Text(verbatim: $0.id) }, background: { _ in Color.clear }
+        ) { _, _, _ in Color.blue }.graphStyle { $0.port.drag = .init(allowsSimultaneousRecognition: true, scrollsAtEdges: true) }
+        let window = OffscreenWindow(size: size)
+        defer { window.close() }
+        window.contentView = Offscreen().host(canvas, size: size)
+        let ports = window.contacts.filter { $0.drag?.allowsSimultaneousRecognition == true && $0.drag?.scrollsAtEdges == true }
+        try #require(ports.count == 2)
+        let a = try #require(graph.portPlacements["a"]?.center.applying(viewport.worldToViewport))
+        let b = try #require(graph.portPlacements["b"]?.center.applying(viewport.worldToViewport))
+        let port = ports[0]
+        try port.drag(from: a, to: a)
+        let first = try #require(graph.focusedPortID)
+        try port.drag(from: a, to: a)
+        try port.drag(from: first == "a" ? a : b, to: first == "a" ? b : a, cancel: cancel) { #expect(graph.edges.isEmpty) }
+        expectNoDifference(graph.edges.map(\.id), cancel ? [] : ["ab"])
+        let marquee = try #require(window.contacts.first { $0.drag?.scrollsAtEdges == true && $0.drag?.isCancellableByScrollGesture == false })
+        try marquee.drag(from: CGPoint(x: 25, y: 45), to: CGPoint(x: 150, y: 120), modifiers: .shift, cancel: cancel) { #expect(graph.selection == ["a"]) }
+        #expect(graph.selection == (cancel ? [] : ["a"]))
     }
 
     // --- [ROUTING]
@@ -426,10 +481,10 @@ struct DiagramTests {
 
     // --- [LANES]
 
-    @Test func aMergeOpensALaneThatEndsWhereBothBranchesMeet() {
+    @Test func aMergeOpensATrackThatEndsWhereBothBranchesMeet() {
         let history: [(id: String, parents: [String])] = [("merge", ["main", "topic"]), ("topic", ["root"]), ("main", ["root"]), ("root", [])]
-        let rows = LaneLayout(history, id: \.id, parents: \.parents).rows
-        expectNoDifference(rows.map(\.lane.column), [0, 1, 0, 0])
+        let rows = CommitGraphLayout(history, id: \.id, parents: \.parents).rows
+        expectNoDifference(rows.map(\.track.column), [0, 1, 0, 0])
         expectNoDifference(rows.map { $0.passing.map(\.column) }, [[], [0], [1], []])
         expectNoDifference(rows.map { $0.parents.map(\.column) }, [[0, 1], [1], [0], []])
         expectNoDifference(rows.map { $0.ending.map(\.column) }, [[], [], [], [1]])
@@ -439,7 +494,7 @@ struct DiagramTests {
     @Test func aHistoryWithManyBranchesStaysInsideItsColumns() {
         let branches = (1...500).map { id in (id: id, parents: [Int]()) }
         let history = [(id: 0, parents: branches.map(\.id))] + branches
-        let layout = LaneLayout(history, id: \.id, parents: \.parents, maximumColumns: 8)
+        let layout = CommitGraphLayout(history, id: \.id, parents: \.parents, maximumColumns: 8)
         expectNoDifference(layout.rows[0].hiddenParentCount, 492)
         expectNoDifference(layout.rows.count, 501)
         #expect(layout.columnCount <= 9)

@@ -5,6 +5,7 @@ internal import IdentifiedCollections
 public import Interface
 internal import MemberwiseInit
 internal import SwiftUI
+internal import System
 internal import Tagged
 internal import UniformTypeIdentifiers
 
@@ -69,9 +70,7 @@ struct DesktopCaptureEditorModel<WindowID: Hashable & Sendable>: Equatable, Send
 
     var selected: DesktopCaptureCandidate<WindowID>? { selectedID.flatMap { id in candidates[id: id] } }
 
-    var canSave: Bool {
-        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && candidates.allSatisfy { candidate in !candidate.isIncluded || (candidate.draft.map { $0.target != nil } ?? true) }
-    }
+    var canSave: Bool { !name.allSatisfy(\.isWhitespace) && candidates.allSatisfy { candidate in !candidate.isIncluded || (candidate.draft.map { $0.target != nil } ?? true) } }
 
     var snapshot: WorkspaceLayoutSnapshot { WorkspaceLayoutSnapshot(id: snapshotID, name: name, displays: displays, apps: candidates.lazy.filter(\.isIncluded).map(\.snapshot)) }
 }
@@ -83,12 +82,17 @@ private struct WorkspaceLaunchDraft: Equatable, Sendable {
         case url
         case executable
 
-        var traits: (title: LocalizedStringResource, field: LocalizedStringResource) {
+        var traits: (title: LocalizedStringResource, field: LocalizedStringResource, advice: LocalizedStringResource, choosesFile: Bool, acceptsArguments: Bool) {
             switch self {
-            case .application: (LocalizedStringResource("Application", bundle: .module), LocalizedStringResource("Bundle Identifier", bundle: .module))
-            case .document: (LocalizedStringResource("Document", bundle: .module), LocalizedStringResource("File Path", bundle: .module))
-            case .url: (LocalizedStringResource("URL", bundle: .module), LocalizedStringResource("URL", bundle: .module))
-            case .executable: (LocalizedStringResource("Executable", bundle: .module), LocalizedStringResource("Executable Path", bundle: .module))
+            case .application:
+                (
+                    .init("Application", bundle: .module), .init("Bundle Identifier", bundle: .module), .init("Enter a valid bundle identifier to save this launch target.", bundle: .module), false,
+                    false
+                )
+            case .document: (.init("Document", bundle: .module), .init("File Path", bundle: .module), .init("Enter a valid file path to save this launch target.", bundle: .module), true, false)
+            case .url: (.init("URL", bundle: .module), .init("URL", bundle: .module), .init("Enter a valid URL to save this launch target.", bundle: .module), false, false)
+            case .executable:
+                (.init("Executable", bundle: .module), .init("Executable Path", bundle: .module), .init("Enter a valid executable path to save this launch target.", bundle: .module), true, true)
             }
         }
     }
@@ -131,7 +135,7 @@ private struct WorkspaceLaunchDraft: Equatable, Sendable {
 
     var target: WorkspaceLaunchTarget? {
         let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        func file() -> URL? { text.hasPrefix("/") ? URL(filePath: text) : URL(string: text).flatMap { url in url.isFileURL && url.path(percentEncoded: false).hasPrefix("/") ? url : nil } }
+        func file() -> URL? { FilePath(text).isAbsolute ? URL(filePath: text) : URL(string: text).flatMap { url in url.isFileURL && FilePath(url.path(percentEncoded: false)).isAbsolute ? url : nil } }
         return switch kind {
         case .application: text.isEmpty || text.contains(where: \.isWhitespace) ? nil : .appBundle(bundleID: text)
         case .document: file().map(WorkspaceLaunchTarget.file)
@@ -144,6 +148,8 @@ private struct WorkspaceLaunchDraft: Equatable, Sendable {
 struct DesktopCaptureEditorView<WindowID: Hashable & Sendable>: View {
     @Environment(\.theme) private var theme
     @Environment(\.fontResolutionContext) private var fontResolutionContext
+    @Environment(\.layoutDirection) private var layoutDirection
+
     @Binding var model: DesktopCaptureEditorModel<WindowID>
     var metrics = DesktopCaptureEditorMetrics()
 
@@ -152,20 +158,19 @@ struct DesktopCaptureEditorView<WindowID: Hashable & Sendable>: View {
         let opening = model.opening
         let selection = model.selectedID
         let included = Dictionary(grouping: model.candidates.lazy.filter(\.isIncluded), by: \.display.id)
-        let previews = HStack(spacing: theme.spacing.item) {
-            ForEach(model.displays) { display in
-                let windows = included[display.id, default: []].lazy.map { candidate in
-                    WindowArrangementItem(id: candidate.id, title: candidate.displayTitle, frame: candidate.frame, isFocused: candidate.id == selection, isMinimized: candidate.isMinimized)
-                }
-                WindowArrangementPreview(displayFrame: display.usableBounds, windows: windows, selectedID: $model.selectedID, minimumTileEdge: metrics.minimumTileEdge, hoverDwell: metrics.hoverDwell)
-            }
-        }
+        let desktop = model.displays.map(\.bounds).reduce(CGRect.null) { desktop, display in desktop.union(display) }
         VStack(alignment: .leading, spacing: theme.spacing.item) {
             TextField(LocalizedStringResource("Workspace Snapshot Name", bundle: .module), text: $model.name).textFieldStyle(.bordered)
-            ViewThatFits(in: .horizontal) {
-                previews
-                ScrollView(.horizontal) { previews }
-            }
+            ProportionalFrameLayout(referenceSize: desktop.size) {
+                ForEach(model.displays) { display in
+                    let windows = included[display.id, default: []].lazy.map { candidate in
+                        WindowArrangementItem(id: candidate.id, title: candidate.displayTitle, frame: candidate.frame, isFocused: candidate.id == selection, isMinimized: candidate.isMinimized)
+                    }
+                    WindowArrangementPreview(
+                        displayFrame: display.usableBounds, windows: windows, selectedID: $model.selectedID, minimumTileEdge: metrics.minimumTileEdge, hoverDwell: metrics.hoverDwell
+                    ).environment(\.layoutDirection, layoutDirection).proportionalFrame(display.bounds.normalized(in: desktop))
+                }
+            }.environment(\.layoutDirection, .leftToRight)
             List($model.candidates, selection: $model.selectedID) { $candidate in
                 HStack {
                     Toggle(candidate.displayTitle, isOn: $candidate.isIncluded)
@@ -179,10 +184,8 @@ struct DesktopCaptureEditorView<WindowID: Hashable & Sendable>: View {
                     draft: Binding {
                         model.candidates[id: selected.id]?.draft ?? WorkspaceLaunchDraft(selected.launchTarget, defaultBundleID: selected.bundleID)
                     } set: { authored in
-                        switch model.selected {
-                        case let current? where model.opening == opening && current.id == selected.id && current.instance == selected.instance: model.candidates[id: current.id]?.draft = authored
-                        case .some, nil: ()
-                        }
+                        let isCurrent = model.opening == opening && model.selectedID == selected.id && model.selected?.instance == selected.instance
+                        model.candidates[id: selected.id]?.draft = isCurrent ? authored : model.candidates[id: selected.id]?.draft
                     }, metrics: metrics, rowHeight: rowHeight
                 ).id(selected.id).id(selected.instance)
             }
@@ -212,45 +215,33 @@ private struct WorkspaceLaunchTargetEditor: View {
                 }
                 HStack {
                     TextField(traits.field, text: $draft.value).textFieldStyle(.bordered)
-                    switch kind {
-                    case .document, .executable: Button(LocalizedStringResource("Choose File…", bundle: .module)) { (chooser, isChoosing) = ((UUID(), kind), true) }
-                    case .application, .url: EmptyView()
-                    }
+                    traits.choosesFile ? Button(LocalizedStringResource("Choose File…", bundle: .module)) { (chooser, isChoosing) = ((UUID(), kind), true) } : nil
                 }
-                switch kind {
-                case .application, .document, .url: EmptyView()
-                case .executable:
-                    draft.arguments.isEmpty
-                        ? nil
-                        : ScrollView {
-                            VStack(spacing: theme.spacing.xs) {
-                                ForEach($draft.arguments) { $argument in
-                                    let index = draft.arguments.index(id: argument.id) ?? draft.arguments.endIndex
-                                    HStack {
-                                        TextField(LocalizedStringResource("Argument \(index + 1)", bundle: .module), text: $argument.value, axis: .vertical).textFieldStyle(.bordered).lineLimit(
-                                            metrics.argumentLineLimit.clamped(to: 1...Int.max))
-                                        let remove = LocalizedStringResource("Remove Argument \(index + 1)", bundle: .module)
-                                        Button(remove, systemImage: "minus.circle", role: .destructive) { draft.arguments.remove(id: argument.id) }.labelStyle(.iconOnly).help(Text(remove))
-                                    }
+                traits.acceptsArguments && !draft.arguments.isEmpty
+                    ? ScrollView {
+                        VStack(spacing: theme.spacing.xs) {
+                            ForEach($draft.arguments) { $argument in
+                                let index = draft.arguments.index(id: argument.id) ?? draft.arguments.endIndex
+                                HStack {
+                                    TextField(LocalizedStringResource("Argument \(index + 1)", bundle: .module), text: $argument.value, axis: .vertical).textFieldStyle(.bordered).lineLimit(
+                                        metrics.argumentLineLimit.clamped(to: 1...Int.max))
+                                    let remove = LocalizedStringResource("Remove Argument \(index + 1)", bundle: .module)
+                                    Button(remove, systemImage: theme.symbols.remove.name, role: .destructive) { draft.arguments.remove(id: argument.id) }.labelStyle(.iconOnly).help(Text(remove))
                                 }
                             }
-                        }.rows(draft.arguments.count, atMost: metrics.maxVisibleArgumentRows, height: rowHeight)
-                    Button(LocalizedStringResource("Add Argument", bundle: .module), systemImage: "plus") { draft.addArgument() }
-                }
+                        }
+                    }.rows(draft.arguments.count, atMost: metrics.maxVisibleArgumentRows, height: rowHeight) : nil
+                traits.acceptsArguments ? Button(LocalizedStringResource("Add Argument", bundle: .module), systemImage: theme.symbols.add.name) { draft.addArgument() } : nil
                 Group {
                     draft.fileErrors[kind].map { message in Text(verbatim: message) }
-                    draft.target == nil ? Text("Enter a valid \(Text(traits.field)) to save this launch target.", bundle: .module) : nil
+                    draft.target == nil ? Text(traits.advice) : nil
                 }.font(theme.typography.caption).foregroundStyle(.secondary)
             }
         }.fileImporter(isPresented: $isChoosing, allowedContentTypes: [.item], allowsMultipleSelection: false) { result in
-            switch request {
-            case let request? where request.id == chooser?.id && request.kind == draft.kind:
-                chooser = nil
-                switch result {
-                case .success(let files): draft.value = files.first?.absoluteString ?? draft.value
-                case .failure(let error): draft.fileErrors[request.kind] = error.localizedDescription
-                }
-            case .some, nil: ()
+            switch (request.flatMap { request in request.id == chooser?.id && request.kind == draft.kind ? request.kind : nil }, result) {
+            case (nil, _): return
+            case (.some, .success(let files)): (chooser, draft.value) = (nil, files.first?.absoluteString ?? draft.value)
+            case (let kind?, .failure(let error)): (chooser, draft.fileErrors[kind]) = (nil, error.localizedDescription)
             }
         } onCancellation: {
             chooser = request?.id == chooser?.id ? nil : chooser

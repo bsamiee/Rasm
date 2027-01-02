@@ -31,7 +31,7 @@ public enum MemoryPressure: CaseIterable, Comparable, Sendable {
 
     private static let live: some AsyncSequence<Result<MemoryPressure, HostError>, Never> & Sendable = observations(
         observing: { report in
-            let source = DispatchSource.makeMemoryPressureSource(eventMask: .all, queue: DispatchQueue(label: String(reflecting: MemoryPressure.self)))
+            let source = DispatchSource.makeMemoryPressureSource(eventMask: .all, queue: DispatchSerialQueue(label: String(reflecting: MemoryPressure.self)))
             source.setRegistrationHandler { report([]) }
             source.setEventHandler { report(source.data) }
             source.activate()

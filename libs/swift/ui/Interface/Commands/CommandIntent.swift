@@ -6,7 +6,7 @@ internal import Tagged
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct CommandEntity: AppEntity {
-    public static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "Command")
+    public static let typeDisplayRepresentation = TypeDisplayRepresentation(name: .init("Command", bundle: .module))
     public static let defaultQuery = CommandEntityQuery()
 
     public let id: String
@@ -14,12 +14,13 @@ public struct CommandEntity: AppEntity {
 
     public init(_ command: Command) {
         id = command.id.rawValue
-        let image: DisplayRepresentation.Image? =
-            switch (command.icon, command.icon?.placeholder) {
-            case (.file(let url, .preview, _)?, _): .init(url: url)
-            case (_, .symbol(let symbol)?): .init(systemName: symbol.name)
-            default: nil
+        let image: DisplayRepresentation.Image? = command.icon.flatMap { icon in
+            switch (icon, icon.placeholder) {
+            case (.file(let url, .preview, _), _): .init(url: url)
+            case (.file, .symbol(let symbol)), (.artwork, .symbol(let symbol)), (.contentType, .symbol(let symbol)): .init(systemName: symbol.name)
+            case (.file, .image), (.artwork, .image), (.contentType, .image): nil
             }
+        }
         displayRepresentation = DisplayRepresentation(title: command.title, subtitle: command.subtitle, image: image)
     }
 }
@@ -52,10 +53,10 @@ public struct InterfaceIntentsPackage: AppIntentsPackage, Sendable {}
 public struct RunCommandIntent: AppIntent {
     public static let allowedExecutionTargets: IntentExecutionTargets = .main
     public static let supportedModes: IntentModes = .foreground
-    public static let title: LocalizedStringResource = "Run Command"
-    public static let description: IntentDescription? = IntentDescription("Runs a command of the front window, and ends once the command has.")
+    public static let title: LocalizedStringResource = .init("Run Command", bundle: .module)
+    public static let description: IntentDescription? = IntentDescription(.init("Runs a command of the front window, and ends once the command has.", bundle: .module))
 
-    @Parameter(title: "Command", description: "The command to run.") public var command: CommandEntity
+    @Parameter(title: .init("Command", bundle: .module), description: .init("The command to run.", bundle: .module)) public var command: CommandEntity
 
     public init() {}
     public init(_ command: CommandEntity) { self.command = command }

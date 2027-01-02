@@ -33,12 +33,7 @@ public struct PointerSample: Equatable, Sendable {
     }
 
     public func surfaceInteraction(in size: CGSize, at origin: CGPoint = .zero, phase: SurfaceInteraction.Phase? = nil) -> SurfaceInteraction {
-        let defaultPhase: SurfaceInteraction.Phase =
-            switch (isInside, pressedButtons.isEmpty) {
-            case (false, true): .idle
-            case (_, false): .pressed
-            case (true, true): .hovered
-            }
+        let defaultPhase: SurfaceInteraction.Phase = pressedButtons.isEmpty ? (isInside ? .hovered : .idle) : .pressed
         let local = CGPoint(x: location.x - origin.x, y: location.y - origin.y)
         return SurfaceInteraction(phase: phase ?? defaultPhase, normalizedLocation: local.normalized(in: size), velocity: velocity)
     }
@@ -52,9 +47,9 @@ public struct PointerSample: Equatable, Sendable {
 
     var place = Placement(frame: .zero, size: .zero)
     var tablet: Tablet?
-    private var proximity: NotificationCenter.ObservationToken?
+    private var proximity: Tablet.ExitObservation?
     private var isPressed = false
-    private var velocity = VelocityEstimator()
+    private var velocity = VelocityEstimator<CGPoint.AnimatableData>()
     private var latest: PointerSample?
     private let surface = SurfaceInteractionSource()
 
@@ -73,13 +68,14 @@ public struct PointerSample: Equatable, Sendable {
 
     func follow(_ contact: Contact?, isPressed: Bool, isInside: Bool) -> PointerSample? {
         let held = latest?.pressedButtons ?? []
-        (self.isPressed, velocity) = (isPressed, VelocityEstimator())
-        switch contact {
-        case let contact? where isPressed || isInside:
+        (self.isPressed, velocity) = (isPressed, VelocityEstimator<CGPoint.AnimatableData>())
+        switch (contact, isPressed, isInside) {
+        case (let contact?, true, _), (let contact?, false, true):
             let button = MouseButton.Mask(contact.button)
             let buttons = isPressed ? held.union(button) : held.subtracting(button)
             return PointerSample(location: contact.location, velocity: contact.velocity, modifiers: contact.modifiers, pressedButtons: buttons, isInside: isInside, pen: contact.pen)
-        case .some, nil: return isPressed ? nil : departure
+        case (nil, true, _): return nil
+        case (nil, false, _), (.some, false, false): return departure
         }
     }
 
@@ -90,14 +86,17 @@ public struct PointerSample: Equatable, Sendable {
         case nil: return
         case let next?:
             let previous = exchange(&latest, with: next.isInside || isPressed ? next : nil)
-            velocity = latest == nil ? VelocityEstimator() : velocity
+            velocity = latest == nil ? VelocityEstimator<CGPoint.AnimatableData>() : velocity
             let device = isPressed ? nil : latest?.pen?.device
             proximity = device.flatMap { device in
                 let current = previous?.pen?.device == device ? proximity : nil
                 return current ?? tablet?.onExit(of: device) { [weak self] in self?.publish(self?.departure, on: nil, perform: perform) }
             }
             show(on: latest == nil ? nil : channel)
-            (next == previous ? nil : perform)?(next)
+            switch previous {
+            case next: return
+            case .some, nil: perform(next)
+            }
         }
     }
 

@@ -7,7 +7,12 @@ public import SwiftUI
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct SecretField: View {
-    public enum Reveal: Hashable, Sendable { case never, untilResigned, untilMasked }
+    public enum Reveal: Hashable, Sendable {
+        case never, untilResigned, untilMasked
+
+        fileprivate var canReveal: Bool { self != .never }
+        fileprivate var concealsOnResign: Bool { self == .untilResigned }
+    }
 
     private enum Focus: Hashable { case masked, revealed, toggle }
 
@@ -19,6 +24,7 @@ public struct SecretField: View {
     private let contentType: NSTextContentType
     private let reveal: Reveal
     private let copyLifetime: Duration?
+    private let pasteboard: NSPasteboard
 
     @Environment(\.theme) private var theme
     @Environment(\.continuousClock) private var clock
@@ -34,13 +40,13 @@ public struct SecretField: View {
 
     public init(
         _ title: LocalizedStringResource, text: Binding<String>, prompt: Text? = nil, contentType: NSTextContentType = .password, reveal: Reveal = .untilResigned,
-        copyLifetime: Duration? = .seconds(30)
-    ) { (self.title, _text, self.prompt, self.contentType, self.reveal, self.copyLifetime) = (title, text, prompt, contentType, reveal, copyLifetime) }
+        copyLifetime: Duration? = .seconds(30), pasteboard: NSPasteboard = .general
+    ) { (self.title, _text, self.prompt, self.contentType, self.reveal, self.copyLifetime, self.pasteboard) = (title, text, prompt, contentType, reveal, copyLifetime, pasteboard) }
 
     public var body: some View {
         HStack(spacing: theme.field.spacing ?? theme.spacing.xs) {
             Group {
-                if isRevealed, reveal != .never {
+                if isRevealed, reveal.canReveal {
                     TextField(text: $text, selection: $selection, prompt: prompt) { Text(title) }.focused($focus, equals: .revealed).onAppear { focus = caret == nil ? focus : .revealed }
                 } else {
                     SecureField(text: $text, prompt: prompt) { Text(title) }.focused($focus, equals: .masked).onAppear { focus = caret == nil ? focus : .masked }
@@ -48,12 +54,13 @@ public struct SecretField: View {
             }.windowAnchor(place.follow).textFieldStyle(.plain).textContentType(contentType).autocorrectionDisabled().writingToolsBehavior(.disabled)
 
             (text.isEmpty ? nil : copyLifetime).map { lifetime in
-                CopyButton(Text(.copySecret)) { NSPasteboard.general.writeSecret(text, expiringAfter: lifetime, on: clock.timeline) != nil }.labelStyle(.iconOnly).imageScale(.small).buttonStyle(
+                CopyButton(Text(.copySecret)) { pasteboard.writeSecret(text, expiringAfter: lifetime, on: clock.timeline) != nil }.labelStyle(.iconOnly).imageScale(.small).buttonStyle(
                     .surface(in: .circle)
                 ).actionPresentation(.icon)
             }
-            let toggle: (title: LocalizedStringResource, symbol: String) = isRevealed ? (LocalizedStringResource.hideValue, "eye.slash") : (LocalizedStringResource.showValue, "eye")
-            reveal == .never
+            let toggle: (title: LocalizedStringResource, symbol: String) =
+                isRevealed ? (LocalizedStringResource.hideValue, theme.symbols.conceal.name) : (LocalizedStringResource.showValue, theme.symbols.reveal.name)
+            !reveal.canReveal
                 ? nil
                 : IconButton(Text(toggle.title), icon: .system(toggle.symbol)) {
                     let end = NSRange(location: text.utf16.count, length: 0)
@@ -62,7 +69,7 @@ public struct SecretField: View {
                         case (.revealed, .selection(let range)?): NSRange(range, in: text)
                         case (.masked, _): maskedEditor?.selectedRange() ?? end
                         case (.toggle, _): nil
-                        default: end
+                        case (.revealed, _), (nil, _): end
                         }
                     let composing = (focus == .revealed || focus == .masked) && NSTextInputContext.isComposing
                     (caret, isRevealed) = composing ? (caret, isRevealed) : (range, !isRevealed)
@@ -73,13 +80,16 @@ public struct SecretField: View {
                 selection = Range(range, in: text).map { TextSelection(range: $0) }
                 caret = nil
             case (.masked, let range?):
-                maskedEditor.map { editor in Range(range).map { editor.setSelectedRange(NSRange($0.clamped(to: 0..<editor.string.utf16.count))) } }
+                let editor = maskedEditor
+                let length = editor?.string.utf16.count ?? 0
+                let lower = min(max(0, range.location), length)
+                editor?.setSelectedRange(NSRange(location: lower, length: min(max(0, range.length), length - lower)))
                 (selection, caret) = (nil, nil)
-            default: conceal(when: reveal == .untilResigned && current == nil && previous != .masked)
+            case (.masked, nil), (.revealed, nil), (.toggle, _), (nil, _): conceal(when: reveal.concealsOnResign && current == nil && previous != .masked)
             }
-        }.onChange(of: isEnabled && appearsActive) { _, isActive in conceal(when: reveal == .untilResigned && !isActive) }.onChange(of: reveal) {
-            conceal(when: reveal == .never || reveal == .untilResigned && focus == nil)
-        }.onDisappear { conceal(when: reveal == .untilResigned) }
+        }.onChange(of: isEnabled && appearsActive) { _, isActive in conceal(when: reveal.concealsOnResign && !isActive) }.onChange(of: reveal) {
+            conceal(when: !reveal.canReveal || reveal.concealsOnResign && focus == nil)
+        }.onDisappear { conceal(when: reveal.concealsOnResign) }
     }
 
     private var maskedEditor: NSTextView? {
@@ -98,9 +108,14 @@ public struct SecretField: View {
     var observer: NotificationCenter.ObservationToken?
 
     func finish(on center: NotificationCenter, clearing board: NSPasteboard?, at revision: Int) {
-        observer.take().map { token in
+        switch observer.take() {
+        case let token?:
             center.removeObserver(token)
-            _ = (board?.changeCount == revision ? board : nil)?.clearContents()
+            switch board?.changeCount {
+            case revision?: _ = board?.clearContents()
+            case .some, nil: return
+            }
+        case nil: return
         }
     }
 }

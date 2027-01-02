@@ -4,52 +4,26 @@ internal import CasePathsCore
 @unsafe @preconcurrency internal import CoreFoundation
 internal import Encoding
 internal import Foundation
-internal import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-private protocol MarkerValue {
-    associatedtype Native: CoreFoundationType
-
-    var owner: Element { get }
-    var value: Native { get }
-
-    init(owner: Element, value: Native)
-}
-
-extension MarkerValue {
-    fileprivate init(reading value: CFTypeRef, on owner: Element) throws(AccessibilityError) { self.init(owner: owner, value: try Native.decode(value).required()) }
-
-    fileprivate func value(on target: Element) throws(AccessibilityError) -> Native {
-        try AccessibilityError.require(target == owner, .notOpen)
-        return value
+public struct TextMarker: Hashable, Sendable {
+    public enum Unit: Sendable { case character, word, line, sentence, paragraph }
+    public enum Side: Sendable { case left, right }
+    public enum Enclosure: Sendable {
+        case word(Side)
+        case line(Side? = nil)
+        case sentence, paragraph, style
     }
-}
 
-public struct TextMarker: Hashable, Sendable, MarkerValue {
     public let owner: Element
-    fileprivate let value: AXTextMarker
-}
-
-@MemberwiseInit(.internal) public struct TextMarkerRange: Hashable, Sendable, MarkerValue {
-    public let owner: Element
-    @Init(.internal) fileprivate let value: AXTextMarkerRange
-}
-
-extension TextMarker {
-    public init(bytes: Span<UInt8>, on owner: Element) throws(AccessibilityError) {
-        let marker = try bytes.withUnsafeBufferPointer { buffer throws(AccessibilityError) in try unsafe AXTextMarkerCreate(nil, buffer.baseAddress.required(or: .init(.illegalArgument)), buffer.count)
-        }
-        self.init(owner: owner, value: marker)
-    }
+    let value: AXTextMarker
 
     public func withBytes<Value: ~Copyable, Failure: Error>(_ read: (Span<UInt8>) throws(Failure) -> Value) throws(Failure) -> Value {
         try withExtendedLifetime(value) { marker throws(Failure) in try unsafe read(Span(_unsafeStart: AXTextMarkerGetBytePtr(marker), count: AXTextMarkerGetLength(marker))) }
     }
 
-    public func isEquivalent(
-        to other: TextMarker, priority: AccessibilityClient.Priority = .medium, timeout: Duration? = nil, file: StaticString = #fileID, line: UInt = #line
-    ) async throws(AccessibilityError) -> Bool { try await owner.reading(priority: priority, timeout: timeout, file: file, line: line) { _ throws(AccessibilityError) in try samePosition(as: other) } }
+    public func isEquivalent(to other: TextMarker) async throws(AccessibilityError) -> Bool { try await owner.access { _ throws(AccessibilityError) in try samePosition(as: other) } }
 
     fileprivate func samePosition(as other: Self) throws(AccessibilityError) -> Bool {
         try requireValid(with: other)
@@ -59,80 +33,123 @@ extension TextMarker {
 
     fileprivate func requireValid(with other: Self) throws(AccessibilityError) {
         try AccessibilityError.require(other.owner == owner, .notOpen)
-        let validity = Element.names.isMarkerValid
-        try AccessibilityError.require(validity.value(passing: self, on: owner).required(or: .unsupported), .notOpen)
-        let last = self == other ? true : try validity.value(passing: other, on: owner).required(or: .unsupported)
-        try AccessibilityError.require(last, .notOpen)
+        try Set([self, other]).forEach { marker throws(AccessibilityError) in
+            try AccessibilityError.require(Element.names.isMarkerValid.value(passing: marker, on: owner).required(or: .unsupported), .notOpen)
+        }
     }
 }
 
-extension TextMarkerRange {
-    public init(from start: TextMarker, to end: TextMarker) throws(AccessibilityError) {
-        self.init(owner: start.owner, value: AXTextMarkerRangeCreate(nil, start.value, try end.value(on: start.owner)))
-    }
+public struct TextMarkerRange: Hashable, Sendable {
+    public let owner: Element
+    let value: AXTextMarkerRange
 
     public var start: TextMarker { TextMarker(owner: owner, value: AXTextMarkerRangeCopyStartMarker(value)) }
     public var end: TextMarker { TextMarker(owner: owner, value: AXTextMarkerRangeCopyEndMarker(value)) }
+
+    fileprivate func value(on target: Element) throws(AccessibilityError) -> AXTextMarkerRange {
+        try AccessibilityError.require(target == owner, .notOpen)
+        return value
+    }
 
     func selectedOffsets(in whole: AXTextMarkerRange, matching held: Self?) throws(AccessibilityError) -> Range<Int>? {
         let matches: Bool
         switch held {
         case let prior?:
             let sameStart = try start.samePosition(as: prior.start)
-            matches = sameStart ? try end.samePosition(as: prior.end) : false
+            matches = try sameStart ? end.samePosition(as: prior.end) : false
         case nil:
             try start.requireValid(with: end)
             matches = true
         }
-        let current = matches ? try owner.rawValue.indices(of: value).required(or: .absent) : nil
+        let current = try matches ? owner.rawValue.indices(of: value).required(or: .absent) : nil
         return try current.map { span throws(AccessibilityError) in try owner.rawValue.offsets(of: span, in: whole).required(or: .absent) }
     }
+}
 
-    func text(on target: Element) throws(AccessibilityError) -> String? { try target.rawValue.text(in: value(on: target)) }
+public enum TextRangeAnchor: Hashable, Sendable {
+    case indexed(Range<Int>)
+    case markers(TextMarkerRange)
+
+    func offsets(on target: Element) throws(AccessibilityError) -> Range<Int> {
+        switch self {
+        case .indexed(let range): range
+        case .markers(let range): try target.textOffsets(of: range, on: target.rawValue).required(or: .unsupported)
+        }
+    }
+}
+
+extension TextMarker: AttributeCodable {
+    public static var attributeCodec: AttributeCodec<Self> {
+        .init(
+            decoding: { value, owner throws(AccessibilityError) in
+                let bytes = try value.required(as: { $0[case: \.textMarker] })
+                return Self(bytes: bytes.span, on: owner)
+            },
+            encoding: { marker, receiver throws(AccessibilityError) in
+                try AccessibilityError.require(marker.owner == receiver, .notOpen)
+                return .textMarker(bytes: marker.value.bytes)
+            })
+    }
+
+    public init(bytes: Span<UInt8>, on owner: Element) { self.init(owner: owner, value: .make(bytes)) }
+}
+
+extension TextMarkerRange: AttributeCodable {
+    public static var attributeCodec: AttributeCodec<Self> {
+        .init(
+            decoding: { value, owner throws(AccessibilityError) in
+                let (start, end) = try value.required(as: { $0[case: \.textMarkerRange] })
+                return Self(startBytes: start.span, endBytes: end.span, on: owner)
+            },
+            encoding: { range, receiver throws(AccessibilityError) in
+                try AccessibilityError.require(range.owner == receiver, .notOpen)
+                return .textMarkerRange(start: range.start.value.bytes, end: range.end.value.bytes)
+            })
+    }
+
+    public init(startBytes: Span<UInt8>, endBytes: Span<UInt8>, on owner: Element) { self.init(owner: owner, value: .make(startBytes, endBytes)) }
+
+    public init(from start: TextMarker, to end: TextMarker) throws(AccessibilityError) {
+        try AccessibilityError.require(end.owner == start.owner, .notOpen)
+        self.init(owner: start.owner, value: AXTextMarkerRangeCreate(nil, start.value, end.value))
+    }
+}
+
+extension AXTextMarker {
+    static func make(_ bytes: Span<UInt8>) -> AXTextMarker {
+        bytes.withUnsafeBufferPointer { buffer in withUnsafePointer(to: UInt8.zero) { empty in unsafe AXTextMarkerCreate(nil, buffer.baseAddress ?? empty, buffer.count) } }
+    }
+
+    var bytes: Data { unsafe Data(bytes: AXTextMarkerGetBytePtr(self), count: AXTextMarkerGetLength(self)) }
+}
+
+extension AXTextMarkerRange {
+    static func make(_ start: Span<UInt8>, _ end: Span<UInt8>) -> AXTextMarkerRange {
+        start.withUnsafeBufferPointer { first in
+            end.withUnsafeBufferPointer { last in
+                withUnsafePointer(to: UInt8.zero) { empty in unsafe AXTextMarkerRangeCreateWithBytes(nil, first.baseAddress ?? empty, first.count, last.baseAddress ?? empty, last.count) }
+            }
+        }
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Element {
-    public func textMarker(
-        for attribute: NSAccessibility.Attribute, priority: AccessibilityClient.Priority = .medium, timeout: Duration? = nil, file: StaticString = #fileID, line: UInt = #line
-    ) async throws(AccessibilityError) -> TextMarker? {
-        try await reading(priority: priority, timeout: timeout, file: file, line: line) { target throws(AccessibilityError) in
-            try target.rawAttribute(attribute).map { value throws(AccessibilityError) in try TextMarker(reading: value, on: self) }
-        }
+    public func textMarkerRange(for offsets: Range<Int>) async throws(AccessibilityError) -> TextMarkerRange? {
+        try await access { target throws(AccessibilityError) in try textMarkerRange(for: offsets, on: target) }
     }
 
-    public func textMarkerRange(
-        for attribute: NSAccessibility.Attribute = .selectedTextMarkerRange, priority: AccessibilityClient.Priority = .medium, timeout: Duration? = nil, file: StaticString = #fileID,
-        line: UInt = #line
-    ) async throws(AccessibilityError) -> TextMarkerRange? {
-        try await reading(priority: priority, timeout: timeout, file: file, line: line) { target throws(AccessibilityError) in try textMarkerRange(for: attribute, on: target) }
+    public func textOffsets(of range: TextMarkerRange) async throws(AccessibilityError) -> Range<Int>? {
+        try await access { target throws(AccessibilityError) in try textOffsets(of: range, on: target) }
     }
 
-    public func textMarkerRange(
-        for offsets: Range<Int>, priority: AccessibilityClient.Priority = .medium, timeout: Duration? = nil, file: StaticString = #fileID, line: UInt = #line
-    ) async throws(AccessibilityError) -> TextMarkerRange? {
-        try await reading(priority: priority, timeout: timeout, file: file, line: line) { target throws(AccessibilityError) in try textMarkerRange(for: offsets, on: target) }
-    }
+    public func text(in range: TextMarkerRange) async throws(AccessibilityError) -> String? { try await access { target throws(AccessibilityError) in try text(in: range, on: target) } }
 
-    public func textOffsets(
-        of range: TextMarkerRange, priority: AccessibilityClient.Priority = .medium, timeout: Duration? = nil, file: StaticString = #fileID, line: UInt = #line
-    ) async throws(AccessibilityError) -> Range<Int>? {
-        try await reading(priority: priority, timeout: timeout, file: file, line: line) { target throws(AccessibilityError) in try textOffsets(of: range, on: target) }
-    }
-
-    public func text(
-        in range: TextMarkerRange, priority: AccessibilityClient.Priority = .medium, timeout: Duration? = nil, file: StaticString = #fileID, line: UInt = #line
-    ) async throws(AccessibilityError) -> String? {
-        try await reading(priority: priority, timeout: timeout, file: file, line: line) { target throws(AccessibilityError) in try text(in: range, on: target) }
-    }
-
-    public func fullText(priority: AccessibilityClient.Priority = .medium, timeout: Duration? = nil, file: StaticString = #fileID, line: UInt = #line) async throws(AccessibilityError) -> String? {
-        try await reading(priority: priority, timeout: timeout, file: file, line: line) { target throws(AccessibilityError) in try target.fullText() }
-    }
+    public func fullText() async throws(AccessibilityError) -> String? { try await access { target throws(AccessibilityError) in try target.fullText() } }
 
     package func textMarkerRange(for attribute: NSAccessibility.Attribute = .selectedTextMarkerRange, on raw: AXUIElement) throws(AccessibilityError) -> TextMarkerRange? {
-        try raw.rawAttribute(attribute).map { value throws(AccessibilityError) in try TextMarkerRange(reading: value, on: self) }
+        try raw.rawAttribute(attribute).map { value throws(AccessibilityError) in TextMarkerRange(owner: self, value: try AXTextMarkerRange.decode(value).required()) }
     }
 
     package func textMarkerRange(for offsets: Range<Int>, on raw: AXUIElement) throws(AccessibilityError) -> TextMarkerRange? {
@@ -149,13 +166,7 @@ extension Element {
     }
 
     package func text(in range: TextMarkerRange, on raw: AXUIElement) throws(AccessibilityError) -> String? {
-        try raw.unprotected { () throws(AccessibilityError) in try range.text(on: self) }.flatMap(\.self)
-    }
-
-    public func select(
-        _ range: TextMarkerRange, priority: AccessibilityClient.Priority = .high, timeout: Duration? = nil, file: StaticString = #fileID, line: UInt = #line
-    ) async throws(AccessibilityError) {
-        try await reading(priority: priority, call: .action, timeout: timeout, file: file, line: line) { target throws(AccessibilityError) in try select(range, on: target) }
+        try raw.unprotected { () throws(AccessibilityError) in try raw.text(in: range.value(on: self)) }.flatMap(\.self)
     }
 
     package func select(_ range: TextMarkerRange, on raw: AXUIElement) throws(AccessibilityError) { try raw.write(.selectedTextMarkerRange, range.value(on: self)) }
@@ -213,7 +224,7 @@ extension AXUIElement {
     }
 
     func index(of marker: AXTextMarker, using attribute: NSAccessibility.ParameterizedAttribute = .indexForTextMarker) throws(AccessibilityError) -> Int? {
-        try value(attribute, passing: marker).flatMap { raw throws(AccessibilityError) in try AttributeValue.observe(raw).requiredValue().markerIndex }
+        try value(attribute, passing: marker).flatMap { raw throws(AccessibilityError) in try AttributeValue.observe(raw).requiredValue().offset }
     }
 
     // --- [CONTENT]
@@ -222,7 +233,7 @@ extension AXUIElement {
 
     func documentText(using coverage: () throws(AccessibilityError) -> AXTextMarkerRange?) throws(AccessibilityError) -> String? {
         let native = try rawAttribute(.value)
-        let direct = (native as? String) ?? (native as? NSAttributedString)?.string
+        let direct = (native as? String) ?? native.flatMap(CFAttributedString.decode).map { CFAttributedStringGetString($0) as String }
         let count = try value(.numberOfCharacters)?.index.required()
         let indexed: String? =
             switch count {
@@ -245,118 +256,74 @@ extension AXUIElement {
         try text(.stringForRange, styled: .attributedStringForRange, passing: AttributeValue<AXElementHandle>.characterRange(range).encoded(), length: range.count)
     }
 
-    fileprivate func text(in range: AXTextMarkerRange) throws(AccessibilityError) -> String? { try text(.stringForTextMarkerRange, styled: .attributedStringForTextMarkerRange, passing: range) }
+    func text(in range: AXTextMarkerRange) throws(AccessibilityError) -> String? { try text(.stringForTextMarkerRange, styled: .attributedStringForTextMarkerRange, passing: range) }
 
     private func text(
         _ plain: NSAccessibility.ParameterizedAttribute, styled: NSAccessibility.ParameterizedAttribute, passing range: CFTypeRef, length: Int? = nil
     ) throws(AccessibilityError) -> String? {
         switch try projectedValue(plain, passing: range, decoding: { $0 as? String }) {
         case let string? where length == nil || string.utf16.count == length: string
-        case let partial: try projectedValue(styled, passing: range, decoding: { ($0 as? NSAttributedString)?.string }) ?? partial
+        case let partial: try projectedValue(styled, passing: range, decoding: { CFAttributedString.decode($0).map { CFAttributedStringGetString($0) as String } }) ?? partial
         }
     }
 }
 
-extension AttributeValue {
-    fileprivate var markerIndex: Int? {
-        get throws(AccessibilityError) {
-            switch self {
-            case .integer(let index) where index.value == -1 || index.value == NSNotFound: nil
-            case .unsigned(let index) where index.value == UInt(NSNotFound): nil
-            case .real(-1): nil
-            default: try index.required()
-            }
-        }
-    }
-}
-
-extension ParameterizedAttribute where Input: MarkerValue {
-    fileprivate init(position name: String) where Value == Int {
-        self.init(
-            .init(rawValue: name), encoding: { input, receiver throws(AccessibilityError) in try input.value(on: receiver) },
-            decoding: { raw, _ throws(AccessibilityError) in try AttributeValue.observe(raw).requiredValue().markerIndex.required(or: .absent) })
-    }
-
-    fileprivate init(_ name: String, decoding project: @escaping @Sendable (AttributeValue<Element>) -> Value?) {
-        self.init(
-            .init(rawValue: name), encoding: { input, receiver throws(AccessibilityError) in try input.value(on: receiver) },
-            decoding: { value, receiver throws(AccessibilityError) in try project(receiver.client.bind(AttributeValue.observe(value).requiredValue())).required() })
-    }
-
-    fileprivate init(_ name: String) where Value: MarkerValue {
-        self.init(.init(rawValue: name), encoding: { input, receiver throws(AccessibilityError) in try input.value(on: receiver) }, decoding: Value.init(reading:on:))
-    }
-}
-
-extension ParameterizedAttribute where Input == Int, Value: MarkerValue {
-    fileprivate init(_ name: String) {
-        self.init(
-            .init(rawValue: name),
-            encoding: { index, _ throws(AccessibilityError) in try AttributeValue<AXElementHandle>.integer(value: index).index.required(or: .init(.illegalArgument)) as NSNumber },
-            decoding: Value.init(reading:on:))
-    }
-}
+extension AttributeCodec where Value == Int { fileprivate static var position: Self { Self(decoding: { value, _ throws(AccessibilityError) in try value.offset.required(or: .absent) }) } }
 
 extension Element.Names {
+    public var startTextMarker: Attribute<TextMarker> { .init(.startTextMarker) }
+    public var endTextMarker: Attribute<TextMarker> { .init(.endTextMarker) }
+    public var selectedTextMarkerRange: Attribute<TextMarkerRange> { .init(.selectedTextMarkerRange) }
+    public var markedTextMarkerRange: Attribute<TextMarkerRange> { .init(.markedTextMarkerRange) }
 
     // --- [PROJECTIONS]
 
-    public var attributedStringForMarkerRange: ParameterizedAttribute<TextMarkerRange, AttributedText<Element>> {
-        .init(kAXAttributedStringForTextMarkerRangeParameterizedAttribute, decoding: \.attributedText)
-    }
-
-    public var boundsForMarkerRange: ParameterizedAttribute<TextMarkerRange, CGRect> { .init(kAXBoundsForTextMarkerRangeParameterizedAttribute, decoding: \.rect) }
-    public var elementForMarker: ParameterizedAttribute<TextMarker, Element> { .init(kAXUIElementForTextMarkerParameterizedAttribute, decoding: \.element) }
-    public var indexForMarker: ParameterizedAttribute<TextMarker, Int> { .init(position: kAXIndexForTextMarkerParameterizedAttribute) }
-    public var isMarkerValid: ParameterizedAttribute<TextMarker, Bool> { .init(kAXTextMarkerIsValidParameterizedAttribute, decoding: \.bool) }
-    public var lengthForMarkerRange: ParameterizedAttribute<TextMarkerRange, Int> { .init(kAXLengthForTextMarkerRangeParameterizedAttribute, decoding: \.index) }
-    public var lineForMarker: ParameterizedAttribute<TextMarker, Int> { .init(position: kAXLineForTextMarkerParameterizedAttribute) }
-    public var markerForIndex: ParameterizedAttribute<Int, TextMarker> { .init(kAXTextMarkerForIndexParameterizedAttribute) }
-
-    public var markerForPosition: ParameterizedAttribute<CGPoint, TextMarker> {
-        .init(
-            .init(rawValue: kAXTextMarkerForPositionParameterizedAttribute), encoding: { point, _ throws(AccessibilityError) in try AttributeValue<AXElementHandle>.point(value: point).encoded() },
-            decoding: TextMarker.init(reading:on:))
-    }
-
-    public var markerRangeForElement: ParameterizedAttribute<Element, TextMarkerRange> {
-        .init(
-            .textMarkerRangeForUIElement, encoding: { subject, receiver throws(AccessibilityError) in try subject.handle(in: receiver.client, relativeTo: receiver).element },
-            decoding: TextMarkerRange.init(reading:on:))
-    }
-
-    public var markerRangeForLine: ParameterizedAttribute<Int, TextMarkerRange> { .init(kAXTextMarkerRangeForLineParameterizedAttribute) }
+    public var attributedStringForMarkerRange: ParameterizedAttribute<TextMarkerRange, AttributedText<Element>> { .init(.attributedStringForTextMarkerRange) }
+    public var boundsForMarkerRange: ParameterizedAttribute<TextMarkerRange, CGRect> { .init(.boundsForTextMarkerRange) }
+    public var elementForMarker: ParameterizedAttribute<TextMarker, Element> { .init(.init(rawValue: kAXUIElementForTextMarkerParameterizedAttribute)) }
+    public var indexForMarker: ParameterizedAttribute<TextMarker, Int> { .init(.indexForTextMarker, input: .standard, output: .position) }
+    public var isMarkerValid: ParameterizedAttribute<TextMarker, Bool> { .init(.init(rawValue: kAXTextMarkerIsValidParameterizedAttribute)) }
+    public var lengthForMarkerRange: ParameterizedAttribute<TextMarkerRange, Int> { .init(.lengthForTextMarkerRange, input: .standard, output: .index) }
+    public var lineForMarker: ParameterizedAttribute<TextMarker, Int> { .init(.lineForTextMarker, input: .standard, output: .position) }
+    public var markerForIndex: ParameterizedAttribute<Int, TextMarker> { .init(.textMarkerForIndex, input: .index, output: .standard) }
+    public var markerForPosition: ParameterizedAttribute<CGPoint, TextMarker> { .init(.init(rawValue: kAXTextMarkerForPositionParameterizedAttribute)) }
+    public var markerRangeForElement: ParameterizedAttribute<Element, TextMarkerRange> { .init(.textMarkerRangeForUIElement, requiresPeer: true) }
+    public var markerRangeForLine: ParameterizedAttribute<Int, TextMarkerRange> { .init(.textMarkerRangeForLine, input: .index, output: .standard) }
 
     public var rangeForUnorderedMarkers: ParameterizedAttribute<(TextMarker, TextMarker), TextMarkerRange> {
         .init(
             .init(rawValue: kAXTextMarkerRangeForUnorderedTextMarkersParameterizedAttribute),
-            encoding: { endpoints, receiver throws(AccessibilityError) in try [endpoints.0.value(on: receiver), endpoints.1.value(on: receiver)] as CFArray },
-            decoding: TextMarkerRange.init(reading:on:))
+            input: .init(encoding: { endpoints, receiver throws(AccessibilityError) in try [TextMarker].attributeCodec.encode([endpoints.0, endpoints.1], receiver) }), output: .standard)
     }
 
-    public var stringForMarkerRange: ParameterizedAttribute<TextMarkerRange, String> { .init(kAXStringForTextMarkerRangeParameterizedAttribute, decoding: \.text) }
+    public var stringForMarkerRange: ParameterizedAttribute<TextMarkerRange, String> { .init(.stringForTextMarkerRange) }
 
     // --- [NAVIGATION]
 
-    public var nextCharacter: ParameterizedAttribute<TextMarker, TextMarker> { .init(kAXNextTextMarkerForTextMarkerParameterizedAttribute) }
-    public var previousCharacter: ParameterizedAttribute<TextMarker, TextMarker> { .init(kAXPreviousTextMarkerForTextMarkerParameterizedAttribute) }
-    public var nextWordEnd: ParameterizedAttribute<TextMarker, TextMarker> { .init(kAXNextWordEndTextMarkerForTextMarkerParameterizedAttribute) }
-    public var previousWordStart: ParameterizedAttribute<TextMarker, TextMarker> { .init(kAXPreviousWordStartTextMarkerForTextMarkerParameterizedAttribute) }
-    public var nextLineEnd: ParameterizedAttribute<TextMarker, TextMarker> { .init(kAXNextLineEndTextMarkerForTextMarkerParameterizedAttribute) }
-    public var previousLineStart: ParameterizedAttribute<TextMarker, TextMarker> { .init(kAXPreviousLineStartTextMarkerForTextMarkerParameterizedAttribute) }
-    public var nextSentenceEnd: ParameterizedAttribute<TextMarker, TextMarker> { .init(kAXNextSentenceEndTextMarkerForTextMarkerParameterizedAttribute) }
-    public var previousSentenceStart: ParameterizedAttribute<TextMarker, TextMarker> { .init(kAXPreviousSentenceStartTextMarkerForTextMarkerParameterizedAttribute) }
-    public var nextParagraphEnd: ParameterizedAttribute<TextMarker, TextMarker> { .init(kAXNextParagraphEndTextMarkerForTextMarkerParameterizedAttribute) }
-    public var previousParagraphStart: ParameterizedAttribute<TextMarker, TextMarker> { .init(kAXPreviousParagraphStartTextMarkerForTextMarkerParameterizedAttribute) }
+    public func marker(moving direction: NSAccessibilityCustomRotor.SearchDirection, by unit: TextMarker.Unit) -> ParameterizedAttribute<TextMarker, TextMarker> {
+        let (next, previous) =
+            switch unit {
+            case .character: (kAXNextTextMarkerForTextMarkerParameterizedAttribute, kAXPreviousTextMarkerForTextMarkerParameterizedAttribute)
+            case .word: (kAXNextWordEndTextMarkerForTextMarkerParameterizedAttribute, kAXPreviousWordStartTextMarkerForTextMarkerParameterizedAttribute)
+            case .line: (kAXNextLineEndTextMarkerForTextMarkerParameterizedAttribute, kAXPreviousLineStartTextMarkerForTextMarkerParameterizedAttribute)
+            case .sentence: (kAXNextSentenceEndTextMarkerForTextMarkerParameterizedAttribute, kAXPreviousSentenceStartTextMarkerForTextMarkerParameterizedAttribute)
+            case .paragraph: (kAXNextParagraphEndTextMarkerForTextMarkerParameterizedAttribute, kAXPreviousParagraphStartTextMarkerForTextMarkerParameterizedAttribute)
+            }
+        return .init(.init(rawValue: direction == .next ? next : previous))
+    }
 
-    // --- [TEXT_RANGES]
-
-    public var leftWord: ParameterizedAttribute<TextMarker, TextMarkerRange> { .init(kAXLeftWordTextMarkerRangeForTextMarkerParameterizedAttribute) }
-    public var rightWord: ParameterizedAttribute<TextMarker, TextMarkerRange> { .init(kAXRightWordTextMarkerRangeForTextMarkerParameterizedAttribute) }
-    public var lineContainingMarker: ParameterizedAttribute<TextMarker, TextMarkerRange> { .init(kAXLineTextMarkerRangeForTextMarkerParameterizedAttribute) }
-    public var leftLine: ParameterizedAttribute<TextMarker, TextMarkerRange> { .init(kAXLeftLineTextMarkerRangeForTextMarkerParameterizedAttribute) }
-    public var rightLine: ParameterizedAttribute<TextMarker, TextMarkerRange> { .init(kAXRightLineTextMarkerRangeForTextMarkerParameterizedAttribute) }
-    public var sentenceContainingMarker: ParameterizedAttribute<TextMarker, TextMarkerRange> { .init(kAXSentenceTextMarkerRangeForTextMarkerParameterizedAttribute) }
-    public var paragraphContainingMarker: ParameterizedAttribute<TextMarker, TextMarkerRange> { .init(kAXParagraphTextMarkerRangeForTextMarkerParameterizedAttribute) }
-    public var styleRange: ParameterizedAttribute<TextMarker, TextMarkerRange> { .init(kAXStyleTextMarkerRangeForTextMarkerParameterizedAttribute) }
+    public func markerRange(enclosing unit: TextMarker.Enclosure) -> ParameterizedAttribute<TextMarker, TextMarkerRange> {
+        let name =
+            switch unit {
+            case .word(.left): kAXLeftWordTextMarkerRangeForTextMarkerParameterizedAttribute
+            case .word(.right): kAXRightWordTextMarkerRangeForTextMarkerParameterizedAttribute
+            case .line(.left?): kAXLeftLineTextMarkerRangeForTextMarkerParameterizedAttribute
+            case .line(.right?): kAXRightLineTextMarkerRangeForTextMarkerParameterizedAttribute
+            case .line(nil): kAXLineTextMarkerRangeForTextMarkerParameterizedAttribute
+            case .sentence: kAXSentenceTextMarkerRangeForTextMarkerParameterizedAttribute
+            case .paragraph: kAXParagraphTextMarkerRangeForTextMarkerParameterizedAttribute
+            case .style: kAXStyleTextMarkerRangeForTextMarkerParameterizedAttribute
+            }
+        return .init(.init(rawValue: name))
+    }
 }

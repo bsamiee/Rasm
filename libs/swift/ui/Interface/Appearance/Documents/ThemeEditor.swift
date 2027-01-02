@@ -1,5 +1,6 @@
 internal import Accessibility
 internal import Algorithms
+private import CasePathsCore
 public import Color
 internal import CoreText
 internal import Foundation
@@ -31,7 +32,7 @@ public struct ThemeEditor<Preview: View>: View {
         self.preview = preview()
     }
 
-    private var appearance: (scheme: ColorScheme, contrast: ColorSchemeContrast) { layer.traits ?? (systemScheme, systemContrast) }
+    private var appearance: (scheme: ColorScheme, contrast: ColorSchemeContrast) { layer.descriptor.traits ?? (systemScheme, systemContrast) }
     private var transparency: Binding<Bool> { $reducesTransparency[default: systemReducesTransparency] }
     private var draft: Binding<ThemeDocument> {
         Binding(get: { session.draft }, set: { updated in session.edit(LocalizedStringResource.theme.resolved(in: locale), undoManager: undoManager) { $0 = updated } })
@@ -76,12 +77,14 @@ public struct ThemeEditor<Preview: View>: View {
         let isSolvedAnew = session.parent?.document.variant == nil && !session.draft.seeds.isEmpty
         let variant: SolvedColorScheme.Variant = isSolvedAnew ? .fidelity : followed.colors.standardScheme.configuration.variant
         let color = { (seed: ThemeDocument.Seed) in
-            draft.seeds[dynamicMember: \.[seed]][default: session.preview?.document.seeds[seed] ?? SolvedColorScheme.default.configuration.seeds[keyPath: seed.path]]
+            draft.seeds[dynamicMember: \.[seed]][default: session.preview?.document.seeds[seed] ?? SolvedColorScheme.default.configuration.seeds[keyPath: seed.descriptor.path]]
         }
         return Section {
             InheritedPicker(LocalizedStringResource.scheme, selection: draft.variant, inherited: variant, values: SolvedColorScheme.Variant.allCases) { Text($0.title) }
-            ForEach(ThemeDocument.Seed.allCases, id: \.self) { seed in ColorField(seed.title, color: color(seed), options: ColorOptions(supportsOpacity: false)).editCommit(.atEnd).undoable(nil) }
-            ForEach(session.checkedPreview?.solvedPalette?.standardScheme.statusFindings ?? [], id: \.self, content: StatusFinding.init)
+            ForEach(ThemeDocument.Seed.allCases, id: \.self) { seed in
+                ColorField(seed.descriptor.title, color: color(seed), options: ColorOptions(supportsOpacity: false)).editCommit(.atEnd).undoable(nil)
+            }
+            ForEach((session.checkedPreview?.solvedPalette?.standardScheme.statusFindings ?? []).compactMap(StatusFinding.init), id: \.finding) { $0 }
             Button(LocalizedStringResource.resetPaletteSeeds) { draft.seeds.wrappedValue = [:] }.disabled(session.draft.seeds.isEmpty)
         } header: {
             Text(.palette)
@@ -94,10 +97,10 @@ public struct ThemeEditor<Preview: View>: View {
         var base = inherited
         base.apply(MetricsOverride(density: metrics.wrappedValue.density).merging(over: session.parent?.document.metrics))
         return Section {
-            InheritedPicker(LocalizedStringResource.density, selection: metrics.density, inherited: density, values: Density.allCases) { Text($0.title) }
+            InheritedPicker(LocalizedStringResource.density, selection: metrics.density, inherited: density, values: Density.allCases) { Text($0.descriptor.title) }
             number(LocalizedStringResource.itemSpacing, selection: metrics.itemSpacing, inherited: base.spacing.item)
             number(LocalizedStringResource.contentPadding, selection: metrics.contentPadding, inherited: base.spacing.contentPadding)
-            ForEach(CornerRadii.Tier.allCases, id: \.self) { tier in number(tier.title, selection: metrics.radii[dynamicMember: \.[tier]], inherited: base.radii[tier]) }
+            ForEach(CornerRadii.Tier.allCases, id: \.self) { tier in number(tier.descriptor.title, selection: metrics.radii[dynamicMember: \.[tier]], inherited: base.radii[tier]) }
         } header: {
             Text(.layout)
         }
@@ -107,7 +110,7 @@ public struct ThemeEditor<Preview: View>: View {
         let own = draft.typography[omitting: Typography()]
         let range = Typography.Scale.range
         return Section {
-            number(LocalizedStringResource.typeScale, selection: own.scale.factor, inherited: followed.scale?.rawValue ?? 1, range: range).help(
+            number(LocalizedStringResource.typeScale, selection: own.scale.rawValue, inherited: followed.scale?.rawValue ?? 1, range: range).help(
                 Text("Allowed scale is \(range.lowerBound, format: .number) to \(range.upperBound, format: .number)", bundle: .module))
             number(LocalizedStringResource.stackedLayoutScale, selection: own.ownStackingScale, inherited: followed.stackingScale)
             number(LocalizedStringResource.largeControlScale, selection: own.ownLargeControlScale, inherited: followed.largeControlScale)
@@ -121,15 +124,15 @@ public struct ThemeEditor<Preview: View>: View {
     // --- [CONTROLS]
 
     private func number<Value: BinaryFloatingPoint & Sendable>(
-        _ title: LocalizedStringResource, selection: Binding<Value?>, inherited: Value, range: ClosedRange<Double> = 0 ... .infinity
+        _ title: LocalizedStringResource, selection: Binding<Value?>, inherited value: Value, range: ClosedRange<Double> = 0 ... .infinity
     ) -> some View {
+        let baseline = Double(value)
         let input = Binding<Double?>(get: { selection.wrappedValue.map { Double($0) } }, set: { selection.wrappedValue = $0.map { Value($0) } })
         let reset = Text("Reset \(Text(title))", bundle: .module)
         return LabeledContent(title) {
             HStack {
-                NumberField(title, value: input, scale: NumericScale(in: range, neutral: Double(inherited)), prompt: Text(Double(inherited), format: .number)).labelsHidden().editCommit(.atEnd)
-                    .undoable(nil)
-                IconButton(reset, icon: .system("arrow.uturn.backward")) { selection.wrappedValue = nil }.disabled(selection.wrappedValue == nil)
+                NumberField(title, value: input, scale: NumericScale(in: range, neutral: baseline), prompt: Text(baseline, format: .number)).labelsHidden().editCommit(.atEnd).undoable(nil)
+                IconButton(reset, icon: .artwork(.symbol(inherited.symbols.undo))) { selection.wrappedValue = nil }.disabled(selection.wrappedValue == nil)
             }
         }
     }
@@ -142,7 +145,7 @@ public struct ThemeEditor<Preview: View>: View {
         let named: [AttributedString.LineHeight] = [.variable, .tight, .normal, .loose]
         let heights = Array(chain(named, [style.wrappedValue.lineHeight].compacted()).uniqued())
         return Group {
-            Picker(LocalizedStringResource.textRole, selection: $fontRole) { ForEach(Typography.Role.allCases, id: \.self) { Text($0.title).tag($0) } }
+            Picker(LocalizedStringResource.textRole, selection: $fontRole) { ForEach(Typography.Role.allCases, id: \.self) { Text($0.descriptor.title).tag($0) } }
             InheritedPicker(LocalizedStringResource.fontFace, selection: style.face, inherited: followed.styles[role]?.face ?? .system, values: faces) { face in
                 switch face {
                 case .system: Text(.system)
@@ -175,7 +178,7 @@ public struct ThemePreview: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: theme.spacing.section) {
             card
-            FlowLayout(spacing: theme.spacing.item) { ForEach(roles, id: \.self) { role in Badge(role.title, tone: role, showsStatusDot: true) } }
+            FlowLayout(spacing: theme.spacing.item) { ForEach(roles, id: \.self) { role in Badge(Text(role.title), tone: role, showsStatusDot: true) } }
             FlowLayout(spacing: theme.spacing.section) {
                 ForEach(elevations, id: \.self) { level in
                     SwiftUI.Color.clear.frame(width: theme.spacing.xxl, height: theme.spacing.xxl).surface(.opaque(.panel), in: theme.surfaceShape(.card), elevation: level)
@@ -192,7 +195,7 @@ public struct ThemePreview: View {
                     Text("Secondary text", bundle: .module).textRole(.callout).foregroundStyle(theme.colors.secondary)
                 }
                 Spacer()
-                Badge(LocalizedStringResource.selected, tone: .accent, isSelected: true)
+                Badge(Text(.selected), tone: .accent, isSelected: true)
             }
             TextField(LocalizedStringResource.field, text: $text).textFieldStyle(.framed)
             FlowLayout(spacing: theme.spacing.item) {
@@ -216,39 +219,48 @@ private struct ThemeEditorFooter: View {
         VStack(alignment: .leading, spacing: theme.spacing.item) {
             error.map { Text(verbatim: $0.localizedDescription).font(theme.typography.callout).foregroundStyle(theme.colors.secondary) }
             FlowLayout(horizontalAlignment: .trailing, spacing: theme.spacing.item) {
-                Button(LocalizedStringResource.undo, systemImage: "arrow.uturn.backward") { undoManager?.undo() }.disabled(undoManager?.canUndo != true)
-                Button(LocalizedStringResource.redo, systemImage: "arrow.uturn.forward") { undoManager?.redo() }.disabled(undoManager?.canRedo != true)
+                Button(LocalizedStringResource.undo, systemImage: theme.symbols.undo.name) { undoManager?.undo() }.disabled(undoManager?.canUndo != true)
+                Button(LocalizedStringResource.redo, systemImage: theme.symbols.redo.name) { undoManager?.redo() }.disabled(undoManager?.canRedo != true)
                 Button(LocalizedStringResource.revertChanges) { session.discardChanges(undoManager: undoManager) }.disabled(!session.hasChanges || session.isSaving)
                 AsyncActionButton(LocalizedStringResource.save) { () async throws(InterfaceError) in _ = try await session.save() }.keyboardShortcut(.defaultAction).disabled(session.isSaving)
             }.frame(maxWidth: .infinity, alignment: .trailing)
         }.padding(theme.spacing.contentPadding).onChange(of: session.validationError?.reason, initial: true) {
-            session.validationError.map { AccessibilityNotification.Announcement($0.localizedDescription).post() }
+            session.validationError.map { AccessibilityNotification.Announcement($0.localizedDescription) }?.post()
         }
     }
 }
 
 private struct StatusFinding: View {
+    @Environment(\.theme.symbols) private var symbols
     let finding: SolvedColorScheme.Finding
+    let role: SolvedColorScheme.Role
+    let other: SolvedColorScheme.Role
+    let measured: Double
+    let minimum: Double
+
+    init?(_ finding: SolvedColorScheme.Finding) {
+        switch (finding.target, finding.shortfall) {
+        case (.role(let role), .distinction(let other, let measured, let minimum)): (self.finding, self.role, self.other, self.measured, self.minimum) = (finding, role, other, measured, minimum)
+        case (.categorical, _), (.sequential, _), (.diverging, _), (.role, .contrast), (.role, .gamut): return nil
+        }
+    }
 
     var body: some View {
-        switch (finding.target, finding.shortfall) {
-        case (.role(let role), .distinction(let other, let measured, let minimum)):
-            LabeledContent {
-                Text("\(Text(measured, format: .number.precision(.fractionLength(2)))) of \(Text(minimum, format: .number.precision(.fractionLength(2))))", bundle: .module).monospacedDigit()
-            } label: {
-                Label {
-                    Text("\(Text(role.title)) looks like \(Text(other.title))", bundle: .module)
-                } icon: {
-                    Image(systemName: "exclamationmark.triangle")
-                }
-                Text(finding.mode == .dark ? AppearanceChoice.dark.title : AppearanceChoice.light.title)
+        LabeledContent {
+            Text("\(Text(measured, format: .number.precision(.fractionLength(2)))) of \(Text(minimum, format: .number.precision(.fractionLength(2))))", bundle: .module).monospacedDigit()
+        } label: {
+            Label {
+                Text("\(Text(role.title)) looks like \(Text(other.title))", bundle: .module)
+            } icon: {
+                symbols.warning.resolved.image
             }
-        case (_, _): EmptyView()
+            Text(finding.mode == .dark ? AppearanceChoice.dark.title : AppearanceChoice.light.title)
         }
     }
 }
 
 private struct ThemeColorSection: View {
+    @Environment(\.theme.symbols) private var symbols
     let draft: Binding<ThemeDocument>
     let layer: Binding<ThemeDocument.Appearance>
     let edited: Binding<EditedColor>
@@ -265,7 +277,7 @@ private struct ThemeColorSection: View {
         let named = tokens.map(EditedColor.token)
         let choices = chain(SolvedColorScheme.Role.allCases.map(EditedColor.role), named)
         let shown = layers.compactMap { layer in
-            layer.traits.map { traits in
+            layer.descriptor.traits.map { traits in
                 var drawing = environment
                 drawing.show(traits, reducesTransparency: transparency.wrappedValue)
                 drawing.theme = theme
@@ -279,7 +291,7 @@ private struct ThemeColorSection: View {
         let active = ThemeDocument.Appearance(scheme: appearance.scheme, contrast: appearance.contrast)
         let selected = shown.first { $0.appearance == active }?.selected
         Section {
-            Picker(LocalizedStringResource.appearance, selection: layer) { ForEach(ThemeDocument.Appearance.allCases, id: \.self) { appearance in Text(appearance.title).tag(appearance) } }
+            Picker(LocalizedStringResource.appearance, selection: layer) { ForEach(ThemeDocument.Appearance.allCases, id: \.self) { appearance in Text(appearance.descriptor.title).tag(appearance) } }
             Toggle(LocalizedStringResource.reduceTransparency, isOn: transparency)
             Picker(LocalizedStringResource.role, selection: edited) {
                 ForEach(choices, id: \.self) { choice in
@@ -287,7 +299,7 @@ private struct ThemeColorSection: View {
                     Label {
                         choice.title
                     } icon: {
-                        adjusted ? Image(systemName: "circle.lefthalf.filled") : nil
+                        adjusted ? symbols.contrast.resolved.image : nil
                     }.accessibilityValue(Text(.adjustedForContrast), isEnabled: adjusted).tag(choice)
                 }
             }
@@ -312,7 +324,7 @@ private struct ThemeColorSection: View {
             }
         } label: {
             Text(.drawnAs)
-            Text(appearance.title)
+            Text(appearance.descriptor.title)
             adjustment.solution.isMet ? nil : Text("No shade of this color is readable here.", bundle: .module)
         }
     }
@@ -352,21 +364,6 @@ private struct DrawnColor {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension Optional where Wrapped == Typography.Scale {
-    fileprivate var factor: Double? {
-        get { self?.rawValue }
-        set { self = newValue.flatMap(Typography.Scale.init(rawValue:)) }
-    }
-}
-
-extension EnvironmentValues {
-    fileprivate mutating func show(_ traits: (scheme: ColorScheme, contrast: ColorSchemeContrast), reducesTransparency: Bool) {
-        var appearance = resolvedAppearance
-        (appearance.colorScheme, appearance.contrast, appearance.reduceTransparency) = (traits.scheme, traits.contrast, reducesTransparency)
-        appearance.apply(to: &self)
-    }
-}
-
 extension ThemeDocument {
     fileprivate subscript(color: EditedColor, in appearance: Appearance) -> PerceptualColor? {
         get {
@@ -376,149 +373,15 @@ extension ThemeDocument {
             }
         }
         set {
-            switch color {
-            case .role(let role):
-                colors[appearance, default: [:]][role] = newValue
-                colors = colors.filter { layer in !layer.value.isEmpty }
-            case .token(let token):
-                tokens[appearance, default: [:]][token.name] = newValue
-                tokens = tokens.filter { layer in !layer.value.isEmpty }
+            func set<Key: Hashable>(_ layers: inout [Appearance: [Key: PerceptualColor]], for key: Key) {
+                var entries = layers[appearance] ?? [:]
+                entries[key] = newValue
+                layers[appearance] = entries.isEmpty ? nil : entries
             }
-        }
-    }
-}
-
-extension AttributedString.LineHeight {
-    fileprivate var title: LocalizedStringResource {
-        switch self {
-        case .variable: .variable
-        case .tight: .tight
-        case .normal: .normal
-        case .loose: .loose
-        default: .custom
-        }
-    }
-}
-
-extension CornerRadii.Tier {
-    fileprivate var title: LocalizedStringResource {
-        switch self {
-        case .control: .controlCorners
-        case .card: .cardCorners
-        case .panel: .panelCorners
-        case .sheet: .sheetCorners
-        case .pill: .pillCorners
-        }
-    }
-}
-
-extension Density {
-    fileprivate var title: LocalizedStringResource {
-        switch self {
-        case .compact: .compact
-        case .regular: .regular
-        case .comfortable: .comfortable
-        }
-    }
-}
-
-extension SolvedColorScheme.Role {
-    fileprivate var title: LocalizedStringResource {
-        switch self {
-        case .canvas: .canvas
-        case .surface: .surface
-        case .panel: .panel
-        case .overlay: .overlay
-        case .raisedSurface: .raisedSurface
-        case .disabledSurface: .disabledSurface
-        case .hover: .hover
-        case .pressed: .pressed
-        case .highlight: .highlight
-        case .selected: .selected
-        case .destructiveSurface: .destructiveSurface
-        case .primary: .primaryText
-        case .secondary: LocalizedStringResource("Secondary Text", bundle: .module)
-        case .muted: .mutedText
-        case .accent: .accent
-        case .success: .success
-        case .warning: .warning
-        case .destructive: .destructive
-        case .info: .information
-        case .disabled: .disabledText
-        case .controlBorder: .controlBorder
-        case .borderFocused: .focusedBorder
-        case .borderAccent: .accentBorder
-        case .borderDestructive: .destructiveBorder
-        case .primaryForeground: .textOnPrimary
-        case .primaryHover: .primaryHovered
-        case .primaryPressed: .primaryPressed
-        case .accentForeground: .textOnAccent
-        case .accentHover: .accentHovered
-        case .accentPressed: .accentPressed
-        case .destructiveForeground: .textOnDestructive
-        case .destructiveHover: .destructiveHovered
-        case .destructivePressed: .destructivePressed
-        case .borderSubtle: .subtleBorder
-        case .border: .border
-        case .scrim: .scrim
-        case .shadow: .shadow
-        }
-    }
-}
-
-extension SolvedColorScheme.Variant {
-    fileprivate var title: LocalizedStringResource {
-        switch self {
-        case .fidelity: .fidelity
-        case .tonal: .tonal
-        case .vibrant: .vibrant
-        case .monochrome: .monochrome
-        }
-    }
-}
-
-extension ThemeDocument.Appearance {
-    fileprivate var title: LocalizedStringResource {
-        switch self {
-        case .all: .allAppearances
-        case .light: .light
-        case .dark: .dark
-        case .lightIncreasedContrast: .lightWithIncreasedContrast
-        case .darkIncreasedContrast: .darkWithIncreasedContrast
-        }
-    }
-}
-
-extension ThemeDocument.Seed {
-    fileprivate var title: LocalizedStringResource {
-        switch self {
-        case .light: .lightSeed
-        case .dark: .darkSeed
-        case .accent: .accentSeed
-        case .success: .successSeed
-        case .warning: .warningSeed
-        case .destructive: .destructiveSeed
-        case .info: .informationSeed
-        }
-    }
-}
-
-extension Typography.Role {
-    fileprivate var title: LocalizedStringResource {
-        switch self {
-        case .largeTitle: .largeTitle
-        case .title: .title
-        case .title2: .title2
-        case .title3: .title3
-        case .headline: .headline
-        case .subheadline: .subheadline
-        case .body: .body
-        case .callout: .callout
-        case .footnote: .footnote
-        case .caption: .caption
-        case .caption2: .caption2
-        case .reading: .reading
-        case .code: .code
+            switch color {
+            case .role(let role): set(&colors, for: role)
+            case .token(let token): set(&tokens, for: token.name)
+            }
         }
     }
 }

@@ -1,6 +1,6 @@
 public import Color
 public import CoreFoundation
-internal import Foundation
+public import Foundation
 internal import MemberwiseInit
 internal import Observation
 public import SwiftUI
@@ -16,11 +16,35 @@ public import SwiftUI
     public var sectionSpacing: CGFloat = 4
     public var edgeSpacing: CGFloat = 6
     public var flash: Animation? = .linear(duration: 0.08)
+    public var disclosureSymbol: SystemSymbol? = nil
+
+    public var row: RowMetrics { RowMetrics(insets: rowInsets, minimumHeight: rowHeight) }
+}
+
+public struct PanelSection<Content: View>: View {
+    private let title: LocalizedStringResource?
+    private let rows: RowMetrics?
+    private let content: Content
+
+    @Environment(\.theme) private var theme
+
+    public init(_ title: LocalizedStringResource? = nil, rows: RowMetrics? = nil, @ContentBuilder content: () -> Content) { (self.title, self.rows, self.content) = (title, rows, content()) }
+
+    public var body: some View {
+        let margins = (rows?.insets ?? theme.menu.rowInsets).replacing([.top: 0, .bottom: 0])
+        let card = theme.surfaceShape(.card)
+        VStack(alignment: .leading, spacing: theme.menu.sectionSpacing) {
+            title.map { Text($0).textRole(.caption).fontWeight(.semibold).foregroundStyle(.theme(.secondary)).padding(margins).padding(.top, theme.spacing.sm).accessibilityHeading(.h2) }
+            DividedStack(spacing: 0, dividerInsets: margins, rows: rows) { content }.frame(maxWidth: .infinity, alignment: .leading).clipShape(card).surface(.opaque(), in: card, elevation: .raised)
+        }.accessibilityElement(children: .contain)
+    }
 }
 
 public struct MenuRowButtonStyle: PrimitiveButtonStyle {
     let highlight: SurfaceStyle.Tier
     let dismissesPanel: Bool
+    let opensPage: Bool
+    let count: Int?
 
     @Environment(\.theme) private var theme
     @Environment(\.motionPolicy) private var motionPolicy
@@ -41,7 +65,11 @@ public struct MenuRowButtonStyle: PrimitiveButtonStyle {
         let button = Button(role: configuration.role) {
             tracking.choose(row)
         } label: {
-            configuration.label
+            HStack(spacing: theme.spacing.sm) {
+                configuration.label.frame(maxWidth: opensPage || count != nil ? .infinity : nil, alignment: .leading)
+                count.map { Text($0, format: .number).monospacedDigit().foregroundStyle(.theme(.secondary)) }
+                opensPage ? (theme.menu.disclosureSymbol ?? theme.symbols.forward).resolved.image.textRole(.caption).foregroundStyle(.theme(.secondary)).accessibilityHidden(true) : nil
+            }
         }.buttonStyle(MenuRowSurface(highlight: flash == nil ? highlight : nil, row: row, tracking: tracking)).preference(key: MenuRowsKey.self, value: isEnabled ? [row] : []).id(row)
             .accessibilityFocused($isSpoken).onChange(of: tracking.reached == row) { _, isReached in isSpoken = isReached }.onChange(
                 of: isEnabled && presentation?.wrappedValue != false && tracking.chosen == row
@@ -97,23 +125,22 @@ public struct MenuFormStyle: FormStyle {
     @FocusState private var isFocused: Bool
 
     public func makeBody(configuration: Configuration) -> some View {
-        let (menu, insets) = (theme.menu, theme.menu.rowInsets)
-        let outsets = EdgeInsets(top: -insets.top, leading: -insets.leading, bottom: -insets.bottom, trailing: -insets.trailing)
+        let menu = theme.menu
         ScrollView {
-            Group(sections: configuration.content.environment(tracking).environment(\.menuRowOutsets, outsets)) { sections in
+            Group(sections: configuration.content.environment(tracking)) { sections in
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(sections) { section in
                         section.id == sections.first?.id
                             ? nil
-                            : Rectangle().fill(theme.colors.borderSubtle).frame(height: hairline).padding(insets.replacing([.top: menu.sectionSpacing, .bottom: menu.sectionSpacing]))
+                            : Rectangle().fill(theme.colors.borderSubtle).frame(height: hairline).padding(menu.rowInsets.replacing([.top: menu.sectionSpacing, .bottom: menu.sectionSpacing]))
                                 .accessibilityHidden(true)
                         section.header.isEmpty
                             ? nil
                             : HStack { section.header }.textRole(.body).fontWeight(.semibold).foregroundStyle(.theme(.secondary)).accessibilityElement(children: .combine).accessibilityAddTraits(
                                 .isHeader
-                            ).modifier(MenuRowFrame(insets: insets))
-                        ForEach(section.content) { row in row.modifier(MenuRowFrame(insets: insets.replacing(row.containerValues.rowInsets))) }
-                        section.footer.isEmpty ? nil : HStack { section.footer }.textRole(.footnote).foregroundStyle(.theme(.secondary)).modifier(MenuRowFrame(insets: insets))
+                            ).modifier(menu.row)
+                        ForEach(section.content) { row in row.modifier(menu.row.resolving(row.containerValues)) }
+                        section.footer.isEmpty ? nil : HStack { section.footer }.textRole(.footnote).foregroundStyle(.theme(.secondary)).modifier(menu.row)
                     }
                 }.scrollTargetLayout().padding(.vertical, menu.edgeSpacing)
             }
@@ -186,37 +213,27 @@ private struct MenuRowSurface: ButtonStyle {
 
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.menuRowOutsets) private var outsets
+    @Environment(\.enclosingRow) private var enclosingRow
 
     func makeBody(configuration: Configuration) -> some View {
         let menu = theme.menu
+        let metrics = enclosingRow ?? menu.row
         let isLit = configuration.isPressed || (tracking.chosen ?? tracking.highlighted) == row
         let ink: SolvedColorScheme.Role = isEnabled ? configuration.role == .destructive ? .destructive : .primary : .disabled
-        configuration.label.foregroundStyle(.theme(ink)).padding(menu.rowInsets).padding(.horizontal, -menu.highlightInset).frame(maxWidth: .infinity, minHeight: menu.rowHeight, alignment: .leading)
-            .surface(isLit ? highlight : nil, in: theme.surfaceShape(menu.highlightCorners)).padding(.horizontal, menu.highlightInset).contentShape(.rect).onHoverIntent(
-                dwell: { menu.hover }, isEnabled: isEnabled
-            ) { isInside in tracking.point(at: row, isInside: isInside) }.padding(outsets)
+        configuration.label.foregroundStyle(.theme(ink)).padding(metrics.insets).padding(.horizontal, -menu.highlightInset).frame(
+            maxWidth: .infinity, minHeight: metrics.minimumHeight, alignment: metrics.alignment
+        ).surface(isLit ? highlight : nil, in: theme.surfaceShape(menu.highlightCorners)).padding(.horizontal, menu.highlightInset).contentShape(.rect).onHoverIntent(
+            dwell: { menu.hover }, isEnabled: isEnabled
+        ) { isInside in tracking.point(at: row, isInside: isInside) }.padding(enclosingRow?.insets.negated ?? EdgeInsets())
     }
-}
-
-private struct MenuRowFrame: ViewModifier {
-    let insets: EdgeInsets
-
-    @Environment(\.configuredTheme.menu.rowHeight) private var height
-
-    func body(content: Content) -> some View { content.padding(insets).frame(maxWidth: .infinity, minHeight: height, alignment: .leading).geometryGroup() }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension EnvironmentValues { @Entry fileprivate var menuRowOutsets = EdgeInsets() }
-
-extension FormStyle where Self == MenuFormStyle {
-    public static var menu: Self { menu() }
-
-    public static func menu(boundary: RovingBoundary = .clamp) -> Self { Self(boundary: boundary) }
-}
+extension FormStyle where Self == MenuFormStyle { public static func menu(boundary: RovingBoundary = .clamp) -> Self { Self(boundary: boundary) } }
 
 extension PrimitiveButtonStyle where Self == MenuRowButtonStyle {
-    public static func menuRow(highlight: SurfaceStyle.Tier = .wash(.hover), dismissesPanel: Bool = true) -> Self { Self(highlight: highlight, dismissesPanel: dismissesPanel) }
+    public static func menuRow(highlight: SurfaceStyle.Tier = .wash(.hover), dismissesPanel: Bool = true, opensPage: Bool = false, count: Int? = nil) -> Self {
+        Self(highlight: highlight, dismissesPanel: dismissesPanel, opensPage: opensPage, count: count)
+    }
 }

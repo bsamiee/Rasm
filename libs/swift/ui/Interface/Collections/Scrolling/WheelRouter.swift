@@ -39,22 +39,18 @@ package enum WheelDelivery {
 
     func interrupt() { _ = input.receive?(.interrupted) }
 
+    func attach() { router.attach(self) }
+
     func detach() { router.detach(self) }
 }
 
 @MainActor private final class NativeRoute {
     private weak var responder: NSView?
-    private var begin: NSEvent?
+    private var undelivered: [NSEvent]
 
-    init(begin: NSEvent, responder: NSView) { (self.begin, self.responder) = (begin, responder) }
+    init(begin: NSEvent, responder: NSView) { (undelivered, self.responder) = ([begin], responder) }
 
-    func deliver(_ event: NSEvent) {
-        switch begin.take() {
-        case let onset?: responder?.reachable(in: event.window)?.scrollWheel(with: onset)
-        case nil: break
-        }
-        responder?.reachable(in: event.window)?.scrollWheel(with: event)
-    }
+    func deliver(_ event: NSEvent) { (exchange(&undelivered, with: []) + [event]).forEach { responder?.reachable(in: event.window)?.scrollWheel(with: $0) } }
 
     func cancel() { responder = nil }
 }
@@ -76,7 +72,7 @@ private struct WheelCandidates {
         switch self {
         case .target(let target): target.interrupt()
         case .native(let route): route.cancel()
-        case .undecided, .passthrough, .detached: break
+        case .undecided, .passthrough, .detached: ()
         }
     }
 }
@@ -131,10 +127,8 @@ private struct WheelCandidates {
     }
 
     func retire(_ lapsed: WheelRoute) {
-        switch route {
-        case let current? where current === lapsed: interrupt()
-        default: break
-        }
+        let ended = route === lapsed ? route.take() : nil
+        ended?.capture.owner.interrupt()
     }
 
     private func interrupt() { route.take()?.capture.owner.interrupt() }
@@ -166,7 +160,7 @@ private struct WheelCandidates {
         switch (timing.stage, retired, route) {
         case (_, .some, .some): return true
         case (.impulse, _, _): return candidates(for: event, packet).targets.contains { target in target.receives(packet, native: event, at: packet.locationInWindow, onset: packet) }
-        default: return advances(event, packet)
+        case (.gesture, _, _), (.momentum, _, _), (.preview, _, _), (.ignored, _, _): return advances(event, packet)
         }
     }
 
@@ -205,7 +199,7 @@ private struct WheelCandidates {
         case (let target?, let isCurrent) where route?.capture.owner.target !== target:
             route = isCurrent ? attempt?.handed(to: .detached) : route
             target.interrupt()
-        default: break
+        case (.some, _), (nil, false): ()
         }
         return true
     }
@@ -241,13 +235,11 @@ private struct WheelCandidates {
     func follow(_ view: NSView, in window: NSWindow?, input: WheelTarget.Input) {
         switch (target, window) {
         case (let current?, let window?) where current.view === view && current.router.window === window: current.input = input
-        case (let current?, nil) where current.view != nil && current.view !== view: break
-        default:
-            let departing = target
+        case (let current?, nil) where current.view != nil && current.view !== view: ()
+        case (_, _):
             let next = window.map { window in WheelTarget(view, in: window, input: input) }
-            target = next
-            departing?.detach()
-            (target === next ? next : nil).map { $0.router.attach($0) }
+            next?.attach()
+            exchange(&target, with: next)?.detach()
         }
     }
 }

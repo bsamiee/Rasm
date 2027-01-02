@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import AppKit
 internal import Combine
 internal import Desktop
@@ -43,47 +44,39 @@ internal import SwiftUI
     func changes() -> AsyncStream<Void> {
         let (stream, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         exchange(&changed, with: continuation)?.finish()
-        observe()
+        observation = observed()
         return stream
     }
 
-    private func observe() { observation = changed.map { continuation in Publishers.MergeMany(variants.map(\.renderer.objectWillChange)).sink { @Sendable in continuation.yield() } } }
+    private func observed() -> AnyCancellable? { changed.map { continuation in Publishers.MergeMany(variants.map(\.renderer.objectWillChange)).sink { @Sendable in continuation.yield() } } }
 
     func image(height: CGFloat?, renderingMode: SwiftUI.Image.TemplateRenderingMode, scales: [CGFloat] = [1]) -> NSImage? {
         let isTemplate = renderingMode == .template
         let next = Configuration(
             isTemplate: isTemplate, scales: scales, height: height, contrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? .increased : .standard, locale: .current,
             direction: NSApplication.shared.userInterfaceLayoutDirection == .rightToLeft ? .rightToLeft : .leftToRight)
-        switch configuration {
-        case next? where observation != nil: ()
-        case next?: observe()
-        default:
-            observation = nil
-            let appearances: [(NSAppearance.Name, ColorScheme)] = isTemplate ? [(.aqua, .light)] : [(.aqua, .light), (.darkAqua, .dark)]
-            variants = appearances.flatMap { appearance, scheme in
-                scales.map { scale in
-                    let label = StatusItemLabel(content: content, scope: scope, colorScheme: scheme, scale: scale, contrast: next.contrast, locale: next.locale, direction: next.direction)
-                    let renderer: ImageRenderer<StatusItemLabel<Content>>
-                    switch variants.first(where: { $0.appearance == appearance && $0.renderer.scale == scale }) {
-                    case let existing?:
-                        renderer = existing.renderer
-                        renderer.content = label
-                    case nil:
-                        renderer = ImageRenderer(content: label)
-                        renderer.scale = scale
-                        renderer.isObservationEnabled = true
-                    }
-                    renderer.proposedSize = ProposedViewSize(width: nil, height: height)
-                    return (appearance, renderer)
-                }
-            }
-            configuration = next
-            observe()
-        }
+        let isKept = configuration == next
+        observation = isKept ? observation : nil
+        variants = isKept ? variants : rendering(next)
+        configuration = next
+        observation = observation ?? observed()
         let images = variants.compactMap { appearance, renderer -> StatusItemRaster? in renderer.cgImage.map { StatusItemRaster(image: $0, scale: renderer.scale, appearance: appearance) } }
         let size = images.lazy.map(\.size).reduce(CGSize.zero) { current, next in CGSize(width: max(current.width, next.width), height: max(current.height, next.height)) }
         let artwork = StatusItemArtwork(rasters: images, size: size)
         return size.isPositiveFinite ? (isTemplate ? artwork.template() : artwork.following()) : nil
+    }
+
+    private func rendering(_ next: Configuration) -> [(appearance: NSAppearance.Name, renderer: ImageRenderer<StatusItemLabel<Content>>)] {
+        let appearances: [(NSAppearance.Name, ColorScheme)] = next.isTemplate ? [(.aqua, .light)] : [(.aqua, .light), (.darkAqua, .dark)]
+        return product(appearances, next.scales).map { appearance, scale in
+            let label = StatusItemLabel(content: content, scope: scope, colorScheme: appearance.1, scale: scale, contrast: next.contrast, locale: next.locale, direction: next.direction)
+            let renderer = variants.first { $0.appearance == appearance.0 && $0.renderer.scale == scale }?.renderer ?? ImageRenderer(content: label)
+            renderer.content = label
+            renderer.scale = scale
+            renderer.isObservationEnabled = true
+            renderer.proposedSize = ProposedViewSize(width: nil, height: next.height)
+            return (appearance.0, renderer)
+        }
     }
 }
 

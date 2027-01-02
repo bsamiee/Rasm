@@ -8,6 +8,7 @@ internal import Encoding
 internal import Files
 internal import Foundation
 internal import IdentifiedCollections
+internal import Interface
 internal import Processes
 internal import Synchronization
 internal import System
@@ -18,7 +19,7 @@ internal import WindowServer
 
 @MainActor final class WindowAnimation {
     private let batch: FrameBatch
-    private let pictures: ProxyAnimatorOverlay?
+    private let pictures: WindowTransitionOverlay?
     private var active: [WindowMove]
     private var instances: Set<UUID> = []
     private var unresolved: [HiddenWindowRecord]
@@ -27,9 +28,8 @@ internal import WindowServer
     private var covered: Set<UUID> = []
     private var failures: [WindowServerError] = []
     private var progress = 0.0
-    private var isUpdating = false
 
-    init(of moves: [WindowMove], showing pictures: ProxyAnimatorOverlay?, pending: [HiddenWindowRecord], for batch: FrameBatch) {
+    init(of moves: [WindowMove], showing pictures: WindowTransitionOverlay?, pending: [HiddenWindowRecord], for batch: FrameBatch) {
         (active, self.pictures, unresolved, self.batch) = (moves, pictures, pending, batch)
     }
 
@@ -63,7 +63,7 @@ internal import WindowServer
             let row = listed[id: move.id]
             return gone.contains(move.id) || row?.bounds != move.from || row?.alpha != move.window.opacity || !batch.isAttached(move.from, move.to)
         }
-        session.hud.removeBorder(for: gone, in: batch.desktop)
+        session.hud.removeBorder(for: gone)
         instances = Set(active.lazy.compactMap(\.window.instance))
         pictures?.advance(to: progress, keeping: instances)
         try WindowServerError(uncertain)?.raise()
@@ -71,31 +71,22 @@ internal import WindowServer
     }
 
     private func reconcile() {
-        let update = isUpdating || active.isEmpty ? nil : refresh
-        do throws(WindowServerError) { try update?() } catch {
-            failures.append(error)
-            retire()
-        }
+        let failure = active.isEmpty ? nil : WindowServerError.failure(of: refresh)
+        failures += [failure].compactMap(\.self)
+        retire(failure == nil ? [] : nil)
     }
 
     private func refresh() throws(WindowServerError) {
-        isUpdating = true
-        defer { isUpdating = false }
         let (listed, uncertain) = try conflicts()
         retire(gone)
         try WindowServerError(uncertain)?.raise()
         try WindowServerError.require(active.allSatisfy { move in batch.isAttached(move.from, move.to) }, .cancelled)
         let live = pictures?.presented.intersection(instances) ?? []
         let operations = active.flatMap { move -> [WindowTransactionOperation] in
-            let shown = move.window.instance.map(live.contains) == true
-            let wasShown = move.window.instance.map(covered.contains) == true
-            switch (shown, wasShown) {
-            case (true, true): return []
-            case (true, false): return [.alpha(move.id, 0)]
-            case (false, _):
-                let transform = listed[id: move.id].map { row in WindowTransactionOperation.transform(move.id, move.transform(at: Float(progress), from: row.bounds)) }
-                return [transform, wasShown ? .alpha(move.id, move.window.opacity) : nil].compactMap(\.self)
-            }
+            let isCovered = move.window.instance.map(live.contains) == true
+            let wasCovered = move.window.instance.map(covered.contains) == true
+            let transform = isCovered ? nil : listed[id: move.id].map { row in WindowTransactionOperation.transform(move.id, move.transform(at: Float(progress), from: row.bounds)) }
+            return [transform, isCovered == wasCovered ? nil : .alpha(move.id, isCovered ? 0 : move.window.opacity)].compactMap(\.self)
         }
         hasSubmitted = hasSubmitted || !active.isEmpty
         try session.hud.commit(operations, moving: active, at: progress, on: session.connection)
@@ -111,20 +102,16 @@ internal import WindowServer
     }
 
     private func retire(_ ids: Set<CGWindowID>? = nil) {
-        let partition: ([WindowMove], [WindowMove])? = ids.map { ids in ids.isEmpty ? (active, []) : active.partitioned { move in ids.contains(move.id) } }
-        switch partition ?? ([], active) {
-        case (_, let retiring) where retiring.isEmpty: ()
-        case (let kept, let retiring):
-            active = kept
-            instances.subtract(retiring.lazy.compactMap(\.window.instance))
-            covered.formIntersection(instances)
-            let restoration = session.alphas.reveal(hasSubmitted ? retiring.compactMap { move in gone.contains(move.id) ? nil : move.original } : [])
-            gone.formUnion(restoration.gone)
-            unresolved += restoration.pending
-            failures += [restoration.failure, WindowServerError.failure(of: save)].compactMap(\.self)
-            pictures?.advance(to: progress, keeping: instances)
-            session.hud.removeBorder(for: gone, in: batch.desktop)
-        }
+        let (kept, retiring) = active.partitioned { move in ids?.contains(move.id) != false }
+        let restoration = session.alphas.reveal(hasSubmitted ? retiring.compactMap { move in gone.contains(move.id) ? nil : move.original } : [])
+        active = kept
+        instances.subtract(retiring.lazy.compactMap(\.window.instance))
+        covered.formIntersection(instances)
+        gone.formUnion(restoration.gone)
+        unresolved += restoration.pending
+        failures += [restoration.failure, retiring.isEmpty ? nil : WindowServerError.failure(of: save)].compactMap(\.self)
+        pictures?.advance(to: progress, keeping: instances)
+        session.hud.removeBorder(for: gone)
     }
 
     private func settle() async -> FrameWriteReport {
@@ -191,11 +178,11 @@ struct FrameBatch: Sendable {
 }
 
 final class WindowAlphaJournal: Sendable {
-    private let file: JSONFile<[HiddenWindowRecord]>?
+    private let file: CodableFile<[HiddenWindowRecord]>?
     private let connection: ServerConnection
     private let recorded = Mutex<[HiddenWindowRecord]>([])
 
-    init(at path: FilePath?, on connection: ServerConnection) { (file, self.connection) = (path.map { path in JSONFile(path.url) }, connection) }
+    init(at path: FilePath?, on connection: ServerConnection) { (file, self.connection) = (path.map { path in CodableFile(path.url) }, connection) }
 
     func pending() throws(WindowServerError) -> [HiddenWindowRecord] {
         try file.map { file throws(WindowServerError) in try WindowServerError.catching { try file.read() ?? [] } } ?? recorded.withLock(\.self)
@@ -204,16 +191,14 @@ final class WindowAlphaJournal: Sendable {
     func record(_ windows: [HiddenWindowRecord]) throws(WindowServerError) {
         switch (file, windows.isEmpty) {
         case (nil, _): recorded.withLock { recorded in recorded = windows }
-        case (let file?, true): _ = try WindowServerError.catching { try file.remove() }
-        case (let file?, false): try WindowServerError.catching { try file.write(windows) }
+        case (let file?, true): _ = try WindowServerError.catching { try file.url.remove() }
+        case (let file?, false): _ = try WindowServerError.catching { try file.write(windows) }
         }
     }
 
     func restore() throws(WindowServerError) {
-        let windows = try pending()
-        let restored = reveal(windows)
-        let journal = windows.isEmpty ? nil : self
-        let unrecorded = WindowServerError.failure { () throws(WindowServerError) in try journal?.record(restored.pending) }
+        let restored = reveal(try pending())
+        let unrecorded = WindowServerError.failure { () throws(WindowServerError) in try record(restored.pending) }
         try WindowServerError([restored.failure, unrecorded])?.raise()
     }
 

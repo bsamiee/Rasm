@@ -23,7 +23,7 @@ public struct ViewportAcceleration: Sendable {
 
         fileprivate func descriptor(from place: SIMD3<Double>) throws(RenderingError) -> MTLIndirectAccelerationStructureInstanceDescriptor {
             let offset = SIMD3<Float>(origin - place + translation)
-            let determinant = simd_determinant(axes)
+            let determinant = axes.determinant
             try RenderingError.require(offset.isFinite && determinant.isFinite && determinant != 0, .parameters)
             func column(_ axis: SIMD3<Float>) -> MTLPackedFloat3 { MTLPackedFloat3Make(axis.x, axis.y, axis.z) }
             let transform = MTLPackedFloat4x3(columns: (column(axes[0]), column(axes[1]), column(axes[2]), column(offset)))
@@ -109,10 +109,10 @@ public struct ViewportAcceleration: Sendable {
         try RenderingError.require(count <= limit, .capacity(count, limit: limit))
         let placed = try meshes.isEmpty && shown == nil ? instances : Self.casters(of: meshes, shown: shown, mask: mask, scratchBudget: scratchBudget, graph: &graph) + instances
         let rows = try device.buffer(of: MTLIndirectAccelerationStructureInstanceDescriptor.self, count: count, options: .storageModeShared, label: "Viewport.Instances")
-        let storage = unsafe UnsafeMutableRawBufferPointer(start: rows.contents(), count: rows.length).bindMemory(to: MTLIndirectAccelerationStructureInstanceDescriptor.self)
+        let descriptors = unsafe rows.contents().bindMemory(to: MTLIndirectAccelerationStructureInstanceDescriptor.self, capacity: count)
         try placed.enumerated().forEach { index, instance throws(RenderingError) in
             let descriptor = try instance.descriptor(from: camera.origin)
-            unsafe storage.initializeElement(at: index, to: descriptor)
+            unsafe descriptors.advanced(by: index).initialize(to: descriptor)
         }
         let scene = MTL4InstanceAccelerationStructureDescriptor()
         scene.instanceDescriptorBuffer = MTL4BufferRange(bufferAddress: rows.gpuAddress, length: UInt64(rows.length))
@@ -164,7 +164,7 @@ extension viewport_exposure {
             return viewport_sun(direction: direction, light: sun.light)
         }
         let vertical = SIMD3<Float>(up)
-        let risen = suns.filter { sun in sun.light > 0 && simd_dot(SIMD3<Float>(sun.direction), vertical) > 0 }
+        let risen = suns.filter { sun in sun.light > 0 && simd.dot(SIMD3<Float>(sun.direction), vertical) > 0 }
         return path != nil && risen.isEmpty ? [viewport_sun(direction: up, light: 0)] : risen
     }
 }

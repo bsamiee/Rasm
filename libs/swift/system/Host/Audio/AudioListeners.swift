@@ -1,4 +1,5 @@
 internal import AsyncAlgorithms
+private import CDarwin.CoreAudio
 internal import Concurrency
 internal import CoreAudio
 internal import Dispatch
@@ -110,6 +111,7 @@ internal import Synchronization
     nonisolated let devices = AsyncLock(keyedBy: String.self)
     nonisolated let routes = AsyncLock(keyedBy: AudioDevice.Route.self)
     nonisolated let choices = Mutex<[HostQuery: Deferred<Void, Never>]>([:])
+    nonisolated let selections = SharedTasks<AudioSystem.Selection, AudioDevice, HostError>()
     nonisolated let edits = Mutex<[String: (owner: ObjectIdentifier, state: AudioOutput.Edit.State, claim: Claim)]>([:])
     private let queue = DispatchSerialQueue(label: String(reflecting: AudioListeners.self))
     private nonisolated let signals = Mutex(Signals())
@@ -204,10 +206,10 @@ internal import Synchronization
             let identity = [kAudioDevicePropertyDeviceIsAlive, kAudioDevicePropertyIsHidden, kAudioDevicePropertyDeviceUID, kAudioDevicePropertyDeviceHasChanged]
             let configuration = [kAudioDevicePropertyStreamConfiguration, eligibility].map { AudioHardware.Address($0, of: id, route.direction) }
             return [.devices] + (identity.map(global) + configuration).filter(hardware.contains)
-        case .listening(let device): return try accessory(device, [AudioDevice.ListeningMode.address(on: id), AudioDevice.ListeningMode.capabilities(on: id)])
+        case .listening(let device): return try accessory(device, [kAudioDevicePropertyListeningMode, kAudioDevicePropertyListeningModeCapabilities].map(global))
         case .earPlacement(let device):
             return try accessory(
-                device, [AudioDevice.EarPlacement.detection(on: id), AudioDevice.EarPlacement.side(on: id), AudioDevice.EarPlacement.status(on: id)], directions: AudioDevice.EarPlacement.directions)
+                device, [kAudioDevicePropertyInEarDetection, kAudioDevicePropertyPrimarySide, kAudioDevicePropertyInEarStatus].map(global), directions: AudioDevice.EarPlacement.directions)
         case .output:
             let metadata = [kAudioObjectPropertyName, kAudioObjectPropertyControlList, kAudioDevicePropertyDeviceHasChanged, kAudioDevicePropertyDeviceUID].map(global)
             let settings = (streams + layout).map { AudioHardware.Address($0, of: id, .output) }
@@ -295,14 +297,11 @@ internal import Synchronization
                 }
             })
         let affected = claims.filter { !$0.value.addresses.isDisjoint(with: changed) }
-        switch installed[.restarts]?.id.flatMap({ signals[$0] }) {
-        case .some:
-            let retired = exchange(&installed, with: [:])
-            edits.withLock { $0.removeAll() }
-            let failures = retired.compactMapKeyedValues { address, entry in HostError.failure { () throws(HostError) in try address.query.readAudio(entry.remove) } }
-            claims = claims.mapValues { record in ([], record.wake, HostError([record.cleanup] + record.addresses.map { failures[$0] })) }
-        case nil: break
-        }
+        let restarted = changed.contains(.restarts)
+        let retired = restarted ? exchange(&installed, with: [:]) : [:]
+        edits.withLock { $0 = restarted ? [:] : $0 }
+        let failures = retired.compactMapKeyedValues { address, entry in HostError.failure { () throws(HostError) in try address.query.readAudio(entry.remove) } }
+        claims = restarted ? claims.mapValues { record in ([], record.wake, HostError([record.cleanup] + record.addresses.map { failures[$0] })) } : claims
         let observations = affected.compactMap { id, claim -> UUID? in
             switch readers[id] {
             case nil:
@@ -318,21 +317,27 @@ internal import Synchronization
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension AudioSystem {
-    private struct Pending<Sample: Sendable>: Sendable {
-        private var opened = false
-        private var opening: Sample?
-        private var failure: Sample?
-        private var latest: Sample?
+    private enum Pending<Sample: Sendable>: Sendable {
+        case unopened
+        case opened(opening: Sample?, failure: Sample?, latest: Sample?)
 
         mutating func accept(_ sample: Sample, failed: Bool) {
-            switch (opened, failed) {
-            case (false, _): (opened, opening) = (true, sample)
-            case (true, false): latest = sample
-            case (true, true): (failure, latest) = (sample, nil)
-            }
+            self =
+                switch self {
+                case .unopened: .opened(opening: sample, failure: nil, latest: nil)
+                case .opened(let opening, _, _) where failed: .opened(opening: opening, failure: sample, latest: nil)
+                case .opened(let opening, let failure, _): .opened(opening: opening, failure: failure, latest: sample)
+                }
         }
 
-        mutating func take() -> [Sample] { [opening.take(), failure.take(), latest.take()].compactMap(\.self) }
+        mutating func take() -> [Sample] {
+            switch self {
+            case .unopened: return []
+            case .opened(let opening, let failure, let latest):
+                self = .opened(opening: nil, failure: nil, latest: nil)
+                return [opening, failure, latest].compactMap(\.self)
+            }
+        }
     }
 
     func observations<Value: Equatable & Sendable>(
@@ -341,7 +346,7 @@ extension AudioSystem {
     ) -> some AsyncSequence<Result<Value, HostError>, Never> & Sendable {
         PerIterator { [listeners] in
             let claim = AudioListeners.Claim(listeners, observing: true)
-            let pending = Mutex(Pending<(generation: UInt64, result: Result<Value, HostError>)>())
+            let pending = Mutex(Pending<(generation: UInt64, result: Result<Value, HostError>)>.unopened)
             listeners.subscribe(claim, to: root, reading: reading, read) { generation, result in
                 let isFailure = result.success.map(failed) ?? true
                 pending.withLock { $0.accept((generation, result), failed: isFailure) }

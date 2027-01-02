@@ -1,4 +1,6 @@
 internal import Algorithms
+internal import CasePathsCore
+internal import CoreGraphics
 internal import Encoding
 public import Foundation
 internal import Keyboard
@@ -27,14 +29,9 @@ internal import MemberwiseInit
 
 extension BindingLink<KeyChord> { func resolved(on layouts: [KeyboardLayout]) throws(KeyboardError) -> BindingLink<SystemShortcut> { try assigning(command, to: trigger.shortcut(on: layouts)) } }
 extension BindingLink<SystemShortcut> {
-    var requiresWindow: Bool { command.requiresTargetWindow(shiftHeld: trigger.modifiers.contains(.shift)) }
+    var requiresWindow: Bool { command.requiresTargetWindow(shiftHeld: trigger.flags.contains(.maskShift)) }
 
-    var openedSlot: Int? {
-        switch command {
-        case .switcher(.open(let slot)) where !trigger.modifiers.isEmpty: slot
-        default: nil
-        }
-    }
+    var openedSlot: Int? { trigger.flags.subtracting(.maskAlphaShift).isEmpty ? nil : command[case: \.switcher.open] }
 }
 
 public struct BindingStore<Trigger: Codable & Hashable & Sendable>: Codable, Hashable, Sendable {
@@ -51,10 +48,10 @@ public struct BindingStore<Trigger: Codable & Hashable & Sendable>: Codable, Has
 extension BindingStore<SystemShortcut> {
     func link(matching pressed: SystemShortcut) -> BindingLink<SystemShortcut>? { bindings.first { link in link.trigger.matches(pressed) } }
 
-    func switcherMatch(for pressed: SystemShortcut) -> (direct: BindingLink<SystemShortcut>?, opening: (link: BindingLink<SystemShortcut>, slot: Int)?) {
+    func switcherMatch(for pressed: SystemShortcut, reversing: Set<Modifier>) -> (direct: BindingLink<SystemShortcut>?, opening: (link: BindingLink<SystemShortcut>, slot: Int)?) {
+        let reversed = CGEventFlags(reversing)
         let direct = link(matching: pressed)
-        let modifiers = pressed.modifiers
-        let winner = direct ?? (modifiers.contains(.shift) ? link(matching: SystemShortcut(keyCode: pressed.keyCode, modifiers: modifiers.subtracting([.shift]), capsLock: pressed.capsLock)) : nil)
-        return (direct, winner.flatMap { link in link.openedSlot.map { slot in (link, slot) } })
+        let forward = reversed.isEmpty || !pressed.flags.isSuperset(of: reversed) ? nil : SystemShortcut(keyCode: pressed.keyCode, flags: pressed.flags.subtracting(reversed), functionHeld: true)
+        return (direct, (direct ?? forward.flatMap(link(matching:))).flatMap { link in link.openedSlot.map { slot in (link, slot) } })
     }
 }

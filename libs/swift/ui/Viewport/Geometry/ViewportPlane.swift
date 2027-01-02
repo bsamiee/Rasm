@@ -16,34 +16,34 @@ public struct ViewportPlane: Hashable, Sendable {
     public let up: SIMD3<Double>
 
     public init?(origin: SIMD3<Double>, normal: SIMD3<Double>, across axis: SIMD3<Double>) {
-        func unit(_ way: SIMD3<Double>) -> SIMD3<Double> { simd_normalize(way / simd_norm_inf(way)) }
+        func unit(_ way: SIMD3<Double>) -> SIMD3<Double> { simd.normalize(way / simd.norm_inf(way)) }
         let (facing, right) = (unit(normal), unit(axis))
-        switch simd_cross(facing, right) {
+        switch simd.cross(facing, right) {
         case let tangent where origin.isFinite && tangent.isFinite && tangent != .zero && right != facing && right != -facing:
             let up = unit(tangent)
-            self.init(at: origin, across: simd_cross(up, facing), up: up)
+            self.init(at: origin, across: simd.cross(up, facing), up: up)
         default: return nil
         }
     }
 
     private init(at origin: SIMD3<Double>, across: SIMD3<Double>, up: SIMD3<Double>) { (self.origin, self.across, self.up) = (origin, across, up) }
 
-    public var normal: SIMD3<Double> { simd_cross(across, up) }
+    public var normal: SIMD3<Double> { simd.cross(across, up) }
 
-    public func signedDistance(to point: SIMD3<Double>) -> Double { simd_dot(normal, point - origin) }
+    public func signedDistance(to point: SIMD3<Double>) -> Double { simd.dot(normal, point - origin) }
 
     public func coordinates(of point: SIMD3<Double>) -> SIMD2<Double> {
         let offset = point - origin
-        return SIMD2(simd_dot(offset, across), simd_dot(offset, up))
+        return SIMD2(simd.dot(offset, across), simd.dot(offset, up))
     }
 
     public func point(at coordinates: SIMD2<Double>, height: Double = 0) -> SIMD3<Double> { origin.addingProduct(across, coordinates.x).addingProduct(up, coordinates.y).addingProduct(normal, height) }
 
     public func intersection(with ray: (origin: SIMD3<Double>, direction: SIMD3<Double>)) -> (point: SIMD3<Double>, parameter: Double)? {
-        let scale = simd_norm_inf(ray.direction)
+        let scale = simd.norm_inf(ray.direction)
         let direction = ray.direction / scale
-        let rate = simd_dot(normal, direction)
-        let crosses = abs(rate) > Double.ulpOfOne * simd_length(direction)
+        let rate = simd.dot(normal, direction)
+        let crosses = abs(rate) > Double.ulpOfOne * simd.length(direction)
         let travel = -signedDistance(to: ray.origin) / rate
         let parameter = travel / scale
         let point = ray.origin.addingProduct(direction, travel)
@@ -87,7 +87,7 @@ public struct ViewportPlane: Hashable, Sendable {
 extension packed_float3 {
     func unit(allowingZero: Bool = false) throws(RenderingError) -> Self {
         let way = SIMD3<Float>(self)
-        let unit = allowingZero && way == .zero ? way : simd_normalize(way / simd_norm_inf(way))
+        let unit = allowingZero && way == .zero ? way : simd.normalize(way / simd.norm_inf(way))
         try RenderingError.require(unit.isFinite, .parameters)
         return Self(unit)
     }

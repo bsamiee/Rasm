@@ -1,7 +1,6 @@
-internal import Files
+public import Files
 public import Foundation
 internal import MemberwiseInit
-internal import Security
 public import WidgetKit
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -52,27 +51,6 @@ public import WidgetKit
     }
 }
 
-public struct UsageFile: Sendable {
-    private let file: JSONFile<[UsageEntry]>
-
-    public init(_ url: URL) { file = JSONFile(url) }
-
-    public static var shared: Self? {
-        let groups = SecTaskCreateFromSelf(nil).flatMap { task in SecTaskCopyValueForEntitlement(task, "com.apple.security.application-groups" as CFString, nil) } as? [String]
-        return groups?.first.flatMap { group in FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) }.map { container in
-            Self(container.appending(path: "usage.json", directoryHint: .notDirectory))
-        }
-    }
-
-    public func entries() throws(any Error) -> [UsageEntry] { try file.read() ?? [] }
-
-    public func publish(_ entries: [UsageEntry]) throws(any Error) {
-        try file.write(entries)
-        WidgetCenter.shared.reloadTimelines(ofKind: UsageWidget.kind)
-        ControlCenter.shared.reloadControls(ofKind: UsageControl.kind)
-    }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Double {
@@ -86,6 +64,13 @@ extension Double {
 }
 
 extension [UsageEntry] {
+    public static func location() throws(FileError) -> URL { try URL.applicationGroup().appending(component: "usage.json") }
+
+    public func reloadWidgets() {
+        WidgetCenter.shared.reloadTimelines(ofKind: UsageWidget.kind)
+        ControlCenter.shared.reloadControls(ofKind: UsageControl.kind)
+    }
+
     func current(at now: Date) -> UsageEntry { UsageEntry(date: now, accounts: last { $0.date <= now }?.accounts ?? []) }
     func timeline(at now: Date) -> Self { [current(at: now)] + filter { $0.date > now } }
 }

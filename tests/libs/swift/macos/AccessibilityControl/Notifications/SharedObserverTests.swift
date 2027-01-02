@@ -15,7 +15,7 @@ internal import Testing
 
 private func withApplication(_ native: RecordedObserver, exit: Deferred<Void, Errno> = .init(), clock: HeldClock = .stopped, _ body: (Element, ProcessRequests) async throws -> Void) async throws {
     let process = ProcessInstance(pid: 601, started: 100)
-    let client = AccessibilityClient(clock: clock, calls: .synthetic(process, exit: exit, observer: native))
+    let client = AccessibilityClient(policy: .init(messagingTimeout: .seconds(1)), clock: clock, calls: .synthetic(process, exit: exit, observer: native))
     defer { await client.finish() }
     try await body(client.application(process), client.worker(for: process))
 }
@@ -107,7 +107,7 @@ private func withApplication(_ native: RecordedObserver, exit: Deferred<Void, Er
             let refusal = try await #require(throws: AccessibilityError.self) {
                 try await application.withNotifications([.focusedWindowChanged, .created], requiringAll: true) { _ throws(AccessibilityError) in }
             }
-            expectNoDifference(refusal.cause, .accessibility(AccessibilityStatus(.notificationUnsupported)))
+            expectNoDifference(refusal, .accessibility(AccessibilityStatus(.notificationUnsupported)))
             _ = await native.detached.outcome()
             expectNoDifference(native.calls, [.attach, .add(.focusedWindowChanged), .add(.created), .remove(.focusedWindowChanged), .detach])
         }
@@ -118,10 +118,7 @@ private func withApplication(_ native: RecordedObserver, exit: Deferred<Void, Er
     @Test func aRegistrationThatAnswersTooLateLeavesItsPeerListening() async throws {
         let clock = HeldClock.stopped
         let native = RecordedObserver { name, _ in
-            switch name {
-            case .created: clock.advance(by: .seconds(1))
-            default: ()
-            }
+            clock.advance(by: name == .created ? .seconds(1) : .zero)
             return .success
         }
         try await withApplication(native, clock: clock) { application, worker in
@@ -177,7 +174,7 @@ private func withApplication(_ native: RecordedObserver, exit: Deferred<Void, Er
                     Task.cancelCurrent()
                     return try await #require(throws: AccessibilityError.self) { _ = try await reader.next() }
                 }.value
-                expectNoDifference(failure.cause, .cancelled)
+                expectNoDifference(failure, .cancelled)
                 let received = try await peer.next()
                 expectNoDifference(received?.name, .created)
             }

@@ -30,7 +30,7 @@ public struct ParameterControl: View {
         let hint = Text(verbatim: parameter.meaning)
         Group {
             if slides {
-                ValueSlider(title, value: shown, scale: scale, limits: limits, unit: unit)
+                ValueSlider(title, selection: .value(shown), scale: scale, limits: limits, unit: unit)
             } else {
                 LabeledContent {
                     NumberField(title, value: shown, scale: scale, unit: unit)

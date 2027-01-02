@@ -11,32 +11,36 @@ internal import Testing
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 private let sourceTime = SuspendingClock().systemEpoch + .milliseconds(30)
-private let hardware: (numerator: UInt32, denominator: UInt32) = (125, 3)
+private func ratio(_ numerator: UInt32, _ denominator: UInt32) -> HIDConnection.Event.Timestamp.Timebase { .init(numerator: numerator, denominator: denominator) }
 
-private let conversions: [(start: HIDConnection.Event.Timestamp, end: HIDConnection.Event.Timestamp, ratio: (numerator: UInt32, denominator: UInt32)?, elapsed: Duration?)] = [
-    (.ioKit(1_000_000), .ioKit(1_240_000), hardware, .milliseconds(10)), (.ioKit(1_000_000), .ioKit(1_240_000), (1, 1), .microseconds(240)), (.ioKit(1_000_000), .ioKit(1_240_000), nil, nil),
-    (.ioKit(1_000_000), .ioKit(1_240_000), (0, 3), nil), (.ioKit(1_000_000), .ioKit(1_240_000), (125, 0), nil), (.ioKit(1_000_000), .ioKit(0), hardware, nil),
-    (.ioKit(1_000_000), .coreHID(sourceTime), hardware, nil), (.coreHID(sourceTime), .coreHID(sourceTime + .microseconds(17)), nil, .microseconds(17))
+private let conversions: [(start: HIDConnection.Event.Timestamp, end: HIDConnection.Event.Timestamp, elapsed: Duration?)] = [
+    (.ioKit(1_000_000, sourceRatio), .ioKit(1_240_000, sourceRatio), .milliseconds(10)), (.ioKit(1_000_000, ratio(1, 1)), .ioKit(1_240_000, ratio(1, 1)), .microseconds(240)),
+    (.ioKit(1_000_000, nil), .ioKit(1_240_000, nil), nil), (.ioKit(1_000_000, ratio(0, 3)), .ioKit(1_240_000, ratio(0, 3)), nil),
+    (.ioKit(1_000_000, ratio(125, 0)), .ioKit(1_240_000, ratio(125, 0)), nil), (.ioKit(1_000_000, sourceRatio), .ioKit(1_240_000, ratio(1, 1)), nil),
+    (.ioKit(1_000_000, sourceRatio), .ioKit(0, sourceRatio), nil), (.ioKit(1_000_000, sourceRatio), .coreHID(sourceTime), nil),
+    (.coreHID(sourceTime), .coreHID(sourceTime + .microseconds(17)), .microseconds(17))
 ]
 
 private struct Series: CustomTestStringConvertible, Sendable {
     let testDescription: String
-    let samples: [(ticks: UInt64, ratio: (numerator: UInt32, denominator: UInt32)?)]
+    let samples: [(ticks: UInt64, ratio: HIDConnection.Event.Timestamp.Timebase?)]
     let intervals: [(from: Int, to: Int, elapsed: Duration?)]
 }
 
 private let series: [Series] = [
-    Series(testDescription: "40 ms between receipts of a 10 ms interval", samples: [(1_000_000, hardware), (1_240_000, hardware)], intervals: [(0, 1, .milliseconds(10)), (1, 0, nil)]),
-    Series(testDescription: "an interval ending at the last tick", samples: [(.max - 240_000, hardware), (.max, hardware)], intervals: [(0, 1, .milliseconds(10))]),
+    Series(testDescription: "40 ms between receipts of a 10 ms interval", samples: [(1_000_000, sourceRatio), (1_240_000, sourceRatio)], intervals: [(0, 1, .milliseconds(10)), (1, 0, nil)]),
+    Series(testDescription: "an interval ending at the last tick", samples: [(.max - 240_000, sourceRatio), (.max, sourceRatio)], intervals: [(0, 1, .milliseconds(10))]),
     Series(
-        testDescription: "a reversal dates the pair revealing it and starts over", samples: [(1_240_000, hardware), (1_000_000, hardware), (1_120_000, hardware)],
+        testDescription: "a reversal dates the pair revealing it and starts over", samples: [(1_240_000, sourceRatio), (1_000_000, sourceRatio), (1_120_000, sourceRatio)],
         intervals: [(0, 1, .milliseconds(-10)), (1, 2, .milliseconds(5)), (0, 2, nil)]),
-    Series(testDescription: "a missing tick breaks the outer pair too", samples: [(1_000_000, hardware), (0, hardware), (1_240_000, hardware)], intervals: [(0, 1, nil), (1, 2, nil), (0, 2, nil)]),
     Series(
-        testDescription: "an unknown ratio starts over", samples: [(1_000_000, hardware), (1_120_000, nil), (1_240_000, hardware), (1_360_000, hardware)],
+        testDescription: "a missing tick breaks the outer pair too", samples: [(1_000_000, sourceRatio), (0, sourceRatio), (1_240_000, sourceRatio)], intervals: [(0, 1, nil), (1, 2, nil), (0, 2, nil)]
+    ),
+    Series(
+        testDescription: "an unknown ratio starts over", samples: [(1_000_000, sourceRatio), (1_120_000, nil), (1_240_000, sourceRatio), (1_360_000, sourceRatio)],
         intervals: [(0, 1, nil), (1, 2, nil), (0, 2, nil), (2, 3, .milliseconds(5))]),
     Series(
-        testDescription: "a changed ratio starts over", samples: [(1_000_000, hardware), (1_120_000, (125, 1)), (1_240_000, hardware), (1_360_000, hardware)],
+        testDescription: "a changed ratio starts over", samples: [(1_000_000, sourceRatio), (1_120_000, ratio(125, 1)), (1_240_000, sourceRatio), (1_360_000, sourceRatio)],
         intervals: [(0, 1, nil), (1, 2, nil), (0, 2, nil), (2, 3, .milliseconds(5))])
 ]
 
@@ -49,12 +53,13 @@ private func overflow(_ connection: HIDConnection) { ["02 01 04", "02", "02 01 0
 
     // --- [DELIVERY]
 
-    @Test func anOmittedNotificationIDKeepsTheWireIDTheSourceTimeAndTheReceiptInstant() async throws {
+    @Test(arguments: [false, true]) func anOmittedNotificationIDKeepsTheWireIDTheSourceTimeAndTheReceiptInstant(buffered: Bool) async throws {
         let arrival = fixture.clock.now
         try await fixture.open(object: nil, observing: singleReport) { connection in
-            let receipt = connection.beginReceipt()
+            let queued = buffered ? connection.bufferReport(at: fixture.clock.now) : nil
+            let receipt = buffered ? nil : connection.beginReceipt()
             fixture.clock.advance(by: .milliseconds(17))
-            connection.receive(bytes: wire("02 01 04 @8"), id: nil, timestamp: .coreHID(sourceTime), receipt: receipt)
+            connection.receive(bytes: wire("02 01 04 @8"), id: nil, timestamp: .coreHID(sourceTime), receipt: receipt ?? connection.beginReceipt(queued))
             let event = try await connection.events().requireFirst()
             #expect(event.connectionID == connection.id)
             #expect(event.receivedAt == arrival)
@@ -173,7 +178,7 @@ private func overflow(_ connection: HIDConnection) { ["02 01 04", "02", "02 01 0
         let conversation = Conversation(with: device(0x1234, 0x5678, input: [4: 2], feature: [4: 2]), Array(repeating: Exchange(reading: 4, reply: "04 5A"), count: count), on: fixture)
         try await conversation.open(observing: allReports) { connection in
             try await series.samples.async.forEach { sample in
-                connection.receive(bytes: wire("04 01"), id: id, timestamp: .ioKit(sample.ticks), timebase: sample.ratio)
+                connection.receive(bytes: wire("04 01"), id: id, timestamp: .ioKit(sample.ticks, sample.ratio))
                 _ = try await connection.report(.feature, id: id, until: deadline)
                 fixture.clock.advance(by: .milliseconds(40))
             }
@@ -194,7 +199,7 @@ private func overflow(_ connection: HIDConnection) { ["02 01 04", "02", "02 01 0
         expectNoDifference([events[0][0].duration(to: events[0][1]), events[0][0].duration(to: events[1][0])], [nil, nil])
     }
 
-    @Test(arguments: conversions) func onlyNonzeroTicksOfOneClockWithAKnownRatioConvert(
-        start: HIDConnection.Event.Timestamp, end: HIDConnection.Event.Timestamp, ratio: (numerator: UInt32, denominator: UInt32)?, elapsed: Duration?
-    ) { #expect(start.duration(to: end, timebase: ratio) == elapsed) }
+    @Test(arguments: conversions) func onlyNonzeroTicksOfOneClockWithAKnownRatioConvert(start: HIDConnection.Event.Timestamp, end: HIDConnection.Event.Timestamp, elapsed: Duration?) {
+        #expect(start.duration(to: end) == elapsed)
+    }
 }

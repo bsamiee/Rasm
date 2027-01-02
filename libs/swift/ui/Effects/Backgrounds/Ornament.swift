@@ -153,8 +153,8 @@ extension Ornament {
 
     private func window(of pulse: Pulse, in frame: EffectFrame) -> Range<Double>? {
         let origin = SIMD2(Double(pulse.origin.x), Double(pulse.origin.y))
-        let farthest = simd_max(abs(origin), abs(1 - origin)) * SIMD2(Double(frame.bounds.width), Double(frame.bounds.height))
-        let tiles = simd_length(farthest) / max(frame.points(size), 1) + 2
+        let farthest = pointwiseMax(abs(origin), abs(1 - origin)) * SIMD2(Double(frame.bounds.width), Double(frame.bounds.height))
+        let tiles = simd.length(farthest) / max(frame.points(size), 1) + 2
         let tail = Double(pulseDecay) * log(max(1, Double(pulse.strength) * 256))
         let end = pulse.time + tiles / Double(max(tilesPerSecond, 0.0001)) + Double(rise) + tail
         return origin.x.isFinite && origin.y.isFinite && pulse.strength.isFinite && pulse.strength > 0 && pulse.time.isFinite && end.isFinite && end > pulse.time ? pulse.time..<end : nil
@@ -176,9 +176,9 @@ extension shading_ornament_rows {
         let steps = (along: SIMD2<Double>(along), up: SIMD2<Double>(up))
         let whole: SIMD2<Double> =
             switch open {
-            case 0: simd_mul(simd_double2x2(steps.along, steps.up).inverse, place).rounded(.down)
-            case 2: SIMD2((simd_dot(place, steps.along) / simd_length_squared(steps.along)).rounded(.down), 0)
-            case 1: SIMD2(0, (simd_dot(place, steps.up) / simd_length_squared(steps.up)).rounded(.down))
+            case 0: (simd_double2x2(steps.along, steps.up).inverse * place).rounded(.down)
+            case 2: SIMD2((simd.dot(place, steps.along) / simd.length_squared(steps.along)).rounded(.down), 0)
+            case 1: SIMD2(0, (simd.dot(place, steps.up) / simd.length_squared(steps.up)).rounded(.down))
             default: .zero
             }
         let repeats = Int32(exactly: whole.x).flatMap { across in Int32(exactly: whole.y).map { up in (across, up) } }

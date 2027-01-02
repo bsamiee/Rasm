@@ -1,5 +1,7 @@
 internal import Algorithms
 internal import Foundation
+internal import SwiftUI
+internal import UniformTypeIdentifiers
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -67,7 +69,7 @@ struct MarkdownNode: Identifiable, Sendable {
 }
 
 extension MarkdownNode {
-    var cells: [Int: Self] { Dictionary(children.compactMap { cell in cell.kind?.tableColumn.map { column in (column, cell) } }, uniquingKeysWith: { first, _ in first }) }
+    var cells: [Int: Self] { Dictionary(children.compactMap { cell in cell.kind?.fields.column.map { column in (column, cell) } }, uniquingKeysWith: { first, _ in first }) }
     var plainText: String { children.isEmpty ? String(text.characters) : children.map(\.plainText).joined(separator: " ") }
 
     private var html: String {
@@ -82,16 +84,12 @@ extension MarkdownNode {
         case .thematicBreak: "<hr>"
         case .table(let columns): "<table>\n\(children.map { row in row.htmlRow(columns) }.joined(separator: "\n"))\n</table>"
         case .paragraph: "<p>\(line)</p>"
-        default: line
+        case .tableCell, .tableHeaderRow, .tableRow, nil: line
+        @unknown default: line
         }
     }
 
-    private var firstOrdinal: Int {
-        switch children.first?.kind {
-        case .listItem(let ordinal)?: ordinal
-        default: 1
-        }
-    }
+    private var firstOrdinal: Int { children.first?.kind?.fields.ordinal ?? 1 }
 
     private var checkbox: String { task.map { task in "<input type=\"checkbox\" disabled\(task.isCompleted ? " checked" : "")> " } ?? "" }
 
@@ -110,7 +108,7 @@ extension MarkdownNode {
     private func htmlRow(_ columns: [PresentationIntent.TableColumn]) -> String {
         let tag = kind == .tableHeaderRow ? "th" : "td"
         let cells = cells
-        return "<tr>\(columns.enumerated().map { index, column in "<\(tag) align=\"\(column.alignment.html)\">\(cells[index]?.line ?? "")</\(tag)>" }.joined())</tr>"
+        return "<tr>\(columns.enumerated().map { index, column in "<\(tag) align=\"\(column.alignment.traits.html)\">\(cells[index]?.line ?? "")</\(tag)>" }.joined())</tr>"
     }
 }
 
@@ -119,10 +117,24 @@ struct MarkdownSection: Identifiable, Sendable {
     let offset: Int
     let nodes: [MarkdownNode]
 
-    @concurrent static func sections(of source: String, baseURL: URL?, reusing known: [MarkdownBlock: [MarkdownNode]]) async -> (sections: [Self], blocks: [MarkdownBlock: [MarkdownNode]]) {
-        let (pieces, blocks) = await MarkdownBlock.rendered(source, reusing: known) { block in MarkdownNode.parse(block.source, baseURL: baseURL) }
-        let sections = pieces.enumerated().map { index, piece in Self(id: index, offset: piece.offset, nodes: piece.output) }
-        return (sections.filter { section in !section.nodes.isEmpty }, blocks)
+    @concurrent static func sections(
+        of source: String, contentType: UTType = .markdown, baseURL: URL?, reusing known: [MarkdownBlock: [MarkdownNode]]
+    ) async -> (sections: [Self], blocks: [MarkdownBlock: [MarkdownNode]]) {
+        let input: String? =
+            switch contentType {
+            case .html: HTMLNode.parse(source).document
+            case .markdown: source
+            default: nil
+            }
+        switch input {
+        case let markdown?:
+            let (pieces, blocks) = await MarkdownBlock.rendered(markdown, reusing: known) { block in MarkdownNode.parse(block.source, baseURL: baseURL) }
+            let sections = pieces.enumerated().compactMap { index, piece in piece.output.isEmpty ? nil : Self(id: index, offset: piece.offset, nodes: piece.output) }
+            return (sections, blocks)
+        case nil:
+            let node = MarkdownNode(id: .text(0), kind: nil, task: nil, text: AttributedString(source), picture: nil, children: [])
+            return (source.isEmpty ? [] : [Self(id: 0, offset: 0, nodes: [node])], [:])
+        }
     }
 }
 
@@ -136,13 +148,26 @@ extension InlinePresentationIntent {
     }
 }
 
-extension PresentationIntent.TableColumn.Alignment {
-    fileprivate var html: String {
+extension PresentationIntent.Kind {
+    var fields: (heading: Int?, column: Int?, ordinal: Int?, code: Bool, language: String?) {
         switch self {
-        case .left: "left"
-        case .center: "center"
-        case .right: "right"
-        @unknown default: "left"
+        case .header(let level): (level, nil, nil, false, nil)
+        case .tableCell(let column): (nil, column, nil, false, nil)
+        case .listItem(let ordinal): (nil, nil, ordinal, false, nil)
+        case .codeBlock(let language): (nil, nil, nil, true, language)
+        case .paragraph, .orderedList, .unorderedList, .blockQuote, .thematicBreak, .table, .tableHeaderRow, .tableRow: (nil, nil, nil, false, nil)
+        @unknown default: (nil, nil, nil, false, nil)
+        }
+    }
+}
+
+extension PresentationIntent.TableColumn.Alignment {
+    var traits: (horizontal: HorizontalAlignment, html: String) {
+        switch self {
+        case .left: (.leading, "left")
+        case .center: (.center, "center")
+        case .right: (.trailing, "right")
+        @unknown default: (.leading, "left")
         }
     }
 }

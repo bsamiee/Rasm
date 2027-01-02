@@ -23,7 +23,7 @@ extension HIDPP {
             return stored == 0 ? nil : stored
         }
 
-        func reread(on turn: HIDConnection.Turn) async throws(DeviceError) -> Self { try await turn.sensor(at: index, layout: layout) }
+        func reread(on transaction: HIDConnection.Transaction) async throws(DeviceError) -> Self { try await transaction.sensor(at: index, layout: layout) }
 
         fileprivate static func resolutions(_ reading: Reading, layout: Layout) throws(DeviceError) -> [UInt16] {
             let words = stride(from: 1, to: Frame.long.capacity - 1, by: 2).map { reading.word($0) }.prefix { $0 != 0 }
@@ -46,53 +46,39 @@ extension HIDPP {
         public var active: UInt8 { reading[0] }
         public var supported: [UInt8] { (1...8).filter { interval in capabilities[0] & (1 << (interval - 1)) != 0 } }
 
-        func reread(on turn: HIDConnection.Turn) async throws(DeviceError) -> Self { try await turn.reportInterval() }
+        func reread(on transaction: HIDConnection.Transaction) async throws(DeviceError) -> Self { try await transaction.reportInterval() }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension HIDPP.Device {
-    public func sensorCount(until deadline: ContinuousClock.Instant) async throws(DeviceError) -> UInt8 {
-        try await turn(until: deadline) { turn async throws(DeviceError) in try await turn.query(0x2201)[0] }
+extension HIDPP {
+    public static let sensorCount = Query<UInt8> { transaction async throws(DeviceError) in try await transaction.query(.adjustableDPI)[0] }
+
+    public static func sensor(at index: UInt8, layout: Sensor.Layout = .standard) -> Query<Sensor> {
+        Query { transaction async throws(DeviceError) in try await transaction.sensor(at: index, layout: layout) }
     }
 
-    public func sensor(at index: UInt8, layout: HIDPP.Sensor.Layout = .standard, until deadline: ContinuousClock.Instant) async throws(DeviceError) -> HIDPP.Sensor {
-        try await turn(until: deadline) { turn async throws(DeviceError) in try await turn.sensor(at: index, layout: layout) }
-    }
+    public static let dpi = Setting<Sensor, UInt16>(3, value: \.current, accepts: { sensor, dpi in sensor.resolutions.contains(dpi) }, index: { [$0.index] }, field: { .sensitivity($0.index) })
 
-    public func setDPI(_ dpi: UInt16, expecting sensor: HIDPP.Sensor, until deadline: ContinuousClock.Instant) async throws(DeviceError) -> HIDConnection.Edit<HIDPP.Sensor, UInt16> {
-        try DeviceError.require(sensor.resolutions.contains(dpi), .unsupportedReport)
-        return try await connection.edit(dpi, of: target, expecting: sensor, until: deadline) { live, _ throws(DeviceError) in
-            try DeviceError.require(live.resolutions.contains(dpi), .unsupportedReport)
-            return try live.difference(dpi, expecting: sensor) { $0.current }.map { [live.reading.feature.write(3, [sensor.index] + $0.bytesBE, fields: [.sensitivity(sensor.index)])] } ?? []
-        }
-    }
+    public static let reportInterval = Query<ReportInterval> { transaction async throws(DeviceError) in try await transaction.reportInterval() }
 
-    public func reportInterval(until deadline: ContinuousClock.Instant) async throws(DeviceError) -> HIDPP.ReportInterval {
-        try await turn(until: deadline) { turn async throws(DeviceError) in try await turn.reportInterval() }
-    }
-
-    public func setReportInterval(
-        _ interval: UInt8, expecting value: HIDPP.ReportInterval, until deadline: ContinuousClock.Instant
-    ) async throws(DeviceError) -> HIDConnection.Edit<HIDPP.ReportInterval, UInt8> {
+    public static let reportRate = Setting<ReportInterval, UInt8> { value, interval throws(DeviceError) in
         try DeviceError.require(value.supported.contains(interval), .unsupportedReport)
-        return try await connection.edit(interval, of: target, expecting: value, until: deadline) { live, turn async throws(DeviceError) in
+        return { live, transaction async throws(DeviceError) in
             let changed = try live.difference(interval, expecting: value) { $0.active }
             try DeviceError.require(live.supported.contains(interval), .unsupportedReport)
-            let onboard = changed == nil ? nil : try await turn.feature(0x8100)
-            switch onboard {
-            case let feature?: try DeviceError.require(try await turn.query(feature, 2)[0] == HIDPP.Onboard.Mode.host.rawValue, .unsupportedRoute)
-            case nil: ()
-            }
+            let onboard = changed == nil ? nil : try await transaction.feature(HIDPP.Feature.ID.onboardProfiles.rawValue)
+            let mode = onboard == nil ? nil : try await transaction.query(.onboardProfiles, 2)[0]
+            try DeviceError.require(mode == nil || mode == Onboard.Mode.host.rawValue, .unsupportedRoute)
             return changed.map { [live.reading.feature.write(2, [$0], fields: [.reportInterval])] } ?? []
         }
     }
 }
 
-extension HIDConnection.Turn {
+extension HIDConnection.Transaction {
     fileprivate func sensor(at index: UInt8, layout: HIDPP.Sensor.Layout) async throws(DeviceError) -> HIDPP.Sensor {
-        let feature = try await require(0x2201)
+        let feature = try await require(.adjustableDPI)
         try DeviceError.require(try await query(feature, 0)[0] > index, .unsupportedRoute)
         let supported = try await query(feature, 1, [index], minimum: .long)
         let resolutions = try HIDPP.Sensor.resolutions(supported, layout: layout)
@@ -100,7 +86,7 @@ extension HIDConnection.Turn {
     }
 
     fileprivate func reportInterval() async throws(DeviceError) -> HIDPP.ReportInterval {
-        let (capabilities, reading) = try await settings(require(0x8060))
+        let (capabilities, reading) = try await settings(require(.reportRate))
         return HIDPP.ReportInterval(reading: reading, capabilities: capabilities)
     }
 }

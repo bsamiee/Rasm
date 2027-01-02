@@ -29,7 +29,7 @@ internal import simd
             case .line: return nil
             case .motion(let vectors, let field):
                 let held = try RenderingError.require(vectors.rows(in: frame), or: .textureInputs)
-                return field.laid(held, over: frame.bounds.size.extent) { way, trust in simd_length_squared(way) > 0 ? trust * simd_normalize(way) : .zero }
+                return field.laid(held, over: frame.bounds.size.extent) { way, trust in simd.length_squared(way) > 0 ? trust * simd.normalize(way) : .zero }
             }
         }
     }
@@ -96,7 +96,7 @@ internal import simd
             let plane = effect_plane(width: UInt32(headings?.width ?? 0), height: UInt32(headings?.height ?? 0), source: .rows, level: 0)
             return EffectDraw(
                 effect_sort(spans: record, headings: plane), members: share.members(at: \.spans.share), payload: RecordRows(headings?.texels ?? []),
-                reach: CGSize(simd_min(pixels * frame.pixelSize.extent, frame.bounds.size.extent)),
+                reach: CGSize(pointwiseMin(pixels * frame.pixelSize.extent, frame.bounds.size.extent)),
                 refusal: margin > 0 || hold > 0 ? .textureInputs : refusal ?? (run > Float(imaging_spans.view_run) ? .samplingExtent : nil),
                 refusals: unsafe imaging_sort.refusals(of: hold, at: \.hold))
         }

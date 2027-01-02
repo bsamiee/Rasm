@@ -196,38 +196,38 @@ extension ClipEncoding.Format {
     func settings(over timeline: ImageTimeline, by supported: [String: [String: Any]]) throws(RenderingError) -> [String: Any] {
         let (codec, alpha, profile) = (encoding.codec, encoding.alpha, encoding.codec.profile)
         try RenderingError.require(encoding.quality.isFinite, .invalid, at: "quality", stating: "The quality of a clip is a share from 0 to 1")
-        let share = Float(min(max(encoding.quality, 0), 1)) as NSNumber
+        let share = Float(min(max(encoding.quality, 0), 1))
         let rate = try encoding.bitsPerSecond.map { bits throws(RenderingError) in
             try RenderingError.require(
-                Int32(exactly: bits).flatMap { bits in bits > 0 ? bits as NSNumber : nil },
+                Int32(exactly: bits).flatMap { bits in bits > 0 ? bits : nil },
                 or: .refused(.init(.invalid, at: "bitsPerSecond", value: bits, stating: "A clip takes a whole number of bits a second above 0")))
         }
-        var hints: [CFString: AnyObject] = [kVTCompressionPropertyKey_ExpectedFrameRate: timeline.framesPerSecond as NSNumber]
+        var hints: [CFString: Any] = [kVTCompressionPropertyKey_ExpectedFrameRate: timeline.framesPerSecond]
         hints[kVTCompressionPropertyKey_TargetQualityForAlpha] = type == .hevcWithAlpha ? share : nil
-        hints[kVTCompressionPropertyKey_AlphaChannelMode] = alpha == .opaque ? nil : (alpha == .straight ? kVTAlphaChannelMode_StraightAlpha : kVTAlphaChannelMode_PremultipliedAlpha) as NSString
+        hints[kVTCompressionPropertyKey_AlphaChannelMode] = alpha == .opaque ? nil : (alpha == .straight ? kVTAlphaChannelMode_StraightAlpha : kVTAlphaChannelMode_PremultipliedAlpha)
         hints[kVTCompressionPropertyKey_ContentLightLevelInfo] = tags.contentLightLevelInfo.map { content in content as CFData }
         hints[kVTCompressionPropertyKey_MasteringDisplayColorVolume] = tags.masteringDisplayColorVolume.map { display in display as CFData }
-        var needs: [CFString: AnyObject] = try encoding.stereo?.properties ?? [:]
+        var needs: [CFString: Any] = try encoding.stereo?.properties ?? [:]
         needs[kVTCompressionPropertyKey_AverageBitRate] = rate
         needs[kVTCompressionPropertyKey_Quality] = rate == nil && encoding.constantQualityFactor == nil && profile != nil ? share : nil
         needs[kVTCompressionPropertyKey_ProfileLevel] = alpha == .opaque ? profile : nil
-        func isTaken(_ property: CFString, _ value: AnyObject) -> Bool {
+        func isTaken(_ property: CFString, _ value: Any) -> Bool {
             supported[property as String].map { entry in
-                let listed = entry[kVTPropertySupportedValueListKey as String] as? [NSObject]
+                let listed = entry[kVTPropertySupportedValueListKey as String] as? [AnyHashable]
                 let writable = entry[kVTPropertyReadWriteStatusKey as String] as? String != kVTPropertyReadWriteStatus_ReadOnly as String
                 let bounded =
                     (value as? NSNumber).map { number in
-                        let lower = entry[kVTPropertySupportedValueMinimumKey as String] as? NSNumber
-                        let upper = entry[kVTPropertySupportedValueMaximumKey as String] as? NSNumber
-                        return lower?.compare(number) != .orderedDescending && upper?.compare(number) != .orderedAscending
+                        let lower = entry[kVTPropertySupportedValueMinimumKey as String] as? Double
+                        let upper = entry[kVTPropertySupportedValueMaximumKey as String] as? Double
+                        return (lower ?? -.infinity) <= number.doubleValue && number.doubleValue <= (upper ?? .infinity)
                     } ?? true
-                return writable && bounded && listed?.contains(where: { item in item.isEqual(value) }) != false
+                return writable && bounded && listed?.contains(where: { item in item == (value as? AnyHashable) }) != false
             } ?? false
         }
         let refused = needs.lazy.filter { property, value in !isTaken(property, value) }.min { one, other in (one.key as String) < (other.key as String) }
         needs[kVTCompressionPropertyKey_ConstantQualityFactor] = try encoding.constantQualityFactor.map { factor throws(RenderingError) in
             try RenderingError.require((0...1).contains(factor), .outside(0...1), at: "constantQualityFactor", stating: "Constant quality takes a factor from 0 to 1")
-            let value = Float(factor) as NSNumber
+            let value = Float(factor)
             try RenderingError.require(
                 isTaken(kVTCompressionPropertyKey_ConstantQualityFactor, value), .unsupported, at: "constantQualityFactor",
                 stating: "The \(codec) encoder cannot maintain a constant quality factor of \(factor) at \(size.width) × \(size.height)")
@@ -253,26 +253,26 @@ extension ClipEncoding.Stereo {
             disparity: spatial.disparityAdjustment.map { share in Double(share) / Self.scales.disparity }, primary: primary)
     }
 
-    fileprivate var properties: [CFString: AnyObject] {
+    fileprivate var properties: [CFString: Any] {
         get throws(RenderingError) {
-            func stated(_ value: Double?, times scale: Double, at place: String, in range: ClosedRange<Double>) throws(RenderingError) -> NSNumber? {
+            func stated(_ value: Double?, times scale: Double, at place: String, in range: ClosedRange<Double>) throws(RenderingError) -> Double? {
                 try value.map { value throws(RenderingError) in
                     let scaled = (value * scale).rounded()
                     try RenderingError.require(
                         range.contains(scaled), .outside((range.lowerBound / scale)...(range.upperBound / scale)), at: "stereo.\(place)", stating: "\(value) is no \(place) a stereo clip states")
-                    return NSNumber(value: scaled)
+                    return scaled
                 }
             }
-            let eyes = ImageFrame.Eye.allCases.map(\.rawValue) as NSArray
-            var properties: [CFString: AnyObject] = [
+            let eyes = ImageFrame.Eye.allCases.map(\.rawValue)
+            var properties: [CFString: Any] = [
                 kVTCompressionPropertyKey_MVHEVCVideoLayerIDs: eyes, kVTCompressionPropertyKey_MVHEVCViewIDs: eyes, kVTCompressionPropertyKey_MVHEVCLeftAndRightViewIDs: eyes,
-                kVTCompressionPropertyKey_HasLeftStereoEyeView: true as NSNumber, kVTCompressionPropertyKey_HasRightStereoEyeView: true as NSNumber
+                kVTCompressionPropertyKey_HasLeftStereoEyeView: true, kVTCompressionPropertyKey_HasRightStereoEyeView: true
             ]
             let most = Double(UInt32.max)
             properties[kVTCompressionPropertyKey_StereoCameraBaseline] = try stated(baseline, times: Self.scales.baseline, at: "baseline", in: 0...most)
             properties[kVTCompressionPropertyKey_HorizontalFieldOfView] = try stated(fieldOfView, times: Self.scales.fieldOfView, at: "fieldOfView", in: 0...most)
             properties[kVTCompressionPropertyKey_HorizontalDisparityAdjustment] = try stated(disparity, times: Self.scales.disparity, at: "disparity", in: -10_000...10_000)
-            properties[kVTCompressionPropertyKey_HeroEye] = primary.map { eye in (eye == .left ? kVTHeroEye_Left : kVTHeroEye_Right) as NSString }
+            properties[kVTCompressionPropertyKey_HeroEye] = primary.map { eye in (eye == .left ? kVTHeroEye_Left : kVTHeroEye_Right) }
             return properties
         }
     }

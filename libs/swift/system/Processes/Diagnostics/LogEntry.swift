@@ -1,5 +1,6 @@
 internal import Algorithms
 internal import AsyncAlgorithms
+public import CasePaths
 internal import Concurrency
 public import Darwin
 internal import Dispatch
@@ -8,13 +9,13 @@ internal import Files
 public import Foundation
 internal import MemberwiseInit
 internal import OSLog
-internal import Subprocess
+public import Subprocess
 internal import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @MemberwiseInit(.public) public struct LogEntry: Encodable, Sendable {
-    public enum Source: Sendable {
+    @CasePathable public enum Source: Sendable {
         case process(ProcessInstance)
         case executable(URL)
         case subsystem(String)
@@ -33,17 +34,18 @@ internal import System
     public enum Level: String, CaseIterable, Encodable, Sendable {
         case debug, info, notice, error, fault
 
-        fileprivate var codes: (level: OSLogEntryLog.Level, type: OSLogType) {
+        fileprivate var codes: (level: OSLogEntryLog.Level, type: OSLogType, messageType: String) {
             switch self {
-            case .debug: (.debug, .debug)
-            case .info: (.info, .info)
-            case .notice: (.notice, .default)
-            case .error: (.error, .error)
-            case .fault: (.fault, .fault)
+            case .debug: (.debug, .debug, rawValue)
+            case .info: (.info, .info, rawValue)
+            case .notice: (.notice, .default, "default")
+            case .error: (.error, .error, rawValue)
+            case .fault: (.fault, .fault, rawValue)
             }
         }
 
-        fileprivate var messageType: String { self == .notice ? "default" : rawValue }
+        fileprivate static let levels = Dictionary(uniqueKeysWithValues: allCases.map { ($0.codes.level, $0) })
+        fileprivate static let messages = Dictionary(uniqueKeysWithValues: allCases.map { ($0.codes.messageType, $0) })
     }
 
     private enum CodingKeys: CodingKey { case date, level, processIdentifier, process, sender, subsystem, category, composedMessage }
@@ -64,9 +66,8 @@ internal import System
 extension LogEntry {
     private init(_ entry: OSLogEntryLog) {
         self.init(
-            date: entry.date, level: Level.allCases.first { level in level.codes.level == entry.level }, processIdentifier: entry.processIdentifier, process: entry.process, sender: entry.sender,
-            subsystem: entry.subsystem, category: entry.category, composedMessage: entry.composedMessage, threadIdentifier: entry.threadIdentifier, activityIdentifier: entry.activityIdentifier,
-            formatString: entry.formatString)
+            date: entry.date, level: Level.levels[entry.level], processIdentifier: entry.processIdentifier, process: entry.process, sender: entry.sender, subsystem: entry.subsystem,
+            category: entry.category, composedMessage: entry.composedMessage, threadIdentifier: entry.threadIdentifier, activityIdentifier: entry.activityIdentifier, formatString: entry.formatString)
     }
 }
 
@@ -83,9 +84,9 @@ extension LogEntry: Decodable {
         let type = try event.decodeIfPresent(String.self, forKey: .messageType)?.lowercased()
         func name(_ key: Event) throws(any Error) -> String { try FilePath(event.decode(String.self, forKey: key)).lastComponent?.string ?? "" }
         try self.init(
-            date: Date(event.decode(String.self, forKey: .timestamp), strategy: Self.timestamp), level: Level.allCases.first { $0.messageType == type },
-            processIdentifier: event.decode(forKey: .processID), process: name(.processImagePath), sender: name(.senderImagePath), subsystem: event.decode(forKey: .subsystem),
-            category: event.decode(forKey: .category), composedMessage: event.decode(forKey: .eventMessage), threadIdentifier: event.decodeIfPresent(UInt64.self, forKey: .threadID),
+            date: Date(event.decode(String.self, forKey: .timestamp), strategy: Self.timestamp), level: type.flatMap { Level.messages[$0] }, processIdentifier: event.decode(forKey: .processID),
+            process: name(.processImagePath), sender: name(.senderImagePath), subsystem: event.decode(forKey: .subsystem), category: event.decode(forKey: .category),
+            composedMessage: event.decode(forKey: .eventMessage), threadIdentifier: event.decodeIfPresent(UInt64.self, forKey: .threadID),
             activityIdentifier: event.decodeIfPresent(UInt64.self, forKey: .activityIdentifier), formatString: event.decodeIfPresent(String.self, forKey: .formatString))
     }
 }
@@ -93,57 +94,54 @@ extension LogEntry: Decodable {
 // --- [HISTORY] -------------------------------------------------------------------------
 
 extension LogEntry {
-    private static let queue = DispatchQueue(label: String(reflecting: Self.self), attributes: .concurrent)
+    private static let queue = DispatchConcurrentQueue(label: String(reflecting: Self.self))
 
     @concurrent public static func history(
-        of source: Source, since earliest: Date = .distantPast, limit: Int, matching filter: Filter = .notable, startingWith span: Duration = .seconds(600)
-    ) async throws(ProcessError) -> [Self] { try await history(of: source, since: earliest, limit: limit, matching: filter, startingWith: span, opening: source.store) }
-
-    @concurrent public static func history(
-        in archive: URL, since earliest: Date = .distantPast, limit: Int, matching filter: Filter = .notable, startingWith span: Duration = .seconds(600)
+        of source: Source? = nil, in archive: URL? = nil, since earliest: Date = .distantPast, limit: Int, matching filter: Filter = .notable, startingWith span: Duration = .seconds(600)
     ) async throws(ProcessError) -> [Self] {
-        try await history(of: nil, since: earliest, limit: limit, matching: filter, startingWith: span) { () throws(ProcessError) in try ProcessError.catching { try OSLogStore(url: archive) } }
-    }
-
-    private static func history(
-        of source: Source?, since earliest: Date, limit: Int, matching filter: Filter, startingWith span: Duration, opening: @Sendable () throws(ProcessError) -> OSLogStore
-    ) async throws(ProcessError) -> [Self] {
-        limit <= 0
-            ? []
-            : try await withTaskExecutorPreference(queue) { () throws(ProcessError) -> [Self] in
-                try ProcessError.checkCancellation()
-                let matching: NSPredicate
-                switch try filter.predicate(from: source) {
-                case nil: return []
-                case let selection?: matching = selection
+        try await withTaskExecutorPreference(queue) { () throws(ProcessError) -> [Self] in
+            try ProcessError.checkCancellation()
+            let instance = source?[case: \.process]
+            let selection = try limit > 0 ? filter.predicate(from: source, in: archive) : nil
+            switch selection {
+            case nil: return []
+            case let matching?:
+                let store = try ProcessError.catching {
+                    switch (archive, instance) {
+                    case (let archive?, _): try OSLogStore(url: archive)
+                    case (nil, nil): try OSLogStore.local()
+                    case (nil, let process?):
+                        try process.read(mapping: ProcessError.system) { () throws(ProcessError) in
+                            try ProcessError.catching { try OSLogStore(scope: process.pid == getpid() ? .currentProcessIdentifier : .system) }
+                        }
+                    }
                 }
                 try ProcessError.checkCancellation()
-                let store = try opening()
-                try ProcessError.checkCancellation()
-                let latest: Date =
-                    switch source {
-                    case nil: try ProcessError.catching { try store.getEntries(with: .reverse).first { _ in true }?.date ?? .now }
-                    case .some: .now
-                    }
+                let latest = try ProcessError.catching { try archive == nil ? Date.now : store.getEntries(with: .reverse).first { _ in true }?.date ?? .now }
                 let oldest: Date? =
-                    switch source?.instance {
+                    switch instance {
                     case let instance? where instance.pid != getpid(): instance.startDate
                     case _ where latest.timeIntervalSince(earliest) <= span / .seconds(1): earliest
                     default: try ProcessError.catching { try store.getEntries(at: store.position(date: earliest)).first { _ in true }?.date }
                     }
                 try ProcessError.checkCancellation()
-                return try oldest.map { oldest throws(ProcessError) in
-                    try newest(limit, since: max(earliest, oldest), until: latest, over: span) { start, end in
-                        let inside = NSCompoundPredicate(andPredicateWithSubpredicates: [matching, Self.written(since: start)])
-                        let entries = try store.getEntries(
-                            at: store.position(date: start), matching: NSCompoundPredicate(orPredicateWithSubpredicates: [inside] + [end].compacted().map(written(since:))))
-                        return entries.lazy.prefix { entry in !Task.isCancelled && (end.map { end in entry.date < end } ?? true) }.compactMap { $0 as? OSLogEntryLog }
-                    }.map { entry throws(ProcessError) in
-                        try ProcessError.checkCancellation()
-                        return autoreleasepool { Self(entry) }
-                    }
-                } ?? []
+                let entries: [Self] =
+                    try oldest.map { oldest throws(ProcessError) in
+                        try newest(limit, since: max(earliest, oldest), until: latest, over: span) { start, end in
+                            let inside = NSCompoundPredicate(andPredicateWithSubpredicates: [matching, Self.written(since: start)])
+                            let entries = try store.getEntries(
+                                at: store.position(date: start), matching: NSCompoundPredicate(orPredicateWithSubpredicates: [inside] + [end].compacted().map(written(since:))))
+                            return entries.lazy.prefix { entry in !Task.isCancelled && (end.map { end in entry.date < end } ?? true) }.compactMap { $0 as? OSLogEntryLog }
+                        }.map { entry throws(ProcessError) in
+                            try ProcessError.checkCancellation()
+                            return autoreleasepool { Self(entry) }
+                        }
+                    } ?? []
+                let local = archive == nil ? instance : nil
+                try ProcessError.catching { try Errno.require(local?.presence() != .replaced, .noSuchProcess) }
+                return entries
             }
+        }
     }
 
     static func newest<Page: Sequence>(
@@ -155,7 +153,7 @@ extension LogEntry {
             return window.start > earliest ? (max(earliest, window.start.addingTimeInterval(-width)), window.start, width) : nil
         }
         return try ProcessError.catching {
-            var remaining = limit
+            var remaining = max(0, limit)
             let found = try windows.lazy.prefix { _ in remaining > 0 }.flatMap { window throws(any Error) -> ReversedCollection<[Page.Element]> in
                 try ProcessError.checkCancellation()
                 let page = try read(window.start, window.end)
@@ -174,21 +172,21 @@ extension LogEntry {
 // --- [STREAM] --------------------------------------------------------------------------
 
 extension LogEntry {
-    public static func follow(_ source: Source, matching filter: Filter = .notable, _ body: (Update) async throws(ProcessError) -> Void) async throws(ProcessError) {
+    public static func follow(
+        _ source: Source, matching filter: Filter = .notable, using tool: Executable = .name("log"), _ body: (Update) async throws(ProcessError) -> Void
+    ) async throws(ProcessError) {
         try ProcessError.checkCancellation()
-        let instance = source.instance
-        _ = try ProcessError.catching { try instance?.requireLive() }
-        let predicate: String
-        switch try filter.predicate(from: source, includingLosses: true) {
-        case nil: return
-        case let selection?: predicate = selection.predicateFormat
+        let instance = source[case: \.process]
+        _ = try ProcessError.catching { try instance?.requireRunning() }
+        let invocation = try filter.predicate(from: source, includingLosses: true).map { selection in
+            Configuration(
+                executable: tool, arguments: ["stream", "--style", "ndjson", "--no-backtrace", "--level", filter.streamedLevel, "--predicate", selection.predicateFormat],
+                platformOptions: .session(shutDownWithin: .zero))
         }
-        let log = Configuration(
-            executable: .path("/usr/bin/log"), arguments: ["stream", "--style", "ndjson", "--no-backtrace", "--level", filter.streamedLevel, "--predicate", predicate],
-            platformOptions: .session(shutDownWithin: .zero))
-        switch instance {
-        case nil: try await log.lines { lines async throws(ProcessError) in try await consume(lines, from: source, body) }
-        case let instance?:
+        switch (invocation, instance) {
+        case (nil, _): return
+        case (let log?, nil): try await log.lines { lines async throws(ProcessError) in try await consume(lines, from: source, body) }
+        case (let log?, let instance?):
             let records = AsyncChannel<Result<String, ProcessError>>()
             async let _ = stream(log, untilExitOf: instance, to: records)
             defer { records.finish() }
@@ -198,9 +196,9 @@ extension LogEntry {
 
     static func consume<Records: AsyncSequence>(_ lines: Records, from source: Source, _ body: (Update) async throws(ProcessError) -> Void) async throws(ProcessError) where Records.Element == String {
         try await ProcessError.catching {
-            let instance = source.instance
+            let instance = source[case: \.process]
             var iterator = lines.makeAsyncIterator()
-            while !Task.isCancelled, let line = try await iterator.next(isolation: #isolation), try (instance?.presence() ?? .living) == .living {
+            while !Task.isCancelled, let line = try await iterator.next(isolation: #isolation), try (instance?.presence() ?? .running) == .running {
                 try ProcessError.checkCancellation()
                 switch (instance, try Update(streamed: line)) {
                 case (_, nil): continue
@@ -226,34 +224,15 @@ extension LogEntry {
     }
 }
 
-extension LogEntry.Source {
-    fileprivate var instance: ProcessInstance? {
-        switch self {
-        case .process(let instance): instance
-        case .executable, .subsystem: nil
-        }
-    }
-
-    fileprivate func store() throws(ProcessError) -> OSLogStore {
-        switch instance {
-        case nil: try ProcessError.catching { try OSLogStore.local() }
-        case let instance?:
-            try instance.read(mapping: ProcessError.system) { () throws(ProcessError) in
-                try ProcessError.catching { try OSLogStore(scope: instance.pid == getpid() ? .currentProcessIdentifier : .system) }
-            }
-        }
-    }
-}
-
 extension LogEntry.Filter {
-    fileprivate func predicate(from source: LogEntry.Source?, includingLosses: Bool = false) throws(ProcessError) -> NSPredicate? {
+    fileprivate func predicate(from source: LogEntry.Source?, in archive: URL? = nil, includingLosses: Bool = false) throws(ProcessError) -> NSPredicate? {
         let own: NSPredicate?
         let executable: FilePath?
         switch source {
         case nil: (own, executable) = (nil, nil)
         case .process(let instance)?:
             own = NSPredicate(format: "%K == %d", #keyPath(OSLogEntryLog.processIdentifier), instance.pid)
-            executable = try ProcessError.catching { try self == .notable ? FileError.ifPresent(instance.executable) : nil }
+            executable = try ProcessError.catching { try self == .notable && archive == nil ? FileError.ifPresent(instance.executable) : nil }
         case .executable(let url)?:
             executable = try ProcessError.catching { try FileError.ifPresent(url) { try url.localPath.resolved() } }
             own = NSPredicate(format: "processImagePath == %@", executable?.string ?? url.path(percentEncoded: false))
@@ -276,8 +255,7 @@ extension LogEntry.Filter {
     }
 
     private static func levels(_ levels: Set<LogEntry.Level>) -> NSPredicate {
-        NSCompoundPredicate(
-            orPredicateWithSubpredicates: LogEntry.Level.allCases.filter(levels.contains).map { level in NSPredicate(format: "logType == %@", NSNumber(value: level.codes.type.rawValue)) })
+        NSCompoundPredicate(orPredicateWithSubpredicates: LogEntry.Level.allCases.filter(levels.contains).map { level in NSPredicate(format: "logType == %d", Int32(level.codes.type.rawValue)) })
     }
 
     private static func subsystem(named identifier: String) -> NSPredicate {
@@ -295,7 +273,7 @@ extension LogEntry.Filter {
     var streamedLevel: String {
         switch self {
         case .notable: LogEntry.Level.debug.rawValue
-        case .matching(let levels, _): ([LogEntry.Level.debug, .info].first(where: levels.contains) ?? .notice).messageType
+        case .matching(let levels, _): ([LogEntry.Level.debug, .info].first(where: levels.contains) ?? .notice).codes.messageType
         }
     }
 }

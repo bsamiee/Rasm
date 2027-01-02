@@ -73,7 +73,7 @@ struct NavigationSwipeModifier: ViewModifier {
             case .gesture(.ended) where moved.completes && canStep(moved.direction):
                 settle()
                 step(moved.direction)
-            default: settle()
+            case .gesture(.ended), .gesture(.cancelled), .momentum, .impulse, .preview, .ignored: settle()
             }
             return true
         case (.packet, nil): return false

@@ -315,7 +315,7 @@ struct FrameScheduleTests {
 
     @Test func takesTheNextPieceOfBlockingWorkWhicheverWayTheLastOneEnded() async throws {
         let schedule = Frames(depth: 1).schedule
-        let queue = DispatchQueue(label: "FrameScheduleTests")
+        let queue = DispatchSerialQueue(label: "FrameScheduleTests")
         await #expect(throws: RenderingError.metal4Unsupported) { try await schedule.run(on: queue) { () throws(RenderingError) in throw .metal4Unsupported } }
         await #expect(throws: RenderingError.unmet(.requiredInput)) { try await schedule.run { _ throws(RenderingError) in throw .unmet(.requiredInput) } }
         try #require(schedule.inFlightCount == 0)

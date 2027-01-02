@@ -24,6 +24,12 @@ struct CommandsTests {
 
     // --- [SHORTCUTS]
 
+    @MainActor @Test func aShortcutGivesEveryKeyItsOwnLegend() throws {
+        let shortcut = try PhysicalShortcut(.f1, modifiers: [.control, .command])
+        expectNoDifference(ShortcutDisplayFormatter.display(.physical(shortcut), on: nil).legends, ["⌃", "⌘", "F1"])
+        expectNoDifference(ShortcutDisplayFormatter.display(.keyboard(KeyboardShortcut(.escape, modifiers: .shift)), on: nil).legends, ["⇧", "⎋"])
+    }
+
     @MainActor
     @Test(arguments: [([], 1, true), ([], 0.75, false), (.shift, 1, false), (.command, 1, false), (.control, 1, false), (.option, 1, false)] as [(NSEvent.ModifierFlags, TimeInterval, Bool)])
     func onlyUnmodifiedEscapeFromTheCurrentOpeningCancels(modifiers: NSEvent.ModifierFlags, timestamp: TimeInterval, accepted: Bool) throws {
@@ -82,8 +88,8 @@ struct CommandsTests {
     @Test func aChangedShortcutLeavesItsOldKeyToAnotherCommandAndSurvivesItsFile() throws {
         let commands = [Command("find", "Find", shortcuts: [.key("f")]) {}, Command("filter", "Filter", shortcuts: [.key("f")]) {}, Command("close", "Close", shortcuts: [.key("w")]) {}]
         let space = try PhysicalShortcut(.space)
-        let changed: [Command.ID: [CommandShortcut]] = ["find": [.key("k", modifiers: [.command, .shift]), .physical(space)], "close": []]
-        let inventory = try CommandInventory(commands, shortcuts: JSONDecoder().decode([Command.ID: [CommandShortcut]].self, from: JSONEncoder().encode(changed)))
+        let stored = #"{"find":[{"key":"k","modifiers":18},{"keyCodes":[49],"modifiers":0}],"close":[]}"#
+        let inventory = try CommandInventory(commands, shortcuts: JSONDecoder().decode([Command.ID: [CommandShortcut]].self, from: Data(stored.utf8)))
         expectNoDifference([.key("f"), .key("k", modifiers: [.command, .shift]), .physical(space), .key("w")].map { inventory.command(runBy: $0)?.id }, ["filter", "find", "find", nil])
         expectNoDifference(inventory.collisions, [])
     }

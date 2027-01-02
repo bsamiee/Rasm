@@ -18,7 +18,8 @@ import { InterfaceTree } from '#/interface/tree';
 const { instance } = Instance.fields;
 const openParameters = AppleEventValue.Arguments.pipe(Schema.withConstructorDefault(Effect.succeed({})));
 const released = Schema.optionalKey(AutomationError.Json);
-const within = Schema.Finite.check(Schema.isGreaterThan(0)).pipe(Schema.decodeTo(Schema.Duration, SchemaTransformation.durationFromMillis), Schema.optionalKey);
+const within = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)).pipe(Schema.decodeTo(Schema.Duration, SchemaTransformation.durationFromMillis), Schema.optionalKey);
+const LaunchPresentation = Schema.Struct(Struct.Record(['hides', 'hidesOthers', 'isForPrinting', 'promptsUserIfNeeded', 'addsToRecentItems', 'requiresUniversalLinks', 'restoresState'], Schema.optionalKey(Schema.Boolean)));
 
 const LaunchEvent = Schema.TaggedUnion({
     launched: { instance, identifier: Schema.String, created: Schema.Boolean, replacedOnDisk: Schema.Boolean },
@@ -93,6 +94,7 @@ class AutomationRpcs extends RpcGroup.make(
             openParameters,
             instance: Schema.optionalKey(instance),
             activate: Schema.optionalKey(Schema.Boolean),
+            presentation: Schema.optionalKey(LaunchPresentation),
             within,
         },
         success: LaunchEvent,
@@ -103,6 +105,7 @@ class AutomationRpcs extends RpcGroup.make(
     static readonly Timeout = within.schema;
     static readonly Diagnostics = Diagnostics;
     static readonly LaunchEvent = LaunchEvent;
+    static readonly LaunchPresentation = LaunchPresentation;
     static readonly LoginSession = LoginSession;
 
     static readonly Event = Schema.TaggedUnion({

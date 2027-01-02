@@ -15,12 +15,14 @@ private struct OutlinedControl: ViewModifier {
     let corners: LayerCorners
     let isIncluded: Bool
 
+    @State private var frame: CGRect?
+
     func body(content: Content) -> some View {
-        content.background {
-            GeometryReader { proxy in
-                Color.clear.preference(key: OutlinedFigures.self, value: space.map { space in isIncluded ? [.rounded(corners, within: proxy.frame(in: .named(space)))] : [] } ?? [])
-            }
-        }
+        content.onGeometryChange(for: CGRect?.self) { [space] proxy in
+            space.map { proxy.frame(in: .named($0)) }
+        } action: {
+            frame = $0
+        }.preference(key: OutlinedFigures.self, value: isIncluded ? frame.map { [.rounded(corners, within: $0)] } ?? [] : [])
     }
 }
 

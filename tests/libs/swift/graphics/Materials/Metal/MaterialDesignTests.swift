@@ -47,6 +47,21 @@ struct MaterialDesignTests {
         }
     }
 
+    @Test func aStoppedFollowerReopensWithTheNewLaneAndReach() throws {
+        let original = try library.sheet(.follow(sheetRoughness, "across"))
+        let paused = try original.applying(.set(sheetRoughness, 0.25), .source(sheetRoughness, lane: .y), .source(sheetRoughness, reach: .surface))
+        let reopened = try MaterialDesign(paused.text, in: library)
+        let resumed = try reopened.applying(.resume(sheetRoughness))
+        try [(reopened, true), (resumed, false)].forEach { design, isHeld in
+            let source = try #require(design.control(at: sheetRoughness)?.following.first)
+            #expect(source.isHeld == isHeld)
+            #expect(source.lane == .y)
+            #expect(source.reach == .surface)
+            #expect(design.fields[source.field].name == "across")
+        }
+        #expect(original.control(at: sheetRoughness)?.following.first?.isHeld == false)
+    }
+
     @Test(arguments: [1.5, nil]) func invalidEditsIdentifyTheControlAndValue(value: Double?) throws {
         let edit = value.map { MaterialDesign.Edit.set(sheetRoughness, $0) } ?? .resume(sheetRoughness)
         let refused = try #require(throws: RenderingError.self) { try library.sheet(edit) }.refusal
@@ -55,7 +70,39 @@ struct MaterialDesignTests {
         #expect(refused?.place == sheetRoughness)
     }
 
+    // --- [LISTINGS]
+
+    @Test func independentListingsKeepTheirOwnProfilesAndOnlyIdenticalClaimsMerge() throws {
+        func profile(_ suffix: String, at index: Int) throws -> Listing {
+            let content = #"{"profiles":{"ink":[{"suffix":"\#(suffix)","channels":["base.0"]}]}}"#
+            return try Listing(.bytes(Data(content.utf8)), at: index)
+        }
+        let empty = try Listing(.bytes(Data("{}".utf8)), at: 0)
+        let first = try profile("red", at: 1)
+        let other = try profile("blue", at: 2)
+        let reopened = try profile("red", at: 3)
+        let held = try [empty, first].merged("profiles", \.profiles)
+        #expect(held["ink"]?.first?.suffix == "red")
+        #expect(try [empty, other].merged("profiles", \.profiles)["ink"]?.first?.suffix == "blue")
+        #expect(try [first, reopened].merged("profiles", \.profiles) == held)
+        let conflict = try #require(throws: RenderingError.self) { try [empty, first, other].merged("profiles", \.profiles) }.refusal
+        #expect(conflict?.reason == .repeated)
+        #expect(conflict?.place == "profiles.ink")
+        #expect(try [reopened].merged("profiles", \.profiles) == held)
+    }
+
     // --- [TEXTURES]
+
+    @Test func theLastRepresentableShareBeforeOneStillNeedsAnotherPart() async throws {
+        let steps = Recorded<Double>()
+        try await library.advance(reporting: nil) { _, _, share, _ in
+            let next = steps.elements.isEmpty ? Double(1).nextDown : 1
+            steps.append(next)
+            unsafe share.pointee = next
+            return .done
+        }
+        #expect(steps.elements == [Double(1).nextDown, 1])
+    }
 
     @Test(arguments: [false, true]) func onlyTheBestSampleOfEachLaneEarnsCreditInFileOrder(reversed: Bool) throws {
         let tint = TextureProfile.Lane(.coat, index: 1)

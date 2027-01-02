@@ -1,0 +1,59 @@
+{
+  "sourceLanguage": "en",
+  "version": "1.0",
+  "strings": {
+    "A required event tap did not start.": {},
+    "Aim at a point inside a window the target draws, or press the element by reference.": {},
+    "Allow screen recording for the window or choose an eligible capture source.": {},
+    "Annotated event delivery was interrupted.": {},
+    "Attach to the running instance or request a new instance when launching.": {},
+    "Bring the window onto an active display or Space before capturing it.": {},
+    "Close or answer the new window before bringing %@ back to the front. Switching applications will hide it.": {
+      "comment": "Recovery after a step left a new window in front. The argument names the application that was in front before."
+    },
+    "Close or answer the new window before bringing another application back to the front. Switching applications will hide it.": {},
+    "Discrete wheel verification cannot use continuous scrolling events.": {},
+    "Drop on a control that accepts this content, or copy and paste it there.": {},
+    "HID event delivery was interrupted.": {},
+    "Input events must be in chronological order.": {},
+    "Measurement tolerances must be finite and nonnegative.": {},
+    "Move the window onto a single display or capture a single-display region.": {},
+    "Narrow the read to the affected window or control and check whether the application is responding.": {},
+    "No input events were recorded.": {},
+    "No recording exists for run %@.": {
+      "comment": "The argument is the identifier of the run."
+    },
+    "Press the control by reference to avoid dragging the window. To move or resize the window, set its frame directly.": {},
+    "Read the nearest open container or application again. Resolve the current window or control before acting.": {},
+    "Repeat the step with foreground observation enabled so the application can come to the front.": {},
+    "Select a connected pointing device.": {},
+    "Select a recording that contains measurable scroll travel.": {},
+    "Session event delivery was interrupted.": {},
+    "Switch the macOS session back to the active console.": {},
+    "The application has not responded for %@. Wait for it to respond before sending more input.": {
+      "comment": "The argument is a duration."
+    },
+    "The device has no pointer calibration.": {},
+    "The device has no recorded scrolling transfer.": {},
+    "The device has no recorded tracking transfer.": {},
+    "The input may have taken effect. Read the affected value or window before repeating the action.": {},
+    "The measurement duration must be positive and fit within the time limit.": {},
+    "The pasteboard refused the write after preparation. Read it again before retrying.": {},
+    "The quantile %lf must be between zero and one.": {
+      "comment": "A measurement asked for an invalid quantile. The argument is the requested rank."
+    },
+    "The requested measurement is unavailable.": {},
+    "The saved recording does not belong to run %@.": {
+      "comment": "The argument is the identifier of the run."
+    },
+    "The selection must identify exactly one matching item.": {},
+    "There are no input reports to measure.": {},
+    "There are no saved runs.": {},
+    "Unlock the macOS screen before running desktop automation.": {},
+    "Wait %@ before calling the unresponsive application again.": {
+      "comment": "The argument is a duration."
+    },
+    "Wait for the physical pointer button to be released before pressing again.": {},
+    "Wake the display before running desktop automation.": {}
+  }
+}

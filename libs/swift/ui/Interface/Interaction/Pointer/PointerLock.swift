@@ -1,4 +1,5 @@
 public import AppKit
+private import CasePathsCore
 public import CoreGraphics
 public import Desktop
 internal import Foundation
@@ -21,6 +22,15 @@ public enum PointerLockReleaseReason: Hashable, Sendable {
     case viewDetached
     case associationFailed(CGError)
     case sessionObservationFailed(DesktopError)
+
+    init(_ interruption: WindowInputInterruption) {
+        self =
+            switch interruption {
+            case .application: .applicationResigned
+            case .window: .windowResigned
+            case .visibility, .display: .occluded
+            }
+    }
 }
 
 @MainActor @Observable public final class PointerLock {
@@ -41,11 +51,12 @@ public enum PointerLockReleaseReason: Hashable, Sendable {
     @MainActor private final class Session {
         weak var view: NSView?
         weak var window: NSWindow?
-        private let followsView: Bool
-        private let followsWindow: Bool
+        private enum Scope { case view, window, global }
+        private let scope: Scope
         let onDelta: @MainActor (CGVector, FrameTick) -> Void
         let onRelease: (@MainActor (PointerLockReleaseReason) -> Void)?
 
+        weak var coordinator: PointerCaptureCoordinator?
         var mouseMoves: MouseMoveDelivery?
         var attachment: Attachment?
         var pacer: FramePacer?
@@ -56,24 +67,23 @@ public enum PointerLockReleaseReason: Hashable, Sendable {
         private var motion = CGVector.zero
 
         init(view: NSView?, window: NSWindow?, onDelta: @escaping @MainActor (CGVector, FrameTick) -> Void, onRelease: (@MainActor (PointerLockReleaseReason) -> Void)?) {
-            (self.onDelta, self.onRelease, self.view, self.window, followsView) = (onDelta, onRelease, view, window, view != nil)
-            followsWindow = window != nil
+            (self.onDelta, self.onRelease, self.view, self.window) = (onDelta, onRelease, view, window)
+            scope = view != nil ? .view : window != nil ? .window : .global
         }
 
         var interruption: PointerLockReleaseReason? {
-            switch window {
-            case _ where followsView && (view == nil || window == nil || (unsafe view?.window) !== window): .viewDetached
-            case _ where view?.isHiddenOrHasHiddenAncestor == true: .occluded
-            case nil where followsWindow: .windowResigned
-            case let window? where window.isBlockedByModalInput: .windowResigned
-            case let window? where !window.isVisible || !window.occlusionState.contains(.visible) || !window.isOnActiveSpace: .occluded
-            case .some, nil: nil
+            switch (scope, window) {
+            case (.view, _) where view == nil || window == nil || (unsafe view?.window) !== window: .viewDetached
+            case (.view, _) where view?.isHiddenOrHasHiddenAncestor == true: .occluded
+            case (.window, nil): .windowResigned
+            case (_, let window?) where !window.isInteractiveForInput: window.isBlockedByModalInput ? .windowResigned : .occluded
+            case (.global, _), (.view, _), (.window, .some): nil
             }
         }
 
         func receive(_ event: NSEvent, from source: PointerEventSource) -> PointerLockReleaseReason? {
             switch event.type {
-            case _ where source == .appKit && followsWindow && (window == nil || (event.window ?? NSApp?.keyWindow) !== window): return .windowResigned
+            case _ where source == .appKit && scope != .global && (window == nil || (event.window ?? NSApp?.keyWindow) !== window): return .windowResigned
             case .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged:
                 motion = CGVector(dx: motion.dx + event.deltaX, dy: motion.dy + event.deltaY).finiteOrZero
                 return nil
@@ -126,12 +136,13 @@ public enum PointerLockReleaseReason: Hashable, Sendable {
             case (nil, .active), (nil, .throttled): active.interruption
             }
         let isClaimed = interruption == nil && driver.coordinator?.claim(self) != false
+        active.coordinator = isClaimed ? driver.coordinator : nil
         let refusal = interruption ?? (isClaimed ? observeSession(for: active) : .cursorInUse)
         let association = refusal == nil ? driver.associateCursor(false) : .success
         switch refusal ?? (association == .success ? nil : .associationFailed(association)) {
         case let reason?:
             active.stop()
-            (isClaimed ? driver.coordinator : nil)?.release(self)
+            active.coordinator?.release(self)
             lastReleaseReason = reason
             onRelease?(reason)
             return false
@@ -149,7 +160,7 @@ public enum PointerLockReleaseReason: Hashable, Sendable {
                 active.attachment = attachment
                 attachment.changed = { [weak self, weak active] in self?.step(active, at: nil) }
                 view.addSubview(attachment)
-            case (.owner, nil): ()
+            case (.owner, nil): return session === active
             }
             return session === active
         }
@@ -182,19 +193,12 @@ public enum PointerLockReleaseReason: Hashable, Sendable {
 
     private func attachPacer(to active: Session, activity: RenderActivity) {
         let pacer = FramePacer(activity: activity) { [weak self, weak active] tick in self?.step(active, at: tick) }
-        switch active.window?.contentView {
-        case let view?: pacer.attach(to: view)
-        case nil:
-            let pointer = NSEvent.mouseLocation
-            let screen = active.window?.screen ?? NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main
-            switch screen {
-            case let screen?: pacer.attach(to: screen)
-            case nil:
-                end(active, reason: .sessionUnavailable)
-                return
-            }
+        switch FramePacer.Target.best(for: active.window) {
+        case let target?:
+            pacer.attach(to: target)
+            active.pacer = pacer
+        case nil: end(active, reason: .sessionUnavailable)
         }
-        active.pacer = pacer
     }
 
     private func installMonitors(for active: Session) {
@@ -209,21 +213,9 @@ public enum PointerLockReleaseReason: Hashable, Sendable {
 
     private func observeWindow(for active: Session) {
         let release: @MainActor (PointerLockReleaseReason) -> Void = { [weak self, weak active] reason in self?.end(active, reason: reason) }
-        switch active.window {
-        case let window?:
-            active.windowObservation = WindowObservation(
-                for: window,
-                onInterruption: { interruption in
-                    switch interruption {
-                    case .window: release(.windowResigned)
-                    case .visibility, .display: release(.occluded)
-                    case .application: release(.applicationResigned)
-                    }
-                })
-        case nil where driver.events == .appKit:
-            active.applicationObservation = NotificationCenter.default.addObserver(for: NSApplication.WillResignActiveMessage.self) { _ in release(.applicationResigned) }
-        case nil: ()
-        }
+        active.windowObservation = active.window.map { WindowObservation(for: $0, onInterruption: { release(PointerLockReleaseReason($0)) }) }
+        active.applicationObservation =
+            active.window == nil && driver.events == .appKit ? NotificationCenter.default.addObserver(for: NSApplication.WillResignActiveMessage.self) { _ in release(.applicationResigned) } : nil
     }
 
     private func end(_ ending: Session?, reason: PointerLockReleaseReason?) {
@@ -235,7 +227,7 @@ public enum PointerLockReleaseReason: Hashable, Sendable {
             let resolved = status == .success ? reason : .associationFailed(status)
             lastReleaseReason = resolved
             retired?.onRelease?(resolved)
-        case (nil, _), (_, nil): ()
+        case (nil, _), (_, nil): return
         }
     }
 
@@ -258,8 +250,12 @@ public enum PointerLockReleaseReason: Hashable, Sendable {
         case (let active?, nil, let tick?) where session === active:
             let accumulated = active.takeMotion()
             let delta = (driver.readDelta?()).map { CGVector(dx: CGFloat($0.x), dy: CGFloat($0.y)) } ?? accumulated
-            (delta == .zero || session !== active ? nil : active.onDelta)?(delta, tick)
-        default: ()
+            switch delta {
+            case .zero: return
+            case _ where session === active: active.onDelta(delta, tick)
+            default: return
+            }
+        case (.some, nil, .some), (nil, nil, _), (_, nil, nil): return
         }
     }
 }
@@ -333,13 +329,11 @@ private struct PointerLockModifier<Outline: Shape>: ViewModifier {
             case (nil, .some): sync()
             case (.some, nil): lock.unlock(reason: (unsafe view.window) == nil ? .viewDetached : .occluded)
             case (let prior?, let next?) where prior !== next: lock.unlock(reason: .viewDetached)
-            default: ()
+            default: return
             }
-        }.background {
-            wantsLock && !lock.isLocked
-                ? Color.clear.observeWindow(onEvent: { event, state in (event.reveals(state) || event == .activeSpaceChanged || event == .didEndSheet ? sync : nil)?() }).allowsHitTesting(false)
-                    .accessibilityHidden(true) : nil
-        }.suppressesPointerHover(lock.isLocked).overlay(alignment: alignment) {
+        }.background { wantsLock && !lock.isLocked ? Color.clear.observeWindow(onEvent: { _, _ in sync() }).allowsHitTesting(false).accessibilityHidden(true) : nil }.suppressesPointerHover(
+            lock.isLocked
+        ).overlay(alignment: alignment) {
             (lock.isLocked ? hint : nil).map { hint in
                 hint.font(theme.typography.caption).foregroundStyle(theme.colors.primary).padding(.horizontal, theme.spacing.sm).padding(.vertical, theme.spacing.xs).surface(surface, in: outline)
                     .padding(theme.spacing.sm).allowsHitTesting(false).accessibilityHidden(true).transition(.scale(theme.motion.scaleFadeFactor).combined(with: .opacity).respectingPolicy())
@@ -353,14 +347,14 @@ private struct PointerLockModifier<Outline: Shape>: ViewModifier {
     private func sync() {
         switch (wantsLock, lock.isLocked, host.view, (unsafe host.view?.window)) {
         case (false, true, _, _): lock.unlock()
-        case (true, false, let view?, let window?) where window.isVisible && window.isOnActiveSpace && window.occlusionState.contains(.visible) && !window.isBlockedByModalInput:
+        case (true, false, let view?, let window?) where window.isInteractiveForInput:
             lock.lock(
                 on: view, activity: renderActivity, onDelta: onDelta,
                 onRelease: { [locked = $isLocked, onRelease] reason in
                     locked.wrappedValue = false
                     onRelease?(reason)
                 })
-        default: ()
+        default: return
         }
     }
 }

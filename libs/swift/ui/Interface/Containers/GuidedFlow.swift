@@ -37,7 +37,7 @@ public struct GuidedFlow<ID: Hashable & Sendable, StepContent: View>: View {
     @Environment(\.guidedStepSubtitle) private var subtitleRole
 
     @State private var run = ActionRun()
-    @State private var accepted: ObjectIdentifier?
+    @State private var passed: ID?
     @State private var answer: GuidedFlowOutcome?
 
     @AccessibilityFocusState private var isTitleFocused: Bool
@@ -86,9 +86,9 @@ public struct GuidedFlow<ID: Hashable & Sendable, StepContent: View>: View {
             currentStepID = active?.id ?? currentStepID
             isTitleFocused = previous.last != shown.last
             restart()
-        }.onChange(of: accepted) { _, attempt in
-            let isCurrent = attempt != nil && attempt == run.progress.map(ObjectIdentifier.init) && active?.id == currentStepID && active?.canAdvance == true && answer == nil
-            accepted = nil
+        }.onChange(of: passed) { _, answered in
+            let isCurrent = answered == currentStepID && active?.canAdvance == true && answer == nil
+            passed = nil
             switch next {
             case let step? where isCurrent: move(to: step)
             case nil where isCurrent: finish(.completed)
@@ -123,11 +123,8 @@ public struct GuidedFlow<ID: Hashable & Sendable, StepContent: View>: View {
                 previous.map { step in Button(.back) { move(to: step) }.disabled(run.isRunning) }
                 skipped.map { step in Button(.skip) { move(to: step) }.disabled(run.isRunning) }
                 step.map { step in
-                    AsyncActionButton(label, run: run, cancelsOnDisappear: true, onFailure: { _ in }) { (progress: ProgressManager) async throws(any Error) in
-                        try await onAdvance(step)
-                        try Task.checkCancellation()
-                        accepted = run.progress === progress && currentStepID == step.id && answer == nil ? ObjectIdentifier(progress) : accepted
-                    }.disabled(!step.canAdvance || currentStepID != step.id).keyboardShortcut(.defaultAction)
+                    AsyncActionButton(label, run: run, cancelsOnDisappear: true, onSuccess: { passed = step.id }, onFailure: { _ in }) { () async throws(any Error) in try await onAdvance(step) }
+                        .disabled(!step.canAdvance || currentStepID != step.id).keyboardShortcut(.defaultAction)
                 }
             }
         }.disabled(answer != nil).padding(.horizontal, theme.spacing.contentPadding).padding(.top, theme.spacing.md).padding(.bottom, theme.spacing.contentPadding)
@@ -137,17 +134,13 @@ public struct GuidedFlow<ID: Hashable & Sendable, StepContent: View>: View {
 
     private func restart() {
         run.cancel()
-        (run, accepted) = (ActionRun(), nil)
+        run = ActionRun()
     }
 
     private func finish(_ outcome: GuidedFlowOutcome) {
-        switch answer {
-        case nil:
-            answer = outcome
-            run.cancel()
-            onFinish(outcome)
-        case .some: ()
-        }
+        answer = outcome
+        run.cancel()
+        onFinish(outcome)
     }
 }
 

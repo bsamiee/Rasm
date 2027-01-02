@@ -1,5 +1,6 @@
 internal import Algorithms
 internal import AppKit
+private import CasePathsCore
 internal import Color
 public import Foundation
 internal import MemberwiseInit
@@ -16,34 +17,68 @@ public enum RichTextCommand: CaseIterable, Hashable, Sendable {
     case clearFormatting
 
     fileprivate enum Mark {
-        case intent(MarkdownFormat)
+        case intent(InlinePresentationIntent)
         case line(WritableKeyPath<AttributeContainer, Text.LineStyle?>, native: WritableKeyPath<AttributeContainer, NSUnderlineStyle?>)
         case clear
+
+        var intent: InlinePresentationIntent {
+            switch self {
+            case .intent(let intent): intent
+            case .line, .clear: []
+            }
+        }
+
+        func isActive(in runs: [AttributeContainer]) -> Bool {
+            switch self {
+            case .intent(let intent): runs.allSatisfy { $0.inlinePresentationIntent?.contains(intent) == true }
+            case .line(let line, let native): runs.allSatisfy { $0[keyPath: line] != nil || $0[keyPath: native]?.isEmpty == false }
+            case .clear: false
+            }
+        }
+
+        func apply(to attributes: inout AttributeContainer, turningOn isOn: Bool) {
+            switch self {
+            case .intent(let intent):
+                let current = attributes.inlinePresentationIntent ?? []
+                attributes.inlinePresentationIntent = isOn ? current.union(intent) : current.subtracting(intent)
+                attributes.swiftUI.font = nil
+                attributes[NativeFont<String>.self] = nil
+            case .line(let line, let native):
+                attributes[keyPath: line] = isOn ? .single : nil
+                attributes[keyPath: native] = nil
+            case .clear:
+                attributes.inlinePresentationIntent = nil
+                attributes.swiftUI.font = nil
+                attributes.swiftUI.underlineStyle = nil
+                attributes.swiftUI.strikethroughStyle = nil
+                attributes.swiftUI.foregroundColor = nil
+                attributes.swiftUI.backgroundColor = nil
+                attributes[NativeFont<String>.self] = nil
+                attributes.appKit.underlineStyle = nil
+                attributes.appKit.strikethroughStyle = nil
+                attributes.appKit.foregroundColor = nil
+                attributes.appKit.backgroundColor = nil
+            }
+        }
     }
 
-    public var symbolName: String { traits.symbolName }
-    public var label: LocalizedStringResource { traits.label }
+    var markdown: MarkdownFormat? { traits.markdown }
+
+    fileprivate var traits: (label: (title: LocalizedStringResource, symbol: SystemSymbol), mark: Mark, markdown: MarkdownFormat?) {
+        switch self {
+        case .bold: ((.bold, .init("bold")), .intent(.stronglyEmphasized), .init(mark: "**", intent: .stronglyEmphasized))
+        case .italic: ((.italic, .init("italic")), .intent(.emphasized), .init(mark: "*", intent: .emphasized))
+        case .underline: ((.underline, .init("underline")), .line(\.underlineStyle, native: \.appKit.underlineStyle), nil)
+        case .strikethrough: ((.strikethrough, .init("strikethrough")), .line(\.strikethroughStyle, native: \.appKit.strikethroughStyle), .init(mark: "~~", intent: .strikethrough))
+        case .inlineCode: ((.inlineCode, .init("chevron.left.forwardslash.chevron.right")), .intent(.code), .init(mark: "`", intent: .code))
+        case .clearFormatting: ((.clearFormatting, .init("eraser")), .clear, nil)
+        }
+    }
+
+    public var label: (title: LocalizedStringResource, symbol: SystemSymbol) { traits.label }
 
     public static let markdown = allCases.filter { command in command.markdown != nil }
 
-    var markdown: MarkdownFormat? {
-        switch traits.mark {
-        case .intent(let format): format
-        case .line where self == .strikethrough: MarkdownFormat(mark: "~~", intent: .strikethrough)
-        case .line, .clear: nil
-        }
-    }
-
-    fileprivate var traits: (symbolName: String, label: LocalizedStringResource, mark: Mark) {
-        switch self {
-        case .bold: ("bold", .bold, .intent(.init(mark: "**", intent: .stronglyEmphasized)))
-        case .italic: ("italic", .italic, .intent(.init(mark: "*", intent: .emphasized)))
-        case .underline: ("underline", .underline, .line(\.underlineStyle, native: \.appKit.underlineStyle))
-        case .strikethrough: ("strikethrough", .strikethrough, .line(\.strikethroughStyle, native: \.appKit.strikethroughStyle))
-        case .inlineCode: ("chevron.left.forwardslash.chevron.right", .inlineCode, .intent(.init(mark: "`", intent: .code)))
-        case .clearFormatting: ("eraser", .clearFormatting, .clear)
-        }
-    }
 }
 
 @MemberwiseInit(.public, optionalsDefaultNil: true) public struct RichTextEditor: View {
@@ -84,11 +119,13 @@ public enum RichTextCommand: CaseIterable, Hashable, Sendable {
         formatted.apply(command, in: &selected)
         text.wrappedValue = formatted
         let accepted = text.wrappedValue
-        switch accepted {
-        case formatted where accepted.utf8.elementsEqual(formatted.utf8): selection.wrappedValue = selected
-        case original where accepted.utf8.elementsEqual(original.utf8): ()
-        default: selection.wrappedValue = selected.caret(from: formatted, in: accepted)
-        }
+        let next: AttributedTextSelection =
+            switch accepted {
+            case formatted where accepted.utf8.elementsEqual(formatted.utf8): selected
+            case original where accepted.utf8.elementsEqual(original.utf8): selection.wrappedValue
+            default: selected.caret(from: formatted, in: accepted)
+            }
+        selection.commit(next)
     }
 }
 
@@ -113,17 +150,28 @@ struct RichTextCommandBar: ViewModifier {
     func body(content: Content) -> some View {
         let shown = visibility == .visible || visibility == .automatic && hasFocus
         let editable = isEnabled && source?.isEditable != false && source?.document.hasActiveInput != true
-        let hidden = visibility == .hidden && editable
+        let routing: (source: (@MainActor (KeyboardShortcut) -> Bool)?, keys: Set<KeyEquivalent>) =
+            switch (visibility, source) {
+            case (.hidden, .some) where editable: (receive, [])
+            case (.hidden, nil) where editable: (nil, Set(commands.compactMap { shortcuts[$0]?.key }))
+            case (.hidden, _), (.automatic, _), (.visible, _): (nil, [])
+            @unknown default: (nil, [])
+            }
         VStack(alignment: .leading, spacing: 0) {
             (shown && !commands.isEmpty ? bar : nil).disabled(!editable)
-            content.focused($isEditorFocused).environment(\.editorBehavior.onCommandKey, hidden && source != nil ? receive : nil).onFieldKey(
-                hidden && source == nil ? Set(commands.compactMap { command in shortcuts[command]?.key }) : [], phases: .down
-            ) { press in isEditorFocused && receive(KeyboardShortcut(press.key, modifiers: press.heldModifiers)) }
+            content.focused($isEditorFocused).environment(\.editorBehavior.onCommandKey, routing.source).onFieldKey(routing.keys, phases: .down) { press in
+                isEditorFocused && receive(KeyboardShortcut(press.key, modifiers: press.heldModifiers))
+            }
         }.windowFocusScope()
     }
 
     private func receive(_ shortcut: KeyboardShortcut) -> Bool {
-        commands.first { command in shortcuts[command].map { binding in binding.key == shortcut.key && binding.modifiers == shortcut.modifiers } == true }.map(apply) != nil
+        let command = commands.first { shortcuts[$0] == shortcut }
+        switch command {
+        case let command?: apply(command)
+        case nil: return false
+        }
+        return true
     }
 
     private var bar: some View {
@@ -132,15 +180,16 @@ struct RichTextCommandBar: ViewModifier {
         let active = active(commands)
         return HStack(spacing: theme.spacing.xxs) {
             ForEach(commands, id: \.self) { command in
-                let isActive = active.contains(command)
+                let style: (ink: SolvedColorScheme.Role, wash: SurfaceStyle.Tier?, traits: AccessibilityTraits) =
+                    active.contains(command) ? (.accent, .wash(.selected), .isSelected) : (.primary, nil, [])
                 Button {
                     apply(command)
                 } label: {
-                    Image(systemName: command.symbolName).font(theme.typography.callout).foregroundStyle(theme.colors[isActive ? .accent : .primary]).frame(
-                        minWidth: metrics.commandButtonWidth, minHeight: metrics.commandButtonHeight
-                    ).contentShape(.rect).surface(isActive ? .wash(.selected) : nil, in: shape).accessibilityHidden(true)
-                }.buttonStyle(.plain).focused($focused, equals: command).focusEffectDisabled().focusVisibleRing(isFocused: focused == command).accessibilityLabel(Text(command.label))
-                    .accessibilityAddTraits(isActive ? .isSelected : []).keyboardShortcut(hasFocus ? shortcuts[command] : nil)
+                    Artwork.symbol(command.label.symbol).font(theme.typography.callout).foregroundStyle(theme.colors[style.ink]).frame(
+                        minWidth: metrics.commandButtonSize.width, minHeight: metrics.commandButtonSize.height
+                    ).contentShape(.rect).surface(style.wash, in: shape).accessibilityHidden(true)
+                }.buttonStyle(.plain).focused($focused, equals: command).focusEffectDisabled().focusVisibleRing(isFocused: focused == command).accessibilityLabel(Text(command.label.title))
+                    .accessibilityAddTraits(style.traits).keyboardShortcut(hasFocus ? shortcuts[command] : nil)
             }
             Spacer(minLength: 0)
         }.padding(theme.spacing.xxs).surface(surface, in: shape).padding(.bottom, theme.spacing.xs)
@@ -158,14 +207,7 @@ public struct RichTextFormatting: AttributedTextFormattingDefinition, Sendable {
 
     public init(commands: some Sequence<RichTextCommand> = RichTextCommand.allCases) { self.commands = Set(commands) }
 
-    private var emphasis: InlinePresentationIntent {
-        commands.reduce([]) { allowed, command in
-            switch command.traits.mark {
-            case .intent(let format): allowed.union(format.intent)
-            case .line, .clear: allowed
-            }
-        }
-    }
+    private var emphasis: InlinePresentationIntent { commands.reduce([]) { allowed, command in allowed.union(command.traits.mark.intent) } }
 
     public var body: some AttributedTextFormattingDefinition<AttributeScopes.SwiftUIAttributes> {
         AttributedTextFormatting.ValueConstraint(for: \.foregroundColor, values: [nil], default: nil)
@@ -185,14 +227,7 @@ extension AttributedTextSelection {
     public func activeCommands(in text: AttributedString, among commands: [RichTextCommand] = RichTextCommand.allCases) -> Set<RichTextCommand> {
         let selected = Array(attributes(in: text))
         let runs = selected.isEmpty ? [typingAttributes(in: text)] : selected
-        return Set(
-            commands.filter { command in
-                switch command.traits.mark {
-                case .intent(let format): runs.allSatisfy { run in run.inlinePresentationIntent?.contains(format.intent) ?? false }
-                case .line(let line, let native): runs.allSatisfy { run in run[keyPath: line] != nil || run[keyPath: native]?.isEmpty == false }
-                case .clear: false
-                }
-            })
+        return Set(commands.filter { command in command.traits.mark.isActive(in: runs) })
     }
 
     fileprivate func caret(from proposed: AttributedString, in accepted: AttributedString) -> Self {
@@ -209,30 +244,7 @@ extension AttributedTextSelection {
 extension AttributedString {
     public mutating func apply(_ command: RichTextCommand, in selection: inout AttributedTextSelection) {
         let isOn = selection.activeCommands(in: self, among: [command]).isEmpty
-        transformAttributes(in: &selection) { attributes in
-            switch command.traits.mark {
-            case .intent(let format):
-                let current = attributes.inlinePresentationIntent ?? []
-                attributes.inlinePresentationIntent = isOn ? current.union(format.intent) : current.subtracting(format.intent)
-                attributes.swiftUI.font = nil
-                attributes[NativeFont<String>.self] = nil
-            case .line(let line, let native):
-                attributes[keyPath: line] = isOn ? .single : nil
-                attributes[keyPath: native] = nil
-            case .clear:
-                attributes.inlinePresentationIntent = nil
-                attributes.swiftUI.font = nil
-                attributes.swiftUI.underlineStyle = nil
-                attributes.swiftUI.strikethroughStyle = nil
-                attributes.swiftUI.foregroundColor = nil
-                attributes.swiftUI.backgroundColor = nil
-                attributes[NativeFont<String>.self] = nil
-                attributes.appKit.underlineStyle = nil
-                attributes.appKit.strikethroughStyle = nil
-                attributes.appKit.foregroundColor = nil
-                attributes.appKit.backgroundColor = nil
-            }
-        }
+        transformAttributes(in: &selection) { attributes in command.traits.mark.apply(to: &attributes, turningOn: isOn) }
     }
 }
 

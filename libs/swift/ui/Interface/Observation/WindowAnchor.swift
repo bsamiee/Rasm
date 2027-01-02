@@ -6,7 +6,7 @@ public import SwiftUI
 private struct WindowAnchor: NSViewRepresentable {
     final class Anchor: NSView {
         var changed: (@MainActor (NSView, NSWindow?) -> Void)?
-        var followsLayout = true
+        var onLayout: (@MainActor (NSView, NSWindow?) -> Void)?
 
         override var isFlipped: Bool { true }
 
@@ -29,20 +29,21 @@ private struct WindowAnchor: NSViewRepresentable {
 
         override func setFrameOrigin(_ origin: NSPoint) {
             super.setFrameOrigin(origin)
-            report(layout: true)
+            onLayout?(self, visibleWindow)
         }
 
         override func setFrameSize(_ size: NSSize) {
             super.setFrameSize(size)
-            report(layout: true)
+            onLayout?(self, visibleWindow)
         }
 
         override func layout() {
             super.layout()
-            report(layout: true)
+            onLayout?(self, visibleWindow)
         }
 
-        func report(layout: Bool = false) { (layout && !followsLayout ? nil : changed)?(self, isHiddenOrHasHiddenAncestor ? nil : (unsafe window)) }
+        private var visibleWindow: NSWindow? { isHiddenOrHasHiddenAncestor ? nil : (unsafe window) }
+        func report() { changed?(self, visibleWindow) }
     }
 
     let followsLayout: Bool
@@ -51,17 +52,39 @@ private struct WindowAnchor: NSViewRepresentable {
     func makeNSView(context _: Context) -> Anchor { Anchor(frame: .zero) }
 
     func updateNSView(_ view: Anchor, context _: Context) {
-        view.followsLayout = followsLayout
+        view.onLayout = followsLayout ? changed : nil
         view.changed = changed
         view.report()
     }
 
-    static func dismantleNSView(_ view: Anchor, coordinator _: Void) { view.changed.take()?(view, nil) }
+    static func dismantleNSView(_ view: Anchor, coordinator _: Void) {
+        view.onLayout = nil
+        view.changed.take()?(view, nil)
+    }
+}
+
+private struct VisibleFrame: View {
+    @Environment(\.windowObserver) private var observer
+    let changed: @MainActor (CGRect?) -> Void
+
+    var body: some View {
+        let panel = observer?.visibility.isEffectivelyVisible == false ? CGRect.null : observer?.frame
+        GeometryReader { geometry in
+            let viewport = geometry.bounds(of: .scrollView) ?? .infinite
+            WindowAnchor(followsLayout: true) { view, window in
+                let visible = view.visibleRect.intersection(viewport)
+                let frame = visible.isEmpty ? nil : window.map { host in host.convertToScreen(view.convert(visible, to: nil)).intersection(panel ?? host.frame) }
+                changed(frame.flatMap { $0.isEmpty ? nil : $0 })
+            }
+        }
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension View {
+    public func onScreenFrameChange(_ changed: @escaping @MainActor (CGRect?) -> Void) -> some View { background { VisibleFrame(changed: changed).allowsHitTesting(false).accessibilityHidden(true) } }
+
     public func windowAnchor(followsLayout: Bool = true, _ changed: @escaping @MainActor (NSView, NSWindow?) -> Void) -> some View {
         background { WindowAnchor(followsLayout: followsLayout, changed: changed).allowsHitTesting(false).accessibilityHidden(true) }
     }

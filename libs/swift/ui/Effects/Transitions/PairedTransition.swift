@@ -167,7 +167,8 @@ extension TransitionFieldGrid {
     static func arguments(_ motion: Self?, _ guide: Self?, image: Image, cell: CGSize) -> [Shader.Argument] {
         let grids = [motion, guide].flatMap { grid -> [Shader.Argument] in
             let samples = grid?.samples ?? []
-            let values = Span<Float>(viewing: samples.span.bytes).withUnsafeBufferPointer { buffer in unsafe Array(buffer) }
+            let scalars = Span<Float>(viewing: samples.span.bytes)
+            let values = scalars.indices.map { scalars[$0] }
             return [.floatArray(values), .float2(Float(grid?.columns ?? 0), Float(grid?.rows ?? 0))]
         }
         return grids + EffectDraw.destinationColorProbes.map(Shader.Argument.color) + [.image(image), .float2(cell)]

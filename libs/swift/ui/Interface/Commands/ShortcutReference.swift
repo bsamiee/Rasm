@@ -71,7 +71,7 @@ private struct ShortcutResults: View {
     private func row(_ listing: ShortcutListing, match: SearchMatcher.Match?) -> some View {
         let (title, subtitle) = listing.candidate.emphasized(match)
         return VStack(alignment: .leading, spacing: 0) {
-            CollectionRow(title, subtitle: subtitle, icon: listing.command.icon, trailing: { ForEach(listing.shortcuts, id: \.offset) { shortcut in ShortcutBadge(printed: shortcut.printed) } })
+            CollectionRow(title, subtitle: subtitle, icon: listing.command.icon, trailing: { ForEach(listing.shortcuts, id: \.offset) { shortcut in ShortcutBadge(shortcut.legends) } })
             ForEach(listing.taken, id: \.offset) { taken in
                 Text("\(taken.printed) runs “\(Text(taken.owner))”", bundle: .module).textRole(.caption).foregroundStyle(theme.colors.warning).padding(.horizontal, theme.spacing.sm)
             }
@@ -83,7 +83,7 @@ private struct ShortcutListing: Identifiable {
     let command: Command
     let section: LocalizedStringResource
     let sectionOffset: Int
-    let shortcuts: [(offset: Int, printed: String)]
+    let shortcuts: [(offset: Int, legends: [String])]
     let taken: [(offset: Int, printed: String, owner: LocalizedStringResource)]
     let candidate: SearchableCandidate
 
@@ -110,11 +110,11 @@ extension CommandCenter {
                 command -> ShortcutListing? in
                 let (available, blocked) = command.shortcuts.enumerated().compactMap { offset, shortcut in
                     let owner = ahead.firstNonNil { $0.inventory.command(runBy: shortcut) } ?? inventory.command(runBy: shortcut)
-                    return owner.map { (offset: offset, printed: ShortcutDisplayFormatter.format(shortcut, on: layout), owner: $0.id == command.id ? nil : $0.title) }
+                    return owner.map { (offset: offset, display: ShortcutDisplayFormatter.display(shortcut, on: layout), owner: $0.id == command.id ? nil : $0.title) }
                 }.partitioned { $0.owner != nil }
-                let shortcuts = available.map { (offset: $0.offset, printed: $0.printed) }
-                let taken = blocked.compactMap { claim in claim.owner.map { (offset: claim.offset, printed: claim.printed, owner: $0) } }
-                let printed = shortcuts.map(\.printed) + taken.map(\.printed)
+                let shortcuts = available.map { (offset: $0.offset, legends: $0.display.legends) }
+                let taken = blocked.compactMap { entry in entry.owner.map { (offset: entry.offset, printed: entry.display.printed, owner: $0) } }
+                let printed = available.map(\.display.printed) + taken.map(\.printed)
                 return printed.isEmpty
                     ? nil
                     : ShortcutListing(

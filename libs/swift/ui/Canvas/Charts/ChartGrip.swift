@@ -7,9 +7,10 @@ internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MainActor private struct ChartGrip<ID: Hashable & Sendable>: Identifiable {
+@MainActor struct ChartGrip<ID: Hashable & Sendable>: Identifiable {
     let handle: ChartHandle<ID>
     let session: EditSession<SIMD2<Double>>
+    let adjustment: EditSession<SIMD2<Double>>
     let revision: UUID?
     let value: SIMD2<Double>
     let axes: Axis.Set
@@ -29,7 +30,9 @@ internal import SwiftUI
 
     init(_ handle: ChartHandle<ID>, active: Binding<ID?>?, proxy: ChartProxy, mapping: ChartDomains.Mapping, direction: LayoutDirection, size: CGFloat, reach: CGFloat, radius: CGFloat?) {
         self.handle = handle
-        session = active.map { handle.point.editing($0, as: handle.id) } ?? handle.point
+        func editing(_ point: EditSession<SIMD2<Double>>) -> EditSession<SIMD2<Double>> { active.map { point.editing($0, as: handle.id) } ?? point }
+        session = editing(handle.point)
+        adjustment = handle.adjustment.map(editing) ?? session
         (revision, value) = (session.revision, session.value)
         (axes, reversed) = handle.directions(for: mapping, in: direction)
         let shape = radius.map { AnyShape(RoundedRectangle(cornerRadius: max(0, $0))) } ?? (handle.edge == nil ? AnyShape(Circle()) : AnyShape(Rectangle()))
@@ -49,7 +52,7 @@ internal import SwiftUI
     func reads(_ center: CGPoint, in frames: ChartPlotFrames, on proxy: ChartProxy) -> Bool { parts.allSatisfy { handle.value(at: center, on: handle.tracks[$0], of: proxy, in: frames) != nil } }
 }
 
-@MainActor private final class ChartPress<ID: Hashable & Sendable> {
+@MainActor final class ChartPress<ID: Hashable & Sendable> {
     let source = UUID()
     let contact: Contact
     let grip: ChartGrip<ID>
@@ -58,6 +61,7 @@ internal import SwiftUI
     let mapping: ChartDomains.Mapping
     let drag: Drag.Configuration
     private var hold: EditSession<SIMD2<Double>>?
+    private var requested: SIMD2<Double>
     private var accepted: SIMD2<Double>
     private var cursor: SIMD2<Double>
     private var bypassesAttraction: Bool
@@ -69,7 +73,7 @@ internal import SwiftUI
     ) {
         (self.contact, self.grip, self.suggestion) = (contact, grip, suggestion)
         (self.domains, self.mapping, self.drag) = (domains, mapping, drag)
-        (accepted, cursor) = (grip.value, SIMD2(center.x, center.y))
+        (requested, accepted, cursor) = (grip.value, grip.value, SIMD2(center.x, center.y))
         bypassesAttraction = metrics.response(to: contact.modifiers).bypassesAttraction
     }
 
@@ -102,27 +106,28 @@ internal import SwiftUI
         let moved: Axis.Set = [place.x != cursor.x ? .horizontal : [], place.y != cursor.y ? .vertical : []]
         let affected = next.bypassesAttraction == bypassesAttraction ? moved : moved.union(touched)
         let target = CGPoint(x: place.x, y: place.y)
-        let live = current.session.value
+        let prior = grip.parts.count == 2 ? requested : current.session.value
         func proposed(_ index: Int) -> Double {
             switch index {
             case grip.parts:
                 let track = current.handle.tracks[index]
-                let axis: Axis.Set = track.axis == .horizontal ? .horizontal : .vertical
+                let axis: Axis.Set = track.axis.dimensions.axes
                 let raw = affected.contains(axis) ? current.handle.value(at: target, on: track, of: proxy, in: mapping.frames) : nil
                 return raw.map { value in
                     let result = track.admitted.snap(value, bypassingAttraction: next.bypassesAttraction)
                     let changes = moved.contains(axis) || result != track.admitted.snap(value, bypassingAttraction: bypassesAttraction)
-                    return changes ? result : live[index]
-                } ?? live[index]
-            default: return live[index]
+                    return changes ? result : prior[index]
+                } ?? prior[index]
+            default: return prior[index]
             }
         }
         let pair = SIMD2<Double>(proposed(0), proposed(1))
         (cursor, bypassesAttraction) = (place, next.bypassesAttraction)
         touched.formUnion(moved)
         switch pair {
-        case live: return true
+        case prior: return true
         default:
+            requested = pair
             hold = hold ?? current.session.claim()
             let editor = owns() && hold?.isCurrent(for: current.session) == true ? hold : nil
             editor?.set(pair)
@@ -260,7 +265,7 @@ struct ChartHandles<ID: Hashable & Sendable>: ViewModifier {
             case let action?: { @MainActor [id = grip.id] in action(id) }
             case nil: nil
             }
-        let element = AdjustingElement(session: grip.session, parts: grip.handle.tracks, pointer: .position(), part: grip.part, reversedAxes: grip.reversed, actions: actions(for: grip, edit: edit))
+        let element = AdjustingElement(session: grip.adjustment, parts: grip.handle.tracks, pointer: .position(), part: grip.part, reversedAxes: grip.reversed, actions: actions(for: grip, edit: edit))
         let symbol = grip.shape.fill(fill).stroke(ring, lineWidth: width).overlay { if selected || live { grip.shape.stroke(background, lineWidth: hairline).padding(max(hairline, style.ringWidth)) } }
             .frame(width: size, height: size).contentShape(.focusEffect, grip.shape)
         return symbol.modifier(element).accessibilityRotorEntry(id: grip.id, in: space).accessibilityAddTraits(selected ? .isSelected : []).focused($focus, equals: .grip(grip.id))
@@ -290,7 +295,7 @@ struct ChartHandles<ID: Hashable & Sendable>: ViewModifier {
 
     private func actions(for grip: ChartGrip<ID>, edit: (@MainActor () -> Void)?) -> [(title: Text, action: @MainActor () -> Void)] {
         func action(_ title: Text, _ perform: @escaping @MainActor () -> Void) -> (Text, @MainActor () -> Void) { (title, { activate(grip, action: perform) }) }
-        let reset = grip.handle.reset.map { title in action(title) { onClick(grip.id, theme.adjustment.reset, 1) } }
+        let reset = grip.handle.reset.map { action($0.title, $0.action) }
         let entry = edit.map { action(Text("Edit Value", bundle: .module), $0) }
         let recommendation = grip.handle.recommendation.map { action($0.title, $0.action) }
         return [reset, entry, recommendation].compactMap(\.self)
@@ -398,6 +403,8 @@ struct ChartHandles<ID: Hashable & Sendable>: ViewModifier {
                 }
                 activate(recommendation, action: recommendation?.handle.recommendation?.action)
                 clicked = available(grip) ? held : nil
+            case (let grip?, 1, _) where grip.handle.reset != nil && !theme.adjustment.reset.isEmpty && contact.modifiers.isSuperset(of: theme.adjustment.reset):
+                activate(grip, action: grip.handle.reset?.action)
             case (let grip?, 1, _):
                 onClick(grip.id, contact.modifiers, contact.clickCount)
                 clicked = held.isPlain && available(grip) ? held : nil

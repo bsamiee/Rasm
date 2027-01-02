@@ -74,12 +74,12 @@ extension InstanceEvent.Change {
         expectNoDifference(announcements, [true, false, false, false])
         expectNoDifference(held?[process]?.owners, Set(borrowers + [.retained]))
 
-        await SessionRegistry.HeldSession.detach(borrowers[0], for: process, matching: session, from: &held)?.retireIfUnused()
+        await SessionRegistry.HeldSession.detach(borrowers[0], for: process, matching: session, from: &held)?.unused?.retire()
         expectNoDifference(held?[process]?.owners, [.retained, borrowers[1]])
-        await SessionRegistry.HeldSession.detach(borrowers[1], for: process, matching: session, from: &held)?.retireIfUnused()
+        await SessionRegistry.HeldSession.detach(borrowers[1], for: process, matching: session, from: &held)?.unused?.retire()
         expectNoDifference(held?[process]?.owners, [.retained])
         let last = try #require(SessionRegistry.HeldSession.detach(.retained, for: process, matching: session, from: &held))
-        async let retired: Void = last.retireIfUnused()
+        async let retired: Void = last.retire()
         _ = await last.stop.stream.first { _ in true }
         last.finish(for: process, in: &held)
         await retired
@@ -226,8 +226,8 @@ extension InstanceEvent.Change {
         var reports = SessionRegistry.Reports()
         let close = InstanceEvent(instance: process, sequence: 5, at: .testEpoch, change: .closed(container: 1, kind: .window, title: nil, front: nil))
         let open = InstanceEvent(instance: process, sequence: 1, at: .testEpoch, change: .opened(container: 1, kind: .window, title: nil, text: [], buttons: []))
-        _ = reports.append(.event(close), referenceScope: previous)
-        _ = reports.append(.event(open), referenceScope: current)
+        reports.append(.event(close), referenceScope: previous)
+        reports.append(.event(open), referenceScope: current)
         let queued = try reports.notifications.map { try JSONValue(encoding: $0) }
         expectNoDifference(queued.map { $0["referenceScope"]?.string }, [previous.uuidString, current.uuidString])
         expectNoDifference(queued.map { $0["read"]?["sequence"] }, [.integer(5), .integer(1)])
@@ -242,7 +242,7 @@ extension InstanceEvent.Change {
             (snapshot("main", at: 10, page: ["save", "print"]), next), (snapshot("main", at: 11, page: ["print", "save"]), next), (snapshot("main", at: 12, page: ["save", "close"]), next)
         ]
         var reports = SessionRegistry.Reports()
-        readings.forEach { reading in _ = reports.append(.observation(reading.snapshot), referenceScope: reading.scope) }
+        readings.forEach { reading in reports.append(.observation(reading.snapshot), referenceScope: reading.scope) }
         let kept = reports.observations.sorted { first, second in first.key < second.key }.map(\.value)
         let expected = readings.enumerated().compactMap { index, reading in [2, 10].contains(index) ? nil : reading }
         expectNoDifference(kept.map(\.snapshot.observation.at), expected.map(\.snapshot.observation.at))

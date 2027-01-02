@@ -1,6 +1,10 @@
+internal import AsyncAlgorithms
 internal import CasePathsCore
+internal import Concurrency
 internal import CustomDump
+internal import Encoding
 internal import Foundation
+internal import Privacy
 internal import ServiceManagement
 internal import Synchronization
 internal import TestSupport
@@ -18,6 +22,19 @@ private let updates: [(code: Data?, removal: Int?, refusesRegistration: Bool, ou
     (Data([2]), kSMErrorJobNotFound, false, .registered, ["unregister", "register"], .renewed)
 ]
 
+private let follows: [(requests: [Bool], granted: SMAppService.Status, log: [String])] = [
+    ([true], .enabled, ["register", "relaunch off"]), ([true, false], .enabled, ["register", "relaunch off", "unregister"]), ([true], .requiresApproval, ["register", "settings"]),
+    ([false, true], .requiresApproval, ["register", "settings"])
+]
+
+private let refusals: [(code: Int, refusal: LaunchdService.Refusal)] = [
+    (kSMErrorLaunchDeniedByUser, .overridden), (kSMErrorAuthorizationFailure, .unauthorized), (kSMErrorInvalidSignature, .damaged), (kSMErrorInternalFailure, .incomplete)
+]
+
+private let approvals: [(status: SMAppService.Status, access: Permission.Status)] = [
+    (.enabled, .granted), (.requiresApproval, .awaitingApproval), (.notRegistered, .notDetermined), (.notFound, .unavailable)
+]
+
 private final class Registry: Sendable {
     struct State: Sendable {
         var status = SMAppService.Status.notRegistered
@@ -25,15 +42,19 @@ private final class Registry: Sendable {
         var code: Data? = Data([1])
         var refusedRemoval: Int?
         var refusesRegistration = false
-        var stored: Data?
+        var isPermanent = true
+        var runsInstalledCode = true
+        var records: [LaunchdService.Kind: Data] = [:]
         var log: [String] = []
+
+        mutating func record(_ call: String) { log.append(call) }
     }
 
     let state = Mutex(State())
 
     func operations(for bundle: URL) -> LaunchdService.Operations {
         LaunchdService.Operations(
-            bundle: bundle, isReadOnly: { _ in false }, status: { [self] _ in state.withLock(\.status) },
+            bundle: bundle, isApplication: true, isPermanent: { [self] _ in state.withLock(\.isPermanent) }, status: { [self] _ in state.withLock(\.status) },
             register: { [self] _ in
                 let refusal: Refusal? = state.withLock { held in
                     held.log.append("register")
@@ -55,7 +76,9 @@ private final class Registry: Sendable {
                 case let code?: code
                 case nil: throw Refusal("code")
                 }
-            }, stored: { [self] _ in state.withLock(\.stored) }, save: { [self] fingerprint, _ in state.withLock { $0.stored = fingerprint } })
+            }, runsInstalledCode: { [self] _ in state.withLock(\.runsInstalledCode) }, records: { [self] in state.withLock(\.records) },
+            save: { [self] records in state.withLock { $0.records = records } }, openSettings: { [self] in state.withLock { $0.record("settings") } },
+            disableRelaunch: { [self] in state.withLock { $0.record("relaunch off") } })
     }
 }
 
@@ -69,14 +92,13 @@ func declare(_ label: String, _ keys: String, in bundle: URL) throws {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.temporaryFolder) struct LaunchdServiceTests {
-    @Test(arguments: [("/private/var/folders/x/AppTranslocation/4F1C/d/Editor.app", false, false), ("/Volumes/Editor/Editor.app", true, false), ("/Applications/Editor.app", false, true)])
-    func aBundleThatCanDisappearRegistersNothing(path: String, isReadOnly: Bool, isPermanent: Bool) {
-        let bundle = URL(filePath: path, directoryHint: .isDirectory)
-        let place = Result { () throws(HostingError) in
-            try LaunchdService.requirePermanentPlace(of: bundle) { _ in isReadOnly }
-            return true
-        }
-        expectNoDifference(place[case: \.failure]?[case: \.temporaryPlace], isPermanent ? nil : bundle)
+    @Test func aBundleThatCanDisappearRegistersNothing() async throws {
+        let registry = Registry()
+        registry.state.withLock { $0.isPermanent = false }
+        let bundle = try TemporaryFolder.current.url
+        let refused = await Result { () async throws(HostingError) in try await LaunchdService.mainApp.register(.request, using: registry.operations(for: bundle)) }
+        expectNoDifference(refused[case: \.failure]?[case: \.temporaryPlace], bundle)
+        expectNoDifference(registry.state.withLock(\.log), [])
     }
 
     @Test func aPlistRemovedWhileItsFolderIsReadLeavesItsNeighbors() throws {
@@ -89,6 +111,45 @@ func declare(_ label: String, _ keys: String, in bundle: URL) throws {
         expectNoDifference(services.map(\.label), ["first", "third"])
     }
 
+    @Test func theServiceNameComesFromTheMachEntryAndAmbiguityIsReported() async throws {
+        let root = try TemporaryFolder.current.url
+        let services = "<key>MachServices</key><dict><key>disabled</key><false/><key>com.example.input</key><dict/></dict>"
+        try declare("agent", "<key>Program</key><string>/usr/bin/true</string>" + services, in: root)
+        let agents = root.appending(components: "Contents", "Library", "LaunchAgents")
+        let daemons = root.appending(components: "Contents", "Library", "LaunchDaemons")
+        try FileManager.default.moveItem(at: agents, to: daemons)
+        let endpoint = try await LaunchdService.daemon(in: root)
+        expectNoDifference(endpoint.name, "com.example.input")
+        expectNoDifference(endpoint.service.label, "agent")
+        try FileManager.default.copyItem(at: daemons.appending(component: "agent.plist"), to: daemons.appending(component: "second.plist"))
+        await #expect(throws: HostingError.self) { try await LaunchdService.daemon(in: root) }
+        let selected = try await LaunchdService.daemon(in: root) { job, _ in job.kind == .daemon(plistName: "second.plist") }
+        expectNoDifference(selected.service.kind, .daemon(plistName: "second.plist"))
+    }
+
+    @Test func aToolCannotRegisterAsAnApplication() async throws {
+        let registry = Registry()
+        var operations = try registry.operations(for: TemporaryFolder.current.url)
+        operations.isApplication = false
+        let failure = await Result { () async throws(HostingError) in try await LaunchdService.mainApp.register(.request, using: operations) }.failure
+        #expect(failure?.is(\.invalidBundle) == true)
+        expectNoDifference(registry.state.withLock(\.log), [])
+    }
+
+    @Test func aJobKeepsRunningWhenItsClientCannotStop() async throws {
+        let root = try TemporaryFolder.current.url
+        try declare("example.agent", "<key>BundleProgram</key><string>Contents/MacOS/Agent</string>", in: root)
+        let service = try #require(LaunchdService.declared(in: root).first)
+        let registry = Registry()
+        let operations = registry.operations(for: root)
+        try await service.register(.enable, using: operations)
+        registry.state.withLock { held in held.code = Data([2]) }
+        let failure = await Result { () async throws(HostingError) in try await service.register(.enable, using: operations, beforeReplacing: { () async throws(HostingError) in throw .cancelled }) }
+            .failure
+        #expect(failure?.isCancellation == true)
+        expectNoDifference(registry.state.withLock(\.log), ["register"])
+    }
+
     @Test(arguments: updates) private func changedCodeReplacesItsJobAndAFailureKeepsWhatStillRuns(
         code: Data?, removal: Int?, refusesRegistration: Bool, outcome: LaunchdService.Registration?, log: [String], fingerprint: Fingerprint
     ) async throws {
@@ -97,16 +158,16 @@ func declare(_ label: String, _ keys: String, in bundle: URL) throws {
         let service = try #require(LaunchdService.declared(in: root).first)
         let registry = Registry()
         let operations = registry.operations(for: root)
-        let registration = try await service.register(using: operations)
+        let registration = try await service.register(.enable, using: operations)
         expectNoDifference(registration, .registered)
         let original = try #require(
             registry.state.withLock { held in
                 (held.log, held.code, held.refusedRemoval, held.refusesRegistration) = ([], code, removal, refusesRegistration)
-                return held.stored
+                return held.records.values.first
             })
-        let updated = await Result { () async throws(HostingError) in try await service.register(using: operations) }
+        let updated = await Result { () async throws(HostingError) in try await service.register(.enable, using: operations) }
         expectNoDifference(updated[case: \.success], outcome)
-        let (seen, stored) = registry.state.withLock { held in (held.log, held.stored) }
+        let (seen, stored) = registry.state.withLock { held in (held.log, held.records.values.first) }
         expectNoDifference(seen, log)
         switch fingerprint {
         case .kept: expectNoDifference(stored, original)
@@ -115,13 +176,114 @@ func declare(_ label: String, _ keys: String, in bundle: URL) throws {
         }
     }
 
-    @Test func aJobAPersonHasNotApprovedIsAskedForOnce() async throws {
+    @Test(arguments: [false, true]) func aJobWaitingForApprovalOpensSettingsOnlyWhenAPersonAsks(isRequested: Bool) async throws {
         let registry = Registry()
         registry.state.withLock { $0.granted = .requiresApproval }
         let operations = try registry.operations(for: TemporaryFolder.current.url)
         let helper = LaunchdService.loginItem(identifier: "com.example.helper")
-        let registrations = try await [helper.register(using: operations), helper.register(using: operations)]
-        expectNoDifference(registrations, [.requestedApproval, .awaitingApproval])
+        let registrations = try await [helper.register(isRequested ? .request : .enable, using: operations), helper.register(isRequested ? .request : .enable, using: operations)]
+        expectNoDifference(registrations, [.awaitingApproval, .awaitingApproval])
+        expectNoDifference(registry.state.withLock(\.log), isRequested ? ["register", "settings", "settings"] : ["register"])
+    }
+
+    @Test func refreshingCannotEnableAJobThatWasRemoved() async throws {
+        let registry = Registry()
+        let operation = try registry.operations(for: TemporaryFolder.current.url)
+        let result = try await LaunchdService.mainApp.register(.refresh, using: operation)
+        expectNoDifference(result, .unchanged)
+        expectNoDifference(registry.state.withLock(\.log), [])
+    }
+
+    @Test func approvalRevokedDuringDrainPreventsReplacement() async throws {
+        let root = try TemporaryFolder.current.url
+        try declare("example.agent", "<key>BundleProgram</key><string>Contents/MacOS/Agent</string>", in: root)
+        let service = try #require(LaunchdService.declared(in: root).first)
+        let registry = Registry()
+        let operations = registry.operations(for: root)
+        try await service.register(.request, using: operations)
+        registry.state.withLock { $0.code = Data([2]) }
+        let result = try await service.register(.refresh, using: operations) { registry.state.withLock { $0.status = .requiresApproval } }
+        expectNoDifference(result, .awaitingApproval)
         expectNoDifference(registry.state.withLock(\.log), ["register"])
+    }
+
+    @Test(arguments: follows) func eachRequestIsAppliedInOrder(requests: [Bool], granted: SMAppService.Status, log: [String]) async throws {
+        let registry = Registry()
+        registry.state.withLock { $0.granted = granted }
+        let operations = try registry.operations(for: TemporaryFolder.current.url)
+        await LaunchdService.mainApp.follow(requests.async, using: operations) { _, refusal in #expect(refusal == nil) }
+        expectNoDifference(registry.state.withLock(\.log), log)
+    }
+
+    @Test func aRefusalStandsUntilTheNextRequestSucceeds() async throws {
+        let registry = Registry()
+        registry.state.withLock { $0.refusesRegistration = true }
+        let operations = try registry.operations(for: TemporaryFolder.current.url)
+        let (requests, request) = AsyncStream<Bool>.makeStream()
+        let reports = Recorded<Bool>()
+        request.yield(true)
+        await LaunchdService.loginItem(identifier: "com.example.helper").follow(requests, using: operations) { _, refusal in
+            reports.append(refusal != nil)
+            registry.state.withLock { $0.refusesRegistration = false }
+            switch reports.elements.count {
+            case 1: request.yield(true)
+            default: request.finish()
+            }
+        }
+        expectNoDifference(reports.elements, [true, false])
+        expectNoDifference(registry.state.withLock(\.log), ["register", "register"])
+    }
+
+    @Test(arguments: refusals) func aRefusalKeepsItsCauseAndNamesWhatToDo(code: Int, refusal: LaunchdService.Refusal) async throws {
+        let root = try TemporaryFolder.current.url
+        try declare("example.agent", "<key>BundleProgram</key><string>Contents/MacOS/Agent</string>", in: root)
+        let service = try #require(LaunchdService.declared(in: root).first)
+        let registry = Registry()
+        registry.state.withLock { held in (held.status, held.runsInstalledCode, held.refusedRemoval) = (.enabled, false, code) }
+        let refused = await Result { () async throws(HostingError) in try await service.register(.enable, using: registry.operations(for: root)) }.failure
+        expectNoDifference(refused?[case: \.registration]?.1, refusal)
+        expectNoDifference((refused?[case: \.registration]?.cause).map(\.code), code)
+        #expect(refused?.recoverySuggestion != nil)
+    }
+
+    @Test(arguments: [(true, LaunchdService.Registration.unchanged, []), (false, .registered, ["unregister", "register"])] as [(Bool, LaunchdService.Registration, [String])])
+    func aRunningJobWithNoRecordIsReplacedOnlyWhereItRunsOlderCode(runsInstalledCode: Bool, registration: LaunchdService.Registration, log: [String]) async throws {
+        let root = try TemporaryFolder.current.url
+        try declare("example.agent", "<key>BundleProgram</key><string>Contents/MacOS/Agent</string>", in: root)
+        let service = try #require(LaunchdService.declared(in: root).first)
+        let registry = Registry()
+        registry.state.withLock { held in (held.status, held.runsInstalledCode) = (.enabled, runsInstalledCode) }
+        let operations = registry.operations(for: root)
+        let adopted = try await service.register(.enable, using: operations)
+        expectNoDifference(adopted, registration)
+        let repeated = try await service.register(.enable, using: operations)
+        expectNoDifference(repeated, .unchanged)
+        expectNoDifference(registry.state.withLock(\.log), log)
+    }
+
+    @Test(arguments: [(SMAppService.Status.enabled, ["relaunch off"]), (.notRegistered, [])] as [(SMAppService.Status, [String])]) func anAppItsLoginItemStartsIsNotReopenedAtLoginToo(
+        status: SMAppService.Status, log: [String]
+    ) async throws {
+        let registry = Registry()
+        registry.state.withLock { $0.status = status }
+        await LaunchdService.mainApp.disableRelaunch(using: try registry.operations(for: TemporaryFolder.current.url))
+        expectNoDifference(registry.state.withLock(\.log), log)
+    }
+
+    // --- [APPROVAL]
+
+    @Test(arguments: approvals) func eachRegistrationStatesItsOwnAccess(status: SMAppService.Status, access: Permission.Status) async throws {
+        let root = try TemporaryFolder.current.url
+        try declare("example.agent", "<key>BundleProgram</key><string>Contents/MacOS/Agent</string>", in: root)
+        let service = try #require(LaunchdService.declared(in: root).first)
+        let registry = Registry()
+        registry.state.withLock { $0.status = status }
+        let permission = service.permission(title: "Agent", using: registry.operations(for: root))
+        let read = await permission.currentStatus()
+        expectNoDifference(read, access)
+        expectNoDifference(permission.id, .launchdJob("example.agent"))
+        try FileManager.default.removeItem(at: root.appending(component: "Contents"))
+        let afterRemoval = await permission.currentStatus()
+        expectNoDifference(afterRemoval, access)
     }
 }

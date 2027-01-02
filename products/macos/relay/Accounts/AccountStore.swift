@@ -20,6 +20,13 @@ internal import Tracing
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @Observable final class AccountStore {
+    private nonisolated struct Document: Codable, Equatable, Sendable {
+        var records: IdentifiedArrayOf<AccountRecord> = []
+        var directory: URL?
+
+        @MainActor func recording(_ accounts: IdentifiedArrayOf<AccountModel>) -> Self { Self(records: IdentifiedArray(uniqueElements: accounts.map(\.record)), directory: directory) }
+    }
+
     @TaskLocal private static var span: (any Span)?
 
     @CasePathable enum Phase {
@@ -44,20 +51,23 @@ internal import Tracing
     private let readers: AsyncLock<Never>
     private let saves = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
     private let locations: FileLocations
-    private let file: AccountFile
+    private let file: DocumentModel<Document>
     private let tracer: any Tracer
     let now: () -> Date
     private let logger = Logger(label: String(reflecting: AccountStore.self))
 
     init(state: URL, concurrentReads: Int = 2, tracer: any Tracer = InstrumentationSystem.tracer, now: @escaping () -> Date = { .now }) {
         let locations = FileLocations(state: state)
-        (self.locations, file, readers) = (locations, AccountFile(locations.accountsFile), AsyncLock(width: concurrentReads))
+        (self.locations, readers) = (locations, AsyncLock(width: concurrentReads))
+        file = DocumentModel(
+            .file(locations.accountsFile), initial: Document(), options: .init(format: .json(encoder: JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes, .prettyPrinted]))))
         (self.tracer, self.now, signInsCheckedAt) = (tracer, now, now())
-        do throws(AccountError) {
-            accounts = try IdentifiedArray(uniqueElements: file.load().map { record in AccountModel(record) })
+        switch file.failure {
+        case nil:
+            accounts = IdentifiedArray(uniqueElements: file.records.map { record in AccountModel(record) })
             logger.notice("loaded accounts", metadata: ["count": .stringConvertible(accounts.count), "directory": "\(state.path(percentEncoded: false), privacy: .private)"])
-        } catch {
-            phase = .unavailable(error)
+        case let error?:
+            phase = .unavailable(AccountError(error))
             logger.error("accounts load failed", error: error)
         }
     }
@@ -468,7 +478,7 @@ internal import Tracing
             connected = target
         case nil: connected = AccountModel(.init(account: Account(id: id, provider: client.provider, identity: identity)))
         }
-        try await file.save({ records(of: inserting(connected)) }, publishing: { accounts = inserting(connected) })
+        do throws(FileError) { try await file.save({ current in current.recording(inserting(connected)) }) { _ in accounts = inserting(connected) } } catch { throw AccountError(error) }
         logger.notice("signed in account", metadata: connected.account.metadata())
         switch active(client.provider) {
         case .some: break
@@ -671,10 +681,8 @@ internal import Tracing
         }
     }
 
-    private func records(of accounts: IdentifiedArrayOf<AccountModel>) -> IdentifiedArrayOf<AccountRecord> { IdentifiedArray(uniqueElements: accounts.map(\.record)) }
-
     private func save() async {
-        do throws(AccountError) { try await file.save { phase.is(\.stopping) || phase.is(\.ready) && !isRefreshing ? records(of: accounts) : nil } } catch {
+        do throws(FileError) { try await file.save({ current in phase.is(\.stopping) || phase.is(\.ready) && !isRefreshing ? current.recording(accounts) : nil }) } catch {
             logger.error("accounts save failed", error: error)
         }
     }

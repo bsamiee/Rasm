@@ -23,6 +23,14 @@ internal import MemberwiseInit
         case skip(by: Duration)
     }
 
+    public struct Identity: Hashable, Sendable {
+        public let application: String
+        public let identifier: String?
+        public let title: String
+        public let artist: String?
+        public let album: String?
+    }
+
     public let application: String
     public let title: String
     public var artist: String? = nil
@@ -33,6 +41,8 @@ internal import MemberwiseInit
     public var isPlaying: Bool = false
     public var trackIdentifier: String? = nil
     public var artworkURL: URL? = nil
+
+    public var identity: Identity { Identity(application: application, identifier: trackIdentifier, title: title, artist: artist, album: album) }
 
     public func elapsed(at now: Date) -> TimeInterval? { position.flatMap { Self.bounded($0.projected(at: now), duration: duration) } }
     public func seekTarget(by offset: Duration, at now: Date) -> TimeInterval? { seek(by: offset, at: now)?.target }

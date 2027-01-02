@@ -1,6 +1,4 @@
-internal import AppKit
 internal import AsyncAlgorithms
-internal import Atomics
 internal import Concurrency
 internal import CoreGraphics
 internal import Desktop
@@ -11,308 +9,360 @@ internal import IdentifiedCollections
 internal import InputMapping
 internal import Observation
 internal import Pointer
-internal import Synchronization
 internal import Tagged
+internal import Trackpad
 internal import WindowControl
 internal import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+nonisolated struct Attachment: Equatable, Sendable {
+    let id: Device.ID
+    let isTrackpad: Bool
+    let senders: Set<UInt64>
+    let registryIDs: Set<UInt64>
+    let connections: Set<HIDConnection.ID>
+    let mouse: HIDPP.Device?
+
+    @MainActor init(_ device: Device, in devices: Devices) {
+        (id, isTrackpad, mouse) = (device.id, device.kind == .trackpad, device.hidpp)
+        (senders, registryIDs) = (device.serviceIDs.filter { sender in devices.device(for: sender) == device.id }, device.registryIDs)
+        connections = Set(device.interfaces.values.map(\.connectionID))
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        (lhs.id, lhs.isTrackpad, lhs.senders, lhs.registryIDs, lhs.connections, lhs.mouse?.target) == (rhs.id, rhs.isTrackpad, rhs.senders, rhs.registryIDs, rhs.connections, rhs.mouse?.target)
+    }
+}
+
 @MainActor @Observable final class Motion {
-    nonisolated static let tag = Int64.random(in: 1...Int64.max)
-    private nonisolated let input = MotionInput()
-    private let writes = AsyncLock<Never>()
-    private let requests = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-    @ObservationIgnored private weak var session: Session?
-    @ObservationIgnored private var screens: [Display] = []
-    @ObservationIgnored private var display: Display?
-    @ObservationIgnored private var link: DisplayLink?
-    @ObservationIgnored private var delivery: ScrollDelivery?
-    private var devices: [Device.ID: MotionDevice] = [:]
-    private(set) var active: Device.ID?
-    private(set) var application: String?
+    nonisolated struct Reading: Identifiable, Sendable {
+        enum Source: Hashable, Sendable {
+            case tracking
+            case scrolling
+            case hardware
+            case trackpad
+            case delivery
 
-    var readings: [Device.ID: Reading] { devices.mapValues(\.reading) }
-    nonisolated var filter: WindowController.InputFilter { input.filter }
-    nonisolated func observeContacts(_ observation: WindowController.ContactObservation) { input.observe(observation) }
+            init(_ subject: PointerFilter.Subject) { self = subject == .tracking ? .tracking : .scrolling }
+        }
 
-    func replay(_ event: NormalizedInput, opening: NormalizedInput) { do { try input.replay(event, opening: opening) } catch { session?.report(error) } }
+        let id: Device.ID
+        var response: PointerResponse
+        var presses: PressMeasurement.Reading?
+        private(set) var trackpad: HeldSettings<TrackpadSettings.Snapshot>?
+        private(set) var observed = PointerSettings()
+        private(set) var failures: [Source: any Error] = [:]
 
-    func release(_ id: Device.ID) async { await withTaskCancellationShield { do { try await writes.withLock { await retire(id) } } catch { session?.report(error) } } }
+        init(id: Device.ID, response: PointerResponse) { (self.id, self.response) = (id, response) }
 
-    private func retire(_ id: Device.ID, reportingTo owner: Session? = nil) async {
-        input.retire(id)
-        await delivery?.remove(id)
-        let unit = devices.removeValue(forKey: id)
-        active = id == active ? nil : active
-        await unit?.close()
-        switch unit?.reading.failure {
-        case let failure?: (owner ?? session)?.report(failure)
-        case nil: break
+        var wasReplaced: Bool { response.wasReplaced || trackpad?.replaced != nil }
+
+        mutating func record(_ error: (any Error)?, from source: Source) { failures[source] = error.flatMap { error in error.isCancellation ? nil : error } }
+
+        mutating func receive(_ result: Result<HeldSettings<PointerFilter.Snapshot>, PointerError>, for subject: PointerFilter.Subject) {
+            response[subject] = result.success ?? response[subject]
+            record(result.failure, from: Source(subject))
+        }
+
+        mutating func receive(_ hardware: PointerHardware, _ error: DeviceError?) {
+            response.hardware = hardware
+            record(error, from: .hardware)
+        }
+
+        mutating func receive(_ result: Result<PointingDevice.Measured, any Error>) {
+            let measured = result.success
+            presses = response.isTrackpad ? measured?.presses ?? presses : nil
+            let applied = Result { () throws(PointerError) in try response.receive(measured?.pointer ?? response.measured) }
+            record(result.failure ?? applied.failure, from: .delivery)
+        }
+
+        mutating func receive(_ result: Result<HeldSettings<TrackpadSettings.Snapshot>, TrackpadError>) {
+            trackpad = result.success ?? trackpad
+            record(result.failure, from: .trackpad)
+        }
+
+        mutating func observe() {
+            func settings(_ subject: PointerFilter.Subject, along axis: WheelEvent.Axis = .vertical) -> ResponseSettings {
+                let reading = Result { () throws(PointerError) in try response.observed(subject, along: axis) }
+                failures[Source(subject)] = failures[Source(subject)] ?? reading.failure
+                return reading.success ?? ResponseSettings()
+            }
+            (observed.trackpad, observed.hardware) = (trackpad?.original.driver ?? TrackpadSettings(), response.hardware.observed)
+            switch response.destination {
+            case .trackpad: (observed.padTracking, observed.padScroll) = (settings(.tracking), settings(.scrolling))
+            case .mouse, .shared: (observed.tracking, observed.wheel, observed.thumb) = (settings(.tracking), settings(.scrolling), settings(.scrolling, along: .horizontal))
+            }
         }
     }
 
+    private nonisolated struct Request: Equatable, Sendable {
+        let settings: ResponseSettings
+        let application: String?
+        let resolution: Double?
+        let density: Double?
+        let scale: Double?
+    }
+
+    nonisolated static let tag = Int64.random(in: 1...Int64.max)
+    nonisolated static let pointsPerLine = CGEventSource.pointsPerLine()
+    nonisolated static let minimumLines = 1 / pointsPerLine
+    private nonisolated let input = PointingInput<ActionValue>(capacity: HIDConnection.Selection().capacity, taggedWith: Motion.tag, pointsPerLine: Motion.pointsPerLine)
+    private let suspensions = AsyncLock<Never>()
+    @ObservationIgnored private weak var session: Session?
+    private var screens: [Display] = []
+    private var display: Display?
+    private var devices: [Device.ID: (attachment: Attachment, device: PointingDevice)] = [:]
+    private var diverting: Set<Device.ID> = []
+    private var released: [Device.ID: Attachment] = [:]
+    private var isSuspended = false
+    private(set) var readings: [Device.ID: Reading] = [:]
+    private(set) var active: Device.ID?
+
+    var application: String? { session?.input.context.application }
+    nonisolated var filter: WindowController.InputFilter { input.filter }
+    nonisolated func observeContacts(_ observation: WindowController.ContactObservation) { input.observe(observation) }
+
+    func replay(_ event: PhysicalEvent, opening: PhysicalEvent) { do throws(PointerError) { try input.replay(event, opening: opening) } catch { session?.report(error) } }
+
+    // --- [SUSPENSION]
+
+    func release(_ id: Device.ID) async {
+        released[id] = devices[id]?.attachment
+        defer { released[id] = nil }
+        await settled { [self] in devices[id] == nil }
+    }
+
     func withSuspendedWrites<Value: Sendable>(_ operation: () async throws(any Error) -> Value) async throws(any Error) -> Value {
-        let result: Result<Value, any Error> = try await writes.withLock {
-            input.suspend()
-            await delivery?.suspend()
-            let failures = await withTaskCancellationShield {
-                await Array(
-                    devices.values.async.map { unit -> DeviceError? in
-                        do throws(DeviceError) {
-                            try await unit.stopReporting()
-                            return nil
-                        } catch {
-                            await unit.record(error)
-                            return error
-                        }
-                    })
-            }
-            defer {
-                await withTaskCancellationShield {
-                    switch (session, delivery) {
-                    case (let session?, let output?): await configure(session, output: output)
-                    default: break
-                    }
-                }
-            }
-            switch DeviceError(failures) {
-            case let error?: return .failure(error)
-            case nil: return await Result(catching: operation)
-            }
-        }
-        return try result.get()
+        try await suspensions.withLock { () async -> Result<Value, any Error> in
+            isSuspended = true
+            defer { isSuspended = false }
+            await settled { [self] in diverting.isEmpty }
+            return await Result(catching: operation)
+        }.get()
+    }
+
+    private func settled(_ isSettled: @escaping @MainActor @Sendable () -> Bool) async {
+        await withTaskCancellationShield { extendLifetime(await Observations { isSettled() }.first { isSettled in isSettled }) }
     }
 
     // --- [LIFETIME]
 
     func run(in session: Session) async {
         self.session = session
-        let reports = session.devices.reports()
-        let failures = session.devices.reportFailures()
-        let timing = session.devices.timing
-        let output = ScrollDelivery(input: input, capacity: timing.capacity)
-        delivery = output
         screens = Display.screens()
-        input.routes.store(.init(devices: [:], screens: screens, session: session), ordering: .releasing)
-        await select(CGEvent(source: nil)?.location)
-        let connections = session.devices.transitions().filter { @Sendable previous, current in !current.sameInputs(as: previous) }
-        let policy = Observations { Policy(session) }
+        select(CGEvent(source: nil)?.location)
+        let attachments = Observations { [self] () -> [Device.ID: Attachment] in
+            let pointing = session.devices.all.filter { $0.isPointing && $0.isConnected && $0.hardware?.switching != true }
+            return Dictionary(
+                uniqueKeysWithValues: pointing.compactMap { device in
+                    let attachment = Attachment(device, in: session.devices)
+                    return released[device.id] == attachment ? nil : (device.id, attachment)
+                })
+        }
+        let routes = Observations { [self] () -> PointingInput<ActionValue>.Routes? in
+            let keyboard = session.store.keyboard
+            let excluded = session.devices.all.lazy.filter { device in device.kind == .keyboard && !keyboard[device.id].enabled }.flatMap(\.serviceIDs)
+            return isSuspended
+                ? nil
+                : .init(
+                    devices.values.map(\.device), screens: screens, router: session.input.router, usesKeys: keyboard.keysWithoutDevice, excludedKeyboards: Set(excluded),
+                    menu: session.actions.menu.input.intercept, media: session.indicators.keys.intercept, isVirtual: session.keyboard.isVirtual)
+        }
         await withDiscardingTaskGroup { group in
-            group.addTask { await output.run(reports) }
-            group.addTask { await failures.forEach { await output.lost($0.connectionID, error: $0.error) } }
-            group.addTask { await output.frames.stream.forEach { await output.advance($0) } }
-            group.addTask { [input] in await input.signals.stream.forEach { await output.drain() } }
-            group.addTask { [input] in await input.observations.stream.forEach { await output.observe($0) } }
-            group.addTask { await AsyncTimerSequence(interval: timing.confirmation, clock: SuspendingClock()).forEach { _ in await output.publish() } }
+            group.addTask { await attachments.removeDuplicates().forEachKeyed { _, attachment in await self.follow(attachment, in: session) } }
+            group.addTask { [input] in await routes.forEach { routes in input.store(routes) } }
             group.addTask { @MainActor in
-                let timer = AsyncTimerSequence(interval: timing.connection, clock: ContinuousClock())
-                do { try await timer.forEach { _ async throws(CancellationError) in try await self.writes.withLock { await self.devices.values.async.forEach { await $0.maintain() } } } } catch {
-                    session.report(error)
-                }
-            }
-            group.addTask { @MainActor in
-                let updates = output.changes.stream.coalesced(
-                    by: { change -> Device.ID? in
-                        switch change {
-                        case .samples(let unit, _): unit.id
-                        default: nil
-                        }
-                    }, limit: timing.capacity)
-                await updates.forEach { await self.receive($0, in: session) }
-            }
-            group.addTask { @MainActor in
-                do {
+                do throws(DesktopError) {
                     try await Display.changes().forEach { screens in
                         self.screens = screens
-                        await self.select(CGEvent(source: nil)?.location, force: true)
+                        self.select(CGEvent(source: nil)?.location)
                     }
                 } catch { session.report(error) }
             }
+        }
+        input.store(nil)
+        (active, self.session) = (nil, nil)
+    }
+
+    private func use(_ id: Device.ID) {
+        active = id
+        session?.devices.used(id)
+    }
+
+    private func select(_ location: CGPoint?) {
+        display = location.flatMap { location in screens.display(at: location, leaving: display?.id) } ?? display.flatMap { prior in screens[id: prior.id] } ?? screens.first(where: \.isUsable)
+        readings.keys.forEach(measure)
+    }
+
+    private func measure(_ id: Device.ID) {
+        readings[id]?.response.pointsPerMillimeter = display?.configuration.pointsPerMillimeter
+        readings[id]?.response.backingScale = display?.effectiveScale
+    }
+
+    private func edit(_ id: Device.ID, _ change: (inout Reading) -> Void) {
+        readings[id] = readings[id].map { reading in
+            var reading = reading
+            change(&reading)
+            reading.observe()
+            return reading
+        }
+    }
+
+    // --- [DEVICES]
+
+    @concurrent private nonisolated static func open(
+        _ attachment: Attachment, reportingStepsAlong axes: WheelEvent.Axes, capacity: Int
+    ) async throws(any Error) -> (device: PointingDevice, filters: [(subject: PointerFilter.Subject, filter: PointerFilter)]) {
+        let services = try PointerFilter.services().filter { service in service.id.map(attachment.senders.contains) == true }
+        let filters = try PointerFilter.Subject.allCases.compactMap { subject in try PointerFilter.Service.filter(of: subject, among: services).map { filter in (subject, filter) } }
+        let pads = try attachment.isTrackpad ? MultitouchDevice.attached() : []
+        let matches = pads.filter { pad in pad.registryID.map(attachment.registryIDs.contains) == true || pad.senderID.map(attachment.senders.contains) == true }
+        return (
+            try PointingDevice(
+                id: attachment.id.rawValue, senders: attachment.senders, isTrackpad: attachment.isTrackpad, taggedWith: tag, pad: matches.count == 1 ? matches.first : nil, reportingStepsAlong: axes,
+                pointsPerLine: pointsPerLine, capacity: capacity), filters
+        )
+    }
+
+    private func follow(_ attachment: Attachment, in session: Session) async {
+        let (id, timing) = (attachment.id, session.devices.timing)
+        let usages = Set(attachment.connections.flatMap { connection in session.devices.decoders[connection]?.usages ?? [] })
+        let reported = WheelEvent.Axes(horizontal: usages.contains(.consumer(.acPan)), vertical: usages.contains(.genericDesktop(.wheel)))
+        do {
+            let (device, filters) = try await Self.open(attachment, reportingStepsAlong: reported, capacity: timing.capacity)
+            readings[id] = Reading(id: id, response: try PointerResponse(attachment.isTrackpad ? .trackpad : .mouse, pointsPerLine: Self.pointsPerLine))
+            devices[id] = (attachment, device)
+            measure(id)
+            await hold(device, of: attachment, through: filters, in: session)
+            input.remove(device)
+        } catch { session.report(error) }
+        readings[id]?.failures.values.forEach(session.report)
+        (devices[id], readings[id], active) = (nil, nil, active == id ? nil : active)
+    }
+
+    private func hold(_ device: PointingDevice, of attachment: Attachment, through filters: [(subject: PointerFilter.Subject, filter: PointerFilter)], in session: Session) async {
+        let (id, timeout, interval) = (attachment.id, session.devices.timing.request, session.devices.timing.confirmation)
+        let samples = session.devices.axes.stream().filter { @Sendable sample in sample.id == id }
+        let configurations = Observations { [self] in configuration(for: id, in: session) }.compacted().removeDuplicates()
+        let trackpad = Observations { [self] in trackpadSettings(for: id, in: session) }.compacted().removeDuplicates()
+        let hardware = Observations { [self] in settings(for: id, in: session)?.hardware }.compacted()
+        let events = session.devices.events.stream().filter { @Sendable event in event.id == id }.map { @Sendable event in event.event }
+        let (diversions, diversion) = AsyncStream<[Device.ID: PointingDevice.Diversion]>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        await withDiscardingTaskGroup { group in
+            filters.forEach { subject, filter in
+                let requests = self.requests(for: subject, of: id, in: session)
+                group.addTask { await filter.hold(subject, to: requests) { held in await self.edit(id) { reading in reading.receive(held, for: subject) } } }
+            }
+            group.addTask {
+                await device.pad?.hold(trackpad) { held in
+                    device.setThresholds(held.success?.live.driver)
+                    await self.edit(id) { reading in reading.receive(held) }
+                }
+            }
+            group.addTask { await attachment.mouse?.hold(hardware, rechecking: events, timeout: timeout) { hardware, error in await self.edit(id) { reading in reading.receive(hardware, error) } } }
+            group.addTask { @MainActor in await diversions.forEachKeyed { _, diversion in await self.divert(diversion, device, of: attachment, timeout: timeout, in: session) } }
+            group.addTask {
+                await configurations.forEach { configuration in
+                    device.apply(configuration)
+                    diversion.yield(configuration.diversion.map { diversion in [id: diversion] } ?? [:])
+                }
+            }
+            group.addTask { @MainActor in await Observations { [self] in display?.id }.removeDuplicates().forEachLatest { screen in await device.draw(on: screen) } }
+            group.addTask { await samples.forEach { sample in device.receive(sample.sample) } }
             group.addTask { @MainActor in
-                let revisions = merge(connections.map { _ in () }, policy.removeDuplicates().map { _ in () })
-                await revisions.forEach { _ in self.requests.continuation.yield(()) }
-            }
-            group.addTask { @MainActor in
-                do { try await self.requests.stream.forEach { _ async throws(CancellationError) in try await self.writes.withLock { await self.configure(session, output: output) } } } catch {
-                    session.report(error)
+                await device.activity.forEach { location in
+                    self.use(id)
+                    self.select(location)
                 }
             }
-        }
-        self.session = nil
-        input.suspend()
-        link?.invalidate()
-        link = nil
-        await output.suspend()
-        await withTaskCancellationShield {
-            do {
-                try await writes.withLock {
-                    await devices.keys.async.forEach { await retire($0, reportingTo: session) }
-                    delivery = nil
-                }
-            } catch { session.report(error) }
+            group.addTask { await device.failures.forEach { error in await self.edit(id) { reading in reading.record(error, from: .delivery) } } }
+            group.addTask { await device.updates.forEach { _ in await self.publish(device, after: interval) } }
         }
     }
 
-    private struct Policy: Equatable, Sendable {
-        let profiles: Profiles
-        let application: String?
-        let keyboard: KeyboardSettings
-        let timing: InputTiming
-        let thumbs: Set<Device.ID>
+    private func publish(_ device: PointingDevice, after interval: Duration) async {
+        let id = Device.ID(rawValue: device.id)
+        use(id)
+        let outcome = await Result {
+            try await Task.sleep(for: interval)
+            return try device.measured(at: .inputTime)
+        }
+        edit(id) { reading in reading.receive(outcome) }
+    }
 
-        @MainActor init(_ session: Session) {
-            let preferences = session.store.preferences
-            let context = session.input.context
-            let recording = session.input.recording != nil
-            profiles = preferences.profiles
-            keyboard = preferences.keyboard
-            timing = preferences.input.timing
-            application = context.application
-            let rules = preferences.bindings.rules.filter(\.enabled)
-            thumbs = Set(
-                session.devices.all.compactMap { device -> Device.ID? in
-                    switch device.hidpp {
-                    case nil: return nil
-                    case .some where recording: return device.id
-                    case .some:
-                        var current = context
-                        current.device = device.id.rawValue
-                        current.profile = preferences.profiles.profile(for: device.id)?.rawValue
-                        let groups = rules.lazy.filter { $0.condition.matches(current) }
-                        let matches = groups.flatMap(\.rows).contains { row in
-                            row.enabled && row.trigger.leaves.contains(.wheel(.thumb)) && row.condition.matches(current)
-                                && (row.disposition == .consume || row.disposition == .run && row.outputs.contains { $0.condition.matches(current) })
-                        }
-                        return matches ? device.id : nil
-                    }
-                })
+    // --- [REQUESTS]
+
+    private func settings(for id: Device.ID, in session: Session) -> PointerSettings? {
+        isSuspended ? nil : PointerSettings(in: session.store.profiles, for: id, application: session.input.context.application)
+    }
+
+    private func trackpadSettings(for id: Device.ID, in session: Session) -> TrackpadSettings? {
+        settings(for: id, in: session).map { settings in
+            var trackpad = settings.trackpad
+            trackpad.usesMomentumScroll = settings.padScroll.path == .custom ? nil : trackpad.usesMomentumScroll
+            return trackpad
         }
     }
 
-    private func select(_ point: CGPoint?, force: Bool = false) async {
-        let screen = point.flatMap { screens.display(at: $0, leaving: display?.id) } ?? display.flatMap { screens[id: $0.id] } ?? screens.first(where: \.isUsable)
-        switch (display, screen) {
-        case (let prior?, let next?) where !force && prior.id == next.id: return
-        case (nil, nil): return
-        default: display = screen
-        }
-        link?.invalidate()
-        let generation = UUID()
-        let frames = delivery?.frames.continuation
-        let panel: NSScreen? = screen?.id.screen
-        link = panel.map { screen in DisplayLink(on: screen, paused: true) { _, time in frames?.yield((generation, time)) } }
-        await delivery?.attach(link, generation: generation)
-        requests.continuation.yield(())
+    private func requests(
+        for subject: PointerFilter.Subject, of id: Device.ID, in session: Session
+    ) -> some AsyncSequence<@Sendable (PointerFilter.Snapshot) throws(PointerError) -> PointerFilter.Change?, Never> & Sendable {
+        Observations { [self] in
+            switch (settings(for: id, in: session), readings[id]?.response) {
+            case (let settings?, let response?):
+                Request(
+                    settings: settings.response(for: subject, isTrackpad: response.isTrackpad), application: session.input.context.application, resolution: response.hardware.observed.dpi,
+                    density: response.pointsPerMillimeter, scale: response.backingScale)
+            default: nil
+            }
+        }.compacted().removeDuplicates().compactMap { [weak self] request in await self?.readings[id]?.response.request(for: subject, request.settings) }
     }
 
-    // --- [DEVICE SETTINGS]
+    private func isThumbBound(_ id: Device.ID, in session: Session) -> Bool {
+        var context = session.input.context
+        (context.device, context.profile) = (id.rawValue, session.store.profiles.profile(for: id)?.rawValue)
+        return session.input.recording != nil
+            || session.store.snapshot.activeBindings(in: context).lazy.map(\.binding).filter { binding in binding.trigger.leaves.contains(.wheel(.depth)) }.contains { binding in
+                binding.disposition == .consume || binding.disposition == .run && binding.outputs.contains { output in output.condition.matches(context) }
+            }
+    }
 
-    private func configure(_ session: Session, output: ScrollDelivery) async {
-        let policy = Policy(session)
-        application = policy.application
-        let connected = session.devices.all.filter { $0.isPointing && $0.isConnected && $0.hardware?.switching != true }
-        func senders(for device: Device) -> Set<UInt64> { device.serviceIDs.filter { session.devices.device(for: $0) == device.id } }
-        func current(_ device: Device, _ unit: MotionDevice) -> Bool { device.sameInputs(as: session.devices.all[id: device.id]) && unit.senders == senders(for: device) }
-        let retired = devices.values.filter { unit in connected[id: unit.device.id].map { unit.device.sameInputs(as: $0) && unit.senders == senders(for: $0) } != true }
-        await retired.async.forEach { await retire($0.device.id) }
-        let services = Result { () throws(PointerError) in try connected.allSatisfy { devices[$0.id] != nil } ? [] : PointerFilter.services() }
-        var routes = input.routes.load(ordering: .acquiring)?.devices.filter { $0.value.contacts.live.load(ordering: .acquiring) } ?? [:]
-        func publishRoutes() { input.routes.store(.init(devices: routes, screens: screens, session: session), ordering: .releasing) }
-        publishRoutes()
-        await connected.async.prefix { _ in !Task.isCancelled }.forEach { device in
-            let id = device.id
-            let unit = devices[id] ?? MotionDevice(device, senders: senders(for: device), timeout: session.devices.timing.request)
-            switch devices[id] {
-            case nil:
-                devices[id] = unit
-                switch services {
-                case .success(let services): await unit.open(services: services, display: display)
-                case .failure(let error):
-                    unit.record(error)
-                    await unit.open(services: [], display: display)
-                }
-            case .some: break
-            }
-            let reading = unit.reading
-            var settings = PointerSettings.overrides(in: policy.profiles, for: id, application: policy.application, trackpad: reading.isTrackpad)
-            settings.glide = settings.padScroll == .custom ? settings.glide ?? reading.systemGlide : nil
-            switch devices[id] {
-            case let live? where live === unit && !Task.isCancelled && current(device, unit): await unit.configure(settings, display: display)
-            default: return
-            }
-            let claim = unit.diversion(binding: policy.thumbs.contains(id))
-            @MainActor func install(_ claim: MotionDevice.Diversion) async throws(any Error) {
-                try Task.checkCancellation()
-                try DeviceError.require(current(device, unit), .staleTarget)
-                let plan = try ScrollDelivery.Plan(unit, settings: settings, claim: claim)
-                routes[id] = plan.unit
-                publishRoutes()
-                try await unit.install(plan, in: output)
-            }
-            do { try await install(claim) } catch {
-                unit.record(error)
-                do { try await unit.stopReporting() } catch { unit.record(error) }
-                do { try await install(.init()) } catch { unit.record(error) }
-            }
+    private func configuration(for id: Device.ID, in session: Session) -> PointingDevice.Configuration? {
+        switch (settings(for: id, in: session), readings[id]?.response) {
+        case (let settings?, let response?) where response.isTrackpad:
+            PointingDevice.Configuration(
+                delivery: .init(
+                    axes: settings.axes, conversion: settings.conversion, horizontal: settings.padScroll.direction, vertical: settings.padScroll.direction, depth: settings.padScroll.direction,
+                    transform: settings.wheelTransform ?? .init(), momentum: settings.padScroll.path == .custom ? settings.padScroll.duration ?? response.measured.timeConstant : nil),
+                tapDuration: session.store.input.timing.tapAlone)
+        case (let settings?, let response?): configuration(settings, response, isThumbBound: isThumbBound(id, in: session))
+        default: isSuspended ? PointingDevice.Configuration() : nil
         }
     }
 
-    // --- [READINGS]
-
-    private func receive(_ change: ScrollDelivery.Change, in session: Session) async {
-        func current(_ unit: MotionInput.Unit) -> MotionDevice? { devices[unit.id].flatMap { $0.contacts === unit.contacts ? $0 : nil } }
-        switch change {
-        case .used(let unit, let point) where current(unit) != nil:
-            session.devices.used(unit.id)
-            active = unit.id
-            await select(point)
-        case .samples(let unit, let project):
-            switch current(unit) {
-            case let device?:
-                var reading = device.reading
-                let rate = project(&reading)
-                do {
-                    try reading.updateCalibration(for: display, reportRate: rate)
-                    try reading.seedCurves()
-                } catch { reading.record(error) }
-                let previous = device.reading
-                device.reading = reading
-                switch reading.observed {
-                case previous.observed where previous.fineStepsPerNotch == reading.fineStepsPerNotch: break
-                default: requests.continuation.yield(())
-                }
-            case nil: break
-            }
-        case .failed(let unit, let error) where current(unit) != nil:
-            current(unit)?.record(error)
-            session.report(error)
-        case .lost(let unit, let boundary, let error):
-            do {
-                try await writes.withLock {
-                    switch current(unit) {
-                    case let device?:
-                        device.record(error)
-                        do { try await device.stopReporting(interruptedAt: boundary) } catch { device.record(error) }
-                        requests.continuation.yield(())
-                    case nil: break
-                    }
-                }
-            } catch { session.report(error) }
-        default: break
-        }
+    private func configuration(_ settings: PointerSettings, _ response: PointerResponse, isThumbBound: Bool) -> PointingDevice.Configuration {
+        let hardware = response.hardware
+        let usesThumb = hardware.thumbwheel == nil ? settings.thumb.requiresPosting : settings.thumb.path == .custom || isThumbBound
+        let channels: [WheelEvent.Axis: ResponseSettings?] = [
+            .vertical: settings.wheel.requiresPosting ? settings.wheel : nil, .horizontal: usesThumb ? settings.thumb.merging(.init(speed: settings.wheel.speed)) : nil
+        ]
+        return PointingDevice.Configuration(
+            response,
+            delivery: .init(
+                axes: settings.axes, conversion: settings.conversion, horizontal: settings.thumb.direction, vertical: settings.wheel.direction, transform: settings.wheelTransform ?? .init()),
+            channels: channels.compactMapValues(\.self), diverting: .init(horizontal: hardware.thumbwheel != nil, vertical: hardware.wheel != nil))
     }
-}
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension Device {
-    fileprivate nonisolated func sameInputs(as other: Device?) -> Bool {
-        switch other {
-        case let other?:
-            kind == other.kind && isConnected == other.isConnected && serviceIDs == other.serviceIDs && hardware?.switching == other.hardware?.switching && hidpp?.target == other.hidpp?.target
-                && interfaces.mapValues(\.connectionID) == other.interfaces.mapValues(\.connectionID) && usages == other.usages
-        case nil: false
-        }
+    private func divert(_ diversion: PointingDevice.Diversion, _ device: PointingDevice, of attachment: Attachment, timeout: Duration, in session: Session) async {
+        let id = attachment.id
+        let events = session.devices.events.stream().filter { @Sendable event in event.id == id }.map { @Sendable event in event.event }
+        diverting.insert(id)
+        defer { diverting.remove(id) }
+        do throws(DeviceError) {
+            try await attachment.mouse?.withDivertedWheels(
+                diversion.axes, usesFineSteps: diversion.usesFineSteps, reading: DeviceError.require(readings[id]?.response.hardware, or: .staleTarget), from: events, timeout: timeout,
+                onChange: device.setDiverted, onTurn: { [input] turn in device.receive(turn, from: .current, trigger: turn.axis == .horizontal ? .depth : nil) { event in input.accepts(event) } })
+        } catch { edit(id) { reading in reading.record(error, from: .delivery) } }
     }
 }

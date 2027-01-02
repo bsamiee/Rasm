@@ -32,7 +32,7 @@ public struct TabRow<Item: Identifiable, Content: View, Mark: View>: View where 
     private let selection: OptionSelection<Item.ID>
     private let option: (Item) -> PickerOption<Content>
     private let drawMark: (Item) -> Mark
-    private var position: PagePosition?
+    private let position: PagePosition?
 
     @Environment(\.theme) private var theme
     @Environment(\.tabRowStyle) private var style
@@ -51,10 +51,13 @@ public struct TabRow<Item: Identifiable, Content: View, Mark: View>: View where 
 
     @FocusState private var focused: Item.ID?
 
-    fileprivate init(
-        _ title: LocalizedStringResource, _ items: [Item], selection: OptionSelection<Item.ID>, position: PagePosition? = nil, option: @escaping (Item) -> PickerOption<Content>,
-        mark: @escaping (Item) -> Mark
+    public init(
+        _ title: LocalizedStringResource, _ items: [Item], selection: OptionSelection<Item.ID>, position: PagePosition? = nil, @ContentBuilder mark: @escaping (Item) -> Mark,
+        option: @escaping (Item) -> PickerOption<Content>
     ) { (self.title, self.items, self.selection, self.position, self.option, drawMark) = (title, items, selection, position, option, mark) }
+
+    public init(_ title: LocalizedStringResource, _ items: [Item], selection: OptionSelection<Item.ID>, position: PagePosition? = nil, option: @escaping (Item) -> PickerOption<Content>)
+    where Mark == EmptyView { self.init(title, items, selection: selection, position: position, mark: { _ in EmptyView() }, option: option) }
 
     private var inset: CGFloat { style.inset ?? theme.spacing.xxs }
     private var height: CGFloat { style.height ?? metrics.minimumDimension }
@@ -86,16 +89,6 @@ public struct TabRow<Item: Identifiable, Content: View, Mark: View>: View where 
             selection.allowsSeveral ? [] : .isTabBar)
     }
 
-    public func tabMark<Drawing: View>(@ContentBuilder _ mark: @escaping (Item) -> Drawing) -> TabRow<Item, Content, Drawing> {
-        TabRow<Item, Content, Drawing>(title, items, selection: selection, position: position, option: option, mark: mark)
-    }
-
-    public func following(_ position: PagePosition?) -> Self {
-        var row = self
-        row.position = position
-        return row
-    }
-
     private func row(
         _ tabs: [(item: Item, option: PickerOption<Content>)], offering available: OrderedSet<Item.ID>, selected: Set<Item.ID>, divided: Set<Item.ID>, frames: Binding<[Item.ID: CGRect]>
     ) -> some View {
@@ -105,18 +98,15 @@ public struct TabRow<Item: Identifiable, Content: View, Mark: View>: View where 
         func tabID(at point: CGPoint) -> Item.ID? { available.first { id in frames.wrappedValue[id]?.contains(point) == true } }
         return layout {
             ForEach(tabs, id: \.item.id) { item, option in
-                let state: ControlState = [
-                    selected.contains(item.id) ? .selected : [], hovered == item.id || previewed == item.id ? .hovered : [], focused == item.id ? .focused : [],
-                    available.contains(item.id) ? [] : .disabled
-                ]
+                let state = ControlState(
+                    isEnabled: available.contains(item.id), isHovered: hovered == item.id || previewed == item.id, isFocused: focused == item.id,
+                    selection: selected.contains(item.id) ? .selected : .unselected)
                 tab(item, option: option, frames: frames, state: state, isDivided: divided.contains(item.id), isFollowed: followed != nil)
             }
         }.motionAnimation(.snappy, value: selected, fallback: .cut).geometryGroup().padding(inset).coordinateSpace(.named(track)).background {
-            switch (style.fill[.selected], followed) {
-            case (let fill?, let followed?):
+            style.fill[.selected].flatMap { fill in followed.map { (fill, $0) } }.map { fill, followed in
                 ConcentricRectangle().fill(fill).frame(width: followed.width, height: followed.height).position(x: followed.midX, y: followed.midY).environment(\.layoutDirection, .leftToRight)
                     .allowsHitTesting(false).accessibilityHidden(true)
-            default: EmptyView()
             }
         }.background(style.track, in: shape).containerShape(shape).pointerDrag(
             Drag.Configuration(axisLock: .horizontal), coordinateSpace: .named(track), isEnabled: !available.isEmpty && !selection.allowsSeveral,
@@ -130,15 +120,15 @@ public struct TabRow<Item: Identifiable, Content: View, Mark: View>: View where 
     private func tab(_ item: Item, option: PickerOption<Content>, frames: Binding<[Item.ID: CGRect]>, state: ControlState, isDivided: Bool, isFollowed: Bool) -> some View {
         let space = track
         let title = Text(verbatim: option.text.title)
-        let selected = state.contains(.selected)
+        let (mark, fill, traits): (Mark?, AnyShapeStyle?, AccessibilityTraits) = state.contains(.selected) ? (nil, isFollowed ? nil : style.fill[state], .isSelected) : (drawMark(item), nil, [])
         return Button {
             let isSlide = sliding.origin != nil || sliding.end != nil && sliding.end == NSApp.currentEvent?.timestamp
-            (isSlide ? nil : option)?.activate { selection.toggle(item.id) }
+            option.activate(when: !isSlide) { selection.toggle(item.id) }
         } label: {
             option.view.accessibilityHidden(true).font(theme.typography.font(for: style.font)).lineLimit(1).foregroundStyle(theme.colors[style.ink[state]]).padding(
                 .horizontal, style.labelPadding ?? theme.spacing.sm
-            ).frame(maxWidth: sizing == .fitted ? nil : .infinity, minHeight: max(0, height - 2 * inset)).overlay(alignment: .bottom) { selected ? nil : drawMark(item) }.background {
-                (selected && !isFollowed ? style.fill[state] : nil).map { fill in ConcentricRectangle().fill(fill).matchedGeometryEffect(id: selection.allowsSeveral ? item.id : nil, in: space) }
+            ).frame(maxWidth: sizing == .fitted ? nil : .infinity, minHeight: max(0, height - 2 * inset)).overlay(alignment: .bottom) { mark }.background {
+                fill.map { fill in ConcentricRectangle().fill(fill).matchedGeometryEffect(id: selection.allowsSeveral ? item.id : nil, in: space) }
             }
         }.buttonStyle(TabButtonStyle(fill: style.fill, state: state)).focused($focused, equals: item.id).focusEffectDisabled().focusVisibleRing(
             isFocused: focused == item.id, in: ConcentricRectangle()
@@ -147,7 +137,7 @@ public struct TabRow<Item: Identifiable, Content: View, Mark: View>: View where 
         }.onHoverIntent(item.id, tracking: $hovered).help(title).accessibilityLabel { existing in
             title
             existing
-        }.accessibilityAddTraits(selected ? .isSelected : []).onGeometryChange(for: CGRect.self) { proxy in
+        }.accessibilityAddTraits(traits).onGeometryChange(for: CGRect.self) { proxy in
             proxy.frame(in: .named(space))
         } action: { frame in
             frames.wrappedValue[item.id] = frame
@@ -156,15 +146,16 @@ public struct TabRow<Item: Identifiable, Content: View, Mark: View>: View where 
 
     private func slide(_ transition: Drag.Transition, among available: OrderedSet<Item.ID>, tab: (CGPoint) -> Item.ID?) {
         let target = sliding.origin.map(available.contains) == true ? transition.sample.flatMap { sample in tab(sample.location) } : nil
-        switch transition.phase {
-        case .active: previewed = target
-        case .ended:
-            (previewed, sliding) = (nil, (nil, transition.sample?.timestamp))
-            selection.choose(target)
-            focused = target.flatMap { id in selection.ids.contains(id) ? id : nil } ?? focused
-        case .cancelled: (previewed, sliding) = (nil, (nil, nil))
-        case .idle, .pending: break
-        }
+        let (nextPreview, nextSliding, chosen): (Item.ID?, (Item.ID?, TimeInterval?), Item.ID?) =
+            switch transition.phase {
+            case .active: (target, sliding, nil)
+            case .ended: (nil, (nil, transition.sample?.timestamp), target)
+            case .cancelled: (nil, (nil, nil), nil)
+            case .idle, .pending: (previewed, sliding, nil)
+            }
+        (previewed, sliding) = (nextPreview, nextSliding)
+        selection.choose(chosen)
+        focused = chosen.flatMap { id in selection.ids.contains(id) ? id : nil } ?? focused
     }
 
     private func move(_ delta: RovingDelta, among eligible: OrderedSet<Item.ID>) -> Bool {
@@ -172,20 +163,6 @@ public struct TabRow<Item: Identifiable, Content: View, Mark: View>: View where 
         focused = next ?? focused
         selection.choose(selection.isRequired ? next : nil)
         return next != nil
-    }
-}
-
-extension TabRow where Mark == EmptyView {
-    public init(_ title: LocalizedStringResource, _ items: [Item], selection: Binding<Item.ID>, option: @escaping (Item) -> PickerOption<Content>) {
-        self.init(title, items, selection: OptionSelection(selection), option: option) { _ in EmptyView() }
-    }
-
-    public init(_ title: LocalizedStringResource, _ items: [Item], selection: Binding<Item.ID?>, option: @escaping (Item) -> PickerOption<Content>) {
-        self.init(title, items, selection: OptionSelection(selection), option: option) { _ in EmptyView() }
-    }
-
-    public init(_ title: LocalizedStringResource, _ items: [Item], selection: Binding<Set<Item.ID>>, limit: Int? = nil, option: @escaping (Item) -> PickerOption<Content>) {
-        self.init(title, items, selection: OptionSelection(selection, limit: limit), option: option) { _ in EmptyView() }
     }
 }
 

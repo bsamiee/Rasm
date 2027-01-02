@@ -10,24 +10,28 @@ public import SwiftUI
 @MainActor public struct ChartHandle<ID: Hashable & Sendable>: Identifiable {
     public let id: ID
     let point: EditSession<SIMD2<Double>>
+    let adjustment: EditSession<SIMD2<Double>>?
     let tracks: [AdjustableAxis]
     private(set) var edge: Edge?
     private var conversion: (position: @MainActor (Double) -> Double?, value: @MainActor (Double) -> Double?) = ({ $0 }, { $0 })
-    let reset: Text?
+    let reset: (title: Text, action: @MainActor () -> Void)?
     let recommendation: (point: SIMD2<Double>, title: Text, action: @MainActor () -> Void)?
 
     public init(
-        id: ID, point: EditSession<SIMD2<Double>>, x: AdjustableAxis, y: AdjustableAxis, reset: Text? = nil, recommendation: (point: SIMD2<Double>, title: Text, action: @MainActor () -> Void)? = nil
+        id: ID, point: EditSession<SIMD2<Double>>, x: AdjustableAxis, y: AdjustableAxis, adjustment: EditSession<SIMD2<Double>>? = nil, reset: (title: Text, action: @MainActor () -> Void)? = nil,
+        recommendation: (point: SIMD2<Double>, title: Text, action: @MainActor () -> Void)? = nil
     ) {
         (self.id, self.point, self.reset, tracks) = (id, point, reset, [x.along(.horizontal), y.along(.vertical)])
+        self.adjustment = adjustment
         self.recommendation = recommendation
     }
 
     public init(
         id: ID, value: EditSession<Double>, axis: AdjustableAxis, along edge: Edge, conversion: (position: @MainActor (Double) -> Double?, value: @MainActor (Double) -> Double?) = ({ $0 }, { $0 }),
-        reset: Text? = nil, recommendation: (value: Double, title: Text, action: @MainActor () -> Void)? = nil
+        reset: (title: Text, action: @MainActor () -> Void)? = nil, recommendation: (value: Double, title: Text, action: @MainActor () -> Void)? = nil
     ) {
         (self.id, self.edge, self.conversion, self.reset, tracks) = (id, edge, conversion, reset, [axis.along(edge.isHorizontal ? .vertical : .horizontal)])
+        adjustment = nil
         point = value.map({ SIMD2(repeating: $0) }, { next, _ in next.x })
         self.recommendation = recommendation.map { (SIMD2(repeating: $0.value), $0.title, $0.action) }
     }
@@ -70,7 +74,7 @@ public import SwiftUI
             let settings = mapping[track.axis].values.lazy.compactMap { conversion.value($0) }.filter(\.isFinite)
             switch (settings.first, settings.last) {
             case (let first?, let last?) where track.admitted.canMove && first != last:
-                let axis: Axis.Set = track.axis == .horizontal ? .horizontal : .vertical
+                let axis: Axis.Set = track.axis.dimensions.axes
                 let reversed = (first < last) == (axis == .vertical || direction == .rightToLeft)
                 return (directions.axes.union(axis), directions.reversed.union(reversed ? axis : []))
             default: return directions
@@ -210,30 +214,12 @@ private struct ChartEditor<Value: Equatable>: ViewModifier {
 extension EnvironmentValues { @Entry var chartDomains: ChartDomains? }
 
 extension View {
-    @MainActor public func chartHandle(
-        editing point: some EditSource<SIMD2<Double>>, x: AdjustableAxis, y: AdjustableAxis, reset: Text? = nil, onClick: @escaping @MainActor (EventModifiers, Int) -> Void = { _, _ in }
-    ) -> some View { modifier(ChartEditor(value: Edited(point), handle: { ChartHandle(id: 0, point: $0, x: x, y: y, reset: reset) }, onClick: onClick)) }
-
-    @MainActor public func chartHandle(
-        editing value: some EditSource<Double>, axis: AdjustableAxis, along edge: Edge,
-        conversion: (position: @MainActor (Double) -> Double?, value: @MainActor (Double) -> Double?) = ({ $0 }, { $0 }), reset: Text? = nil,
-        onClick: @escaping @MainActor (EventModifiers, Int) -> Void = { _, _ in }
-    ) -> some View { modifier(ChartEditor(value: Edited(value), handle: { ChartHandle(id: 0, value: $0, axis: axis, along: edge, conversion: conversion, reset: reset) }, onClick: onClick)) }
+    @MainActor public func chartHandle<Value: Equatable>(
+        editing value: some EditSource<Value>, onClick: @escaping @MainActor (EventModifiers, Int) -> Void = { _, _ in }, handle: @escaping @MainActor (EditSession<Value>) -> ChartHandle<Int>
+    ) -> some View { modifier(ChartEditor(value: Edited(value), handle: handle, onClick: onClick)) }
 
     @MainActor public func chartHandles<ID: Hashable & Sendable>(
         _ handles: some Sequence<ChartHandle<ID>>, selection: Binding<ID?>? = nil, hovered: Binding<ID?>? = nil, active: Binding<ID?>? = nil, onEdit: (@MainActor (ID) -> Void)? = nil,
         onClick: @escaping @MainActor (ID, EventModifiers, Int) -> Void = { _, _, _ in }
     ) -> some View { modifier(ChartHandles(handles: Array(handles), selection: selection, hovered: hovered, active: active, onEdit: onEdit, onClick: onClick)) }
-
-    @MainActor public func chartHandles<Handle: Identifiable>(
-        _ handles: some Sequence<Handle>, selection: Binding<Handle.ID?>? = nil, hovered: Binding<Handle.ID?>? = nil,
-        editing: @MainActor (Handle) -> (point: EditSession<SIMD2<Double>>, x: AdjustableAxis, y: AdjustableAxis), reset: @MainActor (Handle) -> Text? = { _ in nil },
-        onClick: @escaping @MainActor (Handle.ID, EventModifiers, Int) -> Void = { _, _, _ in }
-    ) -> some View where Handle.ID: Sendable {
-        let grips = handles.map { handle in
-            let pair = editing(handle)
-            return ChartHandle(id: handle.id, point: pair.point, x: pair.x, y: pair.y, reset: reset(handle))
-        }
-        return chartHandles(grips, selection: selection, hovered: hovered, onClick: onClick)
-    }
 }

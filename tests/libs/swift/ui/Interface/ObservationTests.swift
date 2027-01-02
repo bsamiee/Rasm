@@ -68,6 +68,17 @@ private let visible = WindowState(windowNumber: 1, isVisible: true, isOccluded: 
         expectNoDifference(observer.frame, moved.frame)
     }
 
+    @Test func reopeningDuringCloseKeepsTheNewWindowState() {
+        let listener = WindowObservation(observer) { event, _ in
+            switch event {
+            case .willClose: observer.receive(.becameKey, state: visible)
+            default: return
+            }
+        }
+        withExtendedLifetime(listener) { observer.receive(.willClose, state: covered) }
+        expectNoDifference(observer.state, visible)
+    }
+
     // --- [INTERRUPTIONS]
 
     @Test(
@@ -88,14 +99,14 @@ private let visible = WindowState(windowNumber: 1, isVisible: true, isOccluded: 
     @Test(arguments: [(covered, .paused), (miniaturized, .paused), (visible, .active)] as [(WindowState, RenderActivity)]) func drawingRestsWhileItsWindowIsOutOfSight(
         state: WindowState, activity: RenderActivity
     ) {
-        let gate = SurfaceSleepGate()
+        let gate = RenderActivityMonitor()
         gate.attach(to: observer)
         observer.receive(nil, state: state)
         expectNoDifference(gate.activity, activity)
     }
 
     @Test func aWindowShownAgainAfterItsCloseIsStillObserved() {
-        let gate = SurfaceSleepGate()
+        let gate = RenderActivityMonitor()
         gate.attach(to: observer)
         observer.receive(.willClose, state: visible)
         expectNoDifference(observer.state, .detached)

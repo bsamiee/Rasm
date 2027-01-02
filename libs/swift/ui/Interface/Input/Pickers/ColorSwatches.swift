@@ -1,3 +1,4 @@
+private import CasePathsCore
 public import Color
 internal import ColorUI
 public import CoreFoundation
@@ -45,20 +46,20 @@ public struct ColorSwatchBar: View {
     }
 
     private func tile(_ swatch: ColorSwatch) -> some View {
-        let isSelected = selection == swatch.color
+        let style: (border: SolvedColorScheme.Role, width: CGFloat, checkOpacity: Double, traits: AccessibilityTraits) =
+            selection == swatch.color ? (.accent, theme.colorEditor.selectedBorder, 1, .isSelected) : (.borderSubtle, 1, 0, [])
         let name = swatch.label.map { Text($0) } ?? Text("\(accessibilityName: swatch.color.swiftUIColor)")
         let weight = swatch.weight.map { Text($0, format: .percent.precision(.fractionLength(0))) }
         return VStack(spacing: theme.spacing.xs) {
-            ColorChip(color: swatch.color).hairlineBorder(
-                .theme(isSelected ? .accent : .borderSubtle), in: theme.surfaceShape(theme.colorEditor.controlCorners), widthMultiplier: isSelected ? theme.colorEditor.selectedBorder : 1
-            ).overlay {
-                Image(systemName: "checkmark").font(theme.typography.caption2.weight(.bold)).foregroundStyle((swatch.color.prefersLightForeground ? PerceptualColor.white : .black).swiftUIColor)
-                    .opacity(isSelected ? 1 : 0).accessibilityHidden(true)
+            ColorChip(color: swatch.color).hairlineBorder(.theme(style.border), in: theme.surfaceShape(theme.colorEditor.controlCorners), widthMultiplier: style.width).overlay {
+                Image(systemName: theme.symbols.selected.name).font(theme.typography.caption2.weight(.bold)).foregroundStyle(
+                    (swatch.color.prefersLightForeground ? PerceptualColor.white : .black).swiftUIColor
+                ).opacity(style.checkOpacity).accessibilityHidden(true)
             }
             showsWeights ? weight?.font(theme.typography.caption2.monospacedDigit()).foregroundStyle(.theme(.secondary)) : nil
         }.draggable(swatch.color.swiftUIColor).help(Text(verbatim: swatch.color.formatted(.hex))).accessibilityElement(children: .ignore).accessibilityLabel(name).accessibilityValue(
             weight ?? Text(verbatim: "")
-        ).accessibilityAddTraits(isSelected ? .isSelected : [])
+        ).accessibilityAddTraits(style.traits)
     }
 }
 

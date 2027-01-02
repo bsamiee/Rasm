@@ -18,7 +18,7 @@ private let invalidSelections: [(descriptor: Data, selection: HIDConnection.Sele
     (keyboardDescriptor, .init(capacity: 0, reportIDs: [HIDReportID.allReports]), .unsupportedReport), (keyboardDescriptor, .init(capacity: 1), .unsupportedReport),
     (keyboardDescriptor, .init(capacity: 1, reportIDs: [reportIDs(3...3)]), .unsupportedReport), (keyboardDescriptor, .init(capacity: 1, reportIDs: [reportIDs(0...3)]), .unsupportedReport),
     (keyboardDescriptor, .init(capacity: 1, elements: [led.id]), .unsupportedReport), (keyboardDescriptor, .init(capacity: 1, elements: [stranger.id]), .unsupportedReport),
-    (keyboardDescriptor, .init(capacity: 1, unnumbered: true), .unsupportedRoute), (truncatedKeyboard, .init(capacity: 1, reportIDs: [reportIDs(2...2)]), .unsupportedReport)
+    (keyboardDescriptor, .init(capacity: 1, includesUnnumbered: true), .unsupportedRoute), (truncatedKeyboard, .init(capacity: 1, reportIDs: [reportIDs(2...2)]), .unsupportedReport)
 ]
 
 private enum Phase: Hashable, Sendable {
@@ -123,8 +123,8 @@ private let refusedOpens: [(cause: any Error, error: DeviceError)] = [
         let monitored = try #require(selections.elements.first)
         let selection = try #require(monitored)
         expectNoDifference(selection.elements, [key.id])
-        expectNoDifference(selection.reportIDs, [reportIDs(2...2), reportIDs(4...4)])
-        #expect(selection.capacity == 3 && !selection.unnumbered)
+        expectNoDifference(selection.reportIDs, [HIDReportID.allReports])
+        #expect(selection.capacity == 3 && !selection.includesUnnumbered)
     }
 
     @Test func monitoringBuffersOnlySelectedReportsBeforeTheirSingleReaderPulls() async throws {
@@ -138,7 +138,7 @@ private let refusedOpens: [(cause: any Error, error: DeviceError)] = [
             #expect(event?.packet == wire("02 01 04 @8"))
         }
         expectNoDifference(phases.elements, [.open, .monitor, .close])
-        expectNoDifference(selections.elements.map { $0?.reportIDs }, [[reportIDs(2...2)]])
+        expectNoDifference(selections.elements.map { $0?.reportIDs }, [[reportIDs(2...3), reportIDs(2...2)]])
     }
 
     // --- [ADMISSION]
@@ -205,9 +205,7 @@ private let refusedOpens: [(cause: any Error, error: DeviceError)] = [
 
     // --- [RELEASE]
 
-    @Test(arguments: interruptions) func aStalledOpenIsLeftAtOnceAndKeepsItsClaimUntilTheLateClientCloses(
-        error: DeviceError, interrupt: @escaping @Sendable (DeviceFixture, Task<Void, any Error>) async -> Void
-    ) async throws {
+    @Test(arguments: [DeviceError.cancelled, .deadline]) func aStalledOpenReturnsOnceTheLateClientHasClosed(error: DeviceError) async throws {
         let acquisition = Hold()
         defer { acquisition.release.resolve() }
         let devices = fixture.discovery()
@@ -218,14 +216,12 @@ private let refusedOpens: [(cause: any Error, error: DeviceError)] = [
         let limit = fixture.clock.now + .milliseconds(40)
         let opening = Task { try await devices.open(attachment, until: limit) { _ in phases.append(.body) } }
         try await acquisition.entered.value()
-        await interrupt(fixture, opening)
-        await #expect(throws: error) { try await opening.value }
-        let held = try await #require(throws: DeviceError.self) { try await devices.open(attachment) { connection in connection.id } }
-        let released = try #require(held[case: \.closePending])
+        error == .cancelled ? opening.cancel() : fixture.clock.advance(by: .milliseconds(40))
         expectNoDifference(phases.elements, [])
         acquisition.release.resolve()
-        try await released()
+        await #expect(throws: error) { try await opening.value }
         expectNoDifference(phases.elements, [.open, .close])
+        #expect(try await devices.open(attachment) { connection in connection.attachment.id } == attachment.id)
     }
 
     @Test(arguments: [true, false]) func cleanupJoinsTheBodyAnUnreadLossAndTheCloseInOrder(pulled: Bool) async throws {
@@ -252,8 +248,8 @@ private let refusedOpens: [(cause: any Error, error: DeviceError)] = [
         #expect(cleanup.lastWrite.acknowledgment == nil)
     }
 
-    @Test func pendingCloseWaitsShareOneReleaseWhenOneIsCancelled() async throws {
-        let (closing, executor) = (Hold(), ManualExecutor())
+    @Test func anOpeningWaitsForTheCloseBeforeItWithinItsOwnDeadline() async throws {
+        let closing = Hold()
         defer { closing.release.resolve() }
         let devices = fixture.discovery()
         let attachment = try devices.attach { _ in
@@ -262,18 +258,15 @@ private let refusedOpens: [(cause: any Error, error: DeviceError)] = [
                 try await closing.wait()
             })
         }
-        let opening = Task { try await devices.open(attachment) { connection in connection.id } }
+        let first = Task { try await devices.open(attachment) { connection in connection.id } }
         try await closing.entered.value()
-        let expired = try await fixture.elapsing(.seconds(60)) { try await #require(throws: DeviceError.self) { try await opening.value } }
-        let refused = try await #require(throws: DeviceError.self) { try await devices.open(attachment, until: deadline + .seconds(60)) { connection in connection.id } }
-        let (first, second) = (try #require(expired[case: \.closePending]), try #require(refused[case: \.closePending]))
-        let ignored = Task(executorPreference: executor) { try await first() }
-        executor.runUntilIdle()
-        ignored.cancel()
-        executor.release()
-        await #expect(throws: DeviceError.cancelled) { try await ignored.value }
-        closing.release.resolve(with: .failure(.ioKit(-17)))
-        await #expect(throws: DeviceError.ioKit(-17)) { try await second() }
+        let limit = fixture.clock.now + .milliseconds(40)
+        await fixture.elapsing(.milliseconds(40)) { await #expect(throws: DeviceError.deadline) { try await devices.open(attachment, until: limit) { connection in connection.id } } }
         expectNoDifference(phases.elements, [.close])
+        let next = Task { try await devices.open(attachment) { _ in phases.append(.body) } }
+        closing.release.resolve(with: .failure(.ioKit(-17)))
+        await #expect(throws: DeviceError.ioKit(-17)) { try await first.value }
+        await #expect(throws: DeviceError.ioKit(-17)) { try await next.value }
+        expectNoDifference(phases.elements, [.close, .body, .close])
     }
 }

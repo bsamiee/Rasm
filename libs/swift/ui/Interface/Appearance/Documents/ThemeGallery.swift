@@ -90,8 +90,12 @@ public struct ThemeGallery<Preview: View>: View {
                 case let editing? where editing.entry == entry:
                     TextField(LocalizedStringResource.name, text: Binding(get: { renamed?.name ?? editing.name }, set: { name in renamed = (editing.entry, name) })).focused($isNameFocused).onAppear {
                         isNameFocused = true
-                    }.onExitCommand { renamed = nil }.onSubmit { rename() }
-                default: Text(verbatim: item.document.name).textRole(.callout)
+                    }.onExitCommand { renamed = nil }.onSubmit {
+                        let save = rename
+                        renamed = nil
+                        save?()
+                    }
+                case .some, nil: Text(verbatim: item.document.name).textRole(.callout)
                 }
             }.draggable(item).contextMenu { menu(item, entry: entry) }.renameAction { renamed = entry.map { ($0, $0.document.name) } }.task(id: entry) {
                 switch (library?.store, entry) {
@@ -150,11 +154,11 @@ public struct ThemeGallery<Preview: View>: View {
                             perform { () async throws(InterfaceError) in try await store.trash(issue, from: catalog) }
                         }
                     } label: {
-                        Label(title: { Text(verbatim: issue.file.lastPathComponent) }, icon: { Image(systemName: "exclamationmark.triangle") })
+                        Label(title: { Text(verbatim: issue.file.lastPathComponent) }, icon: { theme.symbols.warning.resolved.image })
                         Text(verbatim: issue.error.localizedDescription)
                     }
                 }
-                Button(LocalizedStringResource("Import Themes…", bundle: .module), systemImage: "square.and.arrow.down") { isImporting = true }
+                Button(LocalizedStringResource.importThemes, systemImage: theme.symbols.download.name) { isImporting = true }
             }.fileImporter(isPresented: $isImporting, allowedContentTypes: [.json, DesignTokens.contentType], allowsMultipleSelection: true) { result in
                 switch result {
                 case .success(let files): add(files)
@@ -168,15 +172,14 @@ public struct ThemeGallery<Preview: View>: View {
         private func perform(_ work: @escaping @MainActor () async throws(InterfaceError) -> Void) { changes.submit(work) { error in refusal = error } }
         private func add(_ files: [URL]) { perform { () async throws(InterfaceError) in _ = try await store?.add(contentsOf: files) } }
 
-        private func rename() {
+        private var rename: (@MainActor () -> Void)? {
             switch (renamed, library) {
             case (let editing?, let library?) where editing.name != editing.entry.document.name:
                 var document = editing.entry.document
                 document.name = editing.name
-                perform(.save(document, replacing: editing.entry), named: LocalizedStringResource("Rename", bundle: .module), in: library.store)
-            default: ()
+                return { [document] in perform(.save(document, replacing: editing.entry), named: LocalizedStringResource("Rename", bundle: .module), in: library.store) }
+            case (.some, .some), (nil, _), (_, nil): return nil
             }
-            renamed = nil
         }
 
         private func perform(_ change: ThemeStore.Change, named action: LocalizedStringResource, in store: ThemeStore) {
@@ -192,10 +195,11 @@ public struct ThemeGallery<Preview: View>: View {
         init(_ change: ThemeStore.Change) { next = change }
 
         func step(in store: ThemeStore) async throws(InterfaceError) {
-            switch next.take() {
-            case let change?: next = try await store.apply(change)
-            case nil: ()
-            }
+            next =
+                switch next.take() {
+                case let change?: try await store.apply(change)
+                case nil: nil
+                }
         }
     }
 

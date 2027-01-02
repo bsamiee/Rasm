@@ -57,8 +57,9 @@ internal import Testing
         expectNoDifference(first.reports.map(\.report.pid), [10])
         expectNoDifference(first.failures.count, 1)
         try FileManager.default.removeItem(at: middle)
-        try write("Middle", pid: 15, executable: bundle.executablePath, second: 21)
-        let second = monitor.scan(since: first.scannedAt, now: Date.testEpoch + 22, bundle: bundle)
+        try write("Middle", pid: 15, executable: bundle.executablePath, second: 15)
+        expectNoDifference(first.scannedAt, Date.testEpoch + 10)
+        let second = monitor.scan(since: first.scannedAt, now: Date.testEpoch + 22, bundle: bundle, reported: first.reported)
         expectNoDifference(second.reports.map(\.report.pid).sorted(), [15, 20])
         expectNoDifference(second.failures.count, 0)
     }

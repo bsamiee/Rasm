@@ -85,11 +85,13 @@ struct NavigationHistory<Value: Equatable & Sendable>: Equatable, Sendable {
         func hash(into hasher: inout Hasher) { hasher.combine(id) }
     }
 
-    private struct State {
+    private struct State: Equatable {
         let id = UUID()
         let history: NavigationHistory<Route>
         let pages: [NavigationPage]
         let presentation: Entry?
+
+        static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
     }
 
     private enum Restoration { case pending, settled, live }
@@ -156,28 +158,17 @@ struct NavigationHistory<Value: Equatable & Sendable>: Equatable, Sendable {
     }
 
     func replacePath(_ updated: [Entry], from rendered: [Entry], presenting sheet: Entry?) {
-        switch (sheet, presented) {
-        case (nil, nil) where updated.count < rendered.count && rendered.starts(with: updated) && rendered.lazy.map(\.page).elementsEqual(path, by: ===):
-            step(.back, by: rendered.count - updated.count)
-        default: ()
-        }
+        let pops = sheet == nil && presented == nil && rendered.starts(with: updated) && rendered.lazy.map(\.page).elementsEqual(path, by: ===)
+        step(.back, by: pops ? rendered.count - updated.count : 0)
     }
 
-    func replaceSheet(_ updated: Entry?, from rendered: Entry?) {
-        switch (updated, rendered) {
-        case (nil, let shown?) where shown == presented: step(.back)
-        default: ()
-        }
-    }
+    func replaceSheet(_ updated: Entry?, from rendered: Entry?) { step(.back, by: updated == nil && rendered != nil && rendered == presented ? 1 : 0) }
 
-    func retainRoutes(above base: Route?, admitting: (Route) -> Bool) {
+    @discardableResult func retainRoutes(above base: Route?, admitting: (Route) -> Bool) -> Result<Void, NavigationError> {
         let request = revision
         let history = state.history.retaining(above: base, admitting: admitting)
         let sheet = presented.flatMap { shown in admitting(shown.route) && history.path == state.history.path ? shown : nil }
-        switch revision {
-        case request: commit(history, presenting: sheet, ignoringLocks: true)
-        default: ()
-        }
+        return request == revision ? commit(history, presenting: sheet, ignoringLocks: true) : .failure(.inactive)
     }
 
     @discardableResult private func commit(_ history: NavigationHistory<Route>, presenting sheet: Entry? = nil, ignoringLocks: Bool = false) -> Result<Void, NavigationError> {
@@ -188,22 +179,14 @@ struct NavigationHistory<Value: Equatable & Sendable>: Equatable, Sendable {
     }
 
     private func admission(keeping depth: Int, presenting sheet: Entry? = nil, ignoringLocks: Bool = false) -> Result<Int, NavigationError> {
-        switch parent {
-        case let page? where !page.isActive: .failure(.inactive)
-        case _ where !ignoringLocks && (presented != sheet && presented?.page.isHeld == true || path.dropFirst(depth).contains(where: \.isHeld)): .failure(.locked)
-        default: .success(depth)
-        }
+        let isHeld = !ignoringLocks && (presented != sheet && presented?.page.isHeld == true || path.dropFirst(depth).contains(where: \.isHeld))
+        return parent?.isActive == false ? .failure(.inactive) : isHeld ? .failure(.locked) : .success(depth)
     }
 
     private func apply(_ history: NavigationHistory<Route>, keeping depth: Int, presenting sheet: Entry? = nil) {
-        switch history {
-        case state.history where sheet == presented: ()
-        default:
-            let kept = depth == path.count ? path : Array(path.prefix(depth))
-            let pages = depth == history.path.count ? kept : kept + history.path.dropFirst(depth).map { _ in NavigationPage(in: self) }
-            restoration = .live
-            state = State(history: history, pages: pages, presentation: sheet)
-        }
+        let isKept = history == state.history && sheet == presented
+        let pages = path.prefix(depth) + history.path.dropFirst(depth).map { _ in NavigationPage(in: self) }
+        (restoration, state) = isKept ? (restoration, state) : (.live, State(history: history, pages: Array(pages), presentation: sheet))
     }
 
     // --- [TREE]
@@ -226,13 +209,11 @@ extension NavigationRoutes: NavigationStackModel {
     var sheet: NavigationPage? { presented?.page }
 
     func unwind(to page: NavigationPage) {
-        switch page === root ? 0 : path.firstIndex(where: { $0 === page }).map({ $0 + 1 }) {
-        case let depth?: apply(state.history.atDepth(depth), keeping: depth)
-        case nil: ()
-        }
+        let depth = page === root ? 0 : path.firstIndex { $0 === page }.map { $0 + 1 }
+        apply(state.history.atDepth(depth ?? path.count), keeping: depth ?? path.count, presenting: depth == nil ? presented : nil)
     }
 
-    func detach(from owner: UUID) {
+    @discardableResult func detach(from owner: UUID) -> Bool {
         switch self.owner {
         case owner:
             parent?.remove(self)
@@ -240,7 +221,8 @@ extension NavigationRoutes: NavigationStackModel {
             self.owner = nil
             root = makeRoot()
             state = State(history: state.history, pages: state.pages.map { _ in NavigationPage(in: self) }, presentation: presented.map { entry(for: $0.route) })
-        default: ()
+            return true
+        case .some, nil: return false
         }
     }
 }
@@ -249,22 +231,16 @@ extension NavigationRoutes where Route: Codable {
     fileprivate func synchronize(with saved: Binding<Data?>, admitting: @MainActor (Route) -> Bool) throws(any Error) {
         switch restoration {
         case .pending:
-            let restored = Result { try saved.wrappedValue.map { data in try JSONDecoder().decode(NavigationPlan<Route>.self, from: data).keeping(admitting) } }
-            switch restoration {
-            case .pending:
-                defer { restoration = .settled }
-                try restored.get().map(open)?.get()
-            case .settled, .live: ()
-            }
+            let request = revision
+            restoration = .settled
+            let restored = try saved.wrappedValue.map { data in try JSONDecoder().decode(NavigationPlan<Route>.self, from: data).keeping(admitting) }
+            let opened = restored.flatMap { request == revision ? $0 : nil }.map(open)
+            restoration = opened == nil ? restoration : .settled
+            try opened?.get()
         case .live:
-            let current = revision
             let data = try JSONEncoder().encode(plan)
-            switch revision {
-            case current:
-                restoration = .settled
-                saved.wrappedValue = data
-            default: ()
-            }
+            restoration = .settled
+            saved.wrappedValue = data
         case .settled: ()
         }
     }
@@ -322,21 +298,13 @@ public struct RoutedStack<Route: Hashable & Sendable, Root: View, Destination: V
     isolated deinit { stack?.detach(from: id) }
 
     func attach(_ next: any NavigationStackModel, to page: NavigationPage?) {
-        switch stack {
-        case let previous? where previous !== next: previous.detach(from: id)
-        case .some, nil: ()
-        }
-        stack = next
+        exchange(&stack, with: next)?.yield(to: next, by: id)
         next.attach(to: page, by: id)
     }
 
     func disappear(_ departing: any NavigationStackModel, from parent: NavigationPage?) {
-        switch stack {
-        case let current? where current === departing && current.parent === parent && parent?.isCovered != true:
-            current.detach(from: id)
-            stack = nil
-        case .some, nil: ()
-        }
+        let isLeaving = stack === departing && departing.parent === parent && parent?.isCovered != true && departing.detach(from: id)
+        stack = isLeaving ? nil : stack
     }
 }
 
@@ -353,6 +321,17 @@ private struct NavigationRestoration<Route: Hashable & Codable & Sendable>: View
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension NavigationDirection {
+    var step: Int { self == .back ? -1 : 1 }
+
+    @MainActor func button(_ title: LocalizedStringResource, along axis: Axis = .horizontal, symbols: ControlSymbols, action: @escaping @MainActor () -> Void) -> some View {
+        let (back, forward) = axis == .horizontal ? (symbols.back, symbols.forward) : (symbols.up, symbols.down)
+        return Button(title, systemImage: (self == .back ? back : forward).name, action: action).help(Text(title))
+    }
+}
+
+extension NavigationStackModel { @discardableResult fileprivate func yield(to next: any NavigationStackModel, by owner: UUID) -> Bool { self !== next && detach(from: owner) } }
 
 extension View {
     public func restoringNavigation<Route: Codable>(_ routes: NavigationRoutes<Route>, from saved: Binding<Data?>, admitting: @escaping @MainActor (Route) -> Bool = { _ in true }) -> some View {

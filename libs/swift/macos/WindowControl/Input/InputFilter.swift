@@ -24,32 +24,33 @@ struct TapFilters: Sendable {
         case button(MouseButton)
 
         static func change(_ type: CGEventType, _ event: CGEvent) -> (control: Self, phase: MouseButton.Phase)? {
-            switch type {
-            case .keyDown, .keyUp: CGKeyCode(exactly: event.getIntegerValueField(.keyboardEventKeycode)).map { code in (.key(code), type == .keyDown ? .down : .up) }
-            default:
-                switch MouseButton.Change(type, buttonNumber: event.getIntegerValueField(.mouseEventButtonNumber)) {
-                case .button(let button, let phase): (.button(button), phase)
-                default: nil
-                }
+            switch (event.keyCode(of: type), MouseButton.Change(type, buttonNumber: event.getIntegerValueField(.mouseEventButtonNumber))) {
+            case (let code?, _): type == .flagsChanged ? nil : (.key(code), type == .keyDown ? .down : .up)
+            case (nil, .button(let button, let phase)?): (.button(button), phase)
+            case (nil, .cancelled?), (nil, nil): nil
+            }
+        }
+
+        var isButton: Bool {
+            switch self {
+            case .button: true
+            case .key: false
             }
         }
 
         func applying(_ phase: MouseButton.Phase, to event: CGEvent) -> CGEvent? {
-            switch (self, phase) {
-            case (.key, .dragged): return nil
-            case _ where Self.change(event.type, event).map({ $0.control == self && $0.phase == phase }) == true: return event
-            default:
-                let replacement = event.copy() ?? event
-                switch self {
-                case .key(let code):
-                    replacement.type = phase == .up ? .keyUp : .keyDown
-                    replacement.setIntegerValueField(.keyboardEventKeycode, value: Int64(code))
-                case .button(let button):
-                    let types = button.eventTypes
-                    replacement.type = phase == .up ? types.up : phase == .dragged ? types.dragged : types.down
-                    replacement.setIntegerValueField(.mouseEventButtonNumber, value: Int64(button.rawValue))
+            let isApplied = Self.change(event.type, event).map { change in change == (self, phase) } == true
+            let replacement: (type: CGEventType, field: CGEventField, value: Int64)? =
+                switch (self, phase) {
+                case (.key, .dragged): nil
+                case (.key(let code), .down), (.key(let code), .up): (phase == .up ? .keyUp : .keyDown, .keyboardEventKeycode, Int64(code))
+                case (.button(let button), _): (button.eventType(for: phase), .mouseEventButtonNumber, Int64(button.rawValue))
                 }
-                return replacement
+            return replacement.map { type, field, value in
+                let copy = isApplied ? event : event.copy() ?? event
+                copy.type = type
+                copy.setIntegerValueField(field, value: value)
+                return copy
             }
         }
     }
@@ -58,19 +59,7 @@ struct TapFilters: Sendable {
         let control: Control
         let sender: UInt64?
 
-        var isButton: Bool {
-            switch control {
-            case .button: true
-            case .key: false
-            }
-        }
-
-        func involvesButton(_ capture: Capture) -> Bool {
-            switch (control, capture.target) {
-            case (.button, _), (_, .button): true
-            default: false
-            }
-        }
+        func involvesButton(_ capture: Capture) -> Bool { control.isButton || capture.target?.isButton == true }
     }
 
     enum Input: Sendable {
@@ -81,6 +70,14 @@ struct TapFilters: Sendable {
         case flags
         case cancelled
         case other
+
+        var traits: (phase: MouseButton.Phase?, wheelSender: UInt64?) {
+            switch self {
+            case .press(_, let phase): (phase, nil)
+            case .wheel(_, let sender): (nil, sender)
+            case .swipe, .gesture, .flags, .cancelled, .other: (nil, nil)
+            }
+        }
 
         init(_ type: CGEventType, _ event: CGEvent, at now: Duration) {
             self =
@@ -118,7 +115,7 @@ struct TapFilters: Sendable {
 
     struct Captures: Sendable {
         private var presses: [Press: Capture] = [:]
-        private var swipes: [GestureSender: (motion: DockSwipe.Motion, index: Int)] = [:]
+        private var swipes: [GestureSender?: (motion: DockSwipe.Motion, index: Int)] = [:]
 
         func capturedKey(_ code: CGKeyCode) -> Bool { presses.contains { press, held in held.owner != nil && (press.control == .key(code) || held.target == .key(code)) } }
 
@@ -129,7 +126,7 @@ struct TapFilters: Sendable {
 
         func capture(of input: Input, in machine: TapRouterState, at now: Duration) -> Capture {
             switch input {
-            case .press(let press, .down) where press.isButton: return Capture()
+            case .press(let press, .down) where press.control.isButton: return Capture()
             case .press(let press, let phase):
                 var held = presses[press] ?? Capture()
                 let control = held.target ?? press.control
@@ -138,7 +135,7 @@ struct TapFilters: Sendable {
             case .wheel(let timing, let sender): return Capture(owner: machine.replay.owner(of: timing, sender: sender, policy: machine.policy.wheelRouting))
             case .swipe(let swipe):
                 let sender = machine.context.gestureSenders[swipe.senderID]
-                let held = sender.flatMap { swipes[$0] }
+                let held = swipes[sender]
                 let index = held.flatMap { motion, index in swipe.phase != .began && motion == swipe.motion ? index : nil }
                 return Capture(owner: index.map(Owner.filter) ?? (machine.owns(swipe, at: now) ? .desktop : nil), sender: sender)
             case .gesture(let id): return Capture(sender: id.flatMap { machine.context.gestureSenders[$0] })
@@ -150,40 +147,39 @@ struct TapFilters: Sendable {
             }
         }
 
-        mutating func record(_ input: Input, capture: Capture, output: Output, sample: TapEventSample?, in machine: inout TapRouterState) {
+        mutating func record(_ input: Input?, capture: Capture, output: Output, sample: TapEventSample?, in machine: inout TapRouterState) {
             switch input {
             case .press(let press, .up):
                 let held = presses.removeValue(forKey: press)
                 switch (held?.owner, held?.target ?? press.control) {
-                case (nil, .key(let code)) where sample?.kind != .keyUp || sample?.keyCode != code: machine.releaseUnclaimed(code)
-                default: break
+                case (nil, .key(let code)) where (sample?.kind != .keyUp || sample?.keyCode != code) && !machine.captured(.key(code)): machine.cancelKey(code)
+                case (nil, .key), (nil, .button), (.some, _): return
                 }
-            case .press(let press, .down) where !capture.observers.isEmpty && (press.isButton || presses[press] == nil):
-                let target = output.routed.flatMap { event in Control.change(event.type, event)?.control } ?? output.owner.flatMap { capture.observers[$0]?.input }
+            case .press(let press, .down) where !capture.observers.isEmpty && (press.control.isButton || presses[press] == nil):
+                let target = output.routed.flatMap { event in Control.change(event.type, event)?.control } ?? output.owner.flatMap { index in capture.observers[index]?.input }
                 let owner = output.owner.map(Owner.filter) ?? (target.map(machine.captured) == true ? .desktop : nil)
                 presses[press] = Capture(owner: owner, target: target, observers: capture.observers)
             case .wheel(let timing, let sender): machine.replay.filtered(timing, sender: sender, by: output.owner, policy: machine.policy.wheelRouting)
             case .swipe(let swipe):
-                switch machine.context.gestureSenders[swipe.senderID] {
-                case let sender? where swipe.phase == .began || swipe.phase.isTerminal: swipes[sender] = swipe.phase.isTerminal ? nil : output.owner.map { index in (swipe.motion, index) }
-                default: break
-                }
-            default: break
+                let sender = machine.context.gestureSenders[swipe.senderID]
+                let held = swipe.phase == .began ? output.owner.map { index in (swipe.motion, index) } : swipe.phase.isTerminal ? nil : swipes[sender]
+                swipes[sender] = held
+            case .press, .gesture, .flags, .cancelled, .other, nil: return
             }
         }
 
-        mutating func cancelButtons(in machine: inout TapRouterState) {
-            let cancelled = presses.filter { $0.key.involvesButton($0.value) }
-            cancelled.keys.forEach { press in
-                let held = presses.removeValue(forKey: press)
-                switch (held?.owner, held?.target) {
-                case (.desktop, .key(let code)), (nil, .key(let code)): machine.cancelKey(code)
-                default: break
+        mutating func cancelButtons(after change: MouseButton.Change?, in machine: inout TapRouterState) {
+            let cancelled = change == .cancelled ? presses.filter { press, held in press.involvesButton(held) } : [:]
+            cancelled.forEach { press, held in
+                presses[press] = nil
+                switch (held.owner, held.target) {
+                case (.desktop, .key(let code)?), (nil, .key(let code)?): machine.cancelKey(code)
+                case (.filter, _), (_, .button?), (_, nil): return
                 }
             }
         }
 
-        mutating func retireSenders(except senders: [UInt64: GestureSender]) { swipes = swipes.filter { sender, _ in senders[sender.id] == sender } }
+        mutating func retireSenders(except senders: [UInt64: GestureSender]) { swipes = swipes.filter { sender, _ in sender.map { sender in senders[sender.id] == sender } == true } }
     }
 
     private let filters: [WindowController.InputFilter]
@@ -195,7 +191,7 @@ struct TapFilters: Sendable {
         excluded = Set(filters.flatMap(\.excludingSourceUserData))
         let kinds = filters.reduce(CGEventMask.zero) { mask, filter in mask | filter.mask }
         let presses = CGEventType.keyDown.isIncluded(in: kinds) ? kinds | 1 << CGEventType.keyUp.rawValue : kinds
-        mask = [MouseButton.left, .right, .center].reduce(presses) { mask, button in
+        mask = MouseButton.standard.reduce(presses) { mask, button in
             button.eventTypes.down.isIncluded(in: kinds) ? mask | button.eventMask | CGEventMask(NSEvent.EventTypeMask.mouseCancelled.rawValue) : mask
         }
     }
@@ -211,11 +207,7 @@ struct TapFilters: Sendable {
             case .filter(let index): filters.index(after: index)
             case .desktop, nil: filters.endIndex
             }
-        let phase: MouseButton.Phase? =
-            switch input {
-            case .press(_, let phase): phase
-            default: nil
-            }
+        let phase = input.traits.phase
         let opening = phase == .down && capture.observers.isEmpty && owner == nil
         let output = filters[..<limit].indexed().reduce(Output(event: event)) { prior, entry in
             let observer = capture.observers[entry.index]
@@ -229,14 +221,11 @@ struct TapFilters: Sendable {
                 case (.press(_, .up), _) where observer != nil: true
                 case (.press, .some): observer != nil && matches
                 case (.swipe, .some): false
-                default: prior.routed != nil && matches
+                case (.press, nil), (.swipe, nil), (.wheel, _), (.gesture, _), (.flags, _), (.other, _): prior.routed != nil && matches
                 }
             let control = opening && receives ? Control.change(incoming.type, incoming)?.control : nil
             let next = receives ? entry.element.filter(incoming.type, incoming) : incoming
-            switch control {
-            case let control?: capture.observers[entry.index] = (control, next.flatMap { Control.change($0.type, $0)?.control } ?? control)
-            case nil: break
-            }
+            capture.observers[entry.index] = control.map { control in (control, next.flatMap { Control.change($0.type, $0)?.control } ?? control) } ?? observer
             switch (input, owner) {
             case (_, .filter(entry.index)): return Output(event: next, owner: entry.index)
             case _ where prior.routed == nil: return prior
@@ -253,7 +242,7 @@ struct TapFilters: Sendable {
         }
         return switch (phase, capture.target, output.routed) {
         case (let phase?, let target?, let value?): Output(event: target.applying(phase, to: value))
-        default: output
+        case (nil, _, _), (_, nil, _), (_, _, nil): output
         }
     }
 }
@@ -262,5 +251,12 @@ struct TapFilters: Sendable {
 
 extension CGEventType {
     var isMouseCancellation: Bool { rawValue == NSEvent.EventType.mouseCancelled.rawValue }
+    var isPointerMovement: Bool { self == .mouseMoved || MouseButton.standard.contains { button in button.eventTypes.dragged == self } }
+    var isDisableNotice: Bool { self == .tapDisabledByTimeout || self == .tapDisabledByUserInput }
+
     func isIncluded(in mask: CGEventMask) -> Bool { mask & 1 << rawValue != 0 }
+}
+
+extension CGEvent {
+    func keyCode(of type: CGEventType) -> CGKeyCode? { type == .keyDown || type == .keyUp || type == .flagsChanged ? CGKeyCode(exactly: getIntegerValueField(.keyboardEventKeycode)) : nil }
 }

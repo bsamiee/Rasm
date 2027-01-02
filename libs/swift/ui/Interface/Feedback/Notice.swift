@@ -1,4 +1,5 @@
 public import Accessibility
+internal import CasePathsCore
 public import Color
 public import Foundation
 internal import MemberwiseInit
@@ -83,7 +84,7 @@ public import SwiftUI
     public var inlineSurface: SurfaceStyle.Tier? = .opaque(.raisedSurface)
     public var overlaySurface: SurfaceStyle.Tier? = .panel
     public var corners: CornerRadii.Tier = .card
-    public var dismissSymbol: String = "xmark"
+    public var dismissSymbol: SystemSymbol? = nil
 }
 
 public struct NoticeBanner: View {
@@ -131,7 +132,7 @@ public struct NoticeBanner: View {
             Text(notice.title).font(fonts.headline).foregroundStyle(colors.primary).accessibilityLabel(Text("\(Text(traits.label)): \(Text(notice.title))", bundle: .module)).accessibilityAddTraits(
                 .isHeader)
         }
-        let close = dismiss.map { dismiss in reading(.dismiss) { IconButton(Text(.dismiss), icon: .system(metrics.dismissSymbol), action: dismiss) } }
+        let close = dismiss.map { dismiss in reading(.dismiss) { IconButton(Text(.dismiss), icon: .artwork(.symbol(metrics.dismissSymbol ?? theme.symbols.close)), action: dismiss) } }
         let details = notice.details.map { details in
             reading(.disclosure) {
                 DisclosureGroup(.details, isExpanded: $isExpanded) { reading(.details) { Text(details).font(fonts.footnote).foregroundStyle(colors.secondary).textSelection(.enabled) } }
@@ -140,10 +141,11 @@ public struct NoticeBanner: View {
         }
         let actions = LayoutThatFits(in: .horizontal, HStackLayout(spacing: spacing), VStackLayout(alignment: .leading, spacing: spacing)) {
             ForEach(notice.actions.enumerated(), id: \.offset) { offset, action in
+                let close = action.dismisses ? card.map { card in { @MainActor in card.dismissUnlessReplaced() } } : nil
                 reading(.action(offset)) {
                     Button(action.title, role: action.role) {
                         action.perform()
-                        (action.dismisses ? card : nil)?.dismissUnlessReplaced()
+                        close?()
                     }
                 }
             }
@@ -177,8 +179,7 @@ extension OverlayController {
         _ notice: Notice, replacing previous: Overlay.Presentation? = nil, overlay: Overlay? = nil, lifetime: Notice.Lifetime = .automatic, announces: Bool = true, metrics: NoticeMetrics? = nil
     ) -> Overlay.Presentation {
         let metrics = metrics ?? scope.theme.notice
-        let base =
-            overlay ?? Overlay(.toast) { toast in toast.transition = { AnyTransition(SlideTransition.slide(toward: metrics.slideEdge, distance: metrics.slideOffset).combined(with: .opacity)) } }
+        let base = overlay ?? Overlay(.toast) { toast in toast.transition = { SlideTransition.slide(toward: metrics.slideEdge, distance: metrics.slideOffset).combined(with: .opacity) } }
         let (timeout, isAutomatic): (Duration?, Bool) =
             switch lifetime {
             case .after(let duration): (duration, false)
@@ -190,7 +191,7 @@ extension OverlayController {
             shown.priority = base.priority == .zero ? notice.severity.priority : base.priority
             (shown.timeout, shown.maxWidth) = (timeout, shown.maxWidth ?? .points(metrics.overlayMaxWidth))
             shown.pausesTimeoutFor = shown.pausesTimeoutFor ?? (isAutomatic ? [.voiceOver, .switchControl] : nil)
-            let edges = metrics.swipeEdges.map { Edge.Set($0.map(Edge.Set.init)) } ?? (shown.placement.point.map { $0.y < 0.5 } == true ? .top : .trailing)
+            let edges = metrics.swipeEdges.map { Edge.Set($0.map(Edge.Set.init)) } ?? (shown.placement.window.map { $0.y < 0.5 } == true ? .top : .trailing)
             shown.swipe = shown.swipe ?? (edges.isEmpty ? nil : Overlay.Swipe(toward: edges))
             shown.announcement = announces ? shown.announcement : nil
         }

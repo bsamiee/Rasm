@@ -5,7 +5,7 @@ public import CoreGraphics
 internal import CryptoKit
 internal import Dispatch
 internal import Encoding
-internal import Foundation
+public import Foundation
 public import IdentifiedCollections
 internal import MacOSSPI
 
@@ -13,11 +13,17 @@ internal import MacOSSPI
 
 public struct DesktopCursor: Hashable, Sendable {
     @CasePathable @TaggedCodable public enum Shape: Hashable, Sendable {
-        case system(name: String)
-        case custom(digest: String, hotSpot: CGPoint, size: CGSize)
+        case core(type: Int32)
+        case system(id: Int32, name: String)
+        case custom(digest: Data, hotSpot: CGPoint, size: CGSize)
     }
 
-    public static let draggingWindowLevel: Int32 = CGWindowLevelForKey(.draggingWindow)
+    public enum Drag: Sendable {
+        case windows(IdentifiedArrayOf<WindowRecord>? = nil, level: CGWindowLevel = DesktopCursor.draggingWindowLevel, minimumAlpha: Float = .zero)
+        case frame(CGRect?)
+    }
+
+    public static let draggingWindowLevel: CGWindowLevel = CGWindowLevelForKey(.draggingWindow)
 
     public let location: CGPoint
     public internal(set) var scale: Double = 1
@@ -25,47 +31,13 @@ public struct DesktopCursor: Hashable, Sendable {
     public internal(set) var shape: Shape?
     public internal(set) var draggingFrame: CGRect?
 
-    public static func draggedFrame(in windows: some Sequence<WindowRecord>) -> CGRect? {
-        windows.first { window in window.level == draggingWindowLevel && window.alpha > 0 && !window.bounds.isEmpty }?.bounds
+    public static func draggedFrame(in windows: some Sequence<WindowRecord>, at level: CGWindowLevel = draggingWindowLevel, minimumAlpha: Float = .zero) -> CGRect? {
+        windows.first { window in window.level == level && window.alpha > minimumAlpha && !window.bounds.isEmpty }?.bounds
     }
 
-    public static func warp(to point: CGPoint) throws(WindowServerError) {
+    public static func warp(to point: CGPoint, associatingMouse: Bool? = true) throws(WindowServerError) {
         try WindowServerError.check(CGWarpMouseCursorPosition(point))
-        try WindowServerError.check(CGAssociateMouseAndMouseCursorPosition(1))
-    }
-}
-
-private enum CursorImage {
-    case global
-    case core(Int32)
-    case system(Int32)
-
-    func read(connectionID id: Int32) -> (digest: SHA256.Digest, hotSpot: CGPoint, size: CGSize)? {
-        var (capacity, bounds, hotSpot, frames, duration): (Int32, CGRect, CGPoint, Int32, Int32) = (0, .zero, .zero, 0, 0)
-        let sized: CGError? =
-            switch self {
-            case .global: unsafe SLSGetGlobalCursorDataSize?(id, &capacity)
-            case .core(let type): unsafe CoreCursorGetDataSize?(id, type, &capacity)
-            case .system(let cursor): unsafe SLSGetSystemDefinedCursorDataSize?(id, cursor, &capacity)
-            }
-        return switch (sized, capacity) {
-        case (.success?, 1...):
-            withUnsafeTemporaryAllocation(of: UInt8.self, capacity: Int(capacity)) { buffer in
-                var length = capacity
-                let status: CGError? =
-                    switch self {
-                    case .global: unsafe SLSGetGlobalCursorData?(id, buffer.baseAddress, &length, nil, &bounds, &hotSpot, nil, nil, nil)
-                    case .core(let type): unsafe CoreCursorGetData?(id, type, buffer.baseAddress, &length, nil, &bounds.size, &hotSpot, nil, nil, nil, &frames, &duration)
-                    case .system(let cursor): unsafe SLSGetSystemDefinedCursorData?(id, cursor, buffer.baseAddress, &length, nil, &bounds, &hotSpot, nil, nil, nil)
-                    }
-                return switch (status, length) {
-                case (.success?, 1...capacity):
-                    (unsafe SHA256.hash(bytes: buffer.extracting(0..<Int(length)).span.bytes), hotSpot, CGSize(width: bounds.width.rounded(), height: bounds.height.rounded()))
-                default: nil
-                }
-            }
-        default: nil
-        }
+        try WindowServerError.check(associatingMouse.map { CGAssociateMouseAndMouseCursorPosition($0 ? 1 : 0) } ?? .success)
     }
 }
 
@@ -76,51 +48,43 @@ private actor SystemCursors {
         Task { await SystemCursors.shared.invalidate() }
     }
 
-    private static let types = Task<[(String, Int32)], Never> { @MainActor in
+    @MainActor private static let types: [Int32] = {
         _ = appearance
-        let cursors: [(String, NSCursor)] = [
-            ("arrow", .arrow), ("IBeam", .iBeam), ("crosshair", .crosshair), ("closedHand", .closedHand), ("openHand", .openHand), ("pointingHand", .pointingHand), ("zoomIn", .zoomIn),
-            ("zoomOut", .zoomOut), ("disappearingItem", .disappearingItem), ("IBeamCursorForVerticalLayout", .iBeamCursorForVerticalLayout), ("operationNotAllowed", .operationNotAllowed),
-            ("dragLink", .dragLink), ("dragCopy", .dragCopy), ("contextualMenu", .contextualMenu), ("resizeLeft", .columnResize(directions: .left)), ("resizeRight", .columnResize(directions: .right)),
-            ("resizeLeftRight", .columnResize), ("resizeUp", .rowResize(directions: .up)), ("resizeDown", .rowResize(directions: .down)), ("resizeUpDown", .rowResize),
-            ("frameResizeUpDown", .frameResize(position: .top, directions: .all)), ("frameResizeLeftRight", .frameResize(position: .left, directions: .all)),
-            ("frameResizeDiagonalDown", .frameResize(position: .topLeft, directions: .all)), ("frameResizeDiagonalUp", .frameResize(position: .topRight, directions: .all))
+        let cursors: [@MainActor () -> NSCursor] = [
+            { .arrow }, { .iBeam }, { .crosshair }, { .closedHand }, { .openHand }, { .pointingHand }, { .zoomIn }, { .zoomOut }, { .disappearingItem }, { .iBeamCursorForVerticalLayout },
+            { .operationNotAllowed }, { .dragLink }, { .dragCopy }, { .contextualMenu }, { .columnResize(directions: .left) }, { .columnResize(directions: .right) }, { .columnResize },
+            { .rowResize(directions: .up) }, { .rowResize(directions: .down) }, { .rowResize }, { .frameResize(position: .top, directions: .all) }, { .frameResize(position: .left, directions: .all) },
+            { .frameResize(position: .topLeft, directions: .all) }, { .frameResize(position: .topRight, directions: .all) }
         ]
-        return cursors.compactMap { name, cursor in
-            var value = 0
-            return unsafe coreCursorType(of: cursor, into: &value) ? Int32(exactly: value).map { (name, $0) } : nil
-        }
-    }
+        return cursors.compactMap { cursor in cursor().coreCursorType?.int32Value }
+    }()
 
     private let queue = DispatchSerialQueue(label: String(reflecting: SystemCursors.self))
-    private var table: (scale: Double, gap: Int, names: [SHA256.Digest: String], last: (seed: Int32, shape: DesktopCursor.Shape)?)?
+    private var table: (scale: Double, gap: Int, shapes: [SHA256.Digest: DesktopCursor.Shape], last: (seed: Int32, shape: DesktopCursor.Shape)?)?
 
     nonisolated var unownedExecutor: UnownedSerialExecutor { unsafe queue.asUnownedSerialExecutor() }
 
     private func invalidate() { table = nil }
 
     func current(connection: ServerConnection, draggingFrame: CGRect?) async -> DesktopCursor? {
-        let typed = await Self.types.value
+        let typed = await Self.types
         return try? connection.withQueryConnection { id in
             var multiplier: Float = 1
-            let scaled = unsafe SLSGetCursorScale?(id, &multiplier)
+            let scaled = unsafe SLSConnectionID(id).getCursorScale(&multiplier)
             let scale = scaled == .success && multiplier.isFinite && multiplier > 0 ? Double(multiplier) : 1
             let gap = connection.windowAccess.processes?.policy.consecutiveUnknownCursors ?? 0
             table =
                 switch table {
-                case let cached? where cached.scale == scale && cached.gap == gap && !cached.names.isEmpty: cached
-                default: (scale, gap, Self.names(typed, on: id, gap: gap), nil)
+                case let cached? where cached.scale == scale && cached.gap == gap && !cached.shapes.isEmpty: cached
+                case .some, nil: (scale, gap, Self.shapes(typed, on: id, gap: gap), nil)
                 }
             return (CGEvent(source: nil)?.location).map { location in
-                let seed = SLSCurrentCursorSeed?()
+                let seed = Self.seed
                 let known = table?.last.flatMap { last in last.seed == seed ? last.shape : nil }
                 let shape: DesktopCursor.Shape? =
                     known
-                    ?? CursorImage.global.read(connectionID: id).flatMap { image in
-                        switch SLSCurrentCursorSeed?() {
-                        case seed: table?.names[image.digest].map(DesktopCursor.Shape.system(name:)) ?? .custom(digest: image.digest.hexEncodedString(), hotSpot: image.hotSpot, size: image.size)
-                        default: nil
-                        }
+                    ?? SLSCursorSource.global.image(connectionID: id).flatMap { image in
+                        Self.seed == seed ? table?.shapes[image.digest] ?? .custom(digest: Data(image.digest), hotSpot: image.hotSpot, size: image.size) : nil
                     }
                 table?.last = seed.flatMap { seed in shape.map { shape in (seed, shape) } }
                 return DesktopCursor(location: location, scale: scale, seed: seed ?? 0, shape: shape, draggingFrame: draggingFrame)
@@ -128,16 +92,21 @@ private actor SystemCursors {
         }
     }
 
-    private static func names(_ typed: [(String, Int32)], on id: Int32, gap: Int) -> [SHA256.Digest: String] {
-        let appKit = typed.lazy.compactMap { name, type in CursorImage.core(type).read(connectionID: id).map { image in (image.digest, name) } }
-        let defined = sequence(state: (indices: (Int32.zero...Int32.max).makeIterator(), misses: 0)) { state -> (SHA256.Digest, String)?? in
-            switch unsafe (SLSCursorNameForSystemCursor, state.indices.next()) {
-            case (let cursorName?, let cursor?) where state.misses < gap:
-                let name = unsafe cursorName(cursor).map { unsafe String(cString: $0) }
-                let named = name.flatMap { name in CursorImage.system(cursor).read(connectionID: id).map { ($0.digest, name) } }
+    private static var seed: Int32? {
+        var seed: Int32 = 0
+        return unsafe SLSConnectionID.getCurrentCursorSeed(&seed) == .success ? seed : nil
+    }
+
+    private static func shapes(_ typed: [Int32], on id: Int32, gap: Int) -> [SHA256.Digest: DesktopCursor.Shape] {
+        let appKit = typed.lazy.compactMap { type in SLSCursorSource.core.image(of: type, connectionID: id).map { image in (image.digest, DesktopCursor.Shape.core(type: type)) } }
+        let defined = sequence(state: (indices: (Int32.zero...Int32.max).makeIterator(), misses: 0)) { state -> (SHA256.Digest, DesktopCursor.Shape)?? in
+            switch state.indices.next() {
+            case let cursor? where state.misses < gap:
+                let name = unsafe SLSCursorNameForSystemCursor(cursor).map { unsafe String(cString: $0) }
+                let named = name.flatMap { name in SLSCursorSource.system.image(of: cursor, connectionID: id).map { ($0.digest, DesktopCursor.Shape.system(id: cursor, name: name)) } }
                 state.misses = named == nil ? state.misses + 1 : 0
                 return .some(named)
-            default: return nil
+            case .some, nil: return nil
             }
         }
         return Dictionary(chain(appKit, defined.lazy.compactMap(\.self)), uniquingKeysWith: { first, _ in first })
@@ -146,10 +115,21 @@ private actor SystemCursors {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension ServerConnection {
-    public func desktopCursor(among windows: IdentifiedArrayOf<WindowRecord>? = nil) async -> DesktopCursor? {
-        await desktopCursor(dragging: DesktopCursor.draggedFrame(in: windows ?? (try? self.windows(reading: [])) ?? []))
+extension SLSCursorSource {
+    fileprivate func image(of cursor: Int32 = 0, connectionID id: Int32) -> (digest: SHA256.Digest, hotSpot: CGPoint, size: CGSize)? {
+        var format = SLSCursorFormat()
+        let data = unsafe SLSConnectionID(id).copyCursorData(self, cursor, format: &format) as Data?
+        return data.map { data in (SHA256.hash(data: data), format.hot_spot, CGSize(width: format.bounds.width.rounded(), height: format.bounds.height.rounded())) }
     }
+}
 
-    public func desktopCursor(dragging frame: CGRect?) async -> DesktopCursor? { await SystemCursors.shared.current(connection: self, draggingFrame: frame) }
+extension ServerConnection {
+    public func desktopCursor(dragging source: DesktopCursor.Drag = .windows()) async -> DesktopCursor? {
+        let frame =
+            switch source {
+            case .frame(let bounds): bounds
+            case .windows(let windows, let level, let alpha): DesktopCursor.draggedFrame(in: windows ?? (try? self.windows(reading: [])) ?? [], at: level, minimumAlpha: alpha)
+            }
+        return await SystemCursors.shared.current(connection: self, draggingFrame: frame)
+    }
 }

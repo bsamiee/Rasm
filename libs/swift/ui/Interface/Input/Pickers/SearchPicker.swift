@@ -1,4 +1,5 @@
 internal import AppKit
+private import CasePathsCore
 internal import Color
 public import CoreFoundation
 internal import Encoding
@@ -16,16 +17,22 @@ public import SwiftUI
     public var maximumHeight: CGFloat?
     public var spacing: CGFloat?
     public var corners: CornerRadii.Tier = .control
-    public var disclosureSymbol: String = "chevron.down"
-    public var selectionSymbol: String = "checkmark"
     public var arrowEdge: Edge?
     public var surface: SurfaceStyle.Tier? = .control()
 }
 
 public enum SearchPickerStyle: Hashable, Sendable {
-    case inline(isSearchable: Bool = true)
+    case inline(isSearchable: Bool = true, isExpanded: Bool = false)
     case popover(isSearchable: Bool = true)
     case comboBox
+
+    var traits: (isExpanded: Bool, showsInlineBadges: Bool) {
+        switch self {
+        case .inline(_, let isExpanded): (isExpanded, true)
+        case .popover: (false, true)
+        case .comboBox: (false, false)
+        }
+    }
 }
 
 public struct SearchPicker<Item: Identifiable, Content: View>: View where Item.ID: Sendable {
@@ -35,22 +42,8 @@ public struct SearchPicker<Item: Identifiable, Content: View>: View where Item.I
     private let catalog: OptionCatalog<Item, Content>
 
     public init(
-        _ title: LocalizedStringResource, _ items: [Item], children: (Item) -> [Item]? = { _ in nil }, selection: Binding<Item.ID>, prompt: LocalizedStringResource? = nil,
+        _ title: LocalizedStringResource, _ items: [Item], children: (Item) -> [Item]? = { _ in nil }, selection: OptionSelection<Item.ID>, prompt: LocalizedStringResource? = nil,
         option: (Item) -> PickerOption<Content>
-    ) { self.init(title, items, children: children, selection: OptionSelection(selection), prompt: prompt, option: option) }
-
-    public init(
-        _ title: LocalizedStringResource, _ items: [Item], children: (Item) -> [Item]? = { _ in nil }, selection: Binding<Item.ID?>, prompt: LocalizedStringResource? = nil,
-        option: (Item) -> PickerOption<Content>
-    ) { self.init(title, items, children: children, selection: OptionSelection(selection), prompt: prompt, option: option) }
-
-    public init(
-        _ title: LocalizedStringResource, _ items: [Item], children: (Item) -> [Item]? = { _ in nil }, selection: Binding<Set<Item.ID>>, limit: Int? = nil, prompt: LocalizedStringResource? = nil,
-        option: (Item) -> PickerOption<Content>
-    ) { self.init(title, items, children: children, selection: OptionSelection(selection, limit: limit), prompt: prompt, option: option) }
-
-    private init(
-        _ title: LocalizedStringResource, _ items: [Item], children: (Item) -> [Item]?, selection: OptionSelection<Item.ID>, prompt: LocalizedStringResource?, option: (Item) -> PickerOption<Content>
     ) {
         (self.title, self.prompt, self.selection) = (title, prompt ?? .select, selection)
         catalog = OptionCatalog(items, children: children, option: option)
@@ -100,7 +93,7 @@ private struct OptionListing<Item: Identifiable, Content: View>: View where Item
 
     @State private var search = OptionSearch<Item.ID>()
     @State private var query: String?
-    @State private var expanded: Set<Item.ID> = []
+    @State private var expanded: Set<Item.ID>?
     @State private var highlighted: Item.ID?
     @State private var isOpen = false
 
@@ -109,9 +102,13 @@ private struct OptionListing<Item: Identifiable, Content: View>: View where Item
 
     private var list: OptionList<Item> {
         OptionList(
-            catalog.outline, matching: search.ids(matching: query, in: catalog.entries, locale: locale, using: matching), expanded: expanded, isOffered: catalog.isOffered,
+            catalog.outline, matching: search.ids(matching: query, in: catalog.entries, locale: locale, using: matching), expanded: expansion.wrappedValue, isOffered: catalog.isOffered,
             canSelect: isEnabled ? selection.canSelect : { _ in false })
     }
+
+    private var openBranches: Set<Item.ID> { style.traits.isExpanded ? Set(catalog.entries.lazy.filter(\.isBranch).map(\.id)) : [] }
+
+    private var expansion: Binding<Set<Item.ID>> { Binding(get: { expanded ?? openBranches }, set: { expanded = $0 }) }
 
     private var isUnsearched: Bool { query?.isEmpty != false }
     private var chosen: [Item.ID] { catalog.chosen(selection.ids) }
@@ -120,7 +117,7 @@ private struct OptionListing<Item: Identifiable, Content: View>: View where Item
     var body: some View {
         Group {
             switch style {
-            case .inline(let isSearchable): options(isSearchable: isSearchable)
+            case .inline(let isSearchable, _): options(isSearchable: isSearchable)
             case .popover(let isSearchable):
                 let shape = theme.surfaceShape(metrics.corners)
                 let selected = chosen
@@ -131,16 +128,18 @@ private struct OptionListing<Item: Identifiable, Content: View>: View where Item
                     HStack(spacing: spacing) {
                         summary.font(theme.typography.body).foregroundStyle(.theme(selected.isEmpty ? .secondary : .primary)).lineLimit(1)
                         Spacer(minLength: spacing)
-                        Image(systemName: metrics.disclosureSymbol).font(theme.typography.caption2).foregroundStyle(.theme(.secondary)).accessibilityHidden(true)
+                        theme.symbols.down.resolved.image.font(theme.typography.caption2).foregroundStyle(.theme(.secondary)).accessibilityHidden(true)
                     }.padding(.horizontal, theme.spacing.sm).padding(.vertical, spacing)
                 }.buttonStyle(.plain).focused($isFocused).focusEffectDisabled().focusVisibleRing(isFocused: isFocused, in: shape).surface(metrics.surface, in: shape).accessibilityLabel(Text(title))
                     .accessibilityValue(summary).popover(isPresented: $isOpen, arrowEdge: metrics.arrowEdge) { dropdown(isSearchable: isSearchable) }
             case .comboBox: comboBox
             }
-        }.onChange(of: catalog.outline.includingAncestors(of: selection.ids), initial: true) { _, ancestors in expanded = expanded.intersection(catalog.outline.ids).union(ancestors) }.onChange(
-            of: isEnabled
-        ) { _, enabled in isOpen = isOpen && enabled }.onChange(of: style) { (isOpen, query, highlighted) = (false, nil, nil) }.onChange(of: isOpen) { _, open in query = open ? query : nil }
-            .onDisappear { (isOpen, query, highlighted) = (false, nil, nil) }
+        }.onChange(of: openBranches) { before, after in
+            expanded = (expanded ?? before).subtracting(before.subtracting(after)).union(after.subtracting(before))
+            reveal()
+        }.onChange(of: catalog.outline.includingAncestors(of: selection.ids), initial: true) { reveal() }.onChange(of: isEnabled) { _, enabled in isOpen = isOpen && enabled }.onChange(of: style) {
+            (isOpen, query, highlighted) = (false, nil, nil)
+        }.onChange(of: isOpen) { _, open in query = open ? query : nil }.onDisappear { (isOpen, query, highlighted) = (false, nil, nil) }
     }
 
     // --- [PRESENTATIONS]
@@ -154,27 +153,28 @@ private struct OptionListing<Item: Identifiable, Content: View>: View where Item
     }
 
     private var comboBox: some View {
-        let shown = (isOpen ? query : nil) ?? (selection.allowsSeveral ? nil : catalog.title(of: chosen.first)) ?? ""
-        let text = Binding(
-            get: { shown },
-            set: { typed in
-                let isEdited = !typed.hasSameBytes(as: shown) && (isOpen || open())
-                (isEdited ? find : nil)?(typed)
-            })
+        let current = selection.allowsSeveral ? nil : catalog.title(of: chosen.first)
+        let displayed = (isOpen ? query : nil) ?? current ?? ""
+        let selectable = isOpen ? list.selectable : []
         let leave: (() -> Void)? = isOpen ? { _ = escape() } : nil
+        let text = Binding(
+            get: { displayed },
+            set: { typed in
+                let changed = !typed.hasSameBytes(as: displayed)
+                let accepted = changed && (isOpen || open())
+                find(accepted ? typed : nil)
+            })
         return VStack(alignment: .leading, spacing: spacing) {
             badges
             HStack(spacing: spacing) {
-                stepping(TextField(text: text, prompt: Text(prompt)) { Text(title) }.textFieldStyle(.plain).focused($isFocused), among: isOpen ? list.selectable : []).onListStep { _ in
-                    !isOpen && open()
-                }.onSubmit { _ = isOpen ? take() : open() }.onExitCommand(perform: leave).onFieldKey([.backspace], phases: .down) { press in
-                    press.heldModifiers.isEmpty && (!isOpen || isUnsearched) && removeLast()
-                }
+                stepping(TextField(text: text, prompt: Text(prompt)) { Text(title) }.textFieldStyle(.plain).focused($isFocused), among: selectable).onListStep { _ in !isOpen && open() }.onSubmit {
+                    _ = isOpen ? take() : open()
+                }.onExitCommand(perform: leave).onFieldKey([.backspace], phases: .down) { press in press.heldModifiers.isEmpty && (!isOpen || isUnsearched) && removeLast() }
                 FieldClearButton(LocalizedStringResource.clearSearch, isVisible: isOpen && !isUnsearched) {
                     find("")
                     isFocused = true
                 }
-                IconButton(Text(title), icon: .system(metrics.disclosureSymbol)) { isFocused = isOpen ? close() : open() }.imageScale(.small).foregroundStyle(.theme(.secondary)).padding(
+                IconButton(Text(title), icon: .artwork(.symbol(theme.symbols.down))) { isFocused = isOpen ? close() : open() }.imageScale(.small).foregroundStyle(.theme(.secondary)).padding(
                     .vertical, -theme.controls.fieldVerticalInset)
             }.fieldFrame().popover(isPresented: $isOpen, arrowEdge: metrics.arrowEdge) { dropdown(isSearchable: false) }
         }
@@ -211,17 +211,12 @@ private struct OptionListing<Item: Identifiable, Content: View>: View where Item
         let clears = !selection.isRequired && !selected.isEmpty
         return VStack(alignment: .leading, spacing: spacing) {
             isSearchable ? searchField(in: list) : nil
-            style == .comboBox ? nil : badges
+            style.traits.showsInlineBadges ? badges : nil
             list.isMatched && list.shown.rows.isEmpty ? ContentUnavailableView.search(text: query ?? "") : nil
             ListBox(
-                list.shown, highlighted: $highlighted, expanded: $expanded, title: { item in "\(catalog.title(of: item.id) ?? "")" }, canActivate: { item in list.selectable.contains(item.id) },
+                list.shown, highlighted: $highlighted, expanded: expansion, title: { item in "\(catalog.title(of: item.id) ?? "")" }, canActivate: { item in list.selectable.contains(item.id) },
                 isLocked: { item in isEnabled && catalog[item.id]?.isLocked == true }, confirm: { take() },
-                activate: { item in
-                    catalog[item.id]?.activate {
-                        selection.toggle(item.id)
-                        close(when: !selection.allowsSeveral)
-                    }
-                }
+                activate: { item in catalog[item.id]?.activate { close(when: selection.toggle(item.id) && !selection.allowsSeveral) } }
             ) { item, isHighlighted in catalog[item.id].map { option in row(option, isSelected: selected.contains(item.id), isHighlighted: isHighlighted).disabled(option.isDisabled) } }
             .fittedScrollHeight(maxHeight: metrics.maximumHeight ?? theme.panels.choiceMaxHeight).speaksMatches(list.isMatched ? list.selectable.count : 0, of: query ?? "").onCommand(
                 #selector(NSResponder.selectAll(_:)), perform: selection.allowsSeveral ? selectsAll : nil)
@@ -236,7 +231,13 @@ private struct OptionListing<Item: Identifiable, Content: View>: View where Item
     private func footer(_ selects: Bool?, isMatched: Bool, isUnchanged: Bool, clears: Bool) -> some View {
         HStack(spacing: spacing) {
             selects.map { selects in
-                let title: LocalizedStringResource = isMatched ? selects ? .selectResults : .deselectResults : selects ? .selectAll : .deselectAll
+                let title: LocalizedStringResource =
+                    switch (isMatched, selects) {
+                    case (true, true): .selectResults
+                    case (true, false): .deselectResults
+                    case (false, true): .selectAll
+                    case (false, false): .deselectAll
+                    }
                 return Button(title) { selectOffered() }.disabled(isUnchanged)
             }
             Spacer(minLength: 0)
@@ -246,7 +247,7 @@ private struct OptionListing<Item: Identifiable, Content: View>: View where Item
 
     private func row(_ option: PickerOption<Content>, isSelected: Bool, isHighlighted: Bool) -> some View {
         HStack(spacing: theme.spacing.item) {
-            Image(systemName: metrics.selectionSymbol).font(theme.typography.caption).foregroundStyle(.theme(.accent)).opacity(isSelected ? 1 : 0).accessibilityHidden(true)
+            theme.symbols.selected.resolved.image.font(theme.typography.caption).foregroundStyle(.theme(.accent)).opacity(isSelected ? 1 : 0).accessibilityHidden(true)
             option.view.frame(maxWidth: .infinity, alignment: .leading)
         }.font(theme.typography.body).foregroundStyle(.theme(isEnabled && option.isOffered ? .primary : .disabled)).rowSurface(isSelected: isSelected, isHighlighted: isHighlighted)
             .accessibilityAddTraits(isSelected ? .isSelected : []).accessibilityValue(Text(.unavailable), isEnabled: option.isLocked)
@@ -254,7 +255,7 @@ private struct OptionListing<Item: Identifiable, Content: View>: View where Item
 
     // --- [OPENING]
 
-    private func reveal() { expanded = expanded.intersection(catalog.outline.ids).union(catalog.outline.includingAncestors(of: selection.ids)) }
+    private func reveal() { expanded = expansion.wrappedValue.intersection(catalog.outline.ids).union(catalog.outline.includingAncestors(of: selection.ids)) }
 
     @discardableResult private func open() -> Bool {
         (query, isOpen) = (nil, isEnabled)
@@ -271,32 +272,44 @@ private struct OptionListing<Item: Identifiable, Content: View>: View where Item
 
     @discardableResult private func escape() -> Bool {
         let isTyped = !isUnsearched
-        (isTyped ? find : nil)?("")
+        find(isTyped ? "" : nil)
         return isTyped || close()
     }
 
-    private func find(_ text: String) {
-        let preferred = query?.hasSameBytes(as: text) == true ? highlighted : nil
-        query = text
-        highlighted = list.start(from: selection.ids, preferring: preferred)
+    private func find(_ text: String?) {
+        let preferred = text.flatMap { query?.hasSameBytes(as: $0) == true ? highlighted : nil }
+        query = text ?? query
+        highlighted = text.map { _ in list.start(from: selection.ids, preferring: preferred) } ?? highlighted
     }
 
     // --- [CHOOSING]
 
     @discardableResult private func take() -> Bool {
-        let target = list.start(from: selection.ids, preferring: highlighted)
-        selection.choose(target)
-        close(when: target != nil && !selection.allowsSeveral)
-        return target != nil
+        let chosen = selection.choose(list.start(from: selection.ids, preferring: highlighted))
+        close(when: chosen && !selection.allowsSeveral)
+        return chosen
     }
 
-    private func selectOffered(only selects: Bool = false) { selection.bulk(over: list.offered.elements).flatMap { bulk in selects && !bulk.selects ? nil : bulk.ids }.map(selection.select) }
+    private func selectOffered(only selects: Bool = false) { selection.select(selection.bulk(over: list.offered.elements).flatMap { bulk in selects && !bulk.selects ? nil : bulk.ids }) }
 
-    private func removeLast() -> Bool {
-        let last = isEnabled && selection.allowsSeveral ? chosen.last(where: catalog.isOffered) : nil
-        selection.toggle(last)
-        return last != nil
+    private func removeLast() -> Bool { selection.toggle(isEnabled && selection.allowsSeveral ? chosen.last(where: catalog.isOffered) : nil) }
+}
+
+public struct SearchResults<Item: Identifiable, Content: View>: View where Item.ID: Sendable {
+    private let items: [Item]
+    private let query: String
+    private let candidate: (Item) -> SearchableCandidate
+    private let content: ([Item]) -> Content
+
+    @Environment(\.searchMatching) private var matching
+
+    @State private var search = OptionSearch<Item.ID>()
+
+    public init(_ items: some Sequence<Item>, matching query: String, candidate: @escaping (Item) -> SearchableCandidate, @ContentBuilder content: @escaping (_ matches: [Item]) -> Content) {
+        (self.items, self.query, self.candidate, self.content) = (Array(items), query, candidate, content)
     }
+
+    public var body: some View { SearchLocaleReader { locale in content(search.results(in: items, matching: query, locale: locale, using: matching, candidate: candidate)) } }
 }
 
 @MainActor final class OptionSearch<ID: Hashable & Sendable> {
@@ -314,13 +327,20 @@ private struct OptionListing<Item: Identifiable, Content: View>: View where Item
 
     private var source: (entries: [Entry], locale: Locale, index: SearchIndex<ID>?, query: UTF8Key, matching: SearchMatcher.Matching, ids: [ID]?)?
 
+    func results<Item: Identifiable>(in items: [Item], matching query: String, locale: Locale, using matching: SearchMatcher.Matching, candidate: (Item) -> SearchableCandidate) -> [Item]
+    where Item.ID == ID {
+        let rows = OrderedDictionary(items.lazy.map { (key: $0.id, value: $0) }, uniquingKeysWith: { first, _ in first })
+        let entries = rows.values.map { item in Entry(id: item.id, parent: nil, isBranch: false, text: candidate(item)) }
+        return ids(matching: query, in: entries, locale: locale, using: matching)?.compactMap { rows[$0] } ?? rows.values.elements
+    }
+
     func ids(matching query: String?, in entries: [Entry], locale: Locale, using matching: SearchMatcher.Matching = .fuzzy) -> [ID]? {
         let cached = source.flatMap { $0.locale == locale && $0.entries == entries ? $0 : nil }
         let text = query ?? ""
         let key = UTF8Key(text)
         switch cached {
         case let cached? where cached.matching == matching && cached.query == key: return cached.ids
-        default:
+        case .some, nil:
             let matcher = SearchMatcher(text, locale: locale, matching: matching, folding: .localizedSearch)
             let index = cached?.index ?? (matcher.isEmpty ? nil : Self.index(entries, locale: locale))
             let hits = matcher.isEmpty ? nil : index?.ranked(matcher)

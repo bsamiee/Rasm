@@ -1,4 +1,5 @@
 internal import AppKit
+private import CasePathsCore
 internal import Color
 internal import CoreFoundation
 public import Foundation
@@ -68,7 +69,9 @@ public struct OneTimeCodeField: View {
         let position = { (index: String.Index) in entry.distance(from: entry.startIndex, to: min(index, entry.endIndex)) }
         return switch selection?.indices {
         case .selection(let range)?: position(range.lowerBound)..<position(range.upperBound)
-        default: entry.count..<entry.count
+        case .multiSelection(let ranges)?: ranges.ranges.first.map { position($0.lowerBound)..<position($0.upperBound) } ?? entry.count..<entry.count
+        case nil: entry.count..<entry.count
+        @unknown default: entry.count..<entry.count
         }
     }
 
@@ -80,28 +83,32 @@ public struct OneTimeCodeField: View {
         let shape = theme.surfaceShape(theme.field.corners)
         return HStack(spacing: spacing) {
             ForEach(0..<format.length, id: \.self) { index in
-                let ink: SolvedColorScheme.Role = !isEnabled ? .disabled : index < characters.count ? .primary : .muted
-                let selected = highlighted.contains(index)
-                Text(verbatim: (index < characters.count ? characters[index] : format.placeholder).map(String.init) ?? " ").foregroundStyle(.theme(ink)).frame(
-                    maxWidth: .infinity, maxHeight: .infinity
-                ).background(.theme(selected ? .selected : .surface), in: shape).hairlineBorder(
-                    .theme(refusal ?? (selected ? .accent : .borderSubtle)), in: shape, widthMultiplier: selected ? theme.controls.validationBorderMultiplier : 1)
+                let digit = characters.dropFirst(index).first
+                let ink: SolvedColorScheme.Role = !isEnabled ? .disabled : digit != nil ? .primary : .muted
+                let cellStyle: (fill: SolvedColorScheme.Role, border: SolvedColorScheme.Role, width: CGFloat) =
+                    highlighted.contains(index) ? (.selected, refusal ?? .accent, theme.controls.validationBorderMultiplier) : (.surface, refusal ?? .borderSubtle, 1)
+                Text(verbatim: (digit ?? format.placeholder).map(String.init) ?? " ").foregroundStyle(.theme(ink)).frame(maxWidth: .infinity, maxHeight: .infinity).background(
+                    .theme(cellStyle.fill), in: shape
+                ).hairlineBorder(.theme(cellStyle.border), in: shape, widthMultiplier: cellStyle.width)
             }
         }.font(theme.typography.code).monospacedDigit().environment(\.layoutDirection, .leftToRight).contentShape(.interaction, .rect).onGeometryChange(for: CGFloat.self, of: \.size.width) {
             measured in width = max(1, measured)
-        }.onContact(isEnabled: isEnabled, changed: select, ended: { $0.map(select) }).pointerStyle(.horizontalText).allowsHitTesting(isEnabled).accessibilityHidden(true)
+        }.onContact(isEnabled: isEnabled, changed: { select($0) }, ended: select).pointerStyle(.horizontalText).allowsHitTesting(isEnabled).accessibilityHidden(true)
     }
 
     private func receive(_ typed: String) {
-        let edit = NSTextInputContext.isComposing ? nil : format.entry(typed, replacing: text)
+        let composing = NSTextInputContext.isComposing
+        let (code, isComplete) = composing ? (text, false) : format.entry(typed, replacing: text)
+        $text.commit(code)
+        let accepted = composing ? typed : format.normalized(text)
         let edited = typed.dropLast(zip(typed.reversed(), entry.reversed()).prefix { left, right in left == right }.count)
-        entry = typed
-        edit.map { code, isComplete in
-            let caret = format.normalized(String(edited)).count
-            $text.commit(code)
-            let accepted = format.normalized(text)
-            show(accepted, selecting: caret..<caret)
-            (isComplete && accepted == code ? onComplete : nil)?(accepted)
+        let caret = format.normalized(String(edited)).count
+        selection = typed == accepted ? selection : placed(caret..<caret, in: accepted)
+        switch accepted {
+        case code where isComplete:
+            entry = code
+            onComplete(code)
+        default: entry = accepted
         }
     }
 
@@ -116,11 +123,14 @@ public struct OneTimeCodeField: View {
         entry = code
     }
 
-    private func select(_ contact: Contact) {
+    private func select(_ sample: Contact?) {
         let cell = { (x: CGFloat) in Int(exactly: ((x + spacing / 2) / (width + spacing) * CGFloat(format.length)).rounded(.down)).map { min(max(0, $0), format.length - 1) } ?? 0 }
-        let (start, end) = (cell(contact.start.x), cell(contact.location.x))
-        let cells = min(start, end)..<(start == end ? start : max(start, end) + 1)
-        selection = placed(contact.clickCount == 2 && start == end ? 0..<entry.count : cells, in: entry)
-        isFocused = true
+        selection =
+            sample.map { contact in
+                let (start, end) = (cell(contact.start.x), cell(contact.location.x))
+                let cells = min(start, end)..<(start == end ? start : max(start, end) + 1)
+                return placed(contact.clickCount == 2 && start == end ? 0..<entry.count : cells, in: entry)
+            } ?? selection
+        isFocused = sample != nil || isFocused
     }
 }

@@ -1,113 +1,132 @@
 internal import Algorithms
+internal import CoreGraphics
 internal import Encoding
+internal import Files
 internal import Foundation
+internal import Hosting
 internal import IdentifiedCollections
 internal import InputMapping
 internal import Interface
 internal import Search
 internal import SwiftUI
+internal import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct MacrosView: View {
-    var page: Navigation.Page = .macros
     @Environment(Session.self) private var session
     @Environment(\.theme.spacing) private var spacing
 
     var body: some View {
+        let links = session.actionUses.filter(\.isTrigger).grouped(by: \.action)
         VStack(spacing: spacing.section) {
-            switch page {
-            case .actions: actions
-            case .presets: Presets()
-            default:
-                RingView()
-                macros
-                candidates
-                PanelSection {
-                    Button("Actions", systemImage: "slider.horizontal.3") { session.navigation.show(.actions) }
-                    Button("Presets", systemImage: "books.vertical") { session.navigation.show(.presets) }
-                }.buttonStyle(.menuRow(dismissesPanel: false))
-            }
-        }
-    }
-
-    private var macros: some View {
-        let links = Dictionary(grouping: session.actionUses.filter(\.isTrigger), by: \.action)
-        return PanelSection("Macros") {
-            ForEach(session.store.preferences.macros.entries) { entry in
-                let macro = entry.known
-                HStack {
-                    Button(macro.name) {
-                        session.actions.selectedStep = nil
-                        session.navigation.present(.macro(macro.id))
-                    }.help(macro.outline.rows.map { session.title(for: $0.item.known.operation) }.joined(separator: " → "))
-                    Spacer()
-                    if let link = links[.sequence(macro.id)]?.first { Button(link.title) { session.open(link.id) }.foregroundStyle(.secondary) } else { RecordButton(target: .macro(macro.id)) }
-                }.lineLimit(1).panelRow()
-            }
-            Button("New macro", systemImage: "plus") { session.add(Macro(name: "New macro")) }.buttonStyle(.menuRow(dismissesPanel: false))
-        }
-    }
-
-    @ViewBuilder private var candidates: some View {
-        let entries = session.macroCandidates
-        if !entries.isEmpty {
-            PanelSection("Repeated together") {
-                ForEach(entries) { candidate in
+            RadialMenuSettingsView(presentation: .preview)
+            PanelSection {
+                ForEach(session.store.macros.entries) { entry in
+                    let macro = entry.known
                     HStack {
-                        let rows = candidate.rows.compactMap { session.store.preferences.bindings[row: $0] }
-                        Label(rows.map(\.title).joined(separator: " → "), systemImage: "wand.and.stars").lineLimit(1)
-                        Spacer()
-                        Text(candidate.perDay, format: .number.precision(.fractionLength(0...1))).monospacedDigit().foregroundStyle(.secondary).help("Times per day")
-                        Button("Make macro") { session.makeMacro(from: candidate) }
-                    }.panelRow()
+                        Button {
+                            session.actions.selectedStep = nil
+                            session.navigation.present(.macro(macro.id))
+                        } label: {
+                            Text(verbatim: macro.name).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+                        }.buttonStyle(.plain).help(macro.outline.rows.map { session.title(for: $0.item.known.operation) }.formatted(.list(type: .and)))
+                        trigger(for: macro.id, use: links[.sequence(.init(rawValue: macro.id))]?.first)
+                    }.lineLimit(1).modifier(Theme.panel.menu.row)
                 }
+                Button("New macro", systemImage: Theme.panel.symbols.add.name) { session.addMacro(named: String(localized: "New macro")) }.buttonStyle(.menuRow(dismissesPanel: false))
             }
+            candidates
+            PanelSection { ForEach([Navigation.Page.actions, .presets], id: \.self) { $0.link(in: session) } }
         }
     }
 
-    @ViewBuilder private var actions: some View {
-        let uses = Dictionary(grouping: session.actionUses, by: \.kind).mapValues { $0.uniqued(on: \.destination) }
-        let choices = session.actionChoices
-        let names = Dictionary(grouping: choices, by: \.kind)
-        let registered = choices.map(\.kind) + [.sequence, .connect, .disconnect]
-        let kinds = (registered + uses.keys).uniqued(on: \.id)
-        ActionSearch(kinds) { kind in
-            let labels = names[kind, default: []].map { session.title(for: $0) }
-            let origins = uses[kind, default: []].map(\.title)
-            return SearchableCandidate(title: kind.title, keywords: [kind.group.rawValue] + labels + origins)
-        } results: { matches, matcher in
-            let (used, unused) = matches.partitioned { uses[$0] == nil }
-            if matcher.isEmpty { Label("Shortcuts and AppleScript", systemImage: "applescript").help("Use Run Action for commands and saved actions, or Run Macro to play all steps.").panelRow() }
-            ForEach(ActionValue.Group.allCases, id: \.self) { group in
-                let present = used.filter { $0.group == group }
-                if !present.isEmpty {
-                    PanelSection("\(group.rawValue)") {
-                        ForEach(present) { kind in
-                            let links = uses[kind, default: []]
-                            DisclosureGroup {
-                                ForEach(links) { link in Button(link.title) { session.open(link.id) }.panelRow(.detail) }
-                            } label: {
-                                HStack {
-                                    Label(kind.title, systemImage: kind.symbol)
-                                    Spacer()
-                                    let rows = Set(links.compactMap(\.binding)).count
-                                    let steps = links.count { !$0.isTrigger }
-                                    let slots = links.count { $0.isTrigger && !$0.isBinding }
-                                    Text(rows + slots + steps, format: .number).foregroundStyle(.secondary).monospacedDigit().help("Binding rows \(rows) · Ring slots \(slots) · Macro steps \(steps)")
-                                }
-                            }.panelRow()
-                        }
+    @ViewBuilder private func trigger(for macro: UUID, use: ActionUse?) -> some View {
+        switch use {
+        case let use?:
+            let binding = use.binding.flatMap { session.store.snapshot[binding: $0] }
+            Button {
+                switch use.id {
+                case .slot(let application, let slot): (session.actions.application, session.actions.selectedSlot) = (application, slot)
+                case .row, .step: session.open(use.id)
+                }
+            } label: {
+                switch (use.isBinding, binding) {
+                case (true, let row?): TriggerLabel(trigger: row.trigger, modifiers: row.required)
+                case (true, nil): Text(use.title)
+                case (false, _): Image(systemName: ActionValue.radialMenu.descriptor.symbol).accessibilityLabel(use.title)
+                }
+            }.buttonStyle(.plain).foregroundStyle(.theme(.secondary)).help(use.title)
+        case nil: RecordButton(target: .macro(macro))
+        }
+    }
+
+    private var candidates: some View {
+        let candidates = session.macroCandidates
+        return candidates.isEmpty
+            ? nil
+            : PanelSection(rows: Theme.panel.menu.row) {
+                ForEach(candidates, id: \.usage.id) { candidate in
+                    HStack {
+                        Label(candidate.name, systemImage: "wand.and.stars").lineLimit(1)
+                        Spacer()
+                        Text(candidate.usage.perDay, format: .number.precision(.fractionLength(0...1))).monospacedDigit().foregroundStyle(.theme(.secondary)).help("Times per day")
+                        Button("Make macro", action: candidate.create)
                     }
                 }
+            }.help("Sequences of bindings you repeat by hand, from \(AppIdentity.displayName) activity. A macro runs each from one trigger.")
+    }
+}
+
+struct ActionsView: View {
+    @Environment(Session.self) private var session
+    @State private var query = ""
+
+    var body: some View {
+        let uses = session.actionUses.grouped(by: \.kind).mapValues { links in links.uniqued(on: \.destination) }
+        let choices = session.actionChoices.grouped(by: \.descriptor.kind)
+        let kinds = (ActionValue.catalog.definitions.compactMap(\.kind) + choices.keys + uses.keys).uniqued()
+        SearchField("Search actions", text: $query)
+        SearchResults(kinds, matching: query) { kind in
+            let words = [kind.group.title] + choices[kind, default: []].map { session.title(for: $0) } + uses[kind, default: []].map(\.title)
+            return SearchableCandidate(title: String(localized: kind.title), keywords: words.map { String(localized: $0) })
+        } content: { matches in
+            let (unused, used) = matches.partitioned { uses[$0] != nil }
+            let groups = used.grouped(by: \.group)
+            query.isEmpty
+                ? PanelSection(rows: Theme.panel.menu.row) {
+                    Label("Shortcuts and AppleScript", systemImage: "applescript").help("Use Run Action for commands and saved actions, or Run Macro to play all steps.")
+                } : nil
+            ForEach(ActionValue.Group.allCases, id: \.self) { group in
+                groups[group].map { kinds in PanelSection(group.title, rows: Theme.panel.menu.row) { ForEach(kinds) { kind in row(kind, uses: uses[kind, default: []]) } } }
             }
-            if !unused.isEmpty {
-                PanelSection {
-                    let rows = ForEach(unused) { kind in Label(kind.title, systemImage: kind.symbol).panelRow(.detail) }
-                    if matcher.isEmpty { DisclosureGroup("Unused actions") { rows }.panelRow() } else { rows }
-                }
-            }
-            if matches.isEmpty { ContentUnavailableView.search }
+            unused.isEmpty ? nil : PanelSection { UnusedActions(kinds: unused, isOpen: !query.isEmpty) }
+            matches.isEmpty ? ContentUnavailableView.search(text: query) : nil
         }
+    }
+
+    private func row(_ kind: ActionValue.Kind, uses: [ActionUse]) -> some View {
+        let (rows, slots, steps) = (uses.count(where: \.isBinding), uses.count { $0.isTrigger && !$0.isBinding }, uses.count { !$0.isTrigger })
+        return DisclosureGroup {
+            ForEach(uses) { link in Button(link.title) { session.open(link.id) }.buttonStyle(.menuRow(dismissesPanel: false)) }
+        } label: {
+            HStack {
+                Label(kind.title, systemImage: kind.symbol)
+                Spacer()
+                Text(uses.count, format: .number).monospacedDigit().foregroundStyle(.theme(.secondary)).help("Used in \(rows) binding rows, \(slots) radial menu slots and \(steps) macro steps.")
+            }
+        }
+    }
+}
+
+private struct UnusedActions: View {
+    let kinds: [ActionValue.Kind]
+    let isOpen: Bool
+
+    @State private var isExpanded = false
+
+    var body: some View {
+        DisclosureGroup("Unused actions", isExpanded: isOpen ? .constant(true) : $isExpanded) { ForEach(kinds) { kind in Label(kind.title, systemImage: kind.symbol).modifier(RowMetrics.detail) } }
+            .modifier(Theme.panel.menu.row)
     }
 }

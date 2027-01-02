@@ -35,6 +35,13 @@ struct DockSwipeTests {
         expectNoDifference(DockSwipe(try Packet(motion: motion, phase: phase).event(), senderID: 7), DockSwipe(senderID: 7, motion: expected, phase: edge))
     }
 
+    @Test func readsHowFarAndHowFastASwipeWent() throws {
+        let event = try Packet(motion: 2, phase: 2).event()
+        try [(124, 0.25), (129, 1.5), (130, -2)].forEach { field, value in event.setDoubleValueField(try #require(CGEventField(rawValue: field)), value: value) }
+        let swipe = try #require(DockSwipe(event, senderID: 7))
+        expectNoDifference([swipe.progress, swipe.velocity.x, swipe.velocity.y], [0.25, 1.5, -2])
+    }
+
     @Test(arguments: [nil, 0] as [UInt64?]) func refusesASwipeWithoutItsSender(sender: UInt64?) throws { expectNoDifference(DockSwipe(try Packet().event(), senderID: sender), nil) }
 
     @Test(arguments: refused) private func refusesWhatIsNoHardwareSwipeWithoutLookingUpItsSender(packet: Packet) throws {

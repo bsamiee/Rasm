@@ -3,8 +3,11 @@ internal import CoreGraphics
 internal import CustomDump
 internal import Desktop
 internal import Foundation
+internal import InputMapping
+internal import Interface
 internal import Keyboard
 internal import PropertyBased
+internal import Synchronization
 internal import Tagged
 internal import Testing
 
@@ -52,6 +55,56 @@ struct RadialMenuTests {
         ([radial(.open(target: window)), pointing(offset)] + Array(repeating: radial(.advance, at: offset), count: clicks) + [radial(.release, at: offset)]).forEach { event in _ = state.reduce(event)
         }
         expectNoDifference(state.windows[11]?.frame, frame)
+    }
+
+    @MainActor @Test func theTapSkipsMappingWhileTheMenuIsClosed() {
+        let mapped = Mutex<[PhysicalEvent.Edge]>([])
+        let menu = RadialMenuSession<Int>(events: .owner, host: .headless)
+        let input = RadialMenuInput(menu) { event in
+            mapped.withLock { $0.append(event.edge) }
+            return .confirm
+        }
+        let press = PhysicalEvent(trigger: .control(4), edge: .down, timestamp: .zero)
+        #expect(!input.intercept(press))
+        input.begin(trigger: nil, device: nil)
+        #expect(input.intercept(press))
+        input.end()
+        #expect(input.intercept(.init(trigger: .control(4), edge: .up, timestamp: .zero)))
+        expectNoDifference(mapped.withLock { $0 }, [.down])
+    }
+
+    @MainActor @Test func aControllerCanSupplyItsOwnSelectAndCancelButtons() {
+        let menu = RadialMenuSession<Int>(events: .owner, host: .headless)
+        let input = RadialMenuInput(menu) { event in
+            switch event.trigger {
+            case .control(4): .confirm
+            case .control(5): .cancel
+            default: nil
+            }
+        }
+        input.begin(trigger: .control(1), device: nil)
+        #expect(input.intercept(.init(trigger: .control(4), edge: .down, timestamp: .zero)))
+        #expect(!input.intercept(.init(trigger: .control(6), edge: .down, timestamp: .zero)))
+        #expect(input.intercept(.init(trigger: .control(5), edge: .down, timestamp: .zero)))
+        input.end()
+        #expect(input.intercept(.init(trigger: .control(4), edge: .up, timestamp: .zero)))
+        #expect(!input.intercept(.init(trigger: .control(5), edge: .down, timestamp: .zero)))
+    }
+
+    @Test func aSubmenuCommandStaysWithTheWindowThatOpenedIt() {
+        let original = WindowSnapshot(11, frame: standing)
+        let other = WindowSnapshot(12, frame: standing)
+        var policy = DesktopPolicy.standard
+        policy.radialPlacements = [nil, RadialItem(20, children: [RadialItem(23)]), nil, nil]
+        policy.radialSlotCommands = [23: .place(.half(.left))]
+        var state = DesktopState([original, other], policy: policy)
+        _ = state.reduce(radial(.open(target: original)))
+        _ = state.reduce(pointing(CGVector(dx: 72, dy: 0)))
+        state.focusedWindowID = other.id
+        _ = state.reduce(radial(.activate(23)))
+        expectNoDifference(state.windows[original.id]?.frame, leftHalf)
+        expectNoDifference(state.windows[other.id]?.frame, standing)
+        expectNoDifference(state.overlays.panel, nil)
     }
 
     @Test func theMenuClosesAndTheWindowStandsWhereItsPreviewStood() async {

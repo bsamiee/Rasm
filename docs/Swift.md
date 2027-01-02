@@ -88,7 +88,8 @@ Declaration rules:
 - Clients naming `SystemPowerMessage` directly add the `CDarwin` product and import `CDarwin.IOMessage`
 - `library` disables package access for targets under `products/`
 - Shader targets take `shaders: true`. The manifest excludes a local `Metal/` folder from SwiftPM so the plugin compiles its shaders once
-- `interfaces:` names the modules whose CMake library a target loads. `InterfaceDigestPlugin` writes `interfaceDigestFor<module>` from their headers. Call the library’s `_interface_verify` with this digest before any other function of that image. Denoising and Materials hand out a table of functions through `_interface_read`, while Meshes and Simulation export theirs directly
+- `interfaces:` names the modules whose CMake library a target loads. `InterfaceDigestPlugin` writes `interfaceDigestFor<module>` from their headers. Call the library’s `_interface_verify` with this digest before any other function of that image. Denoising, Expressions and Materials hand out a table of functions through `_interface_read`, while Meshes and Simulation export theirs directly
+- Build plugins compile for the host below the package's `platforms`, so macOS 27 APIs such as `FilePath.stat()` are unavailable in their sources
 - All three build plugins find our headers and scripts from their own source, so other packages can apply them. Those packages define the conditions `library` derives here: `INTERFACE_DIGEST_<module>` for `interfaces:`, `PRESETS_<module>` for `presets:` and `METAL_SHADER_LIBRARY` for `shaders:`
 - `PresetsPlugin` generates `limits.cpp` for compiled Clang targets from the same header annotations as [CMake](Cpp.md#03-manifests). A target whose only C++ source comes from the plugin declares `.linkedLibrary("c++")`. SwiftPM chooses the runtime from the sources it discovered before the plugin ran
 - `presets:` names the modules whose records a target extends, each in one target alone. Fixed looks from JSON become `<record>.<look>` and `<record>.presets`
@@ -105,7 +106,7 @@ Packages outside root:
 - Root depends on no package by path, and packages outside it reach root through `.package(path:)`
 - SwiftPM names a path package by its folder, so manifests derive `workspaceIdentity` from the checkout folder, less a final `.git`
 - `DarwinExports` links root product `VisionRecognition` into the dynamic library `@rasm/darwin` loads
-- `DarwinExports` holds its Swift target in `Exports/` and its Clang module in `include/`, so neither root encloses the other
+- `DarwinExports` holds its Swift target at the package root, which excludes `include/`, the root of its Clang module, and `Tests/`
 - `DarwinExports` sets its own Release `-Osize`, as `swift build` reads no xcconfig
 - `DarwinExportsVisionTests` links `Vision` and holds each case running recognition, and `DarwinExportsTests` holds every other case
 - Both suites declare their own fixtures, as `swift build` compiles a test target another suite depends on
@@ -183,7 +184,7 @@ Package, build, and test settings in force:
 |  [07]   | `SWIFT_COMPILATION_MODE`, `SWIFT_CROSS_MODULE_*` | `xcode` and `app` configs | Whole-module external and Release, cross-module apps     |
 |  [08]   | `MTL_ENABLE_DEBUG_INFO[config=Debug]`            | `xcode.xcconfig`          | Line tables and sources in Debug metallibs alone         |
 |  [09]   | `ENABLE_ENHANCED_SECURITY`, `app.entitlements`   | `app.xcconfig`            | Hardened heap, read-only dyld, platform restrictions     |
-|  [10]   | `ENABLE_POINTER_AUTHENTICATION = NO`             | `app.xcconfig`            | Plain `arm64`, as arm64e stays closed to outside apps    |
+|  [10]   | `ENABLE_POINTER_AUTHENTICATION = NO`             | `app.xcconfig`            | Plain `arm64`, as Sparkle's binary holds no arm64e slice |
 |  [11]   | `project.xcproj` in place of `project.pbxproj`   | App projects              | Project files `xcprojformatter` formats and Nx reads     |
 |  [12]   | `testInteropMode`                                | Both test plans           | Strict Swift Testing and XCTest interoperability         |
 |  [13]   | `defaultTestExecutionTimeAllowance`              | Both test plans           | 60 seconds for a test, where Xcode allows 600            |
@@ -191,6 +192,8 @@ Package, build, and test settings in force:
 |  [15]   | `MTL_DEBUG_LAYER`, `MTL_SHADER_VALIDATION_*`     | Metal host plan           | Shader faults abort opted-in pipelines                   |
 |  [16]   | Alpha analyzer checkers, `-analyzer-werror`      | `.config/metal.cfg`       | Every MSL analyzer finding fails the check               |
 |  [17]   | `CLANG_ANALYZER_OTHER_FLAGS`                     | `xcode.xcconfig`          | Analyzer findings fail the check, which warm runs repeat |
+
+- No configuration sets `ARCHS`. Every target builds Xcode's standard architectures for the selected SDK
 
 `Rasm-Package-Metal.xctestplan` enables shader validation for pipelines that opt in. `PipelineLibrary` sets `MTL4PipelineOptions.shaderValidation` to `.enabled` before compilation. Read `shaderValidation` on the compiled pipeline for the effective state.
 
@@ -260,7 +263,7 @@ Inference rules:
 - App analysis covers its entry points, including `RelayMain.swift` and `RelayWidgetMain.swift`. The package owns analysis of their libraries
 - Nx retains compiler records even when compilation fails. Missing inputs prompt incremental analysis, then a rebuild in `DerivedData-analysis` if records are still missing
 - Module checks share the recovered log under a lock. A missing compiler invocation after recovery fails the check
-- `test` builds and runs its test products in one cached task. It compiles every library and suite, so one run also reports all compiler errors
+- `test` builds and runs the test products of plan `Rasm-Package` in one cached task. It compiles every library and every suite without a host, so one run reports their compiler errors. Suites with a host compile in `build-for-testing` and `test-host`
 - `build-for-testing` builds the suites with a host once for them to run. It leaves out portable suites and each library those suites alone import
 - Each test build stages a new bundle. Its plan covers only part of the workspace, so `DISABLE_STALE_FILE_REMOVAL=YES` keeps Xcode from deleting other schemes' frameworks and Clang analysis reports. Ordinary builds and analysis still remove stale files
 - Build tool plugins count as dependencies of the targets using them, with each file and folder their sources name by a path in the package
@@ -290,6 +293,7 @@ Commands:
 - `nx build Rasm-Package` -> compiles the library and tool targets of the root package
 - `nx test Rasm-Package` -> runs the root test plan, with optional `-c asan` or `-c tsan`
 - `nx test Rasm-Package -- '-only-testing:<Target>/<Suite>/<test>()'` -> runs one test
+- `nx test Rasm-Package --skip-nx-cache` -> runs again after a selector file outside the task's inputs changed under the same path
 - `nx test-host <Target>MetalTests` -> runs GPU cases uncached through plan `Rasm-Package-Metal`
 - `nx test-host DarwinExportsVisionTests` -> runs text and document recognition uncached
 - Runs of a test plan end after 600 seconds, as one blocked test holds its whole suite, and sanitizer runs end by the allowance of each test
@@ -333,7 +337,8 @@ Suites, fixtures, and runs:
 - Test plan `Rasm-Package` holds one configuration, as each configuration reruns every test
 - Sanitizers run as `test` configurations `asan` (Address and Undefined Behavior) and `tsan` via `xcodebuild` switches, allowing 600 seconds per test
 - Nx publishes from `$CACHE_DIR/xcode/<project>/Results` to `.artifacts/swift/<project>/results/<scheme>-<plan>[-<suite>][-<configuration>]/`
-- Open `1.xcresult` for the original run. After a crash, `2.xcresult` holds the tests run again
+- Open `1.xcresult` for the original run. When a test process ends early, Nx names the interrupted test from that bundle and runs the remaining tests one at a time into `2.xcresult`, then once more into `3.xcresult`
+- A first run that ends early without naming a test runs again whole, one test at a time. The task fails with every recorded failure even when the remaining tests pass
 - Use `docs/benchmarks/swift.md` for Swift benchmarks
 
 ## [07]-[PUBLISHING]

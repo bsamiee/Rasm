@@ -7,6 +7,7 @@ internal import Encoding
 internal import Foundation
 internal import ImageIO
 public import Imaging
+internal import MacOSSPI
 internal import Rendering
 internal import Synchronization
 internal import Tagged
@@ -70,7 +71,15 @@ public final class WallpaperPaletteService: Sendable {
             return next
         }
 
-        mutating func notice(_ id: CGWindowID, change: WindowServerEvent.Change, on source: ServerConnection) {
+        func receiving(_ event: WindowServerEvent, on source: ServerConnection) -> Self {
+            switch event {
+            case .activeSpaceChanged: invalidated
+            case .window(let id, let change): noticing(change, of: id, on: source)
+            case .application, .frontmostApplicationChanged, .missionControlChanged, .secureInputChanged: self
+            }
+        }
+
+        private func noticing(_ change: WindowServerEvent.Change, of id: CGWindowID, on source: ServerConnection) -> Self {
             let isTracked =
                 switch change {
                 case .created, .shown, .titleChanged, .addedToSpace: active > 0 || !samples.isEmpty
@@ -79,20 +88,17 @@ public final class WallpaperPaletteService: Sendable {
             let capacity = source.windowAccess.processes?.policy.windowCacheCapacity ?? 0
             let fits = (changes.isEmpty || connection === source) && capacity > 0 && (changes[id] != nil || changes.count < capacity)
             let isSource = samples.values.contains { sample in sample.windowID == id }
-            latest &+= 1
-            changes[id] = isTracked ? latest : changes[id]
-            connection = isTracked ? source : connection
-            self = isSource || (isTracked && !fits) ? invalidated : self
+            var next = self
+            next.latest &+= 1
+            next.changes[id] = isTracked ? next.latest : changes[id]
+            next.connection = isTracked ? source : connection
+            return isSource || (isTracked && !fits) ? invalidated : next
         }
 
-        mutating func conclude(_ inspection: Inspection, changed: Bool) {
-            switch inspection.generation {
-            case generation:
-                reservation = nil
-                inspected = inspection.latest
-                self = changed ? invalidated : pruned
-            default: break
-            }
+        func concluding(_ inspection: Inspection, changed: Bool) -> Self {
+            var next = self
+            (next.reservation, next.inspected) = (nil, inspection.latest)
+            return inspection.generation == generation ? changed ? invalidated : next.pruned : self
         }
 
         mutating func begin(_ request: Request) throws(WindowServerError) -> UInt64 {
@@ -121,13 +127,14 @@ public final class WallpaperPaletteService: Sendable {
     private let readings = SharedTasks<Request, ImagePalette?, WindowServerError>()
     private let state = Mutex(State())
 
-    public convenience init(capture: CaptureService, swatchCount: Int = 5, options: CaptureOptions = CaptureOptions(scale: 1)) {
+    public convenience init(capture: CaptureService, swatchCount: Int = 5, sampling: ImagePalette.Sampling = .init(), options: CaptureOptions = CaptureOptions(scale: 1)) {
         self.init(read: { display throws(WindowServerError) in
             let configuration = display?.configuration
             let renderer = try capture.imagingQueue.map { queue throws(WindowServerError) in try WindowServerError.catching { try Renderer.shared(for: queue.device) } }
             let pictured: Result<ImagePalette?, RenderingError> =
                 switch await Self.picture(on: configuration) {
-                case let file? where Self.isStill(file): await Result { () async throws(RenderingError) in try await ImagePalette.extract(from: .file(file), count: swatchCount, using: renderer) }
+                case let file? where Self.isStill(file):
+                    await Result { () async throws(RenderingError) in try await ImagePalette.extract(from: .file(file), count: swatchCount, sampling: sampling, using: renderer) }
                 case .some, nil: .success(nil)
                 }
             switch pictured {
@@ -136,13 +143,13 @@ public final class WallpaperPaletteService: Sendable {
             case .success(nil), .failure: try WindowServerError.checkCancellation()
             }
             try WindowServerError.require(Self.isCurrent(configuration), .absent)
-            try await capture.turns.requireAccess()
+            try await capture.scheduler.requireAccess()
             try WindowServerError.checkCancellation()
             try WindowServerError.require(Self.isCurrent(configuration), .absent)
             let shot = try await capture.captureWallpaper(over: configuration?.bounds ?? Display.ID.main.bounds, options: options)
             let palette: ImagePalette? =
                 switch shot {
-                case let shot?: try await WindowServerError.catching { try await ImagePalette.extract(from: CIImage(cgImage: shot.image), count: swatchCount, using: renderer) }
+                case let shot?: try await WindowServerError.catching { try await ImagePalette.extract(from: CIImage(cgImage: shot.image), count: swatchCount, sampling: sampling, using: renderer) }
                 case nil: nil
                 }
             return (shot?.windowID, palette)
@@ -154,7 +161,7 @@ public final class WallpaperPaletteService: Sendable {
         (elapsed, self.read) = ({ start.duration(to: clock.now) }, read)
     }
 
-    private static func isCurrent(_ configuration: Display.Configuration?) -> Bool { configuration.map { !$0.hasAttachment || $0.isCurrentAttachment } ?? true }
+    private static func isCurrent(_ configuration: Display.Configuration?) -> Bool { configuration?.isRetired != true }
 
     // --- [READING]
 
@@ -162,18 +169,16 @@ public final class WallpaperPaletteService: Sendable {
         let configuration = display?.configuration
         while let (request, sample) = await settled(on: configuration, { held in (Request(configuration: configuration, generation: held.generation), held.samples[configuration?.id]) }) {
             let taken = elapsed()
-            switch sample {
-            case let sample? where sample.configuration == configuration && taken - sample.taken < maximumAge: return sample.palette
-            default: break
-            }
-            let extracted = await readings.outcome(for: request) { [self] () async throws(WindowServerError) in try await extract(display, for: request, at: taken) }
+            let recent = sample.flatMap { sample in sample.configuration == configuration && taken - sample.taken < maximumAge ? sample.palette : nil }
+            let extracted: Result<ImagePalette?, WindowServerError>? =
+                await recent == nil ? readings.outcome(for: request) { [self] () async throws(WindowServerError) in try await extract(display, for: request, at: taken) } : .success(recent)
             let current = await settled(on: configuration) { $0.generation }
             try WindowServerError.checkCancellation()
             switch (current, extracted) {
             case (nil, _): return nil
             case (let generation?, _) where generation == request.generation: return try (extracted ?? .failure(.cancelled)).get()
             case (_, .failure(let failure)?) where failure != .cancelled: throw failure
-            default: continue
+            case (.some, _): continue
             }
         }
         try WindowServerError.checkCancellation()
@@ -199,13 +204,7 @@ public final class WallpaperPaletteService: Sendable {
 
     public func invalidate() { update { $0 = $0.invalidated } }
 
-    public func invalidate(for change: WindowServerEvent, on connection: ServerConnection) {
-        switch change {
-        case .activeSpaceChanged: invalidate()
-        case .window(let id, let change): update { $0.notice(id, change: change, on: connection) }
-        case .application, .frontmostApplicationChanged, .missionControlChanged, .secureInputChanged: break
-        }
-    }
+    public func invalidate(for event: WindowServerEvent, on connection: ServerConnection) { update { held in held = held.receiving(event, on: connection) } }
 
     private func update(_ change: (inout State) -> Void) {
         state.withLock { held in
@@ -233,7 +232,7 @@ public final class WallpaperPaletteService: Sendable {
             case .wait(let reservation): _ = await reservation.outcome()
             case .inspect(let inspection):
                 let changed = inspection.findsWallpaper()
-                update { $0.conclude(inspection, changed: changed) }
+                update { held in held = held.concluding(inspection, changed: changed) }
             }
         }
         return nil
@@ -241,18 +240,6 @@ public final class WallpaperPaletteService: Sendable {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension ImagePalette.Swatch {
-    @MainActor public static var systemAccent: Self? {
-        var components: [CGFloat]?
-        NSApplication.shared.effectiveAppearance.performAsCurrentDrawingAppearance {
-            components = CGColorSpace(name: CGColorSpace.extendedLinearSRGB).flatMap { space in
-                NSColor.controlAccentColor.cgColor.converted(to: space, intent: .defaultIntent, options: nil)?.components
-            }
-        }
-        return components.flatMap { rgb in rgb.count >= 3 ? Self(linearRGB: SIMD3(Float(rgb[0]), Float(rgb[1]), Float(rgb[2])), weight: 1) : nil }
-    }
-}
 
 extension CaptureService {
     @concurrent public func captureWallpaper(over area: CGRect? = nil, options: CaptureOptions = CaptureOptions(scale: 1)) async throws(WindowServerError) -> CapturedWindowFrame? {

@@ -35,13 +35,6 @@ public struct StreamedWindowFrame: Sendable {
             (self.configuration, self.allocation) = (configuration, allocation)
         }
 
-        deinit {
-            switch transfer.withLock({ $0.exchange(newValue: nil) }) {
-            case let held?: VTPixelTransferSessionInvalidate(held.session)
-            case nil: break
-            }
-        }
-
         fileprivate func copy(_ source: CVReadOnlyPixelBuffer) throws(any Error) -> CVReadOnlyPixelBuffer {
             var attributes = CVPixelBufferCreationAttributes(pixelFormatType: source.pixelFormatType, size: source.size, compatibility: .metalTexture)
             attributes.backing = .ioSurface
@@ -74,15 +67,16 @@ public struct StreamedWindowFrame: Sendable {
     public let info: ScreenFrameInfo
     public let contentPixels: CGRect
     private let copier: Copier?
-    private let pixels: CVReadOnlyPixelBuffer
+    public let pixels: CVReadOnlyPixelBuffer
 
     public var surface: IOSurfaceRef? { pixels.withUnsafeBackingIOSurfaceIfPresent { IOSurfaceRef($0) } }
     public var bounds: CGRect { scope.bounds(for: info) }
 
-    public var image: CIImage {
+    public func image(applyingOrientation: Bool = true) -> CIImage {
         let raster = pixels.withUnsafeBuffer { buffer in CIImage(cvPixelBuffer: buffer) }
-        let crop = contentPixels.flippedTopLeft(in: raster.extent)
-        return crop == raster.extent ? raster : raster.cropped(to: crop)
+        let crop = contentPixels.flipped(in: raster.extent)
+        let content = crop == raster.extent ? raster : raster.cropped(to: crop)
+        return applyingOrientation ? info.videoOrientation.map { content.oriented($0) } ?? content : content
     }
 
     public var dirtyBounds: CGRect? {
@@ -91,7 +85,7 @@ public struct StreamedWindowFrame: Sendable {
         let visible = info.dirtyRects.reduce(CGRect.null) { joint, rect in joint.union(rect.intersection(content)) }
         let scale = CGAffineTransform(scaleX: region.width / content.width, y: region.height / content.height)
         let dirty = visible.offsetBy(dx: -content.minX, dy: -content.minY).applying(scale).offsetBy(dx: region.minX, dy: region.minY).intersection(region)
-        return dirty.isFiniteNonEmpty ? dirty : nil
+        return dirty.finiteNonEmpty
     }
 
     public func detached(using copier: Copier? = nil) throws(WindowServerError) -> Self {
@@ -116,6 +110,8 @@ extension StreamedWindowFrame {
 
 public struct ScreenFrameInfo: Sendable {
     public let status: SCFrameStatus
+    public let boundingRect: CGRect?
+    public let presenterOverlayContentRect: CGRect?
     public let screenRect: CGRect?
     public let contentRect: CGRect?
     public let scaleFactor: CGFloat?
@@ -127,18 +123,15 @@ public struct ScreenFrameInfo: Sendable {
     public init?(_ sample: CMSampleBuffer, clock: CMClock? = nil) {
         let attachments = sample.sampleAttachments.first
         func value(_ key: SCStreamFrameInfo) -> Any? { attachments?[.init(rawValue: key.rawValue as CFString)] }
-        func scale(_ key: SCStreamFrameInfo) -> CGFloat? {
-            (value(key) as? NSNumber).flatMap { number in
-                let factor = CGFloat(number.doubleValue)
-                return CFGetTypeID(number) != CFBooleanGetTypeID() && factor.isFinite && factor > 0 ? factor : nil
-            }
-        }
+        func scale(_ key: SCStreamFrameInfo) -> CGFloat? { value(key).flatMap { decodedProperty($0, as: Double.self) }.flatMap { factor in factor > 0 ? CGFloat(factor) : nil } }
         let content = value(.contentRect)
         let area = Self.rect(content)
         switch (ServerTransport.integer(value(.status)).flatMap(SCFrameStatus.init(rawValue:)), content, area) {
         case (nil, _, _), (.complete?, .some, nil), (.started?, .some, nil): return nil
         case (let status?, _, _): self.status = status
         }
+        boundingRect = Self.rect(value(.boundingRect))
+        presenterOverlayContentRect = Self.rect(value(.presenterOverlayContentRect))
         screenRect = Self.rect(value(.screenRect))
         contentRect = area
         scaleFactor = scale(.scaleFactor)
@@ -148,7 +141,7 @@ public struct ScreenFrameInfo: Sendable {
         displayTime =
             switch shownAt {
             case let time? where time > 0: time
-            default:
+            case .some, nil:
                 clock.flatMap { source in
                     let stamp = sample.presentationTimeStamp
                     let host = stamp.isNumeric ? source.convertTime(stamp, to: CMClock.hostTimeClock) : .invalid
@@ -162,6 +155,6 @@ public struct ScreenFrameInfo: Sendable {
 
     private static func rect(_ value: Any?) -> CGRect? {
         let rect = value as? CGRect ?? (value as? [String: Any]).flatMap { fields in CGRect(dictionaryRepresentation: fields as CFDictionary) }
-        return rect.flatMap { $0.isFiniteNonEmpty ? $0 : nil }
+        return rect?.finiteNonEmpty
     }
 }

@@ -1,3 +1,4 @@
+internal import DequeModule
 internal import Encoding
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -33,15 +34,15 @@ public struct WheelHistory: Equatable, Sendable {
     }
 
     public let span: Duration
-    private var entries: InlineArray<8, Entry?>
+    public let capacity: Int
+    private var entries: Deque<Entry>
     private var sign = FloatingPointSign.plus
 
-    public init(span: Duration = .milliseconds(500), steadyGap gap: Duration? = nil) {
+    public init(span: Duration = WheelTransfer.Timing().span, capacity: Int = WheelTransfer.Timing().capacity, steadyGap gap: Duration? = nil) {
         self.span = max(.zero, span)
-        entries = .init(repeating: gap.map { gap in Entry(gap: max(.zero, gap), magnitude: 1) })
+        self.capacity = max(1, capacity)
+        entries = gap.map { gap in Deque(repeating: Entry(gap: max(.zero, gap), magnitude: 1), count: max(1, capacity)) } ?? []
     }
-
-    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.span == rhs.span && lhs.sign == rhs.sign && lhs.entries == rhs.entries }
 
     public func receiving(
         _ count: Double, elapsed: Duration?, curve: WheelTransfer, momentumRates: (dispatch: Double, systemDefault: Double)? = nil
@@ -54,27 +55,25 @@ public struct WheelHistory: Equatable, Sendable {
         try PointerError.require(value.isFinite && (value != 0 || count == 0), .unsupportedDomain)
         switch (value, try elapsed?.forward) {
         case (0, _): return (self, Output(lines: 0, input: nil, entryCount: 0, isAccelerated: false))
-        case (_, nil) where entries[0] != nil: throw .missingInterval
+        case (_, nil) where !entries.isEmpty: throw .missingInterval
         case (_, let elapsed):
-            let entry = Entry(gap: elapsed ?? max(span, WheelTransfer.gapLimit), magnitude: abs(value))
+            let entry = Entry(gap: elapsed ?? max(span, curve.timing.gap), magnitude: abs(value))
             let continues = value.sign == sign && entry.gap <= span
             var history = self
             history.sign = value.sign
-            history.entries = .init { index in index == 0 ? entry : continues ? entries[index - 1] : nil }
+            history.entries = continues ? entries : []
+            history.entries.prepend(entry)
+            history.entries.removeLast(max(0, history.entries.count - capacity))
             return (history, try history.output(of: count, magnitude: entry.magnitude, curve: curve))
         }
     }
 
     private func output(of count: Double, magnitude: Double, curve: WheelTransfer) throws(PointerError) -> Output {
-        func window(_ index: Int, _ span: Duration, _ total: Double) -> (Int, Duration, Double) {
-            let next = index < entries.count && (index == 0 || span < self.span) ? entries[index] : nil
-            return next.map { entry in
-                let elapsed = span + min(entry.gap, WheelTransfer.gapLimit)
-                let amount = total + entry.magnitude
-                return entry.gap > WheelTransfer.gapLimit ? (index + 1, elapsed, amount) : window(index + 1, elapsed, amount)
-            } ?? (index, span, total)
+        let sample = entries.reduce((count: 0, span: Duration.zero, total: 0.0, ended: false)) { prior, entry in
+            let span = prior.span + min(entry.gap, curve.timing.gap)
+            return prior.ended ? prior : (prior.count + 1, span, prior.total + entry.magnitude, span >= self.span || entry.gap > curve.timing.gap)
         }
-        let (visited, span, total) = window(0, .zero, 0)
+        let (visited, span, total) = (sample.count, sample.span, sample.total)
         let input = try curve.input(milliseconds: span / .milliseconds(1) / Double(visited), magnitude: total / Double(visited)).finite
         let multiplier = curve.multiplier(input: input, magnitude: magnitude, entryCount: visited)
         let lines = try (count * multiplier * curve.linesPerUnit).finite

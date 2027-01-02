@@ -1,209 +1,148 @@
-internal import Canvas
-internal import Charts
-internal import Color
+private import Algorithms
+private import Canvas
+private import Charts
+private import Color
 internal import Foundation
 internal import InputMapping
-internal import Interface
+private import Interface
 internal import SwiftUI
-private import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-nonisolated struct UsageReadings: ChartReadings, Sendable {
-    struct Suggestion: Hashable, Sendable {
-        let threshold: TimingThreshold
+struct UsagePlot: View {
+    struct Suggestion: Sendable {
+        let binding: UUID
+        let threshold: BindingTiming.Threshold
         let setting: Double
         let delay: Double
     }
 
-    struct Point: Identifiable, Hashable, Sendable {
+    struct Point: Identifiable, Sendable {
         enum ID: Hashable, Sendable {
             case binding(UUID)
             case candidate(Usage.Candidate.ID)
-
-            var symbol: BasicChartSymbolShape {
-                switch self {
-                case .binding: .circle
-                case .candidate: .diamond
-                }
-            }
         }
 
         let id: ID
         let title: String
         let frequency: Double
         let delay: Double
-        var days: Int?
-        var misfiring = false
-        var suggestion: Suggestion?
-        var estimated = false
+        var measurement: (observation: Usage.Point, suggestion: Suggestion?, isEstimated: Bool)?
 
-        var loss: String {
-            switch (days, frequency) {
+        var loss: LocalizedStringResource {
+            let total = frequency * delay
+            return switch (measurement?.observation.days, frequency) {
             case (0, _): "No days observed"
             case (_, 0): "Never fired"
-            default:
-                Duration(milliseconds: delay * frequency).map { total in
-                    let duration = total.formatted(.units(allowed: [.minutes, .seconds], width: .narrow, fractionalPart: .show(length: 1)))
-                    return "\(estimated ? "≈ " : "")\(duration) a day"
-                } ?? "Daily delay unavailable"
+            case _ where !total.isFinite || total >= Double(Int64.max): "Daily delay unavailable"
+            case _ where measurement?.isEstimated == true: "About \(Duration.milliseconds(total), format: .units(width: .abbreviated)) a day"
+            default: "\(Duration.milliseconds(total), format: .units(width: .abbreviated)) a day"
             }
         }
 
-        var x: Double { frequency[within: UsageReadings.frequency] }
-        var y: Double { delay[within: UsageReadings.delay] }
-    }
-
-    static let frequency = 0.1...1000.0
-    static let delay = 1.0...2000.0
-    static let budget = 10.0
-
-    let positions: ArraySlice<Point>
-    var axes: Axis.Set { [.horizontal, .vertical] }
-
-    func position(at point: CGPoint, in proxy: ChartProxy) -> Point? {
-        nearest { sample in proxy.position(for: (sample.x, sample.y)).map { location in SIMD2(Double(location.x - point.x), Double(location.y - point.y)) } }
-    }
-
-    func coordinate(of position: Point, in proxy: ChartProxy) -> CGFloat? { proxy.position(forX: position.x) }
-
-    func neighbor(of position: Point, toward direction: MoveCommandDirection) -> Point? {
-        switch direction {
-        case .left: return adjacent(to: position, direction: .decrement)
-        case .right: return adjacent(to: position, direction: .increment)
-        case .up, .down:
-            let x = position.x
-            let y = position.y
-            let upward = direction == .up
-            return nearest { candidate in
-                let beyond = upward ? candidate.y > y : candidate.y < y
-                return beyond ? SIMD2(log(candidate.x / x), log(candidate.y / y)) : nil
+        @MainActor static func binding(
+            row: TriggerBinding<ActionValue>, in rule: MappingRule<ActionValue>, observed: Usage.Point, baseline: BindingTiming, current: BindingTiming, budget: Duration
+        ) -> Self {
+            let rate = observed.perDay ?? 0
+            let measured = (observed.median ?? .zero) / .milliseconds(1)
+            let phases = Set(row.outputs.lazy.map(\.phase))
+            let threshold = row.thresholds(under: current).first { threshold in
+                switch threshold {
+                case .dragDistance: !phases.isEmpty && phases.allSatisfy { $0.directsMotion && $0 != .changed }
+                case .longPress: phases == [.held]
+                case .delay: phases == [.delayed]
+                case .tapAlone, .stepPause, .chord, .doublePress, .debounce, .wheelDistance, .sampling, .sequence, .repeatDelay, .repeatInterval, .strokeTolerance: false
+                }
             }
-        @unknown default: return nil
+            let active = rule.enabled && row.enabled && row.disposition == .run ? threshold : nil
+            let delay =
+                active.map { field in
+                    let start = baseline[threshold: field]
+                    let estimate = start > 0 ? measured * current[threshold: field] / start : measured
+                    return estimate.isFinite && estimate >= 0 ? estimate : measured
+                } ?? measured
+            let suggestion = active.flatMap { field -> UsagePlot.Suggestion? in
+                let now = current[threshold: field]
+                let cost = rate * delay
+                let limit = budget / .milliseconds(1)
+                let scale = NumericScale(in: field.limits, step: 1)
+                let setting = cost.isFinite && cost > limit && now > 0 ? scale.snap((now * (limit / cost)).rounded(.down)) : now
+                return setting < now ? .init(binding: row.id, threshold: field, setting: setting, delay: delay * (setting / now)) : nil
+            }
+            let title = rule.name.isEmpty ? row.title : String(localized: "\(rule.name) · \(row.title)")
+            return Self(id: .binding(row.id), title: title, frequency: rate, delay: delay, measurement: (observed, suggestion, delay != measured))
+        }
+
+        fileprivate func reading(_ locale: Locale) -> ChartReading {
+            let time = measurement?.isEstimated == true ? String(localized: "About \(delay, format: .number) ms", locale: locale) : String(localized: "\(delay, format: .number) ms", locale: locale)
+            let rate = String(localized: "\(frequency, format: .number) a day", locale: locale)
+            var daily = loss
+            daily.locale = locale
+            return ChartReading(heading: title, entries: [.init(text: rate), .init(text: time), .init(text: String(localized: daily))])
         }
     }
 
-    private func nearest(offset: @escaping (Point) -> SIMD2<Double>?) -> Point? {
-        let hits = positions.lazy.compactMap { sample -> (sample: Point, distance: Double)? in offset(sample).map { (sample, simd_length_squared($0)) } }
-        return hits.min { candidate, current in candidate.distance < current.distance }?.sample
-    }
+    let points: [Point]
+    @Binding var selected: Point.ID?
+    let budget: Duration
+    let apply: @MainActor (Suggestion) -> Void
 
-    func reading(of position: Point, in locale: Locale) -> ChartReading? {
-        let frequency = position.frequency.formatted(.number.locale(locale).precision(.fractionLength(0...1)))
-        let delay = position.delay.formatted(.number.locale(locale).precision(.fractionLength(0)))
-        let delayLabel = position.estimated ? "≈ \(delay) ms" : "\(delay) ms"
-        return ChartReading(heading: position.title, entries: [.init(text: "\(frequency) a day"), .init(text: delayLabel), .init(text: position.loss)])
-    }
-}
-
-struct UsagePlot: View {
-    let readings: UsageReadings
-    @Binding var selected: UsageReadings.Point.ID?
-
-    @Environment(\.theme.spacing) private var spacing
+    @Environment(\.theme) private var theme
     @Environment(\.chartStyle) private var style
 
     var body: some View {
-        let unused = readings.positions.prefix { $0.frequency == 0 }
-        let fired = UsageReadings(positions: readings.positions.dropFirst(unused.count))
-        let pick = Binding<UsageReadings.Point?>(get: { fired.positions.first { $0.id == selected } }, set: { selected = $0?.id })
+        let spacing = theme.spacing
+        let measured = points.filter { $0.frequency > 0 }
+        let resolution = ContinuousClock().minimumResolution / .milliseconds(1)
+        let data = points.map { point in
+            let warning = point.measurement?.observation.isMisfiring == true ? (color: theme.colors.info.swiftUIColor, annotation: Text(Image(systemName: theme.symbols.warning.name))) : nil
+            return ChartPoint(
+                id: point.id, at: SIMD2(point.frequency, max(resolution, point.delay)), style: .init(color: warning?.color, symbol: point.measurement == nil ? .diamond : .circle),
+                annotation: warning?.annotation,
+                suggestion: point.measurement?.suggestion.map { proposal in (SIMD2(point.frequency, max(resolution, proposal.delay)), Text("Reduce delay"), { @MainActor _ in apply(proposal) }) },
+                reading: point.reading)
+        }
         VStack(alignment: .leading, spacing: spacing.md) {
-            HStack(spacing: spacing.sm) {
-                if !unused.isEmpty {
-                    Menu {
-                        ForEach(unused) { point in Button("\(point.title) · \(point.loss)") { selected = selected == point.id ? nil : point.id } }
-                    } label: {
-                        Text(unused.count, format: .number).monospacedDigit().padding(.horizontal, spacing.sm).frame(maxHeight: .infinity).background { hatching }.contentShape(.rect).foregroundStyle(
-                            .theme(unused.contains { $0.id == selected } ? .accent : .secondary))
-                    }.menuStyle(.button).buttonStyle(.borderless).menuIndicator(.hidden).fixedSize(horizontal: true, vertical: false).accessibilityLabel("Bindings without recorded actions").help(
-                        "Bindings without recorded actions")
-                }
-                chart(fired).chartInspection(fired, selection: pick).aspectRatio(2, contentMode: .fit).overlay {
-                    if fired.positions.isEmpty { Text("No recorded actions").textRole(.caption).padding(spacing.sm).background(.regularMaterial, in: .capsule) }
-                }
+            SeriesChart.scatter(
+                data, positions: .init("Fires a day"), values: .init("Delay (ms)"), positionScale: .init(.logarithmic), valueScale: .init(.logarithmic), selection: $selected,
+                strip: Text("Bindings without recorded actions"), stripEdge: .leading, hatch: (Gradient(colors: [.clear, .clear, .secondary]), CGSize(width: spacing.sm, height: spacing.sm)),
+                layers: guides(measured, resolution: resolution)
+            ).aspectRatio(style.plotAspectRatio, contentMode: .fit).accessibilityLabel("Usage").overlay {
+                measured.isEmpty ? Text("No recorded actions").textRole(.caption).allowsHitTesting(false) : nil
             }
             HStack {
-                Label("Misfires", systemImage: "circle.fill").foregroundStyle(.theme(.info))
+                Label("Misfires", systemImage: theme.symbols.warning.name).foregroundStyle(.theme(.info))
                 Label("Suggested", systemImage: "circle")
                 Label("Macro", systemImage: "diamond.fill")
             }.textRole(.caption).foregroundStyle(.theme(.secondary))
         }
     }
 
-    private var hatching: some View {
-        let stride = spacing.sm
-        return SwiftUI.Canvas { context, size in
-            let gradient = Gradient(colors: [.clear, .clear, .secondary])
-            let fill = GraphicsContext.Shading.linearGradient(gradient, startPoint: .zero, endPoint: CGPoint(x: stride, y: stride), options: .repeat)
-            context.fill(Path(CGRect(origin: .zero, size: size)), with: fill)
-        }.accessibilityHidden(true)
-    }
-
-    private func chart(_ readings: UsageReadings) -> some View {
-        Chart {
-            ForEach([1.0, UsageReadings.budget, 60.0], id: \.self) { seconds in
-                let total = Duration.seconds(seconds).milliseconds
-                let lower = max(UsageReadings.frequency.lowerBound, total / UsageReadings.delay.upperBound)
-                let upper = min(UsageReadings.frequency.upperBound, total / UsageReadings.delay.lowerBound)
-                ForEach([lower, upper], id: \.self) { x in
-                    LineMark(x: .value("Fires a day", x), y: .value("Delay", total / x), series: .value("Seconds per day", seconds)).lineStyle(
-                        StrokeStyle(lineWidth: style.marks.guideLineWidth, dash: style.marks.guideDashPattern ?? [spacing.xs, spacing.xs])
-                    ).foregroundStyle(.theme(seconds == UsageReadings.budget ? .accent : .borderSubtle)).annotation(position: .leading) {
-                        if x == upper { Text(Duration.seconds(seconds).formatted(.units(width: .narrow))).textRole(.caption) }
+    private func guides(_ measured: [Point], resolution: Double) -> ChartLayers? {
+        let delay = measured.flatMap { point in [point.delay, point.measurement?.suggestion?.delay].compactMap { $0.map { max(resolution, $0) } } }
+        switch (measured.map(\.frequency).minAndMax(), delay.minAndMax()) {
+        case (nil, _), (_, nil): return nil
+        case (let x?, let y?):
+            let minute = Measurement(value: 1, unit: UnitDuration.minutes).converted(to: .seconds)
+            let totals = Set([.seconds(1), budget, Duration.seconds(minute.value)]).sorted()
+            let guides = totals.compactMap { total -> (total: Duration, endpoints: [Double])? in
+                let milliseconds = total / .milliseconds(1)
+                let lower = max(x.min, milliseconds / y.max)
+                let upper = min(x.max, milliseconds / y.min)
+                return lower < upper ? (total, [lower, upper]) : nil
+            }
+            return ChartLayers(underlay: {
+                ForEach(guides, id: \.total) { total, endpoints in
+                    let milliseconds = total / .milliseconds(1)
+                    ForEach(endpoints, id: \.self) { frequency in
+                        LineMark(x: .value("Fires a day", frequency), y: .value("Delay (ms)", milliseconds / frequency), series: .value("Daily delay", milliseconds)).lineStyle(
+                            StrokeStyle(lineWidth: style.marks.guideLineWidth, dash: style.marks.guideDashPattern ?? [])
+                        ).foregroundStyle(.theme(total == budget ? .accent : .borderSubtle)).annotation(position: .leading) {
+                            frequency == endpoints.last ? Text(total, format: .units(width: .narrow)).textRole(.caption) : nil
+                        }
                     }
                 }
-            }
-            ForEach(readings.positions) { point in
-                let size = point.id == selected ? style.inspection.markSize : style.marks.symbolSize
-                PointMark(x: .value("Fires a day", point.x), y: .value("Delay", point.y)).symbol(point.id.symbol).symbolSize(CGSize(width: size, height: size)).foregroundStyle(
-                    .theme(point.misfiring ? .info : point.id == selected ? .accent : .primary)
-                ).accessibilityLabel(Text(point.title)).accessibilityValue(Text(point.loss))
-                if let suggestion = point.suggestion {
-                    PointMark(x: .value("Fires a day", point.x), y: .value("Suggested delay", suggestion.delay[within: UsageReadings.delay])).symbol {
-                        Circle().strokeBorder(.theme(point.id == selected ? .accent : .secondary), lineWidth: style.marks.guideLineWidth).frame(width: size, height: size)
-                    }
-                }
-            }
-        }.chartXScale(domain: UsageReadings.frequency, type: .log).chartYScale(domain: UsageReadings.delay, type: .log).chartXAxisLabel("Fires a day").chartYAxisLabel("Delay (ms)").chartLegend(
-            .hidden
-        ).accessibilityLabel("Usage")
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension UsageReadings.Point {
-    @MainActor init(row: InputBinding<ActionValue>, in rule: InputRule<ActionValue>, observed: Usage.Point, baseline: InputTiming, current: InputTiming) {
-        let rate = observed.perDay ?? 0
-        let measured = observed.median?.milliseconds ?? 0
-        let phases = Set(row.outputs.lazy.map(\.phase))
-        let threshold: TimingThreshold? =
-            switch row.trigger {
-            case .wheel: nil
-            case _ where !rule.enabled || !row.enabled || row.disposition != .run || phases.isEmpty: nil
-            case _ where phases.isSubset(of: [.left, .right, .up, .down]): .distance
-            case _ where phases == [.held] || phases == [.delayed] && current.delay == nil && baseline.delay == nil: .held
-            default: nil
-            }
-        let delay =
-            threshold.map { threshold in
-                let field = threshold.setting.field
-                let start = baseline[keyPath: field]
-                let scale = start > 0 ? current[keyPath: field] / start : 1
-                let estimate = measured * scale
-                return estimate.isFinite && estimate >= 0 ? estimate : measured
-            } ?? measured
-        let budget = Duration.seconds(UsageReadings.budget).milliseconds
-        let suggestion = threshold.flatMap { threshold -> UsageReadings.Suggestion? in
-            let now = current[keyPath: threshold.setting.field]
-            switch delay * rate {
-            case let cost where cost > budget && cost.isFinite && now > 0:
-                let setting = threshold.scale().snap((now * (budget / cost)).rounded(.down))
-                return setting < now ? .init(threshold: threshold, setting: setting, delay: delay * (setting / now)) : nil
-            default: return nil
-            }
+            })
         }
-        self.init(
-            id: .binding(row.id), title: row.title(in: rule), frequency: rate, delay: delay, days: observed.days, misfiring: observed.isMisfiring, suggestion: suggestion, estimated: delay != measured)
     }
 }

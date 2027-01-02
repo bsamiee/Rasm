@@ -77,10 +77,7 @@ final class StreamOutput: Sendable {
     private func write(_ frame: ByteBuffer) async throws(JSONRPCError) {
         try await withTaskCancellationHandler { () async throws(JSONRPCError) in
             try JSONRPCError.checkCancellation()
-            let data = unsafe frame.withUnsafeReadableBytesWithStorageManagement { bytes, storage in
-                nonisolated(unsafe) let owner = unsafe storage.retain()
-                return unsafe DispatchData(bytesNoCopy: bytes, deallocator: .custom(nil) { unsafe owner.release() })
-            }
+            let data = DispatchData(buffer: frame)
             let code = await withContinuation(of: Int32.self) { continuation in
                 let pending = Mutex(Optional.some(continuation))
                 channel.write(offset: 0, data: data, queue: .global()) { done, _, error in pending.withLock { reply in done ? reply.take() : nil }?.resume(returning: error) }

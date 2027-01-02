@@ -108,7 +108,12 @@ internal import Testing
         expectNoDifference(listings.elements, [])
     }
 
-    @Test(arguments: [true, false]) func aCancelledOrSupersededRequestCannotPublishADenial(cancel: Bool) async throws {
+    enum Interruption: CaseIterable {
+        case cancellation
+        case supersession
+    }
+
+    @Test(arguments: Interruption.allCases) func aCancelledOrSupersededRequestCannotPublishADenial(interruption: Interruption) async throws {
         let tile = tiles[0]
         let wanted = demand([tile])
         let (asked, release) = (Deferred<Void, Never>(), Deferred<Void, Never>())
@@ -127,10 +132,13 @@ internal import Testing
             thumbnails.reset(session: wanted.session)
         }
         try await asked.value()
-        let cancelled = cancel ? earlier : nil
-        cancelled?.cancel()
-        (cancel ? release : nil)?.resolve()
-        await cancelled?.value
+        switch interruption {
+        case .cancellation:
+            earlier.cancel()
+            release.resolve()
+            await earlier.value
+        case .supersession: #expect(!release.isResolved)
+        }
         #expect(thumbnails.missing == nil)
         await thumbnails.follow(
             wanted, requesting: true,
@@ -249,11 +257,13 @@ internal import Testing
         expectNoDifference(resized.outcome?[case: \.captured]?.height, remaining)
         show([preview, medium, second, third], bytes: bytes)
         waiting.answer(.success(.noFrame))
+        let following = try await next(remaining == nil ? medium : third)
         switch remaining {
-        case nil: try await next(medium).answer(.success(.captured(tile)))
-        case .some: ()
+        case nil:
+            following.answer(.success(.captured(tile)))
+            _ = try await next(third)
+        case .some: following.answer(.success(.noFrame))
         }
-        _ = try await next(third)
         expectNoDifference(resized.outcome?[case: \.captured]?.height, 32)
     }
 

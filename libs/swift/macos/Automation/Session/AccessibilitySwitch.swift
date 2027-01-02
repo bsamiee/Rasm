@@ -2,6 +2,7 @@ internal import AccessibilityControl
 internal import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import AsyncAlgorithms
+internal import CasePathsCore
 internal import Concurrency
 internal import Encoding
 internal import System
@@ -14,7 +15,7 @@ enum AccessibilitySwitch: Sendable {
         case manualAccessibility
         case enhancedUserInterface
 
-        var key: Attribute<Bool, ReadWrite<Bool>> {
+        var key: Attribute<Bool> {
             switch self {
             case .manualAccessibility: Element.Names().manualAccessibility
             case .enhancedUserInterface: Element.Names().enhancedUserInterface
@@ -43,7 +44,7 @@ enum AccessibilitySwitch: Sendable {
             case (.available, true, .failure(.unansweredMayHaveRun)): .unconfirmed
             case (.available, true, .failure(let failure)) where failure.isUnanswered || failure == .cancelled: .available
             case (.available, true, _) where launched: .refused
-            default: self
+            case (.available, _, _), (.refused, _, _), (.alreadyEnabled, _, _), (.enabled, _, _), (.unconfirmed, _, _): self
             }
     }
 
@@ -70,27 +71,23 @@ protocol AccessibilityAssistance: Actor {
     var webContentDelay: Duration { get }
     var closed: Bool { get }
     var tracking: ApplicationSession.ObservationMode { get }
+    var webContentProbes: [SessionPolicy.WebContentProbe] { get }
     var launched: Bool { get }
     var switches: [AccessibilitySwitch.Kind: AccessibilitySwitch] { get set }
-    var assisting: ApplicationAssistance { get }
+    var assisting: EnhancedUserInterfaceSession { get }
 
     func webAreaReadings(_ ids: [ElementID]) async -> [Result<AXUIElement.Attributes, AccessibilityError>]
     func readAssistance(_ kinds: [AccessibilitySwitch.Kind]) async throws(AutomationError) -> [Result<Bool, AccessibilityError>]
     func readAssistance(_ kind: AccessibilitySwitch.Kind, ignoringCircuit: Bool) async throws(AccessibilityError) -> Bool
     func setAssistance(_ kind: AccessibilitySwitch.Kind, enabled: Bool, ignoringCircuit: Bool) async throws(AccessibilityError)
-    func send(_ message: ApplicationSession.Message)
+    func send(_ messages: ApplicationSession.Message?...)
 }
 
 extension AccessibilityAssistance {
     private var needsAssistance: Bool { !closed && tracking == .active }
     private var completesWebContent: Bool { switches[.manualAccessibility]?.isServed != true && (switches[.enhancedUserInterface] == .available || assisting.restorationPending) }
 
-    func report(_ failure: AutomationError?) {
-        switch failure {
-        case let failure?: send(.failure(failure))
-        case nil: ()
-        }
-    }
+    func report(_ failure: AutomationError?) { send(failure.map(ApplicationSession.Message.failure)) }
 
     // --- [ENABLING]
 
@@ -103,18 +100,21 @@ extension AccessibilityAssistance {
                     switches[kind] = switches[kind]?.borrowing()
                     return nil
                 case (.enhancedUserInterface, _) where assisting.restorationPending: return await restore { needsAssistance && isWanted() }
-                case (_, .available?):
-                    switch await Result(catching: { () async throws(AccessibilityError) in try await readAssistance(kind, ignoringCircuit: false) }) {
-                    case .success(true):
-                        switches[kind] = .alreadyEnabled
-                        return nil
-                    case .failure(let failure) where !failure.isAbsent || failure.cause == .null || failure.cause == .missing: throw AutomationError(failure)
-                    case .success(false), .failure: return needsAssistance && isWanted() ? await write(kind, enabled: true) : nil
-                    }
-                default: return nil
+                case (_, .available?): return try await enableAvailable(kind, while: isWanted)
+                case (_, .refused?), (_, .alreadyEnabled?), (_, .enabled?), (_, .unconfirmed?), (_, nil): return nil
                 }
             }
         } catch { return error }
+    }
+
+    private func enableAvailable(_ kind: AccessibilitySwitch.Kind, while isWanted: () -> Bool) async throws(AutomationError) -> AutomationError? {
+        switch await Result(catching: { () async throws(AccessibilityError) in try await readAssistance(kind, ignoringCircuit: false) }) {
+        case .success(true):
+            switches[kind] = .alreadyEnabled
+            return nil
+        case .failure(let failure) where !failure.isAbsent || failure == .null || failure == .missing: throw AutomationError(failure)
+        case .success(false), .failure: return needsAssistance && isWanted() ? await write(kind, enabled: true) : nil
+        }
     }
 
     private func restore(while isWanted: () -> Bool) async -> AutomationError? {
@@ -129,7 +129,7 @@ extension AccessibilityAssistance {
         let isUncertain =
             switch written {
             case .success?: true
-            case .failure(let failure)?: failure.cause == .unansweredMayHaveRun
+            case .failure(let failure)?: failure == .unansweredMayHaveRun
             case nil: false
             }
         let confirmed = isUncertain ? await Result(catching: reading) : current
@@ -164,7 +164,7 @@ extension AccessibilityAssistance {
 
     func completeWebContent(of elements: some Sequence<ElementSnapshot<ElementID>>) async {
         let areas = needsAssistance && completesWebContent ? elements.compactMap { $0.role == .webAreaRole ? $0.id : nil } : []
-        let isIncomplete = areas.isEmpty ? false : await webAreaReadings(areas).contains { answer in answer.success?.omitsWebContent == true }
+        let isIncomplete = areas.isEmpty ? false : await webAreaReadings(areas).contains { answer in answer.success.map { fields in webContentProbes.contains(where: fields.omitsContent) } == true }
         report(isIncomplete ? await enable(.enhancedUserInterface) { completesWebContent } : nil)
     }
 
@@ -219,11 +219,11 @@ extension AccessibilityAssistance {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension NSAccessibility.Attribute { static let chromeAXNodeId = Self(rawValue: "ChromeAXNodeId") }
+
 extension AXUIElement.Attributes {
-    fileprivate var omitsWebContent: Bool {
-        switch (self[.chromeAXNodeId]?.observation, self[.languageAttribute]?.observation) {
-        case (.value?, .refused(.attributeUnsupported)?), (.value?, .refused(.noValue)?), (.value?, .null?): true
-        default: false
-        }
+    fileprivate func omitsContent(_ probe: SessionPolicy.WebContentProbe) -> Bool {
+        let absences: Set<AttributeObservation<AXElementHandle>> = [.null, .refused(.attributeUnsupported), .refused(.noValue)]
+        return self[probe.engine]?.observation.is(\.value) == true && self[probe.content].map { field in absences.contains(field.observation) } == true
     }
 }

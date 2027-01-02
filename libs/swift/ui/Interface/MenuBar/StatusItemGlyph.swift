@@ -1,4 +1,5 @@
 internal import Algorithms
+public import CasePaths
 public import CoreGraphics
 internal import Desktop
 internal import MemberwiseInit
@@ -12,8 +13,8 @@ public import SwiftUI
     public var haloWidth: CGFloat = 1
     public var statusDotDiameter: CGFloat = 5
     public var badgeDotDiameter: CGFloat = 6
-    public var pillSize: CGSize = .init(width: 11, height: 9)
-    public var pillFontSize: CGFloat = 7
+    public var capsuleSize: CGSize = .init(width: 11, height: 9)
+    public var capsuleFontSize: CGFloat = 7
     public var lineFontSize: CGFloat = 8.5
     public var sparklineInset: CGSize = .init(width: 1, height: 2)
     public var sparklineColumnFraction: CGFloat = 0.65
@@ -21,9 +22,10 @@ public import SwiftUI
     public var sparklineCornerRadius: CGFloat = 0.5
 }
 
-public enum StatusItemBadge: Hashable, Sendable {
+@CasePathable public enum StatusItemBadge: Hashable, Sendable {
     case dot
-    case pill(String)
+    case capsule(String)
+    case symbol(String)
 }
 
 public struct StatusItemGlyph<Artwork: View>: View {
@@ -77,10 +79,12 @@ public struct StatusItemGlyph<Artwork: View>: View {
             VStack(spacing: 0) { ForEach(lines.enumerated(), id: \.offset) { _, line in Text(verbatim: line).font(readingFont).lineLimit(1).frame(maxHeight: .infinity) } }
         }.frame(width: size.width, height: size.height).overlay(alignment: .bottomTrailing) {
             hasStatusDot ? mark(size: CGSize(width: metrics.statusDotDiameter, height: metrics.statusDotDiameter)) : nil
+            hasStatusDot ? nil : badge?[case: \.symbol].map(badgeImage)
         }.overlay(alignment: .topTrailing) {
             switch badge {
             case .dot: mark(size: CGSize(width: metrics.badgeDotDiameter, height: metrics.badgeDotDiameter))
-            case .pill(let text): mark(text, size: metrics.pillSize)
+            case .capsule(let text): mark(text, size: metrics.capsuleSize)
+            case .symbol(let symbol): hasStatusDot ? badgeImage(symbol) : nil
             case nil: EmptyView()
             }
         }.compositingGroup().frame(minWidth: 0, idealWidth: size.width, maxWidth: size.width, minHeight: 0, idealHeight: size.height, maxHeight: size.height).visualEffect { effect, geometry in
@@ -88,10 +92,15 @@ public struct StatusItemGlyph<Artwork: View>: View {
         }.aspectRatio(size.width / size.height, contentMode: .fit)
     }
 
+    private func badgeImage(_ symbol: String) -> some View {
+        Image(systemName: symbol).font(.system(size: metrics.lineFontSize, weight: .medium)).padding(metrics.haloWidth).background { Circle().blendMode(.destinationOut) }.accessibilityHidden(true)
+    }
+
     private func mark(_ text: String? = nil, size: CGSize) -> some View {
         let halo = metrics.haloWidth
         return ZStack {
-            text.map { text in Text(verbatim: text).font(.system(size: metrics.pillFontSize, weight: .bold).monospacedDigit()).lineLimit(1).padding(.horizontal, 2 * halo).blendMode(.destinationOut) }
+            text.map { text in Text(verbatim: text).font(.system(size: metrics.capsuleFontSize, weight: .bold).monospacedDigit()).lineLimit(1).padding(.horizontal, 2 * halo).blendMode(.destinationOut)
+            }
         }.frame(minWidth: size.width).frame(height: size.height).background { Capsule() }.compositingGroup().padding(halo).background { Capsule().blendMode(.destinationOut) }
     }
 }

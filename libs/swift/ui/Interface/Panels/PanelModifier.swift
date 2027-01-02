@@ -12,10 +12,7 @@ public import SwiftUI
     private var cursor: CGPoint?
     private var refusal: Task<Void, any Error>? { didSet { oldValue?.cancel() } }
 
-    isolated deinit {
-        refusal?.cancel()
-        panel?.dismiss(reason: .closed, animated: false)
-    }
+    isolated deinit { close() }
 
     func reconcile(
         _ view: NSView, in window: NSWindow?, region: CGRect?, presentation: Binding<Bool>, profile: PanelProfile, placement: PanelPlacement?, scope: WindowScope?, content: (() -> Content)?
@@ -35,13 +32,9 @@ public import SwiftUI
             current.inheritedScope = scope
             current.applyProfile(profile)
             let target = resolve(placement ?? .beside(view))
-            current.onPresentationChanged = { [weak self, weak current] isShown in
-                switch self?.panel {
-                case let panel? where panel === current && !isShown:
-                    self?.cursor = nil
-                    presentation.commit(false)
-                case .some, nil: ()
-                }
+            current.onPresentationChanged = { [weak self] isShown in
+                self?.cursor = isShown ? self?.cursor : nil
+                presentation.commit(isShown && presentation.wrappedValue)
             }
             let accepted = current.updateContent(content, at: target, moved: moved)
             refusal = accepted || current.isPresented ? nil : Task.queued { presentation.commit(false) }
@@ -59,7 +52,7 @@ public import SwiftUI
         case .cursor(nil, let offset):
             cursor = cursor ?? NSEvent.mouseLocation
             return .cursor(at: cursor, offset: offset)
-        default: return placement
+        case .cursor(.some, _), .screen, .anchored, .beside, .notch, .frame: return placement
         }
     }
 }

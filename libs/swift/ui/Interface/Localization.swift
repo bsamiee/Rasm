@@ -10,7 +10,7 @@ struct SearchLocaleReader<Content: View>: View {
     @Environment(\.locale) private var locale
 
     @State private var snapshot: Locale?
-    @State private var observation: (center: NotificationCenter, token: NotificationCenter.ObservationToken)?
+    @State private var observation: (center: NotificationCenter, stop: @MainActor () -> Void)?
 
     private let center: NotificationCenter
     private let current: @MainActor () -> Locale
@@ -31,13 +31,13 @@ struct SearchLocaleReader<Content: View>: View {
         let (output, read) = ($snapshot, current)
         observation = source.map { center in
             let token = center.addObserver(of: Locale.self, for: .currentLocaleDidChange) { _ in output.wrappedValue = read().fixedForSearch }
-            return (center, token)
+            return (center, { center.removeObserver(token) })
         }
         snapshot = source.map { _ in read().fixedForSearch }
     }
 
     private func stop() {
-        observation.take().map { active in active.center.removeObserver(active.token) }
+        observation.take()?.stop()
         snapshot = nil
     }
 }
@@ -67,10 +67,7 @@ extension Calendar {
 
     package func days(inWeekContaining date: Date) -> [Date] {
         func precedes(_ left: Date, _ right: Date) -> Bool {
-            switch (ordinality(of: .weekday, in: .weekOfYear, for: left), ordinality(of: .weekday, in: .weekOfYear, for: right)) {
-            case (let first?, let second?): first < second
-            default: false
-            }
+            ordinality(of: .weekday, in: .weekOfYear, for: left).flatMap { first in ordinality(of: .weekday, in: .weekOfYear, for: right).map { first < $0 } } ?? false
         }
         let start = startOfDay(for: date)
         let earlier = sequence(first: start) { current in day(before: current).flatMap { precedes($0, current) ? $0 : nil } }

@@ -141,11 +141,7 @@ public struct Board<ID: Hashable & Sendable, Card: Identifiable> where Card.ID: 
 
     private func admission(of requested: Set<Card.ID>, to destination: ReorderDifference<Card.ID, ID>.Destination, allows: (Card, ID, ID) -> Bool) -> Int? {
         (requested.isEmpty ? nil : columns.index(id: destination.collectionID)).flatMap { target in
-            let isAnchored =
-                switch destination.position {
-                case .before(let anchor): !requested.contains(anchor) && locations[anchor]?.column == target
-                case .end: true
-                }
+            let isAnchored = destination.position == .end || columns[target].cards.contains { !requested.contains($0.id) && destination.position == .before($0.id) }
             let admitted =
                 isAnchored && admits(requested.count { locations[$0]?.column != target }, to: target)
                 && requested.allSatisfy { id in

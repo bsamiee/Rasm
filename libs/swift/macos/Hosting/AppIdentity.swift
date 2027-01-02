@@ -1,11 +1,15 @@
 internal import Algorithms
+internal import AppKit
+internal import CDarwin.Bundle
 internal import CasePathsCore
 internal import Concurrency
 public import Configuration
 internal import Encoding
+internal import Files
 public import Foundation
 internal import Logging
 internal import Synchronization
+internal import UniformTypeIdentifiers
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -36,7 +40,7 @@ public struct AppIdentity: Sendable {
 
         public static func bundle(_ bundle: Bundle = .main, process: ProcessInfo = .processInfo) -> Self {
             Self(
-                identifier: bundle.bundleIdentifier ?? process.processName, version: bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+                identifier: bundle.bundleIdentifier ?? process.processName, version: bundle.object(forInfoDictionaryKey: bundleShortVersionStringKey() as String) as? String,
                 build: bundle.object(forInfoDictionaryKey: kCFBundleVersionKey as String) as? String)
         }
     }
@@ -78,7 +82,7 @@ public struct AppIdentity: Sendable {
         }
 
         private func replace(_ reading: Reading, of key: AbsoluteConfigKey, with values: [String], accepting accepted: [String], provider: String? = nil) {
-            let fields: [String: String?] = ["variable": key.description, "accepted": accepted.joined(separator: ", "), "provider": provider]
+            let fields: [String: String?] = ["variable": key.description, "accepted": accepted.formatted(.list(type: .or)), "provider": provider]
             let shared: Logging.Logger.Metadata = fields.compactMapValues { text in text.map(Logging.Logger.MetadataValue.string) }
             let rejections = values.map { value in shared.merging(["value": .string(value)]) { _, value in value } }
             state.withLock { held in
@@ -88,7 +92,10 @@ public struct AppIdentity: Sendable {
         }
     }
 
-    public static let current = Self(configuration: .bundle())
+    public static var displayName: String { NSRunningApplication.current.localizedName ?? ProcessInfo.processInfo.processName }
+    static let bundle = Configuration.bundle()
+    static let isApplication = Bundle.main.bundleIdentifier?.isEmpty == false && (try? Bundle.main.bundleURL.resourceValues(forKeys: [.contentTypeKey]).contentType) == .applicationBundle
+    public static let current = Self(configuration: bundle)
 
     public let identifier: String
     public let version: String?
@@ -97,11 +104,11 @@ public struct AppIdentity: Sendable {
     public let state: URL
     public let settings: ConfigReader
     let unrecognized: UnrecognizedSettings
-    let changes = Broadcast<Void>()
     private let stored: MutableInMemoryProvider
 
     public init(configuration: Configuration) {
-        self.init(configuration: configuration, preferences: UserDefaults.standard.configValues(of: configuration.identifier), environment: ProcessInfo.processInfo.environment)
+        let defaults = Self.defaults(for: configuration.identifier)
+        self.init(configuration: configuration, preferences: defaults?.configValues ?? [:], environment: ProcessInfo.processInfo.environment)
     }
 
     init(configuration: Configuration, preferences: [AbsoluteConfigKey: ConfigValue], environment: [String: String]) {
@@ -124,24 +131,41 @@ public struct AppIdentity: Sendable {
 
     var preferences: [AbsoluteConfigKey: ConfigValue] { stored.withValues { $0 } }
 
+    func read<Value: Decodable>(_ type: Value.Type, from name: String) throws(HostingError) -> Value? {
+        let file = state.appending(component: name).appendingPathExtension(for: .propertyList)
+        return try HostingError.catching(at: file) { try FileError.ifPresent(file) { try PropertyListDecoder().decode(type, from: Data(contentsOf: file)) } }
+    }
+
+    func save(_ value: some Encodable, to name: String) throws(HostingError) {
+        let file = state.appending(component: name).appendingPathExtension(for: .propertyList)
+        try HostingError.catching(at: file) {
+            try file.deletingLastPathComponent().createDirectory()
+            try file.writeAtomically(PropertyListEncoder().encode(value))
+        }
+    }
+
+    private static func defaults(for identifier: String) -> UserDefaults? { identifier == bundle.identifier ? .standard : UserDefaults(suiteName: identifier) }
+
     public func store(_ value: any Sendable?, forKey key: ConfigKey) throws(HostingError) {
         try HostingError.require(identifier != UserDefaults.globalDomain, .unavailablePreferences(identifier))
-        let defaults = try HostingError.require(identifier == Configuration.bundle().identifier ? UserDefaults.standard : UserDefaults(suiteName: identifier), or: .unavailablePreferences(identifier))
+        let defaults = try HostingError.require(Self.defaults(for: identifier), or: .unavailablePreferences(identifier))
         try HostingError.require(value.map { value in CFPropertyListIsValid(value as AnyObject, .binaryFormat_v1_0) } ?? true, .source(CocoaError(.propertyListWriteInvalid)))
         defaults.set(value, forKey: key.description)
         syncPreferences(from: defaults)
-        changes.yield(())
     }
 
-    func syncPreferences(from defaults: UserDefaults = .standard) { stored.withValues { $0 = defaults.configValues(of: identifier) } }
+    func syncPreferences(from defaults: UserDefaults? = nil) {
+        let snapshot = (defaults ?? Self.defaults(for: identifier))?.configValues ?? [:]
+        stored.withValues { $0 = snapshot }
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension UserDefaults {
-    fileprivate func configValues(of domain: String) -> [AbsoluteConfigKey: ConfigValue] {
+    fileprivate var configValues: [AbsoluteConfigKey: ConfigValue] {
         Dictionary(
-            (persistentDomain(forName: domain) ?? [:]).compactMap { key, value -> (AbsoluteConfigKey, ConfigValue)? in
+            dictionaryRepresentation().compactMap { key, value -> (AbsoluteConfigKey, ConfigValue)? in
                 let content: ConfigContent? =
                     switch value {
                     case let text as String: .string(text)

@@ -21,6 +21,10 @@ private let closings: [(id: UInt64, refusals: Set<MultitouchDevice.Stream.Step>,
     (901, [], [.stop, .unregister]), (902, [.stop], [.stop, .stop, .unregister]), (903, [.unregister], [.stop, .unregister, .unregister])
 ]
 
+private let copies: [(id: UInt64, duringCopy: (@Sendable (MultitouchDevice.Subscription) -> Void)?, copied: [UInt64?], continued: [UInt64?])] = [
+    (906, nil, [1, 2, 3, nil], [1, 2, 3, nil, 5]), (909, { $0.cancel() }, [1], [1])
+]
+
 private let malformed: [(count: Int32, timestamp: Double)] = [(-1, 0), (1, 0), (0, -0.1), (0, .nan), (0, .infinity), (0, 0x1p63)]
 
 private final class Native: Sendable {
@@ -168,8 +172,10 @@ private func frame(_ number: UInt64, of device: MultitouchDevice.ID) -> Multitou
 
     // --- [DELIVERY]
 
-    @Test(arguments: [false, true]) func framesAndGapsKeepTheirOrderUnlessCancelledDuringACopy(cancel: Bool) async throws {
-        let native = Native(cancel ? 909 : 906)
+    @Test(arguments: copies) func framesAndGapsKeepTheirOrderUnlessCancelledDuringACopy(
+        id: UInt64, duringCopy: (@Sendable (MultitouchDevice.Subscription) -> Void)?, copied: [UInt64?], continued: [UInt64?]
+    ) async throws {
+        let native = Native(id)
         let (copying, release) = (Deferred<Void, Never>(), Deferred<Void, Never>())
         let subscription = try native.subscribe()
         let delivery = try #require(native.deliveries.elements.first)
@@ -182,13 +188,13 @@ private func frame(_ number: UInt64, of device: MultitouchDevice.ID) -> Multitou
         try await copying.value()
         delivery.receive { id in frame(3, of: id) }
         delivery.receive { _ in nil }
-        (cancel ? subscription : nil)?.cancel()
+        duringCopy?(subscription)
         expectNoDifference(native.received.elements, [1])
         release.resolve()
         await returned
-        expectNoDifference(native.received.elements, cancel ? [1] : [1, 2, 3, nil])
+        expectNoDifference(native.received.elements, copied)
         delivery.receive { id in frame(5, of: id) }
-        expectNoDifference(native.received.elements, cancel ? [1] : [1, 2, 3, nil, 5])
+        expectNoDifference(native.received.elements, continued)
         extendLifetime(subscription)
     }
 

@@ -122,8 +122,10 @@ private let spellings: [(captured: String, launched: String, capture: Date, laun
         let runningAtCapture = try #require(ProcessInstance(rawValue: "637@1735689601211000"))
         let reusedAfterCapture = try #require(ProcessInstance(rawValue: "637@1735689601271000"))
         expectNoDifference(report.kind, .hang)
-        #expect(report.isWritten(by: runningAtCapture))
-        #expect(!report.isWritten(by: reusedAfterCapture))
+        #expect(report.isWritten(by: runningAtCapture, runningAt: report.date))
+        #expect(!report.isWritten(by: reusedAfterCapture, runningAt: report.date))
+        #expect(!report.isWritten(by: runningAtCapture, runningAt: report.date.addingTimeInterval(-1)))
+        #expect(!report.isWritten(by: runningAtCapture))
     }
 
     // --- [DISCOVERY]
@@ -158,7 +160,7 @@ private let spellings: [(captured: String, launched: String, capture: Date, laun
     @Test func anUnfinishedReportFailsAndArrivesOnceItIsWhole() async throws {
         let file = folder.appending(component: "Worker.ips")
         try Data("{\"bug_type\":\"309\"}\n{".utf8).write(to: file)
-        var reads = CrashReport.written(since: .distantPast, in: folder).makeAsyncIterator()
+        var reads = CrashReport.written(since: .distantPast, in: [folder]).makeAsyncIterator()
         let unfinished = try await reads.requireNext()
         expectNoDifference(unfinished.failure?[case: \.decoding]?.1?.lastComponent?.string, "Worker.ips")
         try CrashReportFixture.write(to: file, pid: 42, captured: spellings[0].captured)
@@ -170,7 +172,7 @@ private let spellings: [(captured: String, launched: String, capture: Date, laun
 
     @Test func awaitsAReportNoLongerThanAsked() async throws {
         let process = try #require(ProcessInstance(rawValue: "42@123456"))
-        let error = await #expect(throws: ProcessError.self) { try await process.crashReport(within: .seconds(5), in: folder, clock: HeldClock()) }
+        let error = await #expect(throws: ProcessError.self) { try await process.crashReport(within: .seconds(5), in: [folder], clock: HeldClock()) }
         expectNoDifference(error?[case: \.timedOut], .seconds(5))
     }
 
@@ -181,7 +183,7 @@ private let spellings: [(captured: String, launched: String, capture: Date, laun
             try CrashReportFixture.write(to: file, pid: process.pid, captured: spellings[0].captured, launched: spellings[0].launched, modifiedAt: spellings[0].capture)
             try await Task.waitForCancellation()
         }
-        let report = try await process.crashReport(within: .seconds(5), in: folder, clock: clock)
+        let report = try await process.crashReport(within: .seconds(5), in: [folder], clock: clock)
         expectNoDifference(report.pid, process.pid)
         let launch = try #require(report.launched)
         #expect(abs(launch.timeIntervalSince(spellings[0].launch)) < 0.000_001)

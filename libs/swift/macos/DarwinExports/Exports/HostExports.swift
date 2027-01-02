@@ -1,6 +1,7 @@
 public import CoreFoundation
 internal import Darwin
 public import DarwinExportsABI
+internal import Encoding
 internal import Foundation
 internal import notify
 public import os
@@ -22,10 +23,9 @@ extension OpaquePointer {
 }
 
 private func post(_ name: UnsafePointer<CChar>) {
-    switch unsafe notify_post(name) {
-    case UInt32(NOTIFY_STATUS_OK): ()
-    case let status: Logger().error("notify_post failed with status \(status)")
-    }
+    let status = unsafe notify_post(name)
+    let log = status == UInt32(NOTIFY_STATUS_OK) ? nil : Logger()
+    log?.error("notify_post failed with status \(status)")
 }
 
 @c(darwin_notify_relay) @implementation public func relayNotification(_ context: UnsafeMutableRawPointer?) {
@@ -50,9 +50,8 @@ private func post(_ name: UnsafePointer<CChar>) {
 
 @c(darwin_cf_number_read_integer) @implementation public func readInteger(_ number: CFNumber, bits: UnsafeMutablePointer<UInt64>) -> IntegerRepresentation {
     let integer: (IntegerRepresentation, UInt64)? =
-        switch number as NSNumber {
-        case let value where CFGetTypeID(number) == CFNumberGetTypeID() && !CFNumberIsFloatType(number):
-            Int64(exactly: value).map { (.signed, UInt64(bitPattern: $0)) } ?? UInt64(exactly: value).map { (.unsigned, $0) }
+        switch JSONValue(number as NSNumber) {
+        case .integer(let value): Int64(exactly: value).map { (.signed, UInt64(bitPattern: $0)) } ?? UInt64(exactly: value).map { (.unsigned, $0) }
         default: nil
         }
     return integer.map { representation, pattern in

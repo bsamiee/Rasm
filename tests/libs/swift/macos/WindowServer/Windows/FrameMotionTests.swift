@@ -1,10 +1,9 @@
 internal import AsyncAlgorithms
 internal import CustomDump
+internal import Interface
 internal import SwiftUI
 internal import TestSupport
 internal import Testing
-
-@testable internal import WindowServer
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

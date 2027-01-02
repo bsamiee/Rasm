@@ -69,7 +69,30 @@ private enum Coalesced<Base: AsyncSequence & Sendable, Key: Hashable & Sendable>
     }
 }
 
+private struct Subscription: Sendable {
+    private let stop = Deferred<Void, Never>()
+    private let ended = Deferred<Void, Never>()
+
+    var isActive: Bool { !ended.isResolved }
+
+    func run(_ work: @escaping @Sendable () async -> Void) async {
+        defer { ended.resolve() }
+        await Task.race(work, against: { await stop.outcome() })
+    }
+
+    func cancel() { stop.resolve() }
+    func join() async { _ = await ended.wait() }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension DiscardingTaskGroup {
+    fileprivate mutating func subscribe(_ work: @escaping @Sendable () async -> Void) -> Subscription {
+        let subscription = Subscription()
+        addTask { await subscription.run(work) }
+        return subscription
+    }
+}
 
 extension AsyncSequence where Failure == Never {
     public func forEach<E: Error>(isolation _: isolated (any Actor)? = #isolation, _ operation: (Element) async throws(E) -> Void) async throws(E) {
@@ -80,6 +103,54 @@ extension AsyncSequence where Failure == Never {
 extension AsyncSequence {
     public func forEach(isolation _: isolated (any Actor)? = #isolation, _ operation: (Element) async throws(Failure) -> Void) async throws(Failure) {
         for try await element in self { try await operation(element) }
+    }
+}
+
+extension AsyncSequence where Self: Sendable, Element: Sendable {
+    public func forEachLatest(isolation: isolated (any Actor)? = #isolation, _ body: @escaping @Sendable (Element) async -> Void) async throws(Failure) {
+        try await withDiscardingTaskGroup(returning: Result<Void, Failure>.self) { group in
+            var active: Subscription?
+            do throws(Failure) {
+                try await forEach(isolation: isolation) { element async throws(Failure) in
+                    active?.cancel()
+                    await active?.join()
+                    active = Task.isCancelled ? nil : group.subscribe { await body(element) }
+                }
+                return .success(())
+            } catch {
+                group.cancelAll()
+                return .failure(error)
+            }
+        }.get()
+    }
+
+    public func forEachKeyed<Key: Hashable & Sendable, Value: Equatable & Sendable>(
+        isolation: isolated (any Actor)? = #isolation, removed: (Key) -> Void = { _ in }, _ body: @escaping @Sendable (Key, Value) async -> Void
+    ) async throws(Failure) where Element == [Key: Value] {
+        try await withDiscardingTaskGroup(returning: Result<Void, Failure>.self) { group in
+            var active: [Key: (value: Value, subscription: Subscription)] = [:]
+            var outcome = Result<Void, Failure>.success(())
+            do throws(Failure) {
+                try await forEach(isolation: isolation) { current async throws(Failure) in
+                    let retired = active.filter { key, entry in current[key] != entry.value || !entry.subscription.isActive }
+                    retired.values.forEach { entry in entry.subscription.cancel() }
+                    await withTaskCancellationShield { await retired.values.async.forEach { entry in await entry.subscription.join() } }
+                    let cancelled = Task.isCancelled
+                    active.keys.filter { key in !cancelled && current[key] == nil }.forEach(removed)
+                    active =
+                        cancelled
+                        ? active
+                        : current.mapKeyedValues { key, value in
+                            let running = retired[key] == nil ? active[key] : nil
+                            return running ?? (value: value, subscription: group.subscribe { await body(key, value) })
+                        }
+                }
+            } catch { outcome = .failure(error) }
+            group.cancelAll()
+            await withTaskCancellationShield { await active.values.async.forEach { entry in await entry.subscription.join() } }
+            active.keys.forEach(removed)
+            return outcome
+        }.get()
     }
 }
 

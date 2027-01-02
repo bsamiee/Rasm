@@ -150,11 +150,9 @@ public struct Disk: Hashable, Identifiable, Sendable {
         private(set) var hasReading = false
         private(set) var invalidChange = false
 
-        static func integer<Word: FixedWidthInteger>(_ value: Any) -> Word? {
-            (value as? NSNumber).flatMap { number in CFGetTypeID(number) == CFNumberGetTypeID() && !CFNumberIsFloatType(number) ? decodedProperty(number, as: Word.self) : nil }
-        }
-
-        mutating func read<Value>(_ key: CFString, at path: @autoclosure () -> any KeyPath<Disk, Value?> & Sendable, as convert: (Any) -> Value? = { value in decodedProperty(value) }) -> Value? {
+        mutating func read<Value>(
+            _ key: CFString, at path: @autoclosure () -> any KeyPath<Disk, Value?> & Sendable, as convert: (Any) -> Value? = { value in decodedProperty(value, allowingFloatingPointIntegers: false) }
+        ) -> Value? {
             let key = key as String
             let raw = values[key]
             let value = raw.flatMap(convert)
@@ -253,19 +251,19 @@ extension Disk.Media {
                 return fields.isEmpty || !names.isEmpty ? names : nil
             }
         }
-        size = fields.read(kDADiskDescriptionMediaSizeKey, at: \Disk.media.size, as: Disk.Fields.integer)
-        blockSize = fields.read(kDADiskDescriptionMediaBlockSizeKey, at: \Disk.media.blockSize, as: Disk.Fields.integer)
+        size = fields.read(kDADiskDescriptionMediaSizeKey, at: \Disk.media.size)
+        blockSize = fields.read(kDADiskDescriptionMediaBlockSizeKey, at: \Disk.media.blockSize)
         deviceNode = fields.read(kDADiskDescriptionMediaBSDNameKey, at: \Disk.media.deviceNode)
-        unit = fields.read(kDADiskDescriptionMediaBSDUnitKey, at: \Disk.media.unit, as: Disk.Fields.integer)
-        major = fields.read(kDADiskDescriptionMediaBSDMajorKey, at: \Disk.media.major, as: Disk.Fields.integer)
-        minor = fields.read(kDADiskDescriptionMediaBSDMinorKey, at: \Disk.media.minor, as: Disk.Fields.integer)
+        unit = fields.read(kDADiskDescriptionMediaBSDUnitKey, at: \Disk.media.unit)
+        major = fields.read(kDADiskDescriptionMediaBSDMajorKey, at: \Disk.media.major)
+        minor = fields.read(kDADiskDescriptionMediaBSDMinorKey, at: \Disk.media.minor)
         isWhole = fields.read(kDADiskDescriptionMediaWholeKey, at: \Disk.media.isWhole)
         isLeaf = fields.read(kDADiskDescriptionMediaLeafKey, at: \Disk.media.isLeaf)
         isWritable = fields.read(kDADiskDescriptionMediaWritableKey, at: \Disk.media.isWritable)
         isRemovable = fields.read(kDADiskDescriptionMediaRemovableKey, at: \Disk.media.isRemovable)
         isEjectable = fields.read(kDADiskDescriptionMediaEjectableKey, at: \Disk.media.isEjectable)
         isEncrypted = fields.read(kDADiskDescriptionMediaEncryptedKey, at: \Disk.media.isEncrypted)
-        encryptionDetail = fields.read(kDADiskDescriptionMediaEncryptionDetailKey, at: \Disk.media.encryptionDetail, as: Disk.Fields.integer)
+        encryptionDetail = fields.read(kDADiskDescriptionMediaEncryptionDetailKey, at: \Disk.media.encryptionDetail)
     }
 }
 
@@ -279,7 +277,7 @@ extension Disk.Device {
         busName = fields.read(kDADiskDescriptionBusNameKey, at: \Disk.device.busName)
         busPath = fields.read(kDADiskDescriptionBusPathKey, at: \Disk.device.busPath)
         transport = fields.read(kDADiskDescriptionDeviceProtocolKey, at: \Disk.device.transport)
-        unit = fields.read(kDADiskDescriptionDeviceUnitKey, at: \Disk.device.unit, as: Disk.Fields.integer)
+        unit = fields.read(kDADiskDescriptionDeviceUnitKey, at: \Disk.device.unit)
         isInternal = fields.read(kDADiskDescriptionDeviceInternalKey, at: \Disk.device.isInternal)
         isTargetDiskModeLocked = fields.read(kDADiskDescriptionDeviceTDMLockedKey, at: \Disk.device.isTargetDiskModeLocked)
     }

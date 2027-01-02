@@ -1,10 +1,13 @@
 public import AppKit
+public import CasePaths
 public import CoreGraphics
+public import CoreHID
+public import HIDDevices
 internal import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.private) public struct MouseButton: RawRepresentable, Codable, Hashable, Sendable {
+public struct MouseButton: RawRepresentable, Codable, Comparable, Hashable, Sendable {
     @MemberwiseInit(.public) public struct Mask: OptionSet, Hashable, Sendable {
         public static let left = Self(MouseButton.left)
         public static let right = Self(MouseButton.right)
@@ -12,9 +15,9 @@ internal import MemberwiseInit
 
         public let rawValue: Int
 
-        public init(_ button: MouseButton) { self.init(rawValue: 1 << button.rawValue) }
+        public init(_ button: MouseButton) { self.init(rawValue: button.cgMouseButton.map { 1 << $0.rawValue } ?? 0) }
 
-        public func contains(_ button: MouseButton) -> Bool { contains(Self(button)) }
+        public func contains(_ button: MouseButton) -> Bool { !intersection(Self(button)).isEmpty }
     }
 
     public enum Phase: Equatable, Sendable {
@@ -23,12 +26,12 @@ internal import MemberwiseInit
         case up
     }
 
-    public enum Change: Equatable, Sendable {
+    @CasePathable @dynamicMemberLookup public enum Change: Equatable, Sendable {
         case button(MouseButton, Phase)
         case cancelled
 
         private static let types: [CGEventType: (button: MouseButton, phase: Phase)] = Dictionary(
-            uniqueKeysWithValues: [MouseButton.left, .right, .center].flatMap { button in
+            uniqueKeysWithValues: MouseButton.standard.flatMap { button in
                 let types = button.eventTypes
                 return [(types.down, (button, Phase.down)), (types.dragged, (button, .dragged)), (types.up, (button, .up))]
             })
@@ -48,17 +51,11 @@ internal import MemberwiseInit
             case (let button, let phase)? where !button.isAuxiliary: self = .button(button, phase)
             case (_, let phase)?:
                 switch Int(exactly: buttonNumber()).flatMap(MouseButton.init(rawValue:)) {
-                case let button? where button.isAuxiliary: self = .button(button, phase)
+                case let button? where button.isAuxiliary && button.cgMouseButton != nil: self = .button(button, phase)
                 default: return nil
                 }
+            case nil where type.rawValue == NSEvent.EventType.mouseCancelled.rawValue: self = .cancelled
             case nil: return nil
-            }
-        }
-
-        public var button: MouseButton? {
-            switch self {
-            case .button(let button, _): button
-            case .cancelled: nil
             }
         }
     }
@@ -67,23 +64,39 @@ internal import MemberwiseInit
     public static let right = Self(cgMouseButton: .right)
     public static let center = Self(cgMouseButton: .center)
 
-    public let cgMouseButton: CGMouseButton
+    public static let standard: [Self] = [left, right, center]
+    public static let quartzButtons = (0..<UInt32.bitWidth).compactMap(Self.init(rawValue:))
+
+    public static let eventMask: CGEventMask = standard.reduce(1 << CGEventMask(NSEvent.EventType.mouseCancelled.rawValue)) { mask, button in mask | button.eventMask }
+
+    public let rawValue: Int
+    public var cgMouseButton: CGMouseButton? { rawValue < UInt32.bitWidth ? CGMouseButton(rawValue: UInt32(rawValue)) : nil }
+
+    private init(cgMouseButton: CGMouseButton) { rawValue = Int(cgMouseButton.rawValue) }
 
     public init?(_ button: CGMouseButton) {
-        switch button.rawValue {
-        case 0...31: self.init(cgMouseButton: button)
+        switch Int(button.rawValue) {
+        case 0..<UInt32.bitWidth: self.init(cgMouseButton: button)
         default: return nil
         }
     }
 
     public init?(rawValue: Int) {
-        switch UInt32(exactly: rawValue).flatMap(CGMouseButton.init(rawValue:)).flatMap(Self.init(_:)) {
-        case let button?: self = button
-        case nil: return nil
+        switch rawValue {
+        case 0..<Int(UInt16.max): self.rawValue = rawValue
+        default: return nil
         }
     }
 
-    public var rawValue: Int { Int(cgMouseButton.rawValue) }
+    public init?(_ usage: HIDUsage) {
+        switch usage.usage {
+        case let number? where usage.page == HIDUsage.ButtonUsage.page: self.init(rawValue: Int(number) - 1)
+        default: return nil
+        }
+    }
+
+    public static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
+
     public var isAuxiliary: Bool { rawValue >= Self.center.rawValue }
 
     public var eventTypes: (down: CGEventType, dragged: CGEventType, up: CGEventType) {
@@ -94,8 +107,22 @@ internal import MemberwiseInit
         }
     }
 
+    public func eventType(for phase: Phase) -> CGEventType {
+        switch phase {
+        case .down: eventTypes.down
+        case .dragged: eventTypes.dragged
+        case .up: eventTypes.up
+        }
+    }
+
     public var eventMask: CGEventMask {
         let (down, dragged, up) = eventTypes
         return 1 << down.rawValue | 1 << dragged.rawValue | 1 << up.rawValue
+    }
+
+    public static func reported(by descriptors: some Sequence<HIDConnection.Descriptor>) -> [Self] {
+        let fields = descriptors.flatMap(\.fields).filter { field in field.type == .input && !field.isConstant }
+        let usages = fields.flatMap { field in (0..<field.usageCount).compactMap(field.usage(at:)) }
+        return Set(standard).union(usages.compactMap(Self.init(_:))).sorted()
     }
 }

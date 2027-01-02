@@ -95,10 +95,34 @@ extension AppLifecycle {
 
     // --- [DELEGATE]
 
+    @Test @MainActor func aLaunchHandedToAnotherCopyTerminatesOnce() {
+        let delegate = AppLifecycle.Delegate(preparing: {}, launch: { _ in })
+        delegate.applicationWillFinishLaunching(Notification(name: NSApplication.willFinishLaunchingNotification))
+        delegate.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+        var endings = 0
+        delegate.finish(terminate: { endings += 1 }, reply: { Issue.record("No quit request is waiting") })
+        delegate.finish(terminate: { endings += 1 }, reply: { Issue.record("No quit request is waiting") })
+        expectNoDifference(endings, 1)
+    }
+
     @Test @MainActor func aQuitBeforeAnyServiceRunsEndsAtOnce() {
         let delegate = AppLifecycle.Delegate(preparing: {}, launch: { _ in })
         expectNoDifference(delegate.shouldTerminate(), .terminateNow)
         #expect(!delegate.attach(ServiceGroup(services: [], logger: logger)))
+    }
+
+    @Test @MainActor func aQuitWhileServicesAreBuiltWaitsForTheLaunchToEnd() {
+        let (launched, launch) = AsyncStream<Void>.makeStream()
+        let delegate = AppLifecycle.Delegate(preparing: {}, launch: { _ in _ = await launched.first { @Sendable _ in true } })
+        let host: any NSApplicationDelegate = delegate
+        host.applicationWillFinishLaunching?(Notification(name: NSApplication.willFinishLaunchingNotification))
+        host.applicationDidFinishLaunching?(Notification(name: NSApplication.didFinishLaunchingNotification))
+        expectNoDifference(delegate.shouldTerminate(), .terminateLater)
+        #expect(!delegate.attach(ServiceGroup(services: [], logger: logger)))
+        var answers: [String] = []
+        delegate.finish(terminate: { answers.append("terminate") }, reply: { answers.append("reply") })
+        expectNoDifference(answers, ["reply"])
+        launch.finish()
     }
 
     @Test @MainActor func everyLaterQuitWaitsForTheServicesAndGetsOneReply() async throws {

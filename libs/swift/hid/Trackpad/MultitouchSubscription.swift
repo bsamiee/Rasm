@@ -35,13 +35,19 @@ extension MultitouchDevice {
         let start: @Sendable () -> Int32
         let perform: @Sendable (Step) -> Bool
         var registration: CallbackRegistry<Subscriber>.Registration?
-        var queue = DispatchQueue.global()
+        let queue: DispatchQueue
         private(set) var remaining = Step.allCases[...]
 
         fileprivate func closed() -> Self? {
             var stream = self
             stream.remaining = remaining.drop(while: perform)
             return stream.remaining.isEmpty ? nil : stream
+        }
+
+        fileprivate func finish(for delivery: Delivery) throws(TrackpadError) {
+            let unfinished = closed()
+            delivery.transition(to: unfinished.map(Claim.failed) ?? .streaming(delivery))
+            try TrackpadError.require(unfinished == nil, .closePending)
         }
 
         fileprivate func retire() {
@@ -97,24 +103,21 @@ extension MultitouchDevice {
                     return nil
                 }
             }
-            switch retry {
-            case let stream?:
-                let unfinished = stream.closed()
-                transition(to: unfinished.map(Claim.failed) ?? .streaming(self))
-                try TrackpadError.require(unfinished == nil, .closePending)
-            case nil: break
-            }
+            try retry?.finish(for: self)
         }
 
         func receive(_ copy: (UInt64) -> Frame?) {
-            guard let reservation = intake.withLock({ $0?.reserve(in: callbacks) }) else { return }
-            defer { callbacks.leave() }
-            drain((reservation.position, Receipt(receive: reservation.makeReceiver(), frame: copy(id))))
+            switch intake.withLock({ $0?.reserve(in: callbacks) }) {
+            case nil: return
+            case let reservation?:
+                defer { callbacks.leave() }
+                drain((reservation.position, Receipt(receive: reservation.makeReceiver(), frame: copy(id))))
+            }
         }
 
         fileprivate func drain(_ arrival: consuming (Int, Receipt)? = nil) {
             var owns = arrival == nil
-            while let receipt = intake.withLock({ $0?.receipts.next(&owns, completing: arrival.take()) }) { receipt.receive(receipt.frame) }
+            sequence(state: arrival.take()) { pending in self.intake.withLock { $0?.receipts.next(&owns, completing: pending.take()) } }.forEach { receipt in receipt.receive(receipt.frame) }
         }
 
         fileprivate func close() {
@@ -122,12 +125,13 @@ extension MultitouchDevice {
             extendLifetime(intake.withLock { $0.take() })
         }
 
-        fileprivate func transition(to next: Claim?) {
-            MultitouchDevice.claims.withLock { claims in
-                switch claims[id] {
-                case .streaming(let owner)? where owner === self, .closing(let owner)? where owner === self: claims[id] = next
-                default: break
-                }
+        fileprivate func transition(to next: Claim?) { MultitouchDevice.claims.withLock { claims in claims[id] = claims[id]?.owner === self ? next : claims[id] } }
+
+        fileprivate func abandon() {
+            close()
+            switch callbacks.wait(timeout: .now()) {
+            case .success: transition(to: nil)
+            case .timedOut: callbacks.notify(queue: .global()) { self.transition(to: nil) }
             }
         }
     }
@@ -136,18 +140,19 @@ extension MultitouchDevice {
         let device: MTDevice
         let delivery: Delivery
         let supportsForce: Bool
-
-        init(_ device: MTDevice, delivery: Delivery) {
-            self.device = device
-            self.delivery = delivery
-            supportsForce = MTDevice.canReadForceSupport() && device.supportsForce
-        }
     }
 
     fileprivate enum Claim: Sendable {
         case streaming(Delivery)
         case closing(Delivery)
         case failed(Stream)
+
+        var owner: Delivery? {
+            switch self {
+            case .streaming(let owner), .closing(let owner): owner
+            case .failed: nil
+            }
+        }
     }
 
     private static let claims = Mutex<[UInt64: Claim]>([:])
@@ -164,46 +169,53 @@ extension MultitouchDevice {
 
     // --- [SUBSCRIPTIONS]
 
-    public func subscribe(onGap: @escaping @Sendable () -> Void = {}, _ deliver: @escaping @Sendable (Frame) -> Void) throws(TrackpadError) -> Subscription {
+    public func withSubscription<Value: Sendable>(
+        mode: Int32 = 0, onGap: @escaping @Sendable () -> Void = {}, receive: @escaping @Sendable (Frame) -> Void, perform: () async throws(TrackpadError) -> Value
+    ) async throws(TrackpadError) -> Value {
+        let subscription = try subscribe(mode: mode, onGap: onGap, receive)
+        defer { subscription.cancel() }
+        return try await perform()
+    }
+
+    public func subscribe(mode: Int32 = 0, onGap: @escaping @Sendable () -> Void = {}, _ deliver: @escaping @Sendable (Frame) -> Void) throws(TrackpadError) -> Subscription {
         let receive: @Sendable (Frame?) -> Void = { frame in
             switch frame {
             case let frame?: deliver(frame)
             case nil: onGap()
             }
         }
-        return try subscribe(makeReceiver: { receive })
+        return try subscribe(mode: mode, makeReceiver: { receive })
     }
 
-    package func subscribe(makeReceiver: @escaping @Sendable () -> @Sendable (Frame?) -> Void) throws(TrackpadError) -> Subscription {
+    package func subscribe(mode: Int32 = 0, makeReceiver: @escaping @Sendable () -> @Sendable (Frame?) -> Void) throws(TrackpadError) -> Subscription {
         try subscribe(makeReceiver: makeReceiver) { delivery throws(TrackpadError) in
-            try TrackpadError.require(MTDevice.canStream(), .unavailable)
             let handle = try Handle(opening: self)
             let device = handle.device
-            try TrackpadError.require(!device.isRunning, .alreadyStreaming)
+            var (running, force) = (false, false)
+            try TrackpadError.require(unsafe device.getRunning(&running) == KERN_SUCCESS, .unavailable)
+            try TrackpadError.require(!running, .alreadyStreaming)
+            try TrackpadError.require(unsafe device.getSupportsForce(&force) == KERN_SUCCESS, .unavailable)
             let senderID = handle.eventSender
-            let registration = Self.subscribers.register(Subscriber(device, delivery: delivery))
+            let registration = Self.subscribers.register(Subscriber(device: device, delivery: delivery, supportsForce: force))
             try TrackpadError.require(unsafe device.register(Self.callback, context: registration.context), .registrationFailed)
             return Stream(
-                delivery: delivery, senderID: senderID, start: { device.start(mode: 0) },
+                delivery: delivery, senderID: senderID, start: { device.start(mode: mode) },
                 perform: { step in
                     switch step {
                     case .stop:
                         let status = device.stop()
-                        return status == KERN_SUCCESS || status == kIOReturnNotOpen && !device.isRunning
+                        var running = false
+                        return unsafe status == KERN_SUCCESS || status == kIOReturnNotOpen && device.getRunning(&running) == KERN_SUCCESS && !running
                     case .unregister: return unsafe device.unregister(Self.callback)
                     }
-                }, registration: registration)
+                }, registration: registration, queue: .global())
         }
     }
 
     func subscribe(makeReceiver: @escaping @Sendable () -> @Sendable (Frame?) -> Void, opening: (Delivery) throws(TrackpadError) -> Stream) throws(TrackpadError) -> Subscription {
         let delivery = try Delivery(id: id, makeReceiver: makeReceiver)
         let stream = try Result { () throws(TrackpadError) in try opening(delivery) }.mapError { error in
-            delivery.close()
-            switch delivery.callbacks.wait(timeout: .now()) {
-            case .success: delivery.transition(to: nil)
-            case .timedOut: delivery.callbacks.notify(queue: .global()) { delivery.transition(to: nil) }
-            }
+            delivery.abandon()
             return error
         }.get()
         switch stream.start() {

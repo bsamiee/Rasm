@@ -33,6 +33,20 @@ private func entries(_ places: [Place]) -> [OptionSearch<String>.Entry] {
 
 @MainActor struct OptionListTests {
 
+    @Test func commandsRepeatWithoutHoldingASelection() {
+        var chosen: [String] = []
+        var clears = 0
+        let selection = OptionSelection<String>(onSelect: { chosen.append($0) }, onClear: { clears += 1 })
+        selection.choose("Mitte")
+        selection.toggle("Mitte")
+        selection.choose(nil)
+        #expect(clears == 0)
+        selection.select([])
+        #expect(chosen == ["Mitte", "Mitte"])
+        #expect(clears == 1)
+        #expect(selection.ids.isEmpty)
+    }
+
     // --- [KEYS]
 
     @Test(arguments: [EventModifiers(), .numericPad, [.numericPad, .capsLock]]) func upAndDownMoveThroughAListAsAKeyboardSendsThem(modifiers: EventModifiers) {
@@ -47,7 +61,7 @@ private func entries(_ places: [Place]) -> [OptionSearch<String>.Entry] {
 
     @Test func theArrowsPassALockedOptionWhoseClickSaysWhy() {
         var (reasons, choices) = (0, 0)
-        let options = ["Aachen": PickerOption("Aachen"), "Berlin": PickerOption("Berlin").unavailableOption { reasons += 1 }, "Cologne": PickerOption("Cologne")]
+        let options = ["Aachen": PickerOption("Aachen"), "Berlin": PickerOption("Berlin", explain: { reasons += 1 }), "Cologne": PickerOption("Cologne")]
         let selectable = list(cities) { id in options[id]?.isOffered == true }.selectable
         #expect(RovingFocus.step(in: selectable, current: "Aachen", offset: 1) == "Cologne")
         options["Berlin"]?.activate { choices += 1 }
@@ -74,7 +88,7 @@ private func entries(_ places: [Place]) -> [OptionSearch<String>.Entry] {
     @Test func eachNewCatalogReadsItsVisibleOptionsOnce() {
         var reads: [String] = []
         func show(_ choices: [Place]) {
-            let picker = SearchPicker("City", choices, selection: Binding<String>.constant("Berlin")) { place in
+            let picker = SearchPicker("City", choices, selection: .init(Binding<String>.constant("Berlin"))) { place in
                 reads.append(place.name)
                 return PickerOption(place.name)
             }.searchPickerStyle(.inline())
@@ -97,6 +111,15 @@ private func entries(_ places: [Place]) -> [OptionSearch<String>.Entry] {
         #expect(search.ids(matching: "bo", in: after, locale: english) == [])
         #expect(search.ids(matching: "ih", in: after, locale: english) == ["Bonn"])
         #expect(search.ids(matching: "ih", in: after, locale: turkish) == [])
+    }
+
+    @Test func anIdentityAppearsOnlyOnceWithOrWithoutAQuery() {
+        let search = OptionSearch<String>()
+        let places = cities + [Place("Berlin", name: "duplicate")]
+        func matches(_ query: String) -> [Place] { search.results(in: places, matching: query, locale: Locale(identifier: "en"), using: .fuzzy) { SearchableCandidate(title: $0.name) } }
+        #expect(matches("") == cities)
+        #expect(matches("Berlin") == [Place("Berlin")])
+        #expect(matches("duplicate").isEmpty)
     }
 
     @Test(arguments: [("berlin", ["Mitte", "Pankow"]), ("", nil), (nil, nil)] as [(String?, [String]?)]) func anOptionIsFoundByTheNameOfItsBranch(query: String?, found: [String]?) {
@@ -146,10 +169,13 @@ private func entries(_ places: [Place]) -> [OptionSearch<String>.Entry] {
 
     @Test func aFullChoiceTakesNoMoreUntilOneLeaves() {
         @Binding(storing: ["Aachen"]) var cities: Set<String>
-        let selection = OptionSelection<String>($cities, limit: 2)
+        var selection = OptionSelection<String>($cities, limit: 2)
+        var accepted = 0
+        selection.didChoose = { accepted += 1 }
         selection.toggle("Berlin")
         #expect(!selection.canSelect("Cologne"))
         selection.toggle("Cologne")
+        #expect(accepted == 1)
         #expect(cities == ["Aachen", "Berlin"])
         selection.toggle("Aachen")
         #expect(selection.canSelect("Cologne"))

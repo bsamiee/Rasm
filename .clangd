@@ -31,17 +31,34 @@ CompileFlags:
 If: { PathMatch: 'libs/swift/.*', PathExclude: '.*/NativeHeaders/include/.*' }
 CompileFlags:
     CompilationDatabase: None
-    Add: [-Iinclude, -I../../../cpp, -fobjc-arc, -Wall, -Werror, -ferror-limit=0]
+    Add: [-Wall, -Werror, -ferror-limit=0]
+---
+If: { PathMatch: 'libs/swift/[^/]+/[^/]+/[^/]+\.(c|m|mm|hxx|cc|cpp|cxx)' }
+CompileFlags: { Add: [-Iinclude, -I../../../cpp] }
+---
+If: { PathMatch: 'libs/swift/.*\.h', PathExclude: '.*/NativeHeaders/include/.*' }
+CompileFlags: { Remove: -x, Add: [-xobjective-c-header, -I., -fobjc-arc] }
+---
+If: { PathMatch: 'libs/swift/[^/]+/[^/]+/[^/]+\.h' }
+CompileFlags: { Add: -I../../../cpp }
+---
+If: { PathMatch: 'libs/swift/[^/]+/[^/]+/include/[^/]+\.h', PathExclude: '.*/NativeHeaders/include/.*' }
+CompileFlags: { Add: -I../../../../cpp }
 ---
 If: { PathMatch: 'libs/swift/.*\.[chm]', PathExclude: '.*/NativeHeaders/include/.*' }
 CompileFlags: { Add: -std=c2y }
 ---
-# Swift's Clang importer reads each header as Objective-C
-If: { PathMatch: 'libs/swift/.*\.h', PathExclude: '.*/NativeHeaders/include/.*' }
-CompileFlags: { Remove: -x, Add: -xobjective-c-header }
+If: { PathMatch: 'libs/swift/.*\.m', PathExclude: '.*/NativeHeaders/include/.*' }
+CompileFlags: { Add: -fobjc-arc }
+---
+If: { PathMatch: 'libs/swift/.*\.(mm|hxx|cc|cpp|cxx)', PathExclude: '.*/NativeHeaders/include/.*' }
+CompileFlags: { Add: -std=c++2d }
 ---
 If: { PathMatch: 'libs/swift/.*\.mm', PathExclude: '.*/NativeHeaders/include/.*' }
-CompileFlags: { Add: -std=c++2d }
+CompileFlags: { Add: -fobjc-arc }
+---
+If: { PathMatch: 'libs/swift/macos/.*\.hxx', PathExclude: '.*/NativeHeaders/include/.*' }
+CompileFlags: { Remove: -x, Add: [-xobjective-c++-header, -fobjc-arc] }
 
 # --- [EXCLUSIONS] -----------------------------------------------------------------------
 

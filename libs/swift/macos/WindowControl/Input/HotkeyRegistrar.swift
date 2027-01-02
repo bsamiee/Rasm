@@ -16,15 +16,14 @@ internal import os
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @MainActor struct HotKeyClient {
-    static let carbon = Self(
+    static let live = Self(
         reservedShortcuts: { () throws(KeyboardError) in try SystemShortcut.reserved }, runLoopMode: { RunLoop.current.currentMode ?? .default },
         symbolicHotKeys: { () throws(WindowControlError) in
             try WindowControlError.catching { try ServerConnection.symbolicHotKeys().mapValues { assigned in SystemShortcut(keyCode: assigned.keyCode, flags: assigned.flags) } }
         }, isSymbolicHotKeyEnabled: { id throws(WindowControlError) in try WindowControlError.require(ServerConnection.isSymbolicHotKeyEnabled(id), or: .graphics(GraphicsStatus(.notImplemented))) },
         setSymbolicHotKey: { id, enabled throws(WindowControlError) in try WindowControlError.catching { try ServerConnection.setSymbolicHotKey(id, enabled: enabled) } },
         keyMappings: { sources throws(KeyboardError) in try UserKeyMappings.allKeyboards.observedDestinations(of: sources) },
-        replaceKeyMappings: { changes, allowingUnset, beforeWrite throws(KeyboardError) in _ = try UserKeyMappings.allKeyboards.apply(changes, allowingUnset: allowingUnset, beforeWrite: beforeWrite)
-        },
+        replaceKeyMappings: { changes, allowingUnset, beforeWrite throws(KeyboardError) in try UserKeyMappings.allKeyboards.apply(changes, allowingUnset: allowingUnset, beforeWrite: beforeWrite) },
         register: { shortcut, handler throws(KeyboardError) in
             let registration = try GlobalHotKey(.shortcut(shortcut), handler: handler)
             return ({ registration.availability }, { registration.cancel() })
@@ -62,28 +61,32 @@ internal import os
     private let client: HotKeyClient
     private let clock: AnyClock<Duration>
     private let broadcast: Broadcast<InputEvent>
-    private let symbolic: SymbolicHotKeyReservation
-    private let hyperKey: HyperKeyController
+    private let symbolic: SystemShortcut.Reservations<WindowControlError>
+    private let userKeyMapping: UserKeyMappings.Controller<WindowControlError>
     private let logger = Logger()
-    private nonisolated let suspended = Mutex(false)
+    private nonisolated let suspended = Atomic(false)
     private var registered: OrderedDictionary<SystemShortcut, Registration> = [:]
     private var layouts: [KeyboardLayout] = []
     private var reserved: (shortcuts: Set<SystemShortcut>, fetchedAt: AnyClock<Duration>.Instant)?
     private weak var eventTap: EventTapRouter?
 
     init(
-        broadcast: Broadcast<InputEvent>, client: HotKeyClient = .carbon, journal: FilePath? = nil, recovery: (executable: FilePath, arguments: [String])? = nil,
+        broadcast: Broadcast<InputEvent>, client: HotKeyClient = .live, journal: FilePath? = nil, recovery: (executable: FilePath, arguments: [String])? = nil,
         boot: UUID? = try? ProcessInfo.processInfo.bootSessionUUID, clock: any Clock<Duration> = ContinuousClock()
     ) {
         let overrides = SystemOverrideJournal(at: journal, boot: boot, recovery: recovery)
         (self.client, self.broadcast, self.clock) = (client, broadcast, AnyClock(clock))
-        symbolic = SymbolicHotKeyReservation(client: client, journal: overrides)
-        hyperKey = HyperKeyController(client: client, journal: overrides)
+        symbolic = SystemShortcut.Reservations(
+            read: client.isSymbolicHotKeyEnabled, write: client.setSymbolicHotKey, pending: { () throws(WindowControlError) in try overrides.pending().symbolicHotKeys },
+            record: { entries, intent throws(WindowControlError) in try overrides.record(\.symbolicHotKeys, as: entries, isIntent: intent) }, refused: .graphics(GraphicsStatus(.cannotComplete)))
+        userKeyMapping = UserKeyMappings.Controller(
+            read: client.keyMappings, write: client.replaceKeyMappings, pending: { () throws(WindowControlError) in try overrides.pending().keyMappings },
+            record: { entries, intent throws(WindowControlError) in try overrides.record(\.keyMappings, as: entries, isIntent: intent) })
     }
 
     isolated deinit { restore() }
 
-    nonisolated var acceptsInput: Bool { suspended.withLock { active in !active } }
+    nonisolated var acceptsInput: Bool { !suspended.load(ordering: .acquiring) }
 
     var registrationAvailability: [SystemShortcut: GlobalHotKey.Availability] {
         let admitsInput = acceptsInput
@@ -128,7 +131,7 @@ internal import os
                     }
                 }
                 try WindowControlError.require(staged.values.allSatisfy(\.isLive), .cancelled)
-                return try (staged, hyperKey.remap(input.hyperKey, onConsole: onConsole, unwinding: !compensating, compensating: compensating, whileCurrent: isCurrent))
+                return try (staged, userKeyMapping.remap(input.userKeyMapping, onConsole: onConsole, unwinding: !compensating, compensating: compensating, whileCurrent: isCurrent))
             } catch {
                 reserved = nil
                 acquired.lazy.filter { entry in entry.isLive }.forEach { entry in entry.cancel() }
@@ -184,20 +187,17 @@ internal import os
 
     func setSuspended(_ active: Bool) {
         let before = registrationAvailability
-        switch suspended.withLock({ held in exchange(&held, with: active) }) {
-        case active: ()
-        default:
-            commit(registered, cancellingHolds: active, replacing: before)
-            client.retryUnavailable()
-        }
+        suspended.store(active, ordering: .releasing)
+        commit(registered, cancellingHolds: active, replacing: before)
+        client.retryUnavailable()
     }
 
     // --- [KEYBOARDS]
 
-    func setKeyboardServicePresent(_ isPresent: Bool) throws(WindowControlError) { commit(registered, cancellingHolds: try hyperKey.setServicePresent(isPresent)) }
+    func setKeyboardServicePresent(_ isPresent: Bool) throws(WindowControlError) { commit(registered, cancellingHolds: try userKeyMapping.setServicePresent(isPresent)) }
 
-    func remap(_ desired: HyperKeyPolicy?, onConsole: Bool = true, whileCurrent isCurrent: @Sendable () -> Bool = { true }) throws(WindowControlError) {
-        commit(registered, cancellingHolds: try hyperKey.remap(desired, onConsole: onConsole, whileCurrent: isCurrent))
+    func remap(_ desired: UserKeyMappings.Policy?, onConsole: Bool = true, whileCurrent isCurrent: @Sendable () -> Bool = { true }) throws(WindowControlError) {
+        commit(registered, cancellingHolds: try userKeyMapping.remap(desired, onConsole: onConsole, whileCurrent: isCurrent))
     }
 
     // --- [PRESSES]
@@ -205,12 +205,11 @@ internal import os
     private func deliver(_ phase: GlobalHotKey.Phase, for shortcut: SystemShortcut, generation: UUID) {
         let entry = registered[shortcut]
         let transition = entry.flatMap { entry in entry.generation == generation ? delivery(of: phase, for: entry) : nil }
-        switch (entry, transition, registered[shortcut]) {
-        case (let former?, let next?, let current?) where former.isSamePress(as: current) && former.isHeld == current.isHeld:
-            registered[shortcut]?.isHeld = next.isHeld
-            broadcast.enqueue(next.events)?()
-        default: ()
-        }
+        let current = registered[shortcut]
+        let isUnchanged = entry.map { former in former.isSamePress(as: current) && former.isHeld == current?.isHeld } == true
+        let accepted = isUnchanged ? transition : nil
+        registered[shortcut]?.isHeld = accepted?.isHeld ?? (current?.isHeld == true)
+        broadcast.enqueue(accepted?.events ?? [])?()
     }
 
     private func delivery(of phase: GlobalHotKey.Phase, for entry: Registration) -> (isHeld: Bool, events: [InputEvent])? {
@@ -239,7 +238,7 @@ internal import os
     // --- [CLEANUP]
 
     @discardableResult func unregisterAll() -> WindowControlError? {
-        let failure = hyperKey.restore()
+        let failure = userKeyMapping.restore()
         (eventTap, layouts, reserved) = (nil, [], nil)
         commit([:], cancellingHolds: true)
         return failure
@@ -247,10 +246,7 @@ internal import os
 
     @discardableResult func restore() -> WindowControlError? {
         let failure = withTaskCancellationShield { WindowControlError([unregisterAll()] + restoreSymbolicHotKeys().failures.map(Optional.some)) }
-        switch failure {
-        case let error?: logger.error("System keys await restoration: \(error.localizedDescription)")
-        case nil: ()
-        }
+        logger.log(level: failure == nil ? .debug : .error, "Restored system keys: \(failure?.localizedDescription ?? "none left to restore")")
         return failure
     }
 

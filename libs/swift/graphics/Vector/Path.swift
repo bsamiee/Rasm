@@ -334,9 +334,9 @@ extension VectorStrokeStyle: Ranged { public func refusals(in _: Void) -> [Rende
         return (records, dashes, stations)
     }
 
-    private func placed(firstDash: Int = 0, firstStation: Int = 0, row: Int = 0) throws(RenderingError) -> vector_stroke {
-        let firstDash = try UInt32(rows: firstDash, adding: style.dashes.count)
-        let firstStation = try UInt32(rows: firstStation, adding: style.stations.count)
+    func placed(firstDash: Int = 0, firstStation: Int = 0, row: Int = 0) throws(RenderingError) -> vector_stroke {
+        let firstDash = try UInt32(rows: firstDash, adding: style.dashes.count, at: "strokes.first_dash[\(row)]")
+        let firstStation = try UInt32(rows: firstStation, adding: style.stations.count, at: "strokes.first_station[\(row)]")
         try RenderingError.require(
             style.dashes.count <= vector_dash_limit, .refused(.init(Double(style.dashes.count), outside: 0...Double(vector_dash_limit), at: "strokes.dash_count[\(row)]", titled: "Dashes", row: row)))
         var placed = record(firstDash: firstDash, firstStation: firstStation)
@@ -512,10 +512,13 @@ extension VectorSegment {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension FixedWidthInteger where Self: UnsignedInteger {
-    init(rows count: Int, adding extra: Int = 0) throws(RenderingError) {
+    init(rows count: Int, adding extra: Int = 0, at place: @autoclosure () -> String? = nil) throws(RenderingError) {
         let (end, overflow) = count.addingReportingOverflow(extra)
         try RenderingError.require(!overflow && count >= 0 && extra >= 0, .parameters)
-        try RenderingError.require(Self(exactly: end) != nil, .capacity(end, limit: Int(clamping: Self.max)))
+        let limit = Int(clamping: Self.max)
+        try RenderingError.require(
+            Self(exactly: end) != nil,
+            place().map { path in RenderingError.refused(.init(Double(end), outside: 0...Double(limit), at: path, titled: "Column offset")) } ?? .unmet(.capacity(end, limit: limit)))
         self.init(count)
     }
 }

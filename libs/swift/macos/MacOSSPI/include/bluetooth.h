@@ -1,53 +1,69 @@
 #pragma once
 
-#ifdef __OBJC__
-
-#include <stdbool.h>
 #include <stdint.h>
 
 #include <CoreAudio/AudioHardwareBase.h>
+#include <CoreFoundation/CFAvailability.h>
 #include <CoreFoundation/CFBase.h>
+
+#ifdef __OBJC__
+#import <CoreBluetooth/CBCentralManager.h>
+#import <CoreBluetooth/CBPeripheral.h>
 #import <Foundation/NSObjCRuntime.h>
+#import <Foundation/NSString.h>
+#import <Foundation/NSValue.h>
 #import <IOBluetooth/objc/IOBluetoothDevice.h>
+#endif
 
 CF_EXTERN_C_BEGIN
 CF_ASSUME_NONNULL_BEGIN
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+typedef CF_CLOSED_ENUM(uint8_t, bluetooth_pairing_removal) {
+    bluetooth_pairing_removal_submitted,
+    bluetooth_pairing_removal_unavailable,
+    bluetooth_pairing_removal_failed
+} CF_SWIFT_NAME(BluetoothPairingRemoval);
+
+#ifdef __OBJC__
+
 #ifdef __swift__
+@class CBCentralManager;
 @class IOBluetoothDevice;
 #endif
 
-typedef enum [[clang::enum_extensibility(closed)]] NS_SWIFT_NAME(BluetoothPairingRemoval) bluetooth_pairing_removal : uint8_t {
-    bluetooth_pairing_removal_submitted NS_SWIFT_NAME(submitted),
-        bluetooth_pairing_removal_unavailable NS_SWIFT_NAME(unavailable), bluetooth_pairing_removal_failed NS_SWIFT_NAME(failed) } bluetooth_pairing_removal;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [DEVICES]
+
+#define BLUETOOTH_DEVICE_GETTERS(X) \
+    X(input_audio_device_id, inputAudioDeviceID, NS_SWIFT_NAME(getter:IOBluetoothDevice.inputAudioDeviceID(self:))) \
+    X(output_audio_device_id, outputAudioDeviceID, NS_SWIFT_NAME(getter:IOBluetoothDevice.outputAudioDeviceID(self:))) \
+    X(is_br_paired, isBRPaired, NS_SWIFT_NAME(getter:IOBluetoothDevice.isBRPaired(self:))) \
+    X(is_le_paired, isLEPaired, NS_SWIFT_NAME(getter:IOBluetoothDevice.isLEPaired(self:))) \
+    X(vendor_id, vendorID, NS_SWIFT_NAME(getter:IOBluetoothDevice.vendorID(self:))) \
+    X(product_id, productID, NS_SWIFT_NAME(getter:IOBluetoothDevice.productID(self:))) \
+    X(pnp_vendor_id, PnPVendorID, NS_SWIFT_NAME(getter:IOBluetoothDevice.pnpVendorID(self:))) \
+    X(pnp_product_id, PnPProductID, NS_SWIFT_NAME(getter:IOBluetoothDevice.pnpProductID(self:))) \
+    X(pnp_vendor_id_source, PnPVendorIDSource, NS_SWIFT_NAME(getter:IOBluetoothDevice.pnpVendorIDSource(self:))) \
+    X(pnp_version, PnPVersion, NS_SWIFT_NAME(getter:IOBluetoothDevice.pnpVersion(self:)))
+
+#define BLUETOOTH_DEVICE_GETTER(name, getter, ...) [[nodiscard, gnu::nothrow]] NSNumber* _Nullable bluetooth_device_##name(IOBluetoothDevice* device) __VA_ARGS__;
+BLUETOOTH_DEVICE_GETTERS(BLUETOOTH_DEVICE_GETTER)
+#undef BLUETOOTH_DEVICE_GETTER
+
+[[nodiscard, gnu::nothrow]] NSString* _Nullable bluetooth_device_firmware_version(IOBluetoothDevice* device) NS_SWIFT_NAME(getter:IOBluetoothDevice.firmwareVersion(self:));
 
 [[nodiscard, gnu::nothrow]] bluetooth_pairing_removal bluetooth_device_remove_pairing(IOBluetoothDevice* device) NS_SWIFT_NAME(IOBluetoothDevice.removePairing(self:));
 
-#define SPI_BLUETOOTH_DEVICE_GETTERS \
-    BLUETOOTH_GETTER(input_audio_device_id, AudioObjectID, input, getInput, AudioDeviceID) \
-    BLUETOOTH_GETTER(output_audio_device_id, AudioObjectID, output, getOutput, AudioDeviceID) \
-    BLUETOOTH_GETTER(br_paired, bool, is, get, BRPaired) \
-    BLUETOOTH_GETTER(le_paired, bool, is, get, LEPaired) \
-    BLUETOOTH_GETTER(vendor_id, uint16_t, vendor, getVendor, ID) \
-    BLUETOOTH_GETTER(product_id, uint16_t, product, getProduct, ID) \
-    BLUETOOTH_GETTER(pnp_vendor_id, uint16_t, PnP, getPnP, VendorID) \
-    BLUETOOTH_GETTER(pnp_product_id, uint16_t, PnP, getPnP, ProductID) \
-    BLUETOOTH_GETTER(pnp_vendor_id_source, uint16_t, PnP, getPnP, VendorIDSource) \
-    BLUETOOTH_GETTER(pnp_version, uint16_t, PnP, getPnP, Version)
+[[nodiscard, gnu::nothrow]] IOBluetoothDevice* _Nullable bluetooth_device_for_audio_device_id(AudioObjectID identifier) NS_RETURNS_NOT_RETAINED NS_SWIFT_NAME(IOBluetoothDevice.forAudioDeviceID(_:));
 
-#define BLUETOOTH_GETTER(name, type, native, swift, suffix) \
-    [[nodiscard, gnu::nothrow]] bool bluetooth_device_get_##name(IOBluetoothDevice* device, CF_NOESCAPE type* result) NS_SWIFT_NAME(IOBluetoothDevice.swift##suffix(self:_:));
+// --- [PERIPHERALS]
 
-SPI_BLUETOOTH_DEVICE_GETTERS
-#undef BLUETOOTH_GETTER
+[[nodiscard, gnu::nothrow]] NSString* _Nullable bluetooth_peripheral_address(CBCentralManager* central, CBPeripheral* peripheral) NS_SWIFT_NAME(CBCentralManager.address(self:for:));
 
-[[nodiscard, gnu::nothrow]] IOBluetoothDevice* _Nullable bluetooth_device_for_audio_device_id(AudioObjectID identifier) NS_RETURNS_NOT_RETAINED NS_SWIFT_NAME(bluetoothDevice(forAudioDeviceID:));
+#endif
 
 CF_ASSUME_NONNULL_END
 CF_EXTERN_C_END
-
-#endif

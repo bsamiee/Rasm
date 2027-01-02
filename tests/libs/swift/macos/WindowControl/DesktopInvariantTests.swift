@@ -32,21 +32,22 @@ private struct Screen {
     var strays: Set<WindowSnapshot.ID> {
         let layouts = desktop.layoutWorkspaces.values.flatMap { workspace in [workspace.layout] + workspace.undo + workspace.redo }
         let tiled = layouts.flatMap { layout in Set(layout.strip.columns.flatMap(\.members)).union(layout.tiling.states.keys).union(layout.tiling.root?.windowIDs ?? []) }
-        let held = Array(desktop.managed.keys) + desktop.stash.ids + desktop.zoneTabs.values.flatMap(\.members)
+        let held = Array(desktop.managed.keys) + desktop.edgeHidden.ids + desktop.zoneTabs.values.flatMap(\.members)
         let focused = [desktop.focusedWindowID].compactMap(\.self) + desktop.layoutWorkspaces.values.compactMap(\.focused)
         return Set(tiled + held + focused).subtracting(desktop.windows.keys)
     }
 
     mutating func perform(_ event: DesktopEvent) {
-        switch event {
-        case .windowServer(.missionControlChanged(let active)): isMissionControlActive = active
-        default: break
-        }
+        isMissionControlActive =
+            switch event[case: \.windowServer] {
+            case .missionControlChanged(let active): active
+            case .window, .application, .frontmostApplicationChanged, .activeSpaceChanged, .secureInputChanged, nil: isMissionControlActive
+            }
         desktop.reduce(event).forEach { effect in
             switch effect {
             case .setWindowAlpha(let window, let alpha): opacity[window.id] = (window.creationRank, alpha)
-            case .parkWindow(let window, _, _): desktop.managed[window.id, default: ManagedWindow()].isParked = true
-            case .unparkWindow(let window, _): desktop.managed[window.id]?.isParked = false
+            case .hideWindow(let window, _, _): desktop.managed[window.id, default: ManagedWindow()].isHiddenByWorkspace = true
+            case .restoreWindow(let window, _): desktop.managed[window.id]?.isHiddenByWorkspace = false
             default: ()
             }
         }
@@ -91,9 +92,9 @@ private let events: [@Sendable (Int) -> DesktopEvent] = [
     { value in .execute(command: .workspace(.moveWindow(workspace: LogicalWorkspaceKey(surface: primarySurface, slot: .init(rawValue: value % 3 + 1)))), target: .window(id: window(value).id)) },
     { .execute(command: .switcher(.open(slot: $0 % 3 + 1))) }, { .input(.switcher(.acted($0.isMultiple(of: 2) ? .cancel : .commit, from: .panel(UInt64($0 % 4))))) }, trigger, trigger, drag, drag,
     { _ in .execute(command: .zones(.edit())) }, { _ in .interactionCancelled }, { _ in .execute(command: .workspace(.editCapture(name: "Desk", id: .init(primaryDisplay.uuid)))) }, { _ in .shutdown },
-    swipe, missionControl, missionControl, { value in .windowObserved(window(value).with { $0.frame.origin.x += CGFloat(10 * (value % 20)) }) },
-    { value in .windowObserved(window(value).with { $0.isMinimized = value.isMultiple(of: 3) }) }, { .windowServer(.window(window($0).id.rawValue, .destroyed)) },
-    { .focusObserved(.success(window($0).id)) }, { .execute(command: $0.isMultiple(of: 2) ? .stash(edge: .left) : .unstash(edge: .left)) },
+    swipe, missionControl, missionControl, { value in .windowsObserved([window(value).with { $0.frame.origin.x += CGFloat(10 * (value % 20)) }]) },
+    { value in .windowsObserved([window(value).with { $0.isMinimized = value.isMultiple(of: 3) }]) }, { .windowServer(.window(window($0).id.rawValue, .destroyed)) },
+    { .focusObserved(.success(window($0).id)) }, { .execute(command: $0.isMultiple(of: 2) ? .hideAtEdge(edge: .left) : .restoreFromEdge()) },
     { .windowServer(.application(window($0).pid, isResponsive: !$0.isMultiple(of: 2))) }, { _ in .windowServer(.activeSpaceChanged) },
     { .execute(command: .tile(.focus(direction: Direction.allCases[$0 % Direction.allCases.count]))) }, { .windowServer(.secureInputChanged(enabled: $0.isMultiple(of: 2))) }
 ]
@@ -127,9 +128,9 @@ private let events: [@Sendable (Int) -> DesktopEvent] = [
         }
     }
 
-    @Test func aWindowTheDesktopShowsIsNotParked() async {
+    @Test func aWindowTheDesktopShowsIsNotHiddenByItsWorkspace() async {
         await play { screen in
-            let hidden = screen.desktop.parkedWindows.filter { id in screen.desktop.windows[id].map { window in screen.desktop.isProjectedVisible(window) } == true }
+            let hidden = screen.desktop.workspaceHiddenWindows.filter { id in screen.desktop.windows[id].map { window in screen.desktop.isProjectedVisible(window) } == true }
             expectNoDifference(hidden, [])
         }
     }

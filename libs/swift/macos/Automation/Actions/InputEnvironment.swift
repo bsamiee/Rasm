@@ -36,35 +36,26 @@ extension ActionStep {
         func contact(endedBy input: Input<PointerTarget>, on target: ElementReference?, in windows: [CGWindowID], through allowed: ArraySlice<InputRoute.Kind>) throws(AutomationError) -> HeldContact?
         {
             try held.withLock { contacts throws(AutomationError) in
-                switch (contacts[input.contact], input.pacing.edge) {
-                case (let exact?, .up): return try exact.lifted(by: input, on: target, in: windows, through: allowed)
-                case (.some, _): throw .refused
-                case (nil, .up) where input.contact.wheel?.unit == .pixel:
-                    let matches = contacts.values.lazy.filter { $0.contact.wheel?.unit == .pixel && $0.matches(windows) && allowed.contains($0.route.kind) }
+                switch (contacts[input.contact], input.timing.edge) {
+                case (let exact?, .up?): return try exact.lifted(by: input, on: target, in: windows, through: allowed)
+                case (.some, .down?), (.some, nil): throw .refused
+                case (nil, .up?) where input.contact.wheel?.unit == .pixel:
+                    let matches = contacts.values.lazy.filter { $0.contact.wheel?.unit == .pixel && $0.matches(windows) && allowed.contains($0.route.destination.kind) }
                     try AutomationError.require(matches.dropFirst().isEmpty, .refused)
                     return matches.first
-                default: return nil
+                case (nil, _): return nil
                 }
             }
         }
 
         func requireFree(_ inputs: [Input<Sample>]) throws(AutomationError) {
-            try held.withLock { contacts throws(AutomationError) in try AutomationError.require(!inputs.contains { $0.pacing.edge != .up && contacts[$0.contact] != nil }, .refused) }
+            try held.withLock { contacts throws(AutomationError) in try AutomationError.require(!inputs.contains { $0.timing.edge != .up && contacts[$0.contact] != nil }, .refused) }
         }
 
         func heldKeys(besides lifted: HeldContact?) -> [(code: CGKeyCode, window: CGWindowID, receiver: ProcessInstance)] {
             held.withLock { contacts in
                 contacts.values.lazy.filter { $0.contact != lifted?.contact }.compactMap { contact in
                     contact.stroke.flatMap { stroke in stroke.code == Key.unmappedCode ? nil : (stroke.code, contact.window.id, contact.receiver) }
-                }
-            }
-        }
-
-        func settle(_ ended: HeldContact?) {
-            held.withLock { contacts in
-                switch ended {
-                case let ended? where contacts[ended.contact]?.release === ended.release: contacts[ended.contact] = nil
-                default: ()
                 }
             }
         }
@@ -120,8 +111,8 @@ extension ActionStep {
                 let (events, partial) = try input.timeline(
                     doubleClick: host.doubleClick, keyRepeat: host.keyRepeat, frame: host.frame(at:),
                     layout: { character, modifiers in host.keyboard.flatMap { maps in KeyboardLayout.strokes(for: character, holding: modifiers, on: maps) } }, clickState: clickState,
-                    using: &generator, source: source, timing: timing, releasing: held?.stroke, holdingPen: input.contact.button == nil ? nil : holdingPen)
-                let dwell = input.isStationaryHover && (input.modifiers.isEmpty || input.pacing.edge == .down) ? input.pacing.hold : .zero
+                    using: &generator, source: source, policy: timing, releasing: held?.stroke, holdingPen: input.contact.button == nil ? nil : holdingPen)
+                let dwell = input.isStationaryHover && (input.modifiers.isEmpty || input.timing.edge == .down) ? input.timing.hold : .zero
                 return events.last.map { last in (partial: partial, events: events, dwell: dwell, end: last.offset + dwell) }
             }.compactMap(\.self)
             let last = try AutomationError.require(chunks.last, or: .refused)
@@ -170,9 +161,16 @@ extension ActionStep {
         func matches(_ windows: [CGWindowID]) -> Bool { windows.isEmpty || windows.contains(host) || windows.contains(window.id) }
 
         func lifted(by input: Input<PointerTarget>, on target: ElementReference?, in windows: [CGWindowID], through allowed: ArraySlice<InputRoute.Kind>) throws(AutomationError) -> Self {
-            try AutomationError.require(allowed.contains(route.kind), .undelivered(routes: []))
+            try AutomationError.require(allowed.contains(route.destination.kind), .undelivered(routes: []))
             try AutomationError.require(matches(windows) && (!input.contact.isKeyboard || target == nil || target == self.target), .refused)
             return self
+        }
+
+        func settle<Timing: Clock<Duration>>(in environment: InputEnvironment<Timing>, posted: Int) {
+            environment.held.withLock { contacts in
+                let current = contacts[contact]
+                contacts[contact] = posted > 0 && current?.release === release ? nil : current
+            }
         }
     }
 }

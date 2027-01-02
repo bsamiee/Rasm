@@ -341,7 +341,11 @@ private func retarget(_ link: FilePath, to target: FilePath) throws {
         try retarget(link, to: targets[0])
         let sessions = targets.map { _ in Deliveries() }
         let registered = Mutex<[Set<FilePath>]>([])
-        let reads = Atomic(0)
+        let last = try #require(targets.last)
+        let change = Mutex<(@Sendable () throws -> Void)?>({
+            try Data([7]).write(to: last.url)
+            sessions.last?.change(1, at: last)
+        })
         let values = FileEvent.values(
             of: [link.url],
             registering: { roots, _ in
@@ -355,14 +359,7 @@ private func retarget(_ link: FilePath, to target: FilePath) throws {
             },
             {
                 let contents = try link.url.contents()
-                let turn = reads.add(1, ordering: .relaxed).newValue
-                switch turn {
-                case 1:
-                    let last = try #require(targets.last)
-                    try Data([7]).write(to: last.url)
-                    sessions.last?.change(1, at: last)
-                default: ()
-                }
+                try change.withLock { $0.take() }?()
                 return contents
             })
         let received = try await Array(values.prefix(2).map { try $0.get() })
@@ -378,13 +375,13 @@ private func retarget(_ link: FilePath, to target: FilePath) throws {
         let sessions = [Deliveries(), Deliveries()]
         sessions[0].open()
         let replaced = Deferred<Void, Never>()
-        let registrations = Atomic(0)
+        let registrations = Mutex<ArraySlice<(watch: FileEvent.Watcher, attached: Deferred<Void, Never>?)>>([(sessions[0].watcher, nil), (sessions[1].watcher, replaced)])
         let values = FileEvent.values(
             of: [link.url],
             registering: { _, _ in
-                let index = registrations.add(1, ordering: .relaxed).oldValue
-                (index == 1 ? replaced : nil)?.resolve()
-                return sessions[index].watcher
+                let registration = registrations.withLock { $0.removeFirst() }
+                registration.attached?.resolve()
+                return registration.watch
             },
             {
                 try retarget(link, to: second)

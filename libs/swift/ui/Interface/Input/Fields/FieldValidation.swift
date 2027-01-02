@@ -173,20 +173,15 @@ public struct FormFieldState: Equatable, Sendable {
     private func entries(of id: FieldID) -> [FormRegistration.Entry] { members[id, default: []].compactMap(\.registration?.entry) }
     private func visible(_ field: FormFieldState) -> FieldValidation { hasSubmitted || field.latestEvent.map { $0 >= trigger } == true ? field.validation : .valid }
 
-    fileprivate func update(_ id: FieldID, _ edit: (inout FormFieldState) -> Void = { _ in }) {
+    @discardableResult fileprivate func update(_ id: FieldID, _ edit: (inout FormFieldState) -> Void = { _ in }) -> FormFieldState? {
         members[id]?.removeAll { member in member.registration?.entry == nil }
         let entries = entries(of: id)
         var field = fields[id] ?? FormFieldState()
         edit(&field)
         field.join(entries)
         let next = entries.isEmpty ? nil : field
-        switch fields[id] {
-        case _ where next == nil:
-            members[id] = nil
-            fields[id] = nil
-        case next: ()
-        default: fields[id] = next
-        }
+        members[id] = next == nil ? nil : members[id]
+        return fields[id] == next ? nil : exchange(&fields[id], with: next)
     }
 
     public func record(_ event: FormEvent, for id: FieldID) { update(id) { $0.record(event) } }
@@ -194,14 +189,18 @@ public struct FormFieldState: Equatable, Sendable {
     @discardableResult public func submit(_ action: @MainActor () async -> Void) async -> Bool {
         hasSubmitted = true
         validate()
-        let refused = invalidIDs.first
-        let isAdmitted = !isSubmitting && refused == nil
-        let attempt = resets
-        refused.flatMap { id in entries(of: id).lazy.compactMap(\.reveal).first }?()
-        isSubmitting = isSubmitting || isAdmitted
-        await (isAdmitted ? action : nil)?()
-        isSubmitting = isSubmitting && !(isAdmitted && attempt == resets)
-        return isAdmitted
+        switch invalidIDs.first {
+        case let id?:
+            entries(of: id).lazy.compactMap(\.reveal).first?()
+            return false
+        case nil where isSubmitting: return false
+        case nil:
+            let attempt = resets
+            isSubmitting = true
+            await action()
+            isSubmitting = attempt != resets && isSubmitting
+            return true
+        }
     }
 
     public func reset() {
@@ -261,7 +260,8 @@ private struct FormFieldModifier<FieldID: Hashable & Sendable, Value: Equatable>
     }
 
     private func reveal() {
-        place.view.map { view in _ = view.scrollToVisible(view.bounds) }
+        let view = place.view
+        _ = view?.scrollToVisible(view?.bounds ?? .zero)
         (isFocused, isSpoken) = (true, true)
     }
 }

@@ -28,8 +28,8 @@ internal import simd
         glitch.blocks.spacing = max(glitch.blocks.spacing, 1 / (min(glitch.held.aspect, 1) * side))
         glitch.blocks.seed.draw = frame.context.period(tearsPerSecond)
         let held = glitch.held
-        let slid = abs(held.tear) + abs(held.drift) + abs(held.ragged) + simd_length(held.split)
-        let moved = pitch * side * (simd_abs(held.shift) * max(1, abs(held.follow.x), abs(held.follow.y), abs(held.follow.z)) + slid)
+        let slid = abs(held.tear) + abs(held.drift) + abs(held.ragged) + simd.length(held.split)
+        let moved = pitch * side * (simd.abs(held.shift) * max(1, abs(held.follow.x), abs(held.follow.y), abs(held.follow.z)) + slid)
         return EffectDraw(
             glitch, members: blocks.members(at: \.blocks), picture: motion?.holding(.data), reach: CGSize(width: CGFloat(moved.x), height: CGFloat(moved.y)),
             refusal: frame.refusal(of: glitch, by: unsafe imaging_glitch_fits))

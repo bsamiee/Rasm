@@ -32,6 +32,35 @@ private let ribbons = lines.indices.map { line -> vector_ribbon in
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.gpu) struct VectorRibbonsTests {
+    @Test(arguments: [false, true], [0, 9]) func aLongTailFollowsBothLegsAfterTheGroupBoundary(counted: Bool, first: Int) async throws {
+        let device = try GPU.current.device
+        let target = try device.output(.rgba16, 32, 16)
+        let turn = first + long
+        let points = (0...turn).map { index in SIMD2(Float(index - turn + 4), Float(4)) } + [SIMD2(4, 12), SIMD2(28, 12)]
+        let joints = points.map { point in vector_joint(position: packed_float3(x: point.x, y: point.y, z: 0), width: 1, values: .one) }
+        let distances = (0...turn).map { Float($0) } + [Float(turn + 8), Float(turn + 32)]
+        let path = vector_ribbon_path(first_joint: 0, joint_count: UInt32(joints.count), closed: first == 0 ? 0 : 1)
+        let style = VectorStrokeStyle(start: .butt, end: .init(cap: .butt, arrow: SIMD2(3, 2)), dashes: [Float(turn + 24), 2])
+        let stroke = VectorRibbons.Stroke(width: 4, style: style)
+        let scene = VectorRibbons(
+            strokes: [stroke], paints: drawing.paints, joined: VectorRibbons.Joined(paths: .array([path]), joints: .array(joints), distances: .array(distances)), view: drawing.view,
+            gathers: first != 0)
+        var row = ribbons[0]
+        row.start.piece = UInt32(first)
+        row.end.piece = UInt32(turn + 1)
+        let pieces = long + 2
+        let slice =
+            try counted
+            ? VectorRibbons.Slice(ribbons: .array([row]), grid: .indirect(arguments: device.buffer([UInt32(1), 1, 1]), offset: 0), pieces: (pieces, pieces))
+            : VectorRibbons.Slice(ribbons: .array([row]), grid: .threadgroups(MTLSize(width: 1, height: 1, depth: 1)), measured: { _ in (pieces, 0, nil) })
+        let pass = Pass.recorded("Bend", filling: target) { graph throws(RenderingError) in try graph.encode(scene.pass([slice], into: target, load: .clear, label: "Tail", graph: &graph)) }
+        _ = try await Renderer.shared(for: device).run([pass])
+        let raster = try target.raster(.rgba16)
+        #expect(raster[4, 9].w > 0.9)
+        #expect(raster[14, 12].w > 0.9)
+        #expect(raster[16, 8].w < 0.01)
+    }
+
     @Test(arguments: [0, 1, long]) func rowsTheGPUCountsCoverWhatRowsCountedHereDo(longest: Int) async throws {
         let device = try GPU.current.device
         let counted = try device.buffer([9, UInt32(ribbons.count), 1, 1])

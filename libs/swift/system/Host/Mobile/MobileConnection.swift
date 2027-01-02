@@ -67,6 +67,7 @@ actor MobileConnection {
     nonisolated let detached = Deferred<Void, Never>()
     private nonisolated let queue = DispatchSerialQueue(label: String(reflecting: MobileConnection.self))
     private let device: AMDevice
+    private var identity: MobileDevice.Identity?
 
     init(_ device: sending AMDevice, key: ObjectIdentifier) {
         self.device = device
@@ -75,13 +76,18 @@ actor MobileConnection {
 
     nonisolated var unownedExecutor: UnownedSerialExecutor { unsafe queue.asUnownedSerialExecutor() }
 
-    func identify(_ request: MobileRequest) async throws(HostError) -> MobileDevice {
-        let identity = try session(request) { () throws(HostError) in try MobileDevice.Identity(values(for: request.query), query: request.query) }
-        return try await MobileDiscovery.shared.value.identify(identity, request: request)
+    func identity(_ request: MobileRequest) throws(HostError) -> MobileDevice.Identity {
+        switch identity {
+        case let known? where known.deviceClass != nil: return known
+        default:
+            let current = try session(request) { () throws(HostError) in try MobileDevice.Identity(values(for: request.query), query: request.query) }
+            identity = current
+            return current
+        }
     }
 
-    func battery(_ request: MobileRequest) throws(HostError) -> MobileDevice.Battery {
-        try session(request) { () throws(HostError) in try MobileDevice.Battery(values(for: request.query, domain: "com.apple.mobile.battery"), query: request.query, observedAt: .now) }
+    func power(_ request: MobileRequest) throws(HostError) -> MobileDevice.Power {
+        try session(request) { () throws(HostError) in try MobileDevice.Power(values(for: request.query, domain: "com.apple.mobile.battery"), query: request.query, observedAt: .now) }
     }
 
     private func values(for query: HostQuery, domain: String? = nil) throws(HostError) -> [String: Any] {
@@ -129,13 +135,13 @@ actor MobileConnection {
 
 extension HostQuery { func checkMobile(_ status: Int32) throws(HostError) { try HostError.require(status == KERN_SUCCESS, .mobile(self, status)) } }
 
-extension MobileDevice {
+extension MobileDevice.Attachment {
     func read<Value: Sendable>(
         _ query: HostQuery, until deadline: ContinuousClock.Instant, _ operation: @escaping @Sendable (MobileRequest) async throws(HostError) -> Value
     ) async throws(HostError) -> Value {
         try HostError.checkCancellation()
         try HostError.require(.now < deadline, .timedOut(query))
-        let request = try MobileRequest(connection: query.require(attachment.connection), query: query, deadline: deadline)
+        let request = try MobileRequest(connection: query.require(connection), query: query, deadline: deadline)
         return try await request.run { () async throws(HostError) in
             try await operation(request)
         } monitoring: { () async throws(HostError) in

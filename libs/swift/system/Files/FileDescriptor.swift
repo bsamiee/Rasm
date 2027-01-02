@@ -120,10 +120,6 @@ extension FileDescriptor {
 
     public func suppressBrokenPipeSignal() throws(Errno) { _ = try fileCall(retryingInterrupts: true) { fcntl(rawValue, F_SETNOSIGPIPE, 1) } }
 
-    // --- [OBSERVATION]
-
-    public func changes(_ watched: Changes) throws(Errno) -> AsyncStream<Changes> { try duplicate(minimum: 0).watch(watched).changes }
-
     // --- [LOCKING]
 
     public func lock(_ kind: LockKind) async throws(Errno) { _ = try await acquire(kind, at: nil) }
@@ -244,19 +240,27 @@ extension FileDescriptor {
     public consuming func watch(_ watched: FileDescriptor.Changes) -> (changes: AsyncStream<FileDescriptor.Changes>, end: @Sendable () async -> Void) {
         let closed = Deferred<Void, Never>()
         let pending = Atomic<UInt>(0)
-        let (updates, continuation) = AsyncStream<FileDescriptor.Changes>.makeStream(bufferingPolicy: .bufferingOldest(2))
+        enum Notice: Sendable { case registered, changed }
+        let (updates, continuation) = AsyncStream<Notice>.makeStream(bufferingPolicy: .bufferingOldest(2))
         let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor.rawValue, eventMask: DispatchSource.FileSystemEvent(rawValue: watched.rawValue))
-        source.setRegistrationHandler { continuation.yield([]) }
+        source.setRegistrationHandler { continuation.yield(.registered) }
         source.setEventHandler {
-            let flags = pending.bitwiseOr(source.data.rawValue, ordering: .relaxed)
-            (flags.oldValue == 0 && flags.newValue != 0 ? continuation : nil)?.yield(.init(rawValue: flags.newValue))
+            _ = pending.bitwiseOr(source.data.rawValue, ordering: .relaxed)
+            continuation.yield(.changed)
         }
         closeOnCancellation(of: source, notifying: closed)
         continuation.onTermination = { _ in source.cancel() }
         source.activate()
         let changes = AsyncStream<FileDescriptor.Changes> {
-            var events = updates.makeAsyncIterator()
-            return await events.next().map { $0.isEmpty ? [] : FileDescriptor.Changes(rawValue: pending.exchange(0, ordering: .relaxed)) }
+            var events = updates.compactMap { notice -> FileDescriptor.Changes? in
+                switch notice {
+                case .registered: return []
+                case .changed:
+                    let flags = FileDescriptor.Changes(rawValue: pending.exchange(0, ordering: .relaxed))
+                    return flags.isEmpty ? nil : flags
+                }
+            }.makeAsyncIterator()
+            return await events.next()
         } onCancel: {
             continuation.finish()
         }
@@ -343,14 +347,14 @@ package final class ChunkReader: Sendable {
         let status = try file.descriptor.stat()
         let block = max(1, status.preferredIOBlockSize)
         self.chunkSize = max(1, chunkSize ?? block)
-        self.queue = DispatchQueue(label: String(reflecting: ChunkReader.self), target: queue)
+        self.queue = DispatchSerialQueue(label: String(reflecting: ChunkReader.self), target: queue)
         self.closed = closed
         switch status.type {
         case .fifo where status.deviceID.rawValue != 0:
             let number = file.descriptor.rawValue
             let flags = try fileCall { fcntl(number, F_GETFL) }
             let ends = try FileDescriptor.pipe(options: .closeOnExec)
-            let waiter = DispatchQueue(label: String(reflecting: fd_set.self))
+            let waiter = DispatchSerialQueue(label: String(reflecting: fd_set.self))
             let ready = DispatchSource.makeUserDataReplaceSource(queue: self.queue)
             fifo = ({ ready.replace(data: UInt(block)) }, flags & O_NONBLOCK == 0, waiter, ends.readEnd)
             source = ready
@@ -445,30 +449,32 @@ package final class ChunkReader: Sendable {
     }
 
     private func readAvailable() {
-        var reply = state.withLock { $0.reply.take() }
-        switch reply {
+        let pending = state.withLock { $0.reply.take() }
+        switch consume pending {
         case nil: return
-        case .some: break
-        }
-        let count = max(1, min(Int(clamping: source.data), chunkSize))
-        let result = Result { () throws(Errno) in try unsafe Data(count: count, reading: read) }
-        let answer = state.withLock { state -> Result<Data?, Errno> in
-            switch (state.phase, result) {
-            case (.reading, .success(let chunk)) where !chunk.isEmpty:
-                state.phase = .suspended
-                source.suspend()
-                return .success(chunk)
-            case (.reading, .failure(.wouldBlock)):
-                state.reply = reply.take()
-                requestFIFO(afterWouldBlock: true)
-            case (.reading, _):
-                source.cancel()
-                state.phase = .ended(tail: nil, failure: result.failure)
-            default: break
+        case let taken?:
+            var reply = Optional.some(taken)
+            let count = max(1, min(Int(clamping: source.data), chunkSize))
+            let result = Result { () throws(Errno) in try unsafe Data(count: count, reading: read) }
+            let answer = state.withLock { state -> Result<Data?, Errno> in
+                switch (state.phase, result) {
+                case (.reading, .success(let chunk)) where !chunk.isEmpty:
+                    state.phase = .suspended
+                    source.suspend()
+                    return .success(chunk)
+                case (.reading, .failure(.wouldBlock)):
+                    state.reply = reply.take()
+                    requestFIFO(afterWouldBlock: true)
+                    return .success(nil)
+                case (.reading, _):
+                    source.cancel()
+                    state.phase = .ended(tail: nil, failure: result.failure)
+                    return state.phase.claim()
+                case (.suspended, _), (.stopped, _), (.exhausted, _), (.ended, _): return state.phase.claim()
+                }
             }
-            return state.phase.claim()
+            reply.take()?.resume(returning: answer)
         }
-        reply.take()?.resume(returning: answer)
     }
 
     // --- [ENDING]

@@ -127,6 +127,30 @@ internal import VectorLayout
         await #expect(throws: RenderingError.unmet(.parameters)) { try await hit(layer) }
     }
 
+    @Test func aPeriodicMiddleSampleThatOverflowsInPixelsBreaksTheStroke() async throws {
+        let across = try ChartColumn([0, 1, 2] as [Float], on: device)
+        let up = try ChartColumn([0, 0x1p125, 0x1p126] as [Float], on: device)
+        let layer = SeriesLayer([SeriesLayer.Line(up, across: across, width: 2, color: .white)])
+        var axis = Self.unit.up
+        axis.scale.period = 0x1p126
+        let frame = ChartFrame(across: ChartAxis(from: 0, to: 2), up: axis)
+        let size = CGSize(width: 16, height: 16)
+        let picture: Raster<SIMD4<Float>> = try await renderer.offscreen.drawn(.rgba32, 16, 16) { output, graph throws(RenderingError) in
+            try frame.encode([layer], into: output, size: size, in: .idle, session: ComputeEffectSession(device: device), graph: &graph)
+        }
+        #expect((0..<16).allSatisfy { picture[8, $0].w == 0 })
+        let hit = try await frame.hit(at: CGPoint(x: 8, y: 15), of: [layer], size: size, reach: 1, on: renderer)
+        #expect(hit == nil)
+    }
+
+    @Test(arguments: [-1, 65, Int(UInt32.max) + 1]) func invalidStationCountsRetainTheSuppliedNumber(stations: Int) throws {
+        let texture = try device.texture(.r32, 2, 2) { _, _ in Float(1) }
+        let field = FlowField(ChartPicture(texture, across: 0...1, up: 0...1))
+        let layer = TrailLayer(field, time: 0, stations: stations, colors: ColorScale(0...1, colors: [.one]))
+        let refusals = layer.refusals(in: EffectFrame(covering: texture))
+        #expect(refusals.compactMap(\.value) == [Double(stations)])
+    }
+
     @Test func neighboringDoublesReachSeparatePixelsAtTheEndOfAnExponent() async throws {
         let values: [Double] = [1 - 0x1p-52, 1 - 0x1p-53, 1]
         let across = try ChartColumn(values, on: device)
@@ -197,6 +221,22 @@ internal import VectorLayout
         #expect(covered.allSatisfy { $0.w > 0.5 })
         #expect(clear.allSatisfy { $0 == .zero })
         #expect(hit == (selection.visible ? ChartHit(row: 8, across: 8...8, up: 2...2, value: 2) : nil))
+    }
+
+    @Test func aWrappedColumnSharesOnePrivateSourceWithItsPresenceBits() async throws {
+        let bytes: [UInt8] = [99, 42, 3, 4, 5, 6, 7, 8, 0b10000001, 0b10, 10, 11, 12]
+        let storage = try device.buffer(of: UInt8.self, count: bytes.count, options: .storageModePrivate)
+        _ = try await renderer.run([.copy(from: device.buffer(bytes), to: storage, size: bytes.count)])
+        let column = try ChartColumn(storage, of: UInt8.self, count: 6, offset: 1, first: 7, capacity: 12, present: (buffer: storage, offset: 8))
+        let read = try await column.reader(using: renderer.offscreenRing())
+        #expect((0..<6).map { read($0, 0) } == [129, nil, 10, nil, nil, 42])
+    }
+
+    @Test func separateCopiedBuffersCompareByTheirVisibleBytes() throws {
+        let left = try ChartColumn([1, 2, 3] as [Int32], on: device)
+        let right = try ChartColumn([0, 2, 3] as [Int32], on: device)
+        #expect(left != right)
+        #expect(left.sliced(to: 1..<3) == right.sliced(to: 1..<3))
     }
 
     @Test(arguments: [false, true]) func aBorrowedColumnSkipsTheRowsItsBitsLeaveOut(isPrivate: Bool) async throws {

@@ -1,6 +1,8 @@
 internal import Algorithms
+private import CasePaths
 public import CoreGraphics
 public import Encoding
+private import MemberwiseInit
 public import Pointer
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -10,6 +12,33 @@ public struct TouchRecognizer: Sendable {
         case pinch
         case rotation
         case swipe
+
+        fileprivate var threshold: WritableKeyPath<Configuration, Double> {
+            switch self {
+            case .pinch: \.pinchThreshold
+            case .rotation: \.rotationThresholdRadians
+            case .swipe: \.swipeThreshold
+            }
+        }
+    }
+
+    @MemberwiseInit(.public) public struct Margins: Codable, Hashable, Sendable {
+        public var left: Double = 0
+        public var right: Double = 0
+        public var top: Double = 0
+        public var bottom: Double = 0
+
+        public init(every margin: Double) { self.init(left: margin, right: margin, top: margin, bottom: margin) }
+
+        package func map(_ transform: (Double) -> Double) -> Self { Self(left: transform(left), right: transform(right), top: transform(top), bottom: transform(bottom)) }
+
+        fileprivate var isUsable: Bool { [left, right, top, bottom].allSatisfy { margin in margin.isFinite && margin >= 0 } }
+
+        fileprivate func excludes(_ point: CGPoint) -> Bool {
+            let (x, y) = (Double(point.x), Double(point.y))
+            func inside(_ margin: Double, _ distance: Double) -> Bool { margin > 0 && distance <= margin }
+            return inside(left, x) || inside(right, 1 - x) || inside(bottom, y) || inside(top, 1 - y)
+        }
     }
 
     @DefaultedCodable public struct Configuration: Equatable, Sendable {
@@ -19,7 +48,7 @@ public struct TouchRecognizer: Sendable {
         public var pinchThreshold: Double = 0.08
         public var rotationThresholdRadians: Double = 0.15
         public var maxContactMajorAxis: Double = 18
-        public var edgeExclusionMargin: Double = 0.04
+        public var edgeMargins = Margins(every: 0.04)
         public var axisLockThreshold: Double = 0.03
         public var requiredStabilityFrames: Int = 1
         public var minimumSpanEpsilon: Double = 0.0001
@@ -30,34 +59,35 @@ public struct TouchRecognizer: Sendable {
         package var normalized: Self {
             func magnitude(_ value: Double) -> Double { value.isFinite && value > 0 ? value : 0 }
             var result = self
-            let limits = [maxContactMajorAxis, edgeExclusionMargin, axisLockThreshold, minimumSpanEpsilon]
-            let enabled = minimumElapsed > .zero && limits.allSatisfy { $0.isFinite && $0 >= 0 }
+            let limits = [maxContactMajorAxis, axisLockThreshold, minimumSpanEpsilon]
+            let enabled = minimumElapsed > .zero && edgeMargins.isUsable && limits.allSatisfy { $0.isFinite && $0 >= 0 }
             result.supportedFingerCounts = enabled ? supportedFingerCounts.filter { $0 > 0 } : []
             result.requiredStabilityFrames = max(1, requiredStabilityFrames)
             result.minimumElapsed = max(.zero, minimumElapsed)
             result.maxContactMajorAxis = magnitude(maxContactMajorAxis)
-            result.edgeExclusionMargin = magnitude(edgeExclusionMargin)
+            result.edgeMargins = edgeMargins.map(magnitude)
             result.axisLockThreshold = magnitude(axisLockThreshold)
             result.minimumSpanEpsilon = magnitude(minimumSpanEpsilon)
-            result.swipeThreshold = magnitude(swipeThreshold)
-            result.pinchThreshold = magnitude(pinchThreshold)
-            result.rotationThresholdRadians = magnitude(rotationThresholdRadians)
-            result.recognitionOrder = recognitionOrder.uniqued().filter { result.threshold(for: $0) > 0 }
+            Gesture.allCases.forEach { gesture in result[keyPath: gesture.threshold] = magnitude(self[keyPath: gesture.threshold]) }
+            result.recognitionOrder = recognitionOrder.uniqued().filter { result[keyPath: $0.threshold] > 0 }
             return result
-        }
-
-        fileprivate func threshold(for gesture: Gesture) -> Double {
-            switch gesture {
-            case .swipe: swipeThreshold
-            case .pinch: pinchThreshold
-            case .rotation: rotationThresholdRadians
-            }
         }
     }
 
     public enum Axis: Hashable, Sendable {
         case horizontal
         case vertical
+    }
+
+    public enum Direction: String, CaseIterable, Codable, Sendable {
+        case left
+        case right
+        case up
+        case down
+        case inward
+        case outward
+        case clockwise
+        case counterclockwise
     }
 
     public enum Transition: Hashable, Sendable {
@@ -111,6 +141,23 @@ public struct TouchRecognizer: Sendable {
         public fileprivate(set) var velocity: Velocity?
 
         public var phase: GesturePhase { transition.phase }
+
+        public var displacement: SIMD2<Double> {
+            switch gesture {
+            case .swipe: SIMD2(translation.dx, translation.dy)
+            case .pinch: SIMD2(scale - 1, 0)
+            case .rotation: SIMD2(rotation ?? 0, 0)
+            }
+        }
+
+        public var direction: Direction {
+            switch (gesture, axis) {
+            case (.pinch, _): scale < 1 ? .inward : .outward
+            case (.rotation, _): (rotation ?? 0) < 0 ? .clockwise : .counterclockwise
+            case (.swipe, .horizontal): translation.dx < 0 ? .left : .right
+            case (.swipe, .vertical): translation.dy < 0 ? .down : .up
+            }
+        }
         public var releaseVelocity: Velocity? { transition == .ended(.lifted) ? velocity : nil }
 
         fileprivate func ending(_ transition: Transition, at frame: MultitouchDevice.Frame? = nil) -> Self {
@@ -133,23 +180,22 @@ public struct TouchRecognizer: Sendable {
         let wasSelected: Bool?
 
         init(_ contact: MultitouchContact, at time: Duration?, after previous: Self?, configuration: Configuration) {
-            let (x, y, margin) = (contact.position.x, contact.position.y, configuration.edgeExclusionMargin)
             state = contact.state
             switch previous {
             case let prior? where state.continues(prior.state):
                 (first, observedAt, isExcluded, wasSelected) = (prior.first, prior.observedAt, prior.isExcluded, prior.isSelected)
-                maximumDrift = max(prior.maximumDrift, hypot(x - first.position.x, y - first.position.y))
+                maximumDrift = max(prior.maximumDrift, hypot(contact.position.x - first.position.x, contact.position.y - first.position.y))
                 peakForce = contact.force.map { max(prior.peakForce ?? $0, $0) } ?? prior.peakForce
             default:
                 (first, observedAt, maximumDrift, peakForce, wasSelected) = (contact, time, 0, contact.force, nil)
-                isExcluded = state == .makeTouch && margin > 0 && min(x, y, 1 - x, 1 - y) <= margin
+                isExcluded = state == .makeTouch && configuration.edgeMargins.excludes(contact.position)
             }
             let eligible = wasSelected ?? true
             isSelected = !isExcluded && (contact.majorAxis.map { $0 <= configuration.maxContactMajorAxis } ?? eligible)
         }
     }
 
-    private enum Phase: Sendable {
+    @CasePathable @dynamicMemberLookup fileprivate enum Phase: Sendable {
         case idle
         case pending
         case active(Event)
@@ -162,13 +208,6 @@ public struct TouchRecognizer: Sendable {
             }
         }
 
-        var event: Event? {
-            switch self {
-            case .active(let event): event
-            case .idle, .pending, .lockedOut: nil
-            }
-        }
-
         func restarting(when allowed: @autoclosure () -> Bool) -> Self {
             switch self {
             case .lockedOut, .active: .lockedOut
@@ -176,18 +215,12 @@ public struct TouchRecognizer: Sendable {
             }
         }
 
-        func advancing(with event: Event?) -> Self {
-            event.map { next in
-                switch next.transition {
-                case .began, .changed: .active(next)
-                case .ended, .cancelled: .lockedOut
-                }
-            } ?? self
-        }
+        func advancing(with event: Event?) -> Self { event.map { next in next.phase.isTerminal ? .lockedOut : .active(next) } ?? self }
     }
 
     private struct Track: Sendable {
-        let anchor: (centroid: CGPoint, span: Double, angle: Double?)
+        let anchor: (centroid: CGPoint, span: Double)
+        let offsets: [SIMD2<Double>]
         let startedAt: Duration
         var last: (centroid: CGPoint, timestamp: Duration)
         var remainingFrames: Int
@@ -196,6 +229,7 @@ public struct TouchRecognizer: Sendable {
         init(_ contacts: [MultitouchContact], at time: Duration, stabilityFrames: Int) {
             remainingFrames = stabilityFrames - 1
             anchor = contacts.shape
+            offsets = contacts.offsets(from: anchor.centroid)
             startedAt = time
             last = (anchor.centroid, time)
         }
@@ -209,7 +243,7 @@ public struct TouchRecognizer: Sendable {
             let translation = CGVector(dx: shape.centroid.x - anchor.centroid.x, dy: shape.centroid.y - anchor.centroid.y)
             let distance: Double = hypot(translation.dx, translation.dy)
             let scale = anchor.span > configuration.minimumSpanEpsilon ? shape.span / anchor.span : 1
-            let rotation = anchor.angle.flatMap { origin in shape.angle.map { angle in (angle - origin).remainder(dividingBy: 2 * .pi) } }
+            let rotation = contacts.offsets(from: shape.centroid).rotation(since: offsets)
             let dominant: Axis = abs(translation.dx) >= abs(translation.dy) ? .horizontal : .vertical
             next.axis = axis ?? (distance >= configuration.axisLockThreshold ? dominant : nil)
             let direction = next.axis ?? dominant
@@ -228,13 +262,11 @@ public struct TouchRecognizer: Sendable {
                     centroid: shape.centroid, translation: translation, axis: direction, scale: scale, rotation: rotation, velocity: velocity)
             }
             func qualifies(_ gesture: Gesture) -> Bool {
-                let extent: Double =
-                    switch gesture {
-                    case .pinch: abs(scale - 1)
-                    case .rotation: abs(rotation ?? 0)
-                    case .swipe: distance
-                    }
-                return extent >= configuration.threshold(for: gesture)
+                switch gesture {
+                case .pinch: abs(scale - 1) >= configuration.pinchThreshold
+                case .rotation: abs(rotation ?? 0) >= configuration.rotationThresholdRadians
+                case .swipe: distance >= configuration.swipeThreshold
+                }
             }
             func advance(_ phase: Phase, beginning: () -> Event? = { nil }) -> Event? {
                 switch phase {
@@ -265,7 +297,7 @@ public struct TouchRecognizer: Sendable {
     public private(set) var contacts: [MultitouchContact] = []
     public private(set) var observedEvent: Event?
     package private(set) var lastFrame: (timestamp: Duration, number: UInt64)?
-    package private(set) var selectionLost = false
+    package private(set) var hasLostSelection = false
     private var fingers: [Finger] = []
     private var track: Track?
     private var physical = Phase.idle
@@ -296,6 +328,8 @@ public struct TouchRecognizer: Sendable {
         }
     }
 
+    public var isResting: Bool { maximumDrift.map { $0 <= configuration.axisLockThreshold } == true }
+
     public mutating func process(_ frame: MultitouchDevice.Frame, allowsStart: ([MultitouchContact]) -> Bool = { _ in true }, admitting: (Event) -> Bool = { _ in true }) -> Event? {
         observedEvent = nil
         let order = (frame.timestamp, frame.number)
@@ -304,8 +338,8 @@ public struct TouchRecognizer: Sendable {
         case let previous? where order <= previous: return nil
         default: lastFrame = order
         }
-        let origin = selectionLost ? nil : frame.timestamp
-        selectionLost = false
+        let origin = hasLostSelection ? nil : frame.timestamp
+        hasLostSelection = false
         let previousCount = contacts.count
         switch frame.orderedTouches {
         case nil: return loseSelection(at: frame)
@@ -324,6 +358,10 @@ public struct TouchRecognizer: Sendable {
             case .some: contacts = zip(touching, fingers).compactMap { contact, finger in finger.isSelected ? contact : nil }
             }
         }
+        return advance(frame, since: previousCount, allowsStart: allowsStart, admitting: admitting)
+    }
+
+    private mutating func advance(_ frame: MultitouchDevice.Frame, since previousCount: Int, allowsStart: ([MultitouchContact]) -> Bool, admitting: (Event) -> Bool) -> Event? {
         switch (change(from: previousCount), track) {
         case (let change?, _):
             let supported = !configuration.recognitionOrder.isEmpty && configuration.supportedFingerCounts.contains(contacts.count)
@@ -367,13 +405,13 @@ public struct TouchRecognizer: Sendable {
     }
 
     private mutating func finish(_ transition: Transition, at frame: MultitouchDevice.Frame? = nil) -> Event? {
-        observedEvent = physical.event?.ending(transition, at: frame)
-        return admission.event?.ending(transition, at: frame)
+        observedEvent = physical.active?.ending(transition, at: frame)
+        return admission.active?.ending(transition, at: frame)
     }
 
     private mutating func loseSelection(at frame: MultitouchDevice.Frame) -> Event? {
         let terminal = finish(.cancelled(.selectionChanged), at: frame)
-        selectionLost = true
+        hasLostSelection = true
         (fingers, contacts, track, physical, admission) = ([], [], nil, .lockedOut, .lockedOut)
         return terminal
     }
@@ -381,7 +419,7 @@ public struct TouchRecognizer: Sendable {
     // --- [CONTROL]
 
     package mutating func cancelAdmission() -> Event? {
-        let terminal = admission.event?.ending(.cancelled(.interrupted))
+        let terminal = admission.active?.ending(.cancelled(.interrupted))
         admission = fingers.isEmpty ? admission : .lockedOut
         return terminal
     }
@@ -396,13 +434,10 @@ public struct TouchRecognizer: Sendable {
     public mutating func cancel(_ reason: Cancellation = .interrupted) -> Event? {
         let terminal = finish(.cancelled(reason))
         track = nil
-        switch (reason, physical, admission) {
-        case (.gap, _, _):
-            selectionLost = true
-            (fingers, contacts, physical, admission) = ([], [], .lockedOut, .lockedOut)
-        case (_, .lockedOut, _), (_, _, .lockedOut): (physical, admission) = (.lockedOut, .lockedOut)
-        default: (physical, admission) = fingers.isEmpty ? (.idle, .idle) : (.lockedOut, .lockedOut)
-        }
+        let resets = reason != .gap && fingers.isEmpty && !physical.is(\.lockedOut) && !admission.is(\.lockedOut)
+        hasLostSelection = hasLostSelection || reason == .gap
+        (fingers, contacts) = reason == .gap ? ([], []) : (fingers, contacts)
+        (physical, admission) = resets ? (.idle, .idle) : (.lockedOut, .lockedOut)
         return terminal
     }
 }
@@ -410,12 +445,21 @@ public struct TouchRecognizer: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension [MultitouchContact] {
-    fileprivate var shape: (centroid: CGPoint, span: Double, angle: Double?) {
+    fileprivate var shape: (centroid: CGPoint, span: Double) {
         let center = centroid
         let span: Double = reduce(0.0) { span, contact in span + hypot(contact.position.x - center.x, contact.position.y - center.y) } / Double(count)
-        let angle: Double? = adjacentPairs().first.flatMap { first, second in
-            first.position == second.position ? nil : atan2(second.position.y - first.position.y, second.position.x - first.position.x)
+        return (center, span)
+    }
+
+    fileprivate func offsets(from center: CGPoint) -> [SIMD2<Double>] { map { contact in SIMD2(contact.position.x - center.x, contact.position.y - center.y) } }
+}
+
+extension [SIMD2<Double>] {
+    fileprivate func rotation(since start: Self) -> Double? {
+        let (cross, dot) = zip(start, self).reduce((0.0, 0.0)) { sums, pair in
+            let (before, after) = pair
+            return (sums.0 + before.x * after.y - before.y * after.x, sums.1 + (before * after).sum())
         }
-        return (center, span, angle)
+        return cross == 0 && dot == 0 ? nil : atan2(cross, dot)
     }
 }

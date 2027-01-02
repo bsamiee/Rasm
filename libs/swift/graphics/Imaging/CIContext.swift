@@ -6,6 +6,7 @@ internal import Encoding
 internal import Foundation
 package import Rendering
 internal import Synchronization
+internal import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -25,7 +26,7 @@ final class BitmapStrip: Sendable {
         self.available = available
     }
 
-    func write(_ image: CIImage, layout: BitmapLayout, space: CGColorSpace, by context: CIContext, to file: FileHandle) async throws(RenderingError) {
+    func write(_ image: CIImage, layout: BitmapLayout, space: CGColorSpace, by context: CIContext, to file: FileDescriptor) async throws(RenderingError) {
         let (extent, width, height) = try image.extent.finitePixelExtent()
         let row = try reservation.budget.admit(width: width, height: 1, bytesPerPixel: layout.bytesPerPixel)
         try RenderingError.require(row <= capacity, .capacity(row, limit: capacity))
@@ -70,8 +71,8 @@ final class BitmapStrip: Sendable {
             try RenderingError.checkCancellation()
             switch shortage {
             case nil:
-                try await OperationQueue.reading.run { [self] () throws(RenderingError) in
-                    try RenderingError.bridging(as: RenderingError.unwritten) { try storage.withLock { data in try file.write(contentsOf: data.prefix(size)) } }
+                try await readImage { [self] () throws(RenderingError) in
+                    try RenderingError.bridging(as: RenderingError.unwritten) { try storage.withLock { data in _ = try file.writeAll(data.prefix(size)) } }
                 }
                 return rows.upperBound == height ? nil : (rows.upperBound..<height).prefix(rows.count)
             case let peak?:

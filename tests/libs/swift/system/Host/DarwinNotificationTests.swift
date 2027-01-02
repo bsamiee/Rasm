@@ -15,6 +15,7 @@ private final class NotifyServer: Sendable {
         var issued: Int32 = 0
         var tokens: [Int32: (name: String, deliver: @Sendable () -> Void)] = [:]
         var values: [String: UInt64] = [:]
+        var refusesReads = false
     }
 
     private let state = Mutex(State())
@@ -25,12 +26,15 @@ private final class NotifyServer: Sendable {
 
     var openTokens: Int { state.withLock(\.tokens.count) }
 
+    func refuseReads(_ refuses: Bool) { state.withLock { held in held.refusesReads = refuses } }
+
     var calls: DarwinNotification.Calls {
         DarwinNotification.Calls(
             user: { 501 }, check: { name, token in self.register(name, &token) {} }, dispatch: { name, token, deliver in self.register(name, &token, deliver) },
             state: { token, value in
-                value = self.state.withLock { held in held.tokens[token].flatMap { held.values[$0.name] } ?? 0 } + self.misreads
-                return UInt32(NOTIFY_STATUS_OK)
+                let (held, isRefused) = self.state.withLock { held in (held.tokens[token].flatMap { held.values[$0.name] } ?? 0, held.refusesReads) }
+                value = held + self.misreads
+                return UInt32(isRefused ? NOTIFY_STATUS_FAILED : NOTIFY_STATUS_OK)
             },
             publish: { token, value in
                 self.state.withLock { held in held.values[held.tokens[token]?.name ?? ""] = value }
@@ -69,9 +73,7 @@ private enum Level: UInt64, DarwinNotification.State {
     case low = 1
     case high
 
-    @TaskLocal static var server = NotifyServer()
-
-    static var notification: DarwinNotification { server.notification("tests.level") }
+    static let notification = DarwinNotification(name: "tests.level")
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -128,23 +130,40 @@ private enum Level: UInt64, DarwinNotification.State {
     }
 
     @Test func followsAStateThroughALevelItDoesNotKnow() async throws {
-        let server = NotifyServer()
-        try await Level.$server.withValue(server) {
-            let publisher = try Level.notification.publisher()
-            try publisher.set(state: 1)
-            var levels = try Level.changes().makeAsyncIterator()
-            let low = await levels.next(isolation: #isolation)
-            try publisher.set(state: 9)
-            try Level.notification.post()
-            let unknown = await levels.next(isolation: #isolation)
-            try publisher.set(state: 2)
-            try Level.notification.post()
-            let high = await levels.next(isolation: #isolation)
-            expectNoDifference([low, unknown, high], [.success(.low), .failure(.unrecognized(.notification("tests.level"), "9")), .success(.high)])
-        }
+        let notification = NotifyServer().notification(Level.notification.name)
+        let publisher = try notification.publisher()
+        try publisher.set(state: 1)
+        var levels = try Level.changes(of: notification).makeAsyncIterator()
+        let low = await levels.next(isolation: #isolation)
+        try publisher.set(state: 9)
+        try notification.post()
+        let unknown = await levels.next(isolation: #isolation)
+        try publisher.set(state: 2)
+        try notification.post()
+        let high = await levels.next(isolation: #isolation)
+        expectNoDifference([low, unknown, high], [.success(.low), .failure(.unrecognized(.notification(notification.name), "9")), .success(.high)])
     }
 
-    @Test func presenceAcceptsOnlyIdleAndActive() { expectNoDifference([0, 1, 2, UInt64.max].map(UserActivity.Presence.init(rawValue:)), [.idle, .active, nil, nil]) }
+    @Test func presenceRecoversAfterALevelItCannotReadAndARefusedReading() async throws {
+        let server = NotifyServer()
+        let notification = server.notification("tests.presence")
+        let publisher = try notification.publisher()
+        var presences = try UserActivity.Presence.changes(of: notification).makeAsyncIterator()
+        let idle = await presences.next(isolation: #isolation)
+        try publisher.set(state: 2)
+        try notification.post()
+        let unknown = await presences.next(isolation: #isolation)
+        server.refuseReads(true)
+        try notification.post()
+        let refused = await presences.next(isolation: #isolation)
+        server.refuseReads(false)
+        try publisher.set(state: 1)
+        try notification.post()
+        let active = await presences.next(isolation: #isolation)
+        let query = HostQuery.notification(notification.name)
+        expectNoDifference([idle, unknown], [.success(.idle), .failure(.unrecognized(query, "2"))])
+        expectNoDifference([refused, active], [.failure(.notify(query, NotifyStatus(UInt32(NOTIFY_STATUS_FAILED)))), .success(.active)])
+    }
 
     @Test func thermalLevelsAreTheOnesTheKernelPublishes() {
         let native = [kOSThermalPressureLevelNominal, kOSThermalPressureLevelModerate, kOSThermalPressureLevelHeavy, kOSThermalPressureLevelTrapping, kOSThermalPressureLevelSleeping]

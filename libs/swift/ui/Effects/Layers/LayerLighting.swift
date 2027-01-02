@@ -109,11 +109,11 @@ internal import simd
             let distance = max(Float(frame.points(height)), Float(frame.pixelSpan))
             let (form, half, covered) = shape.extent(in: frame, seenFrom: distance)
             let hint: SIMD3<Float> = abs(axis.x) < 0.99 ? SIMD3(1, 0, 0) : SIMD3(0, 1, 0)
-            let level = simd_normalize(hint - simd_dot(hint, axis) * axis)
+            let level = simd.normalize(hint - simd.dot(hint, axis) * axis)
             let direction = turn.direction
-            let across = direction.x * level + direction.y * simd_cross(axis, level)
+            let across = direction.x * level + direction.y * simd.cross(axis, level)
             (lamp.shape, lamp.center) = (form, packed_float3(x: Float(place.x), y: -Float(place.y), z: distance))
-            (lamp.across, lamp.up) = (packed_float3(across * half.x), packed_float3(simd_cross(axis, across) * half.y))
+            (lamp.across, lamp.up) = (packed_float3(across * half.x), packed_float3(simd.cross(axis, across) * half.y))
             lamp.radiance = light.shone(by: covered > 0 ? gain / covered : 0)
         }
         lamp.focus = focus
@@ -125,8 +125,8 @@ internal import simd
         let isDistant = lamp.shape == shading_light_shape.distant
         let middle: SIMD3<Float> = isDistant ? .zero : SIMD3(Float(size.width) / 2, -Float(size.height) / 2, 0)
         let offset: SIMD3<Float> = SIMD3<Float>(lamp.center) - middle
-        let distance = max(simd_length(offset), .leastNormalMagnitude)
-        let radius = isDistant ? lamp.angular_radius : atan(max(simd_length(SIMD3<Float>(lamp.across)), simd_length(SIMD3<Float>(lamp.up))) / distance)
+        let distance = max(simd.length(offset), .leastNormalMagnitude)
+        let radius = isDistant ? lamp.angular_radius : atan(max(simd.length(SIMD3<Float>(lamp.across)), simd.length(SIMD3<Float>(lamp.up))) / distance)
         let (toward, gain): (SIMD3<Float>, Float) = (offset * SIMD3(1, -1, 1) / distance, max(intensity, 0) * light.w)
         return (SIMD4(toward, radius), gain * SIMD4(light.x, light.y, light.z, 0))
     }
@@ -141,7 +141,7 @@ internal import simd
     }
 
     fileprivate static func upright(_ direction: SIMD3<Float>) -> SIMD3<Float> {
-        let length = simd_length(direction)
+        let length = simd.length(direction)
         return length.isFinite && length > 0 ? SIMD3(direction.x, -direction.y, direction.z) / length : SIMD3(0, 0, 1)
     }
 }

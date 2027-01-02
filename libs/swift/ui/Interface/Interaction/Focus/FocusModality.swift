@@ -64,7 +64,7 @@ extension FocusInputEvent {
     static func `for`(_ window: NSWindow) -> FocusModalityTracker { trackers.value(for: window, creating: Self.init(window:)) }
     static func attached(to window: NSWindow) -> FocusModalityTracker? { trackers[window] }
 
-    func record(_ event: FocusInputEvent) { modality = event.modality }
+    func record(_ event: FocusInputEvent?) { modality = event?.modality ?? modality }
 
     @discardableResult func recordKeyboardInput(_ event: NSEvent) -> Bool {
         let isNavigation =
@@ -91,7 +91,7 @@ extension FocusInputEvent {
             isTab = false
         }
         let trap = isTab && window.isKeyWindow && !window.hasMarkedText && unmodifiedShortcutMonitor?.isActive != true ? activeTrap(in: window) : nil
-        trap.map { root in _ = FocusTrap.step(inside: root, in: window, backward: event.modifierFlags.contains(.shift)) }
+        trap?.stepFocus(in: window, backward: event.modifierFlags.contains(.shift))
         return trap != nil
     }
 }
@@ -142,6 +142,38 @@ private struct FocusVisibleRingModifier<Outline: Shape>: ViewModifier {
         return assistive.observe(content).overlay {
             (isVisible ? outline(theme) : nil).map { shape in shape.stroke(color, lineWidth: width * 2).clipShape(shape).allowsHitTesting(false).accessibilityHidden(true) }
         }
+    }
+}
+
+@MainActor final class TouchObservation: NSObject, NSGestureRecognizerDelegate {
+    private let recognizer = NSGestureRecognizer()
+    private let began: @MainActor (CGPoint) -> Void
+    private var attachment: NSKeyValueObservation?
+
+    init(in window: NSWindow, _ began: @escaping @MainActor (_ locationInWindow: CGPoint) -> Void) {
+        self.began = began
+        super.init()
+        recognizer.delegate = self
+        recognizer.allowedTouchTypes = .direct
+        attachment = window.observe(\.contentView, options: .initial) { [weak self] window, _ in MainActor.assumeIsolated { self?.attach(to: window.contentView) } }
+    }
+
+    isolated deinit { attach(to: nil) }
+
+    func gestureRecognizer(_: NSGestureRecognizer, shouldAttemptToRecognizeWith _: NSEvent) -> Bool { false }
+
+    func gestureRecognizer(_ recognizer: NSGestureRecognizer, shouldReceive touch: NSTouch) -> Bool {
+        switch recognizer.view {
+        case let view?:
+            began(view.convert(touch.location(in: view), to: nil))
+            return false
+        case nil: return false
+        }
+    }
+
+    private func attach(to view: NSView?) {
+        recognizer.view?.removeGestureRecognizer(recognizer)
+        view?.addGestureRecognizer(recognizer)
     }
 }
 

@@ -11,13 +11,6 @@ internal import Synchronization
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public final class VirtualKeyboard: Sendable {
-    protocol Device: Actor {
-        nonisolated var deviceID: UInt64 { get }
-        nonisolated func exclude() -> @Sendable () -> Void
-        func activate(delegate: any HIDVirtualDeviceDelegate)
-        func dispatchInputReport(data: Data, timestamp: SuspendingClock.Instant) async throws(any Error)
-    }
-
     actor Delegate: HIDVirtualDeviceDelegate {
         fileprivate let layout: VirtualKeyboardLayout
         private nonisolated let inputs: Mutex<OrderedDictionary<HIDReportID?, (neutral: HIDReport, accepted: HIDReport?)>>
@@ -43,7 +36,7 @@ public final class VirtualKeyboard: Sendable {
                 case let index?:
                     inputs.values[index].accepted = isAccepted ? report : nil
                     inputs.moveSubrange(index...index, to: inputs.count)
-                case nil: break
+                case nil: return
                 }
             }
         }
@@ -94,23 +87,31 @@ public final class VirtualKeyboard: Sendable {
     public let usages: Set<HIDUsage>
 
     private let reports: Delegate
-    private let host: Mutex<(device: any Device, isAccepting: Bool)?>
+    private let host: Mutex<(device: any HIDConnection.VirtualDevice, isAccepting: Bool)?>
     private let completion = Deferred<Void, DeviceError>()
     private let release: @Sendable () -> Void
     private let turns = AsyncLock<Never>()
 
-    public convenience init?(vendorID: UInt32, standardType: KeyboardReport.StandardType, usages: Set<HIDUsage>) async throws(DeviceError) {
-        try await self.init(vendorID: vendorID, standardType: standardType, usages: usages) { properties in HIDVirtualDevice(properties: properties) }
+    public convenience init?(
+        vendorID: UInt32, standardType: KeyboardReport.StandardType, countryCode: UInt8? = nil, usages: Set<HIDUsage>, configuring: @Sendable (inout HIDVirtualDevice.Properties) -> Void = { _ in }
+    ) async throws(DeviceError) {
+        func device(_ original: HIDVirtualDevice.Properties) -> (any HIDConnection.VirtualDevice)? {
+            var properties = original
+            configuring(&properties)
+            return properties.descriptor == original.descriptor ? HIDVirtualDevice(properties: properties) : nil
+        }
+        try await self.init(vendorID: vendorID, standardType: standardType, countryCode: countryCode, usages: usages, create: device)
     }
 
-    init?(vendorID: UInt32, standardType: KeyboardReport.StandardType, usages: Set<HIDUsage>, create: @Sendable (HIDVirtualDevice.Properties) -> (any Device)?) async throws(DeviceError) {
+    init?(
+        vendorID: UInt32, standardType: KeyboardReport.StandardType, countryCode: UInt8? = nil, usages: Set<HIDUsage>, create: (HIDVirtualDevice.Properties) -> (any HIDConnection.VirtualDevice)?
+    ) async throws(DeviceError) {
         (self.standardType, self.usages) = (standardType, Set(usages.lazy.map(\.canonical)))
         let layout = try VirtualKeyboardLayout(self.usages)
         try DeviceError.checkCancellation()
         let identifiers = standardType.identifiers
-        let properties = HIDVirtualDevice.Properties(
-            descriptor: layout.descriptor, vendorID: vendorID, transport: .virtual,
-            extraProperties: [kIOHIDStandardTypeKey: NSNumber(value: identifiers.standard), kIOHIDKeyboardLayoutValueKey: NSNumber(value: identifiers.layout)])
+        let codes = [kIOHIDStandardTypeKey: identifiers.standard, kIOHIDKeyboardLayoutValueKey: identifiers.layout, kIOHIDCountryCodeKey: countryCode.map(Int.init)]
+        let properties = HIDVirtualDevice.Properties(descriptor: layout.descriptor, vendorID: vendorID, transport: .virtual, extraProperties: codes.compactMapValues { $0.map(NSNumber.init(value:)) })
         switch create(properties) {
         case nil: return nil
         case let device?:
@@ -134,7 +135,7 @@ public final class VirtualKeyboard: Sendable {
     }
 
     private func send(
-        _ steps: [VirtualKeyboardLayout.Change], on device: isolated any Device, at time: SuspendingClock.Instant
+        _ steps: [VirtualKeyboardLayout.Change], on device: isolated any HIDConnection.VirtualDevice, at time: SuspendingClock.Instant
     ) async throws(DeviceError) -> [(id: HIDReportID, result: Result<Void, DeviceError>)] {
         var results: [(id: HIDReportID, result: Result<Void, DeviceError>)] = []
         results.reserveCapacity(steps.count)
@@ -180,15 +181,10 @@ public final class VirtualKeyboard: Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension VirtualKeyboard.Device {
+extension HIDConnection.VirtualDevice {
     fileprivate func submit(_ report: HIDReport, recording reports: VirtualKeyboard.Delegate, at time: SuspendingClock.Instant) async -> Result<Void, DeviceError> {
         let result = await Result { try await dispatchInputReport(data: report.wireBytes, timestamp: time) }.mapError(DeviceError.init(classifying:))
         reports.record(report, isAccepted: result.failure == nil)
         return result
     }
-}
-
-extension HIDVirtualDevice: VirtualKeyboard.Device {
-    nonisolated var deviceID: UInt64 { deviceReference.deviceID }
-    nonisolated func exclude() -> @Sendable () -> Void { HIDDiscovery.exclude(deviceReference).cancel }
 }

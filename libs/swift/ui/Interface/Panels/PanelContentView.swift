@@ -2,6 +2,7 @@ public import AppKit
 internal import ColorUI
 internal import Desktop
 internal import MemberwiseInit
+internal import Observation
 private import QuartzCore
 public import SwiftUI
 
@@ -98,7 +99,7 @@ struct PanelLayout: Equatable {
 struct PanelRootView<Content: View>: View {
     let box: PanelContentBox<Content>
     let overlays: OverlayController
-    let sleepGate: SurfaceSleepGate
+    let activityMonitor: RenderActivityMonitor
     let windowObserver: WindowObserver
     let onChromeChange: @MainActor (PanelChromeConfiguration, _ isNative: Bool) -> Void
     let onLayoutChange: @MainActor () -> Void
@@ -117,7 +118,7 @@ struct PanelRootView<Content: View>: View {
         }
         let themed = hosted.modifier(PanelChrome(box: box, report: onChromeChange, layoutChanged: onLayoutChange)).motionPolicy(box.profile.motionPolicy).environment(\.theme, box.panelTheme)
             .environment(\.surfaceGround, .unknown)
-        let observed = themed.transformEnvironment(\.appearsActive) { isActive in isActive = isActive || !takesKey }.environment(\.renderActivity, sleepGate.activity).environment(
+        let observed = themed.transformEnvironment(\.appearsActive) { isActive in isActive = isActive || !takesKey }.environment(\.renderActivity, activityMonitor.activity).environment(
             \.windowObserver, windowObserver)
         observed.environment(\.panelAvailableSize, box.availableSize).environment(\.panelPin, box.profile.allowsPinning ? box.controls?.pin : nil).environment(
             \.panelPresentation, box.controls?.presentation
@@ -154,7 +155,7 @@ private struct PanelChrome<Hosted: View>: ViewModifier {
         let (chrome, native) = box.chrome(reduceTransparency: environment.accessibilityReduceTransparency)
         let radii = box.corners?.resolved(in: direction) ?? chrome.resolvedCornerRadii(in: box.panelTheme, direction: direction)
         let shape = UnevenRoundedRectangle(cornerRadii: radii, style: .continuous)
-        let outline = box.corners == nil ? AnyShape(chrome.outline(in: direction)) : AnyShape(shape)
+        let outline = box.corners == nil ? AnyShape(chrome.outline(in: direction, theme: box.panelTheme)) : AnyShape(shape)
         let isPinnable = box.profile.allowsPinning
         var resolved = chrome
         resolved.tint = native?.tint.map { SwiftUI.Color($0.resolvedHDR(in: environment)) }
@@ -224,24 +225,16 @@ private final class RegionHostingView<Content: View>: NSHostingView<Content> {
     }
 
     func apply(_ chrome: PanelChromeConfiguration, isNative: Bool) {
-        switch (shell.chrome, shell.glass != nil) {
-        case (chrome, isNative): ()
-        case (_, _):
-            shell.apply(chrome, isNative: isNative)
-            observer.synchronize()
-            window.refreshShadow()
-        }
+        shell.apply(chrome, isNative: isNative)
+        observer.synchronize()
+        window.refreshShadow()
     }
 
     func install(_ handling: PanelDropReceiver.Handling, for types: [NSPasteboard.PasteboardType], creating create: (CGRect) -> PanelDropReceiver) {
-        switch receiver {
-        case .some: ()
-        case nil:
-            let overlay = create(shell.bounds)
-            receiver = overlay
-            shell.content.addSubview(overlay, positioned: .above, relativeTo: nil)
-        }
-        receiver?.install(handling, for: types)
+        let target = receiver ?? create(shell.bounds)
+        receiver = target
+        shell.content.addSubview(target, positioned: .above, relativeTo: nil)
+        target.install(handling, for: types)
     }
 
     func attach(_ receive: @escaping @MainActor (WindowEvent) -> Void) {
@@ -259,12 +252,7 @@ private final class RegionHostingView<Content: View>: NSHostingView<Content> {
 
     // --- [ENDING]
 
-    func dismissSheet() {
-        switch window.attachedSheet {
-        case let sheet?: window.endSheet(sheet, returnCode: .abort)
-        case nil: ()
-        }
-    }
+    func dismissSheet() { window.attachedSheet?.abort() }
 
     func retire() {
         observation = nil
@@ -274,21 +262,14 @@ private final class RegionHostingView<Content: View>: NSHostingView<Content> {
         hosting.hitRegion = nil
         receiver.take()?.finishDrag()
         shell.detachContent()
-        switch window.contentView {
-        case let content? where content === shell:
-            window.contentView = nil
-            switch window.contentView {
-            case nil: window.glassChanged(to: nil)
-            case .some: ()
-            }
-        case .some, nil: ()
-        }
+        window.assign(window.contentView === shell ? .some(nil) : nil, to: \.contentView)
     }
 }
 
 final class PanelShell: NSView {
-    private(set) var chrome: PanelChromeConfiguration
+    private var chrome: PanelChromeConfiguration
     private(set) var glass: NSGlassEffectView?
+    private var followSize: (@MainActor () -> Void)?
     var onCornersChange: (@MainActor (SurfaceCornerRadii?) -> Void)?
     let content: NSView
     private lazy var outlineMask = CAShapeLayer()
@@ -308,6 +289,8 @@ final class PanelShell: NSView {
 
     func apply(_ chrome: PanelChromeConfiguration, isNative: Bool) {
         self.chrome = chrome
+        let refresh: @MainActor () -> Void = { [weak self] in self?.invalidateCornerConfiguration() }
+        followSize = chrome.cornersDependOnSize ? refresh : nil
         host(in: isNative ? glass ?? NSGlassEffectView() : nil)
         glass?.style = chrome.glassStyle ?? .regular
         glass?.effectIsInteractive = chrome.isInteractive == true
@@ -324,6 +307,11 @@ final class PanelShell: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point).flatMap { hit in hit !== content && hit.isDescendant(of: content) ? hit : nil } }
 
+    override func viewWillMove(toWindow next: NSWindow?) {
+        super.viewWillMove(toWindow: next)
+        panel?.glassChanged(to: nil)
+    }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         panel?.glassChanged(to: glass)
@@ -331,9 +319,10 @@ final class PanelShell: NSView {
     }
 
     private func host(in next: NSGlassEffectView?) {
-        switch (next, unsafe content.superview) {
-        case (glass, .some): ()
-        case (_, _):
+        switch (glass, next) {
+        case (let current?, let next?) where current === next: ()
+        case (nil, nil) where (unsafe content.superview) === self: ()
+        case (.some, _), (nil, _):
             let responder = FocusRestoreStack.unwrapResponder((unsafe window)?.firstResponder)
             detachContent()
             next?.contentView = content
@@ -343,15 +332,7 @@ final class PanelShell: NSView {
             filling.autoresizingMask = [.width, .height]
             addSubview(filling, positioned: .below, relativeTo: nil)
             panel?.glassChanged(to: next)
-            restore(responder)
-        }
-    }
-
-    private func restore(_ responder: NSView?) {
-        switch (unsafe window, responder) {
-        case (let window?, let view?) where FocusRestoreStack.unwrapResponder(window.firstResponder) !== view && FocusRestoreStack.canRestore(view, in: window, requireKeyWindow: false):
-            window.makeFirstResponder(view)
-        case (_, _): ()
+            (unsafe window)?.restoreResponder(responder, requiringKey: false)
         }
     }
 
@@ -366,13 +347,8 @@ final class PanelShell: NSView {
     }
 
     override func setFrameSize(_ size: NSSize) {
-        let previous = bounds.size
         super.setFrameSize(size)
-        switch bounds.size {
-        case previous: ()
-        case _ where !chrome.cornersDependOnSize: ()
-        default: invalidateCornerConfiguration()
-        }
+        followSize?()
     }
 
     override func viewDidChangeEffectiveCornerRadii() {
@@ -391,30 +367,46 @@ final class PanelShell: NSView {
         panel?.refreshShadow()
     }
 
-    private func updateOutline() {
-        switch glass {
-        case nil: ()
-        case let glass?:
-            let corners = corners?.resolved(in: .leftToRight) ?? RectangleCornerRadii()
-            let radius = min(corners.topLeading, corners.topTrailing, corners.bottomLeading, corners.bottomTrailing)
-            CATransaction.withoutActions {
-                glass.assign(radius, to: \.cornerRadius)
-                switch max(corners.topLeading, corners.topTrailing, corners.bottomLeading, corners.bottomTrailing) {
-                case radius: glass.layer?.mask = nil
-                default:
-                    let drawn = glass.isFlipped ? corners : corners.upsideDown
-                    outlineMask.frame = CGRect(origin: .zero, size: bounds.size)
-                    outlineMask.path = UnevenRoundedRectangle(cornerRadii: drawn, style: .continuous).path(in: outlineMask.frame).cgPath
-                    glass.layer?.mask = outlineMask
-                }
-            }
-        }
+    private func updateOutline() { glass?.follow(corners?.resolved(in: .leftToRight) ?? RectangleCornerRadii(), masking: outlineMask) }
+}
+
+struct HostedContent<Content: View>: View {
+    @MainActor @Observable fileprivate final class Source {
+        var shown: (content: Content, environment: EnvironmentValues)
+
+        init(_ content: Content, environment: EnvironmentValues) { shown = (content, environment) }
     }
+
+    private let source: Source
+
+    init(_ content: Content, environment: EnvironmentValues) { source = Source(content, environment: environment) }
+
+    var body: some View {
+        let (content, environment) = source.shown
+        content.environment(\.self, environment)
+    }
+
+    func update(_ content: Content, environment: EnvironmentValues, transaction: Transaction) { withTransaction(transaction) { source.shown = (content, environment) } }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension NSView { func topLeftPoint(_ point: CGPoint) -> CGPoint { CGPoint(x: point.x - bounds.minX, y: isFlipped ? point.y - bounds.minY : bounds.maxY - point.y) } }
+
+extension NSWindow { fileprivate func abort() { sheetParent?.endSheet(self, returnCode: .abort) } }
+
+extension NSGlassEffectView {
+    fileprivate func follow(_ corners: RectangleCornerRadii, masking mask: CAShapeLayer) {
+        let radii = [corners.topLeading, corners.topTrailing, corners.bottomLeading, corners.bottomTrailing]
+        let radius = radii.min() ?? 0
+        CATransaction.withoutActions {
+            assign(radius, to: \.cornerRadius)
+            mask.frame = CGRect(origin: .zero, size: bounds.size)
+            mask.path = UnevenRoundedRectangle(cornerRadii: isFlipped ? corners : corners.upsideDown, style: .continuous).path(in: mask.frame).cgPath
+            layer?.mask = radii.max() == radius ? nil : mask
+        }
+    }
+}
 
 extension RectangleCornerRadii { fileprivate var upsideDown: Self { Self(topLeading: bottomLeading, bottomLeading: topLeading, bottomTrailing: topTrailing, topTrailing: bottomTrailing) } }
 
@@ -423,4 +415,15 @@ extension EnvironmentValues {
     @Entry public var panelPin: Binding<Bool>?
     @Entry public var panelPresentation: Binding<Bool>?
     @Entry public var dismissPanel: DismissPanelAction?
+}
+
+extension NSHostingView {
+    func update<Hosted: View>(_ content: Hosted, environment: EnvironmentValues, transaction: Transaction) where Content == HostedContent<Hosted> {
+        rootView.update(content, environment: environment, transaction: transaction)
+        switch (transaction.animation, transaction.disablesAnimations) {
+        case (.some, false): layoutSubtreeIfNeeded()
+        case (.some, true): ()
+        case (nil, _): ()
+        }
+    }
 }

@@ -73,11 +73,13 @@ internal import Synchronization
 
         fileprivate func receive(_ phase: GlobalHotKey.Phase, for press: Press?) {
             let owns = press != nil && held === press
+            let live = availability != .cancelled && press?.participants.isEmpty == false
             switch phase {
-            case .pressed where held == nil && availability != .cancelled && press?.participants.isEmpty == false: held = press
-            case .repeated where owns && availability != .cancelled && press?.participants.isEmpty == false: break
+            case .pressed where held == nil && live: held = press
+            case .repeated where owns && live, .availability(availability):
+                handler(phase)
+                return
             case .released where owns, .cancelled where owns: held = nil
-            case .availability(availability): break
             default: return
             }
             handler(phase)
@@ -100,6 +102,8 @@ internal import Synchronization
         func add(_ key: GlobalHotKey) { keys[ObjectIdentifier(key)] = { [weak key] in key } }
         func remove(_ key: GlobalHotKey) { keys[ObjectIdentifier(key)] = nil }
 
+        fileprivate func refresh(_ next: [KeyboardLayout]) -> Bool { exchange(&layouts, with: next) != next }
+
         fileprivate func move() -> [(key: GlobalHotKey, former: GlobalHotKey.Availability)] { GlobalHotKey.move(keys.values.compactMap { key in key() }, to: layouts) }
     }
 
@@ -120,15 +124,41 @@ internal import Synchronization
 
     private struct Registration {
         var listeners: [Listener] = []
-        var handle: (id: UInt32, sharing: GlobalHotKey.Options.Sharing, unregister: @MainActor () -> OSStatus)?
-        var refusal: OSStatus?
+        struct Handle {
+            let id: UInt32
+            let sharing: GlobalHotKey.Options.Sharing
+            let unregister: @MainActor () -> OSStatus
+        }
+
+        enum State {
+            case idle
+            case installed(Handle)
+            case refused(OSStatus, retained: Handle?)
+        }
+
+        var state = State.idle
         var press: Press?
+
+        var handle: Handle? {
+            switch state {
+            case .idle: nil
+            case .installed(let handle): handle
+            case .refused(_, let handle): handle
+            }
+        }
+
+        var refusal: OSStatus? {
+            switch state {
+            case .refused(let status, _): status
+            case .installed, .idle: nil
+            }
+        }
     }
 
     static let shared = HotKeyDispatcher()
     nonisolated static let acceptsInput = Mutex(true)
 
-    private nonisolated static let signature: OSType = 0x4B4C_5954
+    private nonisolated static let signature = OSType.random(in: 1 ... .max)
 
     private nonisolated static let callback: EventHandlerUPP = { _, event, _ in
         var target = EventHotKeyID()
@@ -185,14 +215,14 @@ internal import Synchronization
         menuKeys.cancel()
         switch mode {
         case .menu: cancelPresses()
-        case .global, .suspended: break
+        case .global, .suspended: return
         }
     }
 
     private func transition() {
         let next: Mode = suspensions > 0 ? .suspended : trackingMenus.isEmpty ? .global : .menu
         switch exchange(&mode, with: next) {
-        case next: break
+        case next: return
         default:
             Self.acceptsInput.withLock { accepts in accepts = publishesMode ? next == .global : accepts }
             endPresses()
@@ -209,13 +239,11 @@ internal import Synchronization
     }
 
     func retryUnavailable() {
-        switch followers.map({ _ in operations.layouts() }) {
-        case let layouts? where followers?.layouts != layouts:
-            followers?.layouts = layouts
-            endPresses()
-        default: break
+        defer { moveFollowers(refreshingAll: true) }
+        switch followers {
+        case let followers? where followers.refresh(operations.layouts()): endPresses()
+        default: return
         }
-        moveFollowers(refreshingAll: true)
     }
 
     private func moveFollowers(refreshingAll: Bool) {
@@ -237,8 +265,12 @@ internal import Synchronization
             case nil:
                 try KeyboardError.checking(as: KeyboardError.eventHandler) { remove in
                     let status = operations.install(&remove)
-                    (status == noErr ? nil : remove.take())?()
-                    return status
+                    switch status {
+                    case noErr: return status
+                    default:
+                        remove.take()?()
+                        return status
+                    }
                 }
             }
         registration.listeners.append(listener)
@@ -262,7 +294,7 @@ internal import Synchronization
         vacancies.forEach { shortcut in
             switch registrations[shortcut] {
             case let registration? where registration.refusal == nil: store(withdrawn(registration), for: shortcut)
-            default: break
+            default: return
             }
         }
         switch followers {
@@ -279,10 +311,7 @@ internal import Synchronization
         registration.listeners.removeAll { other in other === listener }
         registration.press?.participants.removeAll { other in other === listener }
         let stop = registration.press?.participants.contains(where: \.repeats) == true ? nil : registration.press?.stopRepeating.take()
-        switch registration.press {
-        case let press? where listener.held === press: post(.cancelled, to: [listener], for: press)
-        default: break
-        }
+        post(.cancelled, to: [listener], for: registration.press)
         store(registration, for: listener.shortcut)
         stop?()
     }
@@ -320,17 +349,13 @@ internal import Synchronization
     private func withdrawn(_ registration: Registration) -> Registration {
         var next = registration
         next.press = nil
-        next.refusal = nil
         switch registration.handle {
+        case nil: next.state = .idle
         case let handle?:
             issuedShortcuts[handle.id] = .some(nil)
-            switch handle.unregister() {
-            case noErr:
-                issuedShortcuts[handle.id] = nil
-                next.handle = nil
-            case let status: next.refusal = status
-            }
-        case nil: break
+            let status = handle.unregister()
+            issuedShortcuts[handle.id] = status == noErr ? nil : .some(nil)
+            next.state = status == noErr ? .idle : .refused(status, retained: handle)
         }
         return next
     }
@@ -342,17 +367,15 @@ internal import Synchronization
         var next = registration
         var unregister: (@MainActor () -> OSStatus)?
         let status = id == 0 ? OSStatus(paramErr) : operations.register(shortcut, sharing, id, &unregister)
-        switch (status, unregister) {
-        case (_, let unregister?):
-            next.handle = (id, sharing, unregister)
-            switch status {
-            case noErr: issuedShortcuts[id] = shortcut
-            default:
-                next = withdrawn(next)
-                next.refusal = status
-            }
-        case (noErr, nil): next.refusal = OSStatus(paramErr)
-        case (_, nil): next.refusal = status
+        let handle = unregister.map { Registration.Handle(id: id, sharing: sharing, unregister: $0) }
+        switch (status, handle) {
+        case (noErr, let handle?):
+            issuedShortcuts[id] = shortcut
+            next.state = .installed(handle)
+        case (_, let handle?):
+            next.state = .installed(handle)
+            next.state = .refused(status, retained: withdrawn(next).handle)
+        case (_, nil): next.state = .refused(status == noErr ? OSStatus(paramErr) : status, retained: nil)
         }
         return next
     }
@@ -379,19 +402,14 @@ internal import Synchronization
     }
 
     private func receiveMenu(_ prior: SystemShortcut?, _ claim: (GlobalHotKey.Phase, SystemShortcut)?) {
-        switch mode {
-        case .global, .suspended: return
-        case .menu: break
-        }
-        switch prior {
-        case let shortcut?: end(shortcut, as: .released)
-        case nil: break
-        }
-        switch claim {
-        case (.pressed, let shortcut)?: begin(shortcut)
-        case (.repeated, let shortcut)?: repeatPress(registrations[shortcut]?.press, of: shortcut)
-        case (.released, let shortcut)?: end(shortcut, as: .released)
-        default: break
+        let events = [prior.map { (GlobalHotKey.Phase.released, $0) }, claim].compactMap(\.self)
+        events.filter { _ in mode == .menu }.forEach { phase, shortcut in
+            switch phase {
+            case .pressed: begin(shortcut)
+            case .repeated: repeatPress(registrations[shortcut]?.press, of: shortcut)
+            case .released, .cancelled: end(shortcut, as: phase)
+            case .availability: return
+            }
         }
         deliver()
     }
@@ -405,7 +423,7 @@ internal import Synchronization
             post(.pressed, to: press.participants, for: press)
             let isTimed = mode == .global && press.participants.contains(where: \.repeats)
             press.stopRepeating = isTimed ? operations.repeating { [weak self, weak press] in self?.repeatPress(press, of: shortcut) } : nil
-        case .some, nil: break
+        case .some, nil: return
         }
     }
 
@@ -414,7 +432,7 @@ internal import Synchronization
         case let press? where registrations[shortcut]?.press === press:
             post(.repeated, to: press.participants.filter(\.repeats), for: press)
             deliver()
-        default: break
+        default: return
         }
     }
 
@@ -424,7 +442,7 @@ internal import Synchronization
             post(phase, to: press.participants, for: press)
             press.participants = phase == .cancelled ? [] : press.participants
             press.stopRepeating.take()?()
-        case nil: break
+        case nil: return
         }
     }
 

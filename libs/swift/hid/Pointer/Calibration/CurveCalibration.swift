@@ -53,6 +53,23 @@ public struct CurveCalibration: Sendable {
         public var rise: Rise
         public var rollOff: Double?
 
+        public init?(low: Double, bendingWithin speeds: SpeedDistribution, at share: Double = SpeedDistribution.travelShares.lowerBound, rise: Rise = .quartic) {
+            switch speeds.quantile(share) {
+            case let knee?: self.init(low: low, ratio: 1, knee: knee, rise: rise, rollOff: nil)
+            case nil: return nil
+            }
+        }
+
+        fileprivate func applying(_ edit: Edit) -> (request: Self, ordinate: Double?) {
+            switch edit {
+            case .low(let low): (Self(low: low, ratio: ratio, knee: knee, rise: rise, rollOff: rollOff), nil)
+            case .ratio(let ratio): (Self(low: low, ratio: ratio, knee: knee, rise: rise, rollOff: rollOff), nil)
+            case .knee(let knee, let value): (Self(low: low, ratio: ratio, knee: knee, rise: rise, rollOff: rollOff), value)
+            case .rise(let rise): (Self(low: low, ratio: ratio, knee: knee, rise: rise, rollOff: rollOff), nil)
+            case .rollOff(let rollOff): (Self(low: low, ratio: ratio, knee: knee, rise: rise, rollOff: rollOff), nil)
+            }
+        }
+
         public init(from decoder: any Decoder) throws(any Error) {
             let fields = try decoder.container(keyedBy: CodingKeys.self)
             try self.init(
@@ -71,6 +88,14 @@ public struct CurveCalibration: Sendable {
     }
 
     @MemberwiseInit(.public, optionalsDefaultNil: true) public struct Limits: Equatable, Sendable {
+        public static let mouse = Self(low: 0.5...32, ratio: 1...8, knee: 0.5...64, rollOff: 1...64, rollOffSeparation: 1.02)
+        public static let trackpad = Self(low: 0.25...4, ratio: 1...16, knee: 1...64)
+
+        public static func wheel(along axis: WheelEvent.Axis, pointsPerLine: Double) -> Self {
+            let lines: Double = axis == .horizontal ? 1_000 : 400
+            return Self(low: pointsPerLine...(lines * pointsPerLine), ratio: 1...16, knee: 1...400, rollOff: 8...400, rollOffSeparation: 1.02)
+        }
+
         public var low: ClosedRange<Double>?
         public var ratio: ClosedRange<Double>?
         public var knee: ClosedRange<Double>?
@@ -108,7 +133,9 @@ public struct CurveCalibration: Sendable {
             let balanced = gain.addingProduct(-base, coefficient).fixedPoint()
             let linear = limits.linear.clamping(max(first, balanced))
             try PointerError.require(linear.addingProduct(base, coefficient) > 0, .infeasible)
-            let terms = rise.terms(linear: linear, power: power, knee: parameters[.knee], rollOff: parameters[.rollOff])
+            var terms = parameters.terms
+            terms[ParametricCurve.Term.linear.rawValue] = linear
+            terms[rise.rawValue] = power
             return try ParametricCurve(terms).encoded()
         }
     }
@@ -145,7 +172,7 @@ public struct CurveCalibration: Sendable {
     }
 
     public init(wheel transfer: WheelTransfer, pointsPerLine: Double, limits: Limits = Limits()) throws(PointerError) {
-        let slow = max(1, transfer.rateMultiplier) * (Duration.seconds(1) / WheelTransfer.gapLimit)
+        let slow = max(1, transfer.rateMultiplier) * transfer.timing.onsetRate
         try self.init(.notches(transfer), from: slow, through: Self.millisecondsPerSecond * transfer.rateMultiplier, scale: pointsPerLine * transfer.linesPerInput, limits: limits)
     }
 
@@ -155,10 +182,12 @@ public struct CurveCalibration: Sendable {
         try Range.positive.check(slow, fast, scale)
         try PointerError.require(slow <= fast, .infeasible)
         try (1..<Double.infinity).check(limits.kneeSeparation, limits.rollOffSeparation)
-        var attainable = limits
-        attainable.linear = try PointerError.require(ClosedRange.grid(from: limits.linear.lowerBound, through: limits.linear.upperBound), or: .infeasible)
-        attainable.power = try PointerError.require(ClosedRange.grid(from: max(0, limits.power.lowerBound), through: limits.power.upperBound), or: .infeasible)
-        (self.input, self.speeds, self.scale, self.limits) = (input, slow...fast, scale, attainable)
+        let linear = try PointerError.require(ClosedRange.grid(from: limits.linear.lowerBound, through: limits.linear.upperBound), or: .infeasible)
+        let power = try PointerError.require(ClosedRange.grid(from: max(0, limits.power.lowerBound), through: limits.power.upperBound), or: .infeasible)
+        self.limits = Limits(
+            low: limits.low, ratio: limits.ratio, knee: limits.knee, rollOff: limits.rollOff, linear: linear, power: power, kneeSeparation: limits.kneeSeparation,
+            rollOffSeparation: limits.rollOffSeparation)
+        (self.input, self.speeds, self.scale) = (input, slow...fast, scale)
         try Range.positive.check(standard(slow))
     }
 
@@ -213,15 +242,7 @@ public struct CurveCalibration: Sendable {
     // --- [PROJECTION]
 
     public func projecting(_ edit: Edit, from original: Request) throws(PointerError) -> Projection {
-        var requested = original
-        var ordinate: Double?
-        switch edit {
-        case .low(let low): requested.low = low
-        case .ratio(let ratio): requested.ratio = ratio
-        case .knee(let speed, let value): (requested.knee, ordinate) = (speed, value)
-        case .rise(let rise): requested.rise = rise
-        case .rollOff(let speed): requested.rollOff = speed
-        }
+        let (requested, ordinate) = original.applying(edit)
         try Range.finite.check(requested.low, requested.ratio, requested.knee, requested.rollOff, ordinate)
         let knees = try kneeRange()
         let constrained =
@@ -230,6 +251,26 @@ public struct CurveCalibration: Sendable {
             case (_, let end?): try kneeRange(before: PointerError.require(rollOffRange(after: knees.lowerBound), or: .infeasible).clamping(end))
             }
         return try projection(for: requested, knee: constrained.clamping(requested.knee), knees: knees) { low in ordinate.map { $0 / low } ?? requested.ratio }
+    }
+
+    public func delivered(by request: Request) throws(PointerError) -> (curve: ParametricCurve, request: Request, limitingGain: Double?) {
+        let curve = try projecting(.low(request.low), from: request).encoded()
+        let reading = try reading(of: curve)
+        let measured = Request(low: reading.low, ratio: reading.ratio ?? 1, knee: reading.knee ?? request.knee, rise: reading.rise ?? request.rise, rollOff: reading.rollOff)
+        return (curve, measured, reading.limitingGain)
+    }
+
+    public func applying(_ edit: Edit, to request: Request) throws(PointerError) -> Request {
+        let accepted = try projecting(edit, from: request).accepted
+        let taken: Edit =
+            switch edit {
+            case .low: .low(accepted.low)
+            case .ratio: .ratio(accepted.ratio)
+            case .knee: .knee(at: accepted.knee)
+            case .rise: .rise(accepted.rise)
+            case .rollOff: .rollOff(accepted.rollOff)
+            }
+        return request.applying(taken).request
     }
 
     private func kneeRange(before rollOff: Double? = nil) throws(PointerError) -> ClosedRange<Double> {
@@ -302,18 +343,17 @@ public struct CurveCalibration: Sendable {
         let upper = base > 0 ? coefficients.clamping((gain - usable.lowerBound) / base) : coefficients.upperBound
         func attainableRatio(_ coefficient: Double) -> Double { ratios.clamping(1 + delta.scaled(by: coefficient, dividedBy: gain)) }
         let reachable = attainableRatio(lower)...attainableRatio(upper)
-        var requested = request
-        requested.ratio = try low == proposed ? desired : ratio(low).finite
-        let accepted = Request(low: low, ratio: reachable.clamping(requested.ratio), knee: knee, rise: rise, rollOff: rollOff)
+        let wanted = try low == proposed ? desired : ratio(low).finite
+        let accepted = Request(low: low, ratio: reachable.clamping(wanted), knee: knee, rise: rise, rollOff: rollOff)
         let increase = accepted.ratio - 1
         let coefficient = (lower...upper).clamping(increase.scaled(by: gain, dividedBy: delta))
         let exact = powers.clamping(rise.power(coefficient))
         let linear = usable.clamping(gain.addingProduct(-base, rise.coefficient(exact)))
         let terms = rise.terms(linear: linear, power: exact, knee: bend, rollOff: rollOff.map(standard) ?? 0)
-        var attainable = limits
-        (attainable.low, attainable.ratio, attainable.linear, attainable.power) = (lows, reachable, usable, powers)
-        attainable.knee = try rollOff.map { end throws(PointerError) in try kneeRange(before: end) } ?? knees
-        attainable.rollOff = rollOffs
+        let attainable = try Limits(
+            low: lows, ratio: reachable, knee: rollOff.map { end throws(PointerError) in try kneeRange(before: end) } ?? knees, rollOff: rollOffs, linear: usable, power: powers,
+            kneeSeparation: limits.kneeSeparation, rollOffSeparation: limits.rollOffSeparation)
+        let requested = Request(low: request.low, ratio: wanted, knee: request.knee, rise: rise, rollOff: request.rollOff)
         return try Projection(requested: requested, accepted: accepted, limits: attainable, parameters: ParametricCurve(terms), base: base, gain: gain)
     }
 
@@ -322,23 +362,23 @@ public struct CurveCalibration: Sendable {
     public func projecting(_ edit: Edit, from curve: ParametricCurve, reference: Double) throws(PointerError) -> (parameters: ParametricCurve, reading: Reading) {
         try Range.positive.check(reference)
         try PointerError.require(reference > slow, .singular)
-        let parameters: ParametricCurve
-        switch edit {
-        case .low(let low): parameters = try adjusting(curve, to: low, reference: nil)
-        case .ratio(let ratio): parameters = try adjusting(curve, to: ratio, reference: reference)
-        case .knee(let speed, nil):
-            let end = try curve.transition(.rollOff).map(self.speed(for:))
-            parameters = try curve.replacing(.knee, with: standard(kneeRange(before: end).clamping(speed.finite)))
-        case .rollOff(let speed):
-            let rollOff = try speed.map { speed throws(PointerError) in
-                let knee = try curve.transition(.knee).map(self.speed(for:)) ?? slow
-                let range = try PointerError.require(rollOffRange(after: knee), or: .infeasible)
-                return try standard(range.clamping(speed.finite))
+        let parameters =
+            switch edit {
+            case .low(let low): try adjusting(curve, to: low, reference: nil)
+            case .ratio(let ratio): try adjusting(curve, to: ratio, reference: reference)
+            case .knee(let speed, nil): try moving(.knee, of: curve, to: speed)
+            case .rollOff(let speed): try moving(.rollOff, of: curve, to: speed)
+            case .knee, .rise: throw PointerError.unsupportedDomain
             }
-            parameters = try curve.replacing(.rollOff, with: rollOff ?? 0)
-        case .knee, .rise: throw .unsupportedDomain
-        }
         return (parameters, try reading(of: parameters, reference: reference))
+    }
+
+    private func moving(_ term: ParametricCurve.Term, of curve: ParametricCurve, to speed: Double?) throws(PointerError) -> ParametricCurve {
+        let input = try speed.map { speed throws(PointerError) in
+            let range = try term == .knee ? kneeRange(before: curve.transition(.rollOff).map(self.speed(for:))) : rollOffRange(after: curve.transition(.knee).map(self.speed(for:)) ?? slow)
+            return try standard(PointerError.require(range, or: .infeasible).clamping(speed.finite))
+        }
+        return try curve.replacing(term, with: input ?? 0)
     }
 
     private func adjusting(_ curve: ParametricCurve, to requested: Double, reference: Double?) throws(PointerError) -> ParametricCurve {

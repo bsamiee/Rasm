@@ -17,7 +17,7 @@ struct ZoneTests {
     {
         var state = DesktopState.zoned()
         state.run(.zones(.assign(layout: ZoneLayout(name: "Rows", kind: .rows(count: 2), quickHotkey: 4), surface: primarySurface)))
-        expectNoDifference(state.run(.zones(.quickSwitch(hotkey: key, displayID: display))).toasts, named)
+        expectNoDifference(state.run(.zones(.quickSwitch(hotkey: key, displayID: display))).notices, named)
         expectNoDifference(state.displays.map { display in state.zones.layout(for: state.surfaceKey(for: display))?.name }, layouts)
     }
 
@@ -38,7 +38,7 @@ struct ZoneTests {
     ) {
         var state = DesktopState.zoned([WindowSnapshot(1, bundleID: "com.example.Browser")])
         state.perform(.execute(command: .place(.zone(index: 1)), target: .window(id: 1)))
-        _ = state.reduce(.windowObserved(WindowSnapshot(3, bundleID: bundleID, frame: CGRect(x: 50, y: 50, width: 300, height: 300))))
+        _ = state.reduce(.windowsObserved([WindowSnapshot(3, bundleID: bundleID, frame: CGRect(x: 50, y: 50, width: 300, height: 300))]))
         expectNoDifference(state.windows[3]?.frame, expected)
     }
 
@@ -46,9 +46,9 @@ struct ZoneTests {
         follows: Bool, expected: CGRect
     ) {
         var policy = DesktopPolicy.standard
-        policy.openWindowOnActiveMonitor = follows
+        policy.newWindowPlacement = follows ? .anchor(anchor: .center) : nil
         var state = DesktopState([], policy: policy)
-        _ = state.reduce(.windowObserved(WindowSnapshot(4, frame: CGRect(x: 2_000, y: 100, width: 400, height: 300), displayID: 2, spaceID: 20)))
+        _ = state.reduce(.windowsObserved([WindowSnapshot(4, frame: CGRect(x: 2_000, y: 100, width: 400, height: 300), displayID: 2, spaceID: 20)]))
         expectNoDifference(state.windows[4]?.frame, expected)
     }
 
@@ -67,7 +67,7 @@ struct ZoneTests {
         state.run(.zones(.edit(surface: primarySurface)))
         expectNoDifference(state.overlays.panel?.zoneEditor?.surface, primarySurface)
 
-        let edited = ZoneLayout(name: "Priority Focus", kind: .priorityGrid(count: 3), spacing: 12, quickHotkey: 1)
+        let edited = ZoneLayout(name: "Priority Focus", kind: .priorityGrid(count: 3), spacing: CGSize(width: 12, height: 8), quickHotkey: 1)
         state.run(.zones(.assign(layout: edited, surface: primarySurface)))
 
         expectNoDifference(state.interactionMode, .idle)

@@ -3,10 +3,12 @@ internal import Algorithms
 internal import AsyncAlgorithms
 public import CasePaths
 internal import Concurrency
+public import Containers
 public import CoreGraphics
 internal import Encoding
 public import Foundation
 internal import IdentifiedCollections
+internal import MacOSSPI
 public import Processes
 internal import Subprocess
 public import System
@@ -30,11 +32,7 @@ public import WindowServer
             init(ready: Bool) { self = ready ? .responding : .launching }
 
             init(stall source: StallSource, thread: Result<MainThread.Status, Errno>) {
-                self =
-                    switch thread {
-                    case .success(let state): .unresponsive(thread: state, source: source)
-                    case .failure(let cause): .unresponsive(thread: nil, source: source, threadFailure: AutomationError.system(cause))
-                    }
+                self = .unresponsive(thread: thread.success, source: source, threadFailure: thread.failure.map(AutomationError.system))
             }
         }
 
@@ -50,7 +48,7 @@ public import WindowServer
         public var prompting: Bool { windows.contains(where: \.prompting) }
     }
 
-    public struct Window: Encodable, Equatable, Sendable, CustomStringConvertible {
+    public struct Window: Editable, Encodable, Equatable, Identifiable, Sendable, CustomStringConvertible {
         private enum CodingKeys: CodingKey {
             case number
             case title
@@ -84,6 +82,7 @@ public import WindowServer
         public internal(set) var prompting = false
         public internal(set) var presented: Bool
 
+        public var id: CGWindowID { number }
         public var hidden: Bool { !onScreen && spaces.contains(where: \.shown) }
 
         public var description: String { title.map { title in "window \(AttributeScalar.text(title))" } ?? "window \(SIMD2(frame.minX, frame.minY).coordinates)" }
@@ -107,11 +106,9 @@ public import WindowServer
 }
 
 extension InstanceState {
-    public static let defaultReportBackoff: [Duration] = [.milliseconds(250), .milliseconds(500), .seconds(1)]
-
     static func lifetime(
         exits: some AsyncSequence<Result<ProcessExit, Errno>, Never> & Sendable, terminated: some AsyncSequence<Bool, Never> & Sendable, reportLookup: @escaping @Sendable () -> CrashReport?,
-        clock: some Clock<Duration> & Sendable, reportBackoff: [Duration] = defaultReportBackoff
+        clock: some Clock<Duration> & Sendable, reportBackoff: [Duration] = SessionPolicy.Timing().crashReportBackoff
     ) -> some AsyncSequence<Self, Never> & Sendable {
         let delayed = reportBackoff.async.prefix { delay in (try? await clock.sleep(for: delay)) != nil }
         let attempts = chain([Duration.zero].async, delayed)
@@ -164,19 +161,21 @@ extension InstanceState.Activity: Encodable {
 extension InstanceState.Activity {
     static func statusItemCounts(
         _ items: [pid_t: ServerConnection.StatusItems],
-        firstChild: @escaping @Sendable (Element) async throws(AccessibilityError) -> Element? = { item async throws(AccessibilityError) in try await item.children(range: 0..<1, priority: .low).first
+        firstChild: @escaping @Sendable (Element) async throws(AccessibilityError) -> Element? = { item async throws(AccessibilityError) in
+            try await item.requesting(priority: .low).children(range: 0..<1).first
         }
     ) async -> (observed: [ProcessInstance: Int], failure: AutomationError?) {
         let hosts = await items.values.concurrentMap { host async -> (counts: [ProcessInstance: Int], failures: [AutomationError]) in
             let owners = await host.elements.concurrentMap { item async -> Result<ProcessInstance, AutomationError> in
                 let child = await Result { () async throws(AccessibilityError) in try await firstChild(item) }
-                return child.flatMapError { error in error.isAbsent && error.cause != .missing && error.cause != .null ? .success(nil) : .failure(error) }.mapError(AutomationError.init).flatMap {
-                    child in (child ?? item).applicationProcess.map(Result.success) ?? .failure(.unanswered)
+                let isChildless = child.failure.map { error in error.isAbsent && error != .missing && error != .null } == true
+                return Result { () throws(AutomationError) in
+                    let drawing = try isChildless ? nil : child.mapError(AutomationError.init).get()
+                    return try AutomationError.require((drawing ?? item).applicationProcess, or: .unanswered)
                 }
             }
-            let counts = Dictionary(owners.lazy.compactMap { $0.success }.map { ($0, 1) }, uniquingKeysWith: +)
-            let failures = owners.compactMap { $0.failure }
-            return (counts, failures + [host.failure.map(AutomationError.init)].compactMap(\.self))
+            let counts = Dictionary(owners.lazy.compactMap(\.success).map { ($0, 1) }, uniquingKeysWith: +)
+            return (counts, owners.compactMap(\.failure) + [host.failure.map(AutomationError.init)].compactMap(\.self))
         }
         let counts = Dictionary(hosts.lazy.flatMap(\.counts).map { ($0.key, $0.value) }, uniquingKeysWith: max)
         return (counts, AutomationError(hosts.flatMap(\.failures)))
@@ -221,20 +220,15 @@ extension InstanceState.Window {
             var matched = row
             matched.title = named[id: row.number]?.title
             let peers = groups[row.frame, default: []].filter { $0.title == matched.title }
-            matched.remote =
-                switch peers.count {
-                case 2: peers.first { $0.ownerPID != owner }?.id
-                default: nil
-                }
+            matched.remote = peers.count == 2 ? peers.first { $0.ownerPID != owner }?.id : nil
             return matched
         }
     }
 
     static func servers(among rows: [Self], for owner: pid_t) throws(AutomationError) -> Set<pid_t> {
         try Set(rows.lazy.map(\.owner)).filter { server throws(AutomationError) in
-            switch server {
-            case owner: return true
-            default: do throws(Errno) { return try ProcessInstance.responsible(for: server) == owner } catch .noSuchProcess, .notPermitted { return false } catch { throw .system(error) }
+            do throws(Errno) { return try server == owner ? true : ProcessInstance.responsible(for: server) == owner } catch .noSuchProcess, .notPermitted { return false } catch {
+                throw .system(error)
             }
         }
     }
@@ -254,12 +248,8 @@ extension InstanceState.Window {
         let normal = CGWindowLevelForKey(.normalWindow)
         let windows = records.filter { record in record.level >= normal && !record.bounds.isEmpty }
         let displays = windows.contains { $0.spaceIDs?.isEmpty == false } ? connection.managedDisplays() : []
-        let placements: [(SpaceRecord.ID, (record: SpaceRecord, display: UUID?))] = displays.flatMap { display in
-            display.spaces.map { record in (record.id, (record: record, display: display.displayUUID)) }
-        }
-        let spaces = Dictionary(placements) { shared, next in (next.record, shared.display == next.display ? next.display : nil) }.mapValues { placed in
-            SpaceSnapshot(placed.record, display: placed.display)
-        }
+        let placements = displays.flatMap { display in display.spaces.map { record in (record.id, SpaceSnapshot(record: record, display: display.displayUUID)) } }
+        let spaces = Dictionary(placements) { shared, next in SpaceSnapshot(record: next.record, display: shared.display == next.display ? next.display : nil) }
         return windows.map { record in
             let placed = (record.spaceIDs ?? []).compactMap { id in spaces[id] }
             let shown = record.isOrderedIn && record.alpha > 0 && (placed.isEmpty || placed.contains(where: \.shown)) && record.tags.isDisjoint(with: [.hidden, .minimized])
@@ -310,20 +300,26 @@ public struct SpaceSnapshot: Encodable, Hashable, Sendable {
         case type
         case shown
         case display
+        case name
+        case owners
+        case level
+        case compatibilityID
     }
 
-    public let id: UInt64
-    public let type: SpaceRecord.TypeCode?
-    public let shown: Bool
+    public let record: SpaceRecord
     public let display: UUID?
 
-    init(_ record: SpaceRecord, display: UUID?) { (id, type, shown, self.display) = (record.id.rawValue, record.type, record.isOrderedIn, display) }
+    public var shown: Bool { record.isOrderedIn }
 
     public func encode(to encoder: any Encoder) throws(any Error) {
         var fields = encoder.container(keyedBy: CodingKeys.self)
-        try fields.encode(AttributeInteger(id), forKey: .id)
-        try fields.encodeIfPresent(type, forKey: .type)
+        try fields.encode(AttributeInteger(record.id.rawValue), forKey: .id)
+        try fields.encodeIfPresent(record.type, forKey: .type)
         try fields.encode(shown, forKey: .shown)
         try fields.encodeIfPresent(display, forKey: .display)
+        try fields.encodeIfPresent(record.name, forKey: .name)
+        try fields.encodeIfPresent(record.owners, forKey: .owners)
+        try fields.encodeIfPresent(record.level, forKey: .level)
+        try fields.encodeIfPresent(record.compatibilityID, forKey: .compatibilityID)
     }
 }

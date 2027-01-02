@@ -30,8 +30,7 @@ private struct ScrollPullStretch: ViewModifier {
 
     func body(content: Content) -> some View {
         content.visualEffect { [edge, distance = pull?.distances[edge] ?? 0] artwork, proxy in
-            let length = edge.isHorizontal ? proxy.size.width : proxy.size.height
-            return artwork.scaleEffect(1 + distance / max(1, length), anchor: edge.opposite.unitPoint)
+            artwork.scaleEffect(1 + distance / max(1, edge.oriented(proxy.size.width, proxy.size.height).0), anchor: edge.opposite.unitPoint)
         }
     }
 }

@@ -1,4 +1,5 @@
 internal import Algorithms
+private import CasePathsCore
 internal import Color
 public import Foundation
 internal import MemberwiseInit
@@ -13,9 +14,9 @@ public import SwiftUI
     public var presenceIndicatorScale: CGFloat = 1.0 / 3.0
     public var stackOverlap: CGFloat = 0.28
     public var overflowMinimumScaleFactor: CGFloat = 0.5
-    public var corners: CornerRadii.Tier = .pill
+    public var corners: CornerRadii.Tier = .capsule
     public var presenceAnchor: UnitPoint = .bottomTrailing
-    public var placeholderSymbol: String = "person.fill"
+    public var placeholderSymbol: SystemSymbol = SystemSymbol("person.fill")
     public var initialsDesign: Font.Design = .rounded
     public var fallbackLength: Int = 2
     public var presence: [Presence: StatusStyle] = [:]
@@ -71,10 +72,6 @@ public struct Avatar<Artwork: View>: View {
         self.artwork = artwork()
     }
 
-    public init(_ name: String, image: Image?, initials: String? = nil, presence: Presence? = nil, tint: AdaptiveColor? = nil, seed: String? = nil, diameter: CGFloat? = nil) where Artwork == Image {
-        self.init(name, initials: initials, presence: presence, tint: tint, seed: seed, diameter: diameter) { image?.resizable() }
-    }
-
     private var monogram: String {
         initials ?? (try? PersonNameComponents(name))?.formatted(.name(style: .abbreviated).locale(locale)) ?? name.prefix(max(0, sizing.theme.avatar.fallbackLength)).uppercased(with: locale)
     }
@@ -98,7 +95,7 @@ public struct Avatar<Artwork: View>: View {
             shape.fill(tint)
             switch (artwork, artwork == nil ? monogram : "") {
             case (let artwork?, _): artwork.scaledToFill().frame(width: size, height: size)
-            case (nil, ""): SystemSymbol(metrics.placeholderSymbol).resolved.image.font(.system(size: size * metrics.placeholderSymbolScale)).foregroundStyle(ink).accessibilityHidden(true)
+            case (nil, ""): metrics.placeholderSymbol.resolved.image.font(.system(size: size * metrics.placeholderSymbolScale)).foregroundStyle(ink).accessibilityHidden(true)
             case (nil, let monogram):
                 Text(verbatim: monogram).lineLimit(1).minimumScaleFactor(metrics.initialsMinimumScaleFactor).font(
                     .system(size: size * metrics.initialsFontScale, weight: .semibold, design: metrics.initialsDesign)
@@ -150,10 +147,9 @@ public struct AvatarStack<Person: Identifiable, Content: View>: View {
         let share = min(1, overlap?.nonnegativeFinite ?? metrics.stackOverlap.nonnegativeFinite ?? 0)
         let step = max(pixelLength, size - (size * share).rounded(toPixel: pixelLength))
 
-        switch count {
-        case 0: EmptyView()
-        default:
-            AvatarStrip(diameter: size, step: step, slots: slots) {
+        people.isEmpty
+            ? nil
+            : AvatarStrip(diameter: size, step: step, slots: slots) {
                 GeometryReader { geometry in
                     let available = (max(0, geometry.size.width - size) / step).rounded(.down) + 1
                     let fitting = min(slots, Int(exactly: available) ?? slots)
@@ -173,7 +169,6 @@ public struct AvatarStack<Person: Identifiable, Content: View>: View {
                     }
                 }
             }.environment(\.avatarDiameter, size).accessibilityElement(children: .contain)
-        }
     }
 }
 
@@ -208,7 +203,8 @@ private struct AvatarSizing: DynamicProperty {
             case .small: (.caption, spacing.sm)
             case .large: (.title3, spacing.md)
             case .extraLarge: (.title2, spacing.lg)
-            case .regular, _: (.body, spacing.sm)
+            case .regular: (.body, spacing.sm)
+            @unknown default: (.body, spacing.sm)
             }
         let size = theme.typography.font(for: metrics.role).resolve(in: fontContext).pointSize
         return (size + 2 * metrics.padding).positiveFinite ?? size

@@ -66,7 +66,7 @@ const open = Effect.fnUntraced(function* ({ application, documents = [], activat
         () => AutomationToolsError.of({ _tag: 'TargetPreempted' }, row.name),
     );
     const setTarget = (instance: Instance['instance']) => target.set(row, instance, revision, connection);
-    const starting = Struct.pick(options, ['arguments', 'environment', 'new', 'openParameters', 'within']);
+    const starting = Struct.pick(options, ['arguments', 'environment', 'new', 'presentation', 'openParameters', 'within']);
     const selected = starting.new === true ? Option.none<Instance['instance']>() : TargetState.decodeInstance(application);
     yield* Option.match(selected, {
         onNone: () => Effect.void,
@@ -77,7 +77,7 @@ const open = Effect.fnUntraced(function* ({ application, documents = [], activat
                 () => AutomationError.of({ _tag: 'notOpen' }, instance),
             ),
     });
-    const isPlain = Array.isReadonlyArrayEmpty(documents) && Array.isReadonlyArrayEmpty(starting.arguments ?? []) && Struct.keys(starting.environment ?? {}).length + Struct.keys(starting.openParameters ?? {}).length === 0;
+    const isPlain = starting.presentation === undefined && Array.isReadonlyArrayEmpty(documents) && Array.isReadonlyArrayEmpty(starting.arguments ?? []) && Struct.keys(starting.environment ?? {}).length + Struct.keys(starting.openParameters ?? {}).length === 0;
     const running = isPlain ? selected : Option.none<Instance['instance']>();
     const destination = selected.pipe(Option.bindTo('instance'), Option.getOrUndefined);
     yield* stillLatest;

@@ -89,10 +89,9 @@ extension EffectFrame {
             case (_, _, _): nil
             }
         }
-        return
-            if let x = texels(bounds.origin.x - whole.origin.x, bounds.size.width, whole.size.width, pitch.width, raster?.x),
-            let y = texels(bounds.origin.y - whole.origin.y, bounds.size.height, whole.size.height, pitch.height, raster?.y)
-        { (x.range, y.range, SIMD2(x.count, y.count)) } else { nil }
+        let x = texels(bounds.origin.x - whole.origin.x, bounds.size.width, whole.size.width, pitch.width, raster?.x)
+        let y = texels(bounds.origin.y - whole.origin.y, bounds.size.height, whole.size.height, pitch.height, raster?.y)
+        return x.flatMap { x in y.map { y in (x.range, y.range, SIMD2(x.count, y.count)) } }
     }
 
     public func points(_ length: EffectLength) -> Double { length.points + length.share * Double(min(bounds.width, bounds.height)) }

@@ -1,4 +1,6 @@
 internal import AppKit
+@unsafe @preconcurrency internal import ApplicationServices.HIServices
+@unsafe @preconcurrency internal import CoreFoundation
 internal import CustomDump
 internal import Processes
 internal import TestSupport
@@ -56,6 +58,22 @@ struct ElementSnapshotTests {
         expectNoDifference(page.nextOffset(requesting: limit), next)
     }
 
+    @Test func aStoppingBatchPreservesTheNativeFailureWithoutRetry() async throws {
+        let process = ProcessInstance(pid: 310, started: 41)
+        var calls = HostCalls.synthetic(process)
+        let options = Recorded<AXCopyMultipleAttributeOptions>()
+        calls.copyAttributes = { _, _, requested, _ in
+            options.append(requested)
+            return .attributeUnsupported
+        }
+        let client = AccessibilityClient(clock: HeldClock.stopped, calls: calls)
+        defer { await client.finish() }
+        let application = try client.application(process)
+        let request = ElementSnapshotRequest(attributes: [.title, .value], options: .stopOnError, retryingOmissions: true)
+        await #expect(throws: AccessibilityError.accessibility(.init(.attributeUnsupported))) { try await application.snapshot(request) }
+        expectNoDifference(options.elements, [.stopOnError])
+    }
+
     @Test func anElementThatChangedRoleRegainsTheAttributesItsOldRoleLeftOut() async throws {
         let roles = [NSAccessibility.Role.button, .textField, .textField]
         let calls = HostCalls.synthetic(process) { [reads] _, names in
@@ -63,7 +81,7 @@ struct ElementSnapshotTests {
             reads.append(names)
             return names.map { name in (name == .role ? role.rawValue : "typed") as NSString }
         }
-        let client = AccessibilityClient(clock: HeldClock.stopped, calls: calls)
+        let client = AccessibilityClient(policy: .init(roleCacheCapacity: 1), clock: HeldClock.stopped, calls: calls)
         defer { await client.finish() }
         let element = try client.application(process)
         let request = ElementSnapshotRequest(attributes: [.role, .title, .selectedText], rolesByAttribute: [.selectedText: [.textField]])

@@ -82,9 +82,9 @@ extension HostCalls {
                 case let process?: process
                 case nil: throw .noSuchProcess
                 }
-            }, presence: { process in living.contains(process) && !exit.isResolved ? .living : .gone }, exit: { _ async throws(Errno) in try await (exit.outcome() ?? .failure(.canceled)).get() },
+            }, presence: { process in living.contains(process) && !exit.isResolved ? .running : .absent }, exit: { _ async throws(Errno) in try await (exit.outcome() ?? .failure(.canceled)).get() },
             processes: { _ in (pid, pid) }, setTimeout: { _, _ in .success },
-            copyAttributes: { element, names, output in
+            copyAttributes: { element, names, _, output in
                 let requested = (names as? [String] ?? []).map(NSAccessibility.Attribute.init(rawValue:))
                 output = attributes(element, requested).map { $0 as CFArray }
                 return output == nil ? .noValue : .success

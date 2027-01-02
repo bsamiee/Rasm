@@ -1,4 +1,5 @@
 public import Accessibility
+internal import CasePathsCore
 public import Color
 public import Foundation
 internal import MemberwiseInit
@@ -37,18 +38,17 @@ public enum ControlProminence: Hashable, CaseIterable, Sendable {
         public var controlSize: ControlSize = .mini
         public var delay: Duration = .milliseconds(200)
         public var minimumDuration: Duration = .milliseconds(300)
-        public var stopSymbol: String = "xmark"
+        public var stopSymbol: SystemSymbol? = nil
         public var isCircular: Bool = true
     }
 
-    public static let standard = Self()
     public static let icon = Self(prominence: .subtle, failureSymbol: nil)
 
     public var prominence: ControlProminence = .standard
     public var surface: SurfaceStyle.Tier? = nil
     public var feedback: ControlFeedback = ControlFeedback()
     public var indicator: Indicator? = Indicator()
-    public var failureSymbol: String? = "exclamationmark.triangle"
+    public var failureSymbol: SystemSymbol? = SystemSymbol("exclamationmark.triangle")
     public var failureAnnouncementPriority: AttributeScopes.AccessibilityAttributes.AnnouncementPriorityAttribute.Value? = .high
 }
 
@@ -96,10 +96,11 @@ public struct SurfaceButtonStyle<Outline: Shape>: ButtonStyle {
         let appearance = self.appearance(for: configuration)
         let target = metrics.minimumDimension
         let isPressed = isEnabled && configuration.isPressed
-        let layout = isSquare ? AnyLayout(SquareControlLayout()) : AnyLayout(ZStackLayout())
-        let label = layout { configuration.label }.font(metrics.font).foregroundStyle(colors.foreground(colors[appearance.foreground])).padding(
-            .horizontal, isSquare ? metrics.padding.height : metrics.padding.width
-        ).padding(.vertical, metrics.padding.height).frame(minWidth: target, maxWidth: sizing == .flexible && !isSquare ? .infinity : nil, minHeight: target)
+        let (layout, inset, width): (AnyLayout, CGFloat, CGFloat?) =
+            isSquare ? (AnyLayout(SquareControlLayout()), metrics.padding.height, nil) : (AnyLayout(ZStackLayout()), metrics.padding.width, sizing == .flexible ? .infinity : nil)
+        let label = layout { configuration.label }.font(metrics.font).foregroundStyle(colors.foreground(colors[appearance.foreground])).padding(.horizontal, inset).padding(
+            .vertical, metrics.padding.height
+        ).frame(minWidth: target, maxWidth: width, minHeight: target)
         return Group {
             switch appearance.resting {
             case nil, .some(.wash):
@@ -118,31 +119,19 @@ public struct SurfaceButtonStyle<Outline: Shape>: ButtonStyle {
             case (.some(.destructive), _): .destructive
             case (.some(.confirm), .standard): .prominent
             case (_, .standard) where shortcut == .defaultAction: .prominent
-            default: presentation.prominence
+            case (_, let stated): stated
             }
-        let resting: SurfaceStyle.Tier? =
-            switch (explicitTier ?? presentation.surface, isEnabled, prominence) {
-            case (let explicit?, _, _): explicit
-            case (nil, _, .subtle): showsBorders ? .control(isInteractive: isEnabled) : nil
-            case (nil, false, _): .control(isInteractive: false)
-            case (nil, true, .destructive): .accent(colors.destructive)
-            case (nil, true, .prominent): appearsActive ? .accent() : .control()
-            case (nil, true, .standard): .control()
+        let active: SolvedColorScheme.Role = appearsActive ? .primary : .secondary
+        let (resting, ink): (SurfaceStyle.Tier?, SolvedColorScheme.Role) =
+            switch (isEnabled, prominence) {
+            case (let isInteractive, .subtle): (showsBorders ? .control(isInteractive: isInteractive) : nil, .secondary)
+            case (false, _): (.control(isInteractive: false), active)
+            case (true, .destructive): (.accent(colors.destructive), active)
+            case (true, .prominent): (appearsActive ? .accent() : .control(), active)
+            case (true, .standard): (.control(), active)
             }
-        let wash: SurfaceStyle.Tier? =
-            switch (isEnabled, configuration.isPressed, isHovered) {
-            case (true, true, _): presentation.feedback.pressed
-            case (true, false, true): presentation.feedback.hovered
-            default: nil
-            }
-        let foreground: SolvedColorScheme.Role =
-            switch (isEnabled, actionExecution, prominence) {
-            case (false, _, _): .disabled
-            case (true, .failed, _): .destructive
-            case (true, _, .subtle): .secondary
-            case (true, _, _): appearsActive ? .primary : .secondary
-            }
-        return (resting, wash, foreground)
+        let wash = configuration.isPressed ? presentation.feedback.pressed : isHovered ? presentation.feedback.hovered : nil
+        return (explicitTier ?? presentation.surface ?? resting, isEnabled ? wash : nil, !isEnabled ? .disabled : actionExecution.is(\.failed) ? .destructive : ink)
     }
 }
 
@@ -150,6 +139,19 @@ extension SurfaceButtonStyle where Outline == ConcentricRectangle {
     public init(tier: SurfaceStyle.Tier? = nil) {
         explicitTier = tier
         outline = nil
+    }
+}
+
+public struct AccessoryMenuStyle<Face: PrimitiveButtonStyle, Title: LabelStyle>: MenuStyle {
+    let face: Face
+    let title: Title
+    let indicator: Visibility
+    let order: MenuOrder
+    let fitting: Axis.Set
+
+    public func makeBody(configuration: Configuration) -> some View {
+        Menu(configuration).menuStyle(.button).buttonStyle(face).labelStyle(title).menuIndicator(indicator).menuOrder(order).fixedSize(
+            horizontal: fitting.contains(.horizontal), vertical: fitting.contains(.vertical))
     }
 }
 
@@ -166,9 +168,26 @@ extension SurfaceButtonStyle where Outline == ConcentricRectangle {
     }
 }
 
+private struct InheritedValue: ViewModifier {
+    let isInherited: Bool
+    let showsIndicator: Bool
+    let resetTitle: Text
+    let reset: (() -> Void)?
+
+    @Environment(\.theme) private var theme
+
+    func body(content: Content) -> some View {
+        let marker = theme.spacing.xs
+        content.opacity(isInherited ? theme.controls.disabledOpacity : 1).overlay(alignment: .leading) {
+            showsIndicator ? Circle().fill(.theme(.accent)).frame(width: marker, height: marker).padding(.leading, marker).accessibilityHidden(true) : nil
+        }.contextMenu { reset.map { Button(action: $0) { resetTitle } } }.accessibilityActions { reset.map { Button(action: $0) { resetTitle } } }.highPriorityGesture(
+            TapGesture().modifiers(theme.adjustment.reset).onEnded { reset?() }, isEnabled: reset != nil)
+    }
+}
+
 private struct SquareControlLayout: Layout {
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
-        let finiteProposal = ProposedViewSize(width: proposal.width.flatMap { width in width.isFinite ? width : nil }, height: proposal.height.flatMap { height in height.isFinite ? height : nil })
+        let finiteProposal = ProposedViewSize(width: proposal.width?.nonnegativeFinite, height: proposal.height?.nonnegativeFinite)
         let side =
             subviews.map { subview in
                 let size = subview.sizeThatFits(finiteProposal)
@@ -185,7 +204,7 @@ private struct SquareControlLayout: Layout {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension EnvironmentValues {
-    @Entry public var actionPresentation: ActionPresentation = .standard
+    @Entry public var actionPresentation = ActionPresentation()
     @Entry var actionHover: Bool?
     @Entry private var explicitButtonMetrics: ButtonMetrics?
     fileprivate var buttonOutline: ConcentricRectangle { configuredTheme.surfaceShape(.control) }
@@ -204,14 +223,36 @@ extension EnvironmentValues {
             case .small: (spacing.sm, spacing.xs, typography.subheadline)
             case .large: (spacing.lg, spacing.sm, typography.headline)
             case .extraLarge: (spacing.lg + spacing.xs, spacing.sm + spacing.xxs, typography.title3)
-            case .regular, _: (spacing.md, spacing.xs + spacing.xxs, typography.body)
+            case .regular: (spacing.md, spacing.xs + spacing.xxs, typography.body)
+            @unknown default: (spacing.md, spacing.xs + spacing.xxs, typography.body)
             }
         let height = Typography.lineHeight(of: font, in: fontResolutionContext).rounded(toPixel: pixelLength)
         return ButtonMetrics(font: font, padding: CGSize(width: horizontal, height: vertical), minimumDimension: max(spacing.xl, height + 2 * vertical))
     }
 }
 
-extension View { public func actionPresentation(_ presentation: ActionPresentation) -> some View { environment(\.actionPresentation, presentation) } }
+extension View {
+    public func actionPresentation(_ presentation: ActionPresentation) -> some View { environment(\.actionPresentation, presentation) }
+
+    public func inheritedValue(_ isInherited: Bool, showsIndicator: Bool? = nil, resetTitle: Text, reset: (() -> Void)?) -> some View {
+        modifier(InheritedValue(isInherited: isInherited, showsIndicator: showsIndicator ?? (reset != nil), resetTitle: resetTitle, reset: reset))
+    }
+}
+
+extension MenuStyle {
+    public static func accessory(indicator: Visibility = .hidden, order: MenuOrder = .automatic, fitting: Axis.Set = [.horizontal, .vertical]) -> Self
+    where Self == AccessoryMenuStyle<BorderlessButtonStyle, IconOnlyLabelStyle> { accessory(face: .borderless, title: .iconOnly, indicator: indicator, order: order, fitting: fitting) }
+
+    public static func accessory<Title: LabelStyle>(title: Title, indicator: Visibility = .hidden, order: MenuOrder = .automatic, fitting: Axis.Set = [.horizontal, .vertical]) -> Self
+    where Self == AccessoryMenuStyle<BorderlessButtonStyle, Title> { accessory(face: .borderless, title: title, indicator: indicator, order: order, fitting: fitting) }
+
+    public static func accessory<Face: PrimitiveButtonStyle>(face: Face, indicator: Visibility = .hidden, order: MenuOrder = .automatic, fitting: Axis.Set = [.horizontal, .vertical]) -> Self
+    where Self == AccessoryMenuStyle<Face, IconOnlyLabelStyle> { accessory(face: face, title: .iconOnly, indicator: indicator, order: order, fitting: fitting) }
+
+    public static func accessory<Face: PrimitiveButtonStyle, Title: LabelStyle>(
+        face: Face, title: Title, indicator: Visibility = .hidden, order: MenuOrder = .automatic, fitting: Axis.Set = [.horizontal, .vertical]
+    ) -> Self where Self == AccessoryMenuStyle<Face, Title> { Self(face: face, title: title, indicator: indicator, order: order, fitting: fitting) }
+}
 
 extension ButtonStyle where Self == SurfaceButtonStyle<ConcentricRectangle> {
     public static var surface: Self { Self() }

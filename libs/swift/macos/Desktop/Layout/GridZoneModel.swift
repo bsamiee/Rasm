@@ -4,6 +4,116 @@ internal import Encoding
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+public struct GridCell: Hashable, Codable, Sendable {
+    public enum Corner: String, Hashable, Codable, Sendable, CaseIterable {
+        case topLeft, topRight, bottomLeft, bottomRight
+
+        fileprivate var alignment: (offset: SIMD2<Int>, opposite: Self) {
+            switch self {
+            case .topLeft: (.zero, .bottomRight)
+            case .topRight: (SIMD2(1, 0), .bottomLeft)
+            case .bottomLeft: (SIMD2(0, 1), .topRight)
+            case .bottomRight: (SIMD2(1, 1), .topLeft)
+            }
+        }
+
+        public var opposite: Self { alignment.opposite }
+    }
+
+    public let columns: Int
+    public let rows: Int
+    public let column: Int
+    public let row: Int
+    public let columnSpan: Int
+    public let rowSpan: Int
+
+    public init(columns: Int = 1, rows: Int = 1, column: Int = 0, row: Int = 0, columnSpan: Int = 1, rowSpan: Int = 1) {
+        self.init(dimensions: SIMD2(columns, rows), origin: SIMD2(column, row), span: SIMD2(columnSpan, rowSpan))
+    }
+
+    public init(dimensions: SIMD2<Int>, origin: SIMD2<Int> = .zero, span: SIMD2<Int> = .init(repeating: 1)) {
+        let unit = SIMD2<Int>(repeating: 1)
+        let counts = pointwiseMax(dimensions, unit)
+        let start = origin.clamped(lowerBound: .zero, upperBound: counts &- unit)
+        let extent = span.clamped(lowerBound: unit, upperBound: counts &- start)
+        (columns, rows, column, row, columnSpan, rowSpan) = (counts.x, counts.y, start.x, start.y, extent.x, extent.y)
+    }
+
+    public init(from decoder: any Decoder) throws(any Error) {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        let defaults = Self()
+        try self.init(
+            columns: values.decode(forKey: .columns, default: defaults.columns), rows: values.decode(forKey: .rows, default: defaults.rows),
+            column: values.decode(forKey: .column, default: defaults.column), row: values.decode(forKey: .row, default: defaults.row),
+            columnSpan: values.decode(forKey: .columnSpan, default: defaults.columnSpan), rowSpan: values.decode(forKey: .rowSpan, default: defaults.rowSpan))
+    }
+
+    public var dimensions: SIMD2<Int> {
+        get { SIMD2(columns, rows) }
+        set { self = Self(dimensions: newValue, origin: origin, span: span) }
+    }
+
+    public var origin: SIMD2<Int> {
+        get { SIMD2(column, row) }
+        set { self = Self(dimensions: dimensions, origin: newValue, span: span) }
+    }
+
+    public var span: SIMD2<Int> {
+        get { SIMD2(columnSpan, rowSpan) }
+        set { self = Self(dimensions: dimensions, origin: origin, span: newValue) }
+    }
+
+    public var columnRange: Range<Int> { column..<(column + columnSpan) }
+    public var rowRange: Range<Int> { row..<(row + rowSpan) }
+    public var maximumSpan: SIMD2<Int> { dimensions &- origin }
+    public var opposite: Self { Self(dimensions: dimensions, origin: maximumSpan &- span, span: span) }
+
+    public var region: CGRect {
+        let counts = SIMD2<Double>(dimensions)
+        let (start, extent) = (SIMD2<Double>(origin) / counts, SIMD2<Double>(span) / counts)
+        return CGRect(x: start.x, y: start.y, width: extent.x, height: extent.y)
+    }
+
+    public static func cells(dimensions: SIMD2<Int>, span: SIMD2<Int> = .init(repeating: 1), stride: SIMD2<Int> = .init(repeating: 1)) -> [Self] {
+        let cell = Self(dimensions: dimensions, span: span)
+        let starts = { (axis: Int) in Array(Swift.stride(from: 0, through: cell.maximumSpan[axis] - cell.span[axis], by: max(1, stride[axis]))) }
+        return product(starts(1), starts(0)).map { row, column in Self(dimensions: cell.dimensions, origin: SIMD2(column, row), span: cell.span) }
+    }
+
+    public static func half(_ edge: Direction) -> Self {
+        let (dx, dy) = edge.step
+        return Self(columns: 1 + abs(dx), rows: 1 + abs(dy), column: max(0, dx), row: max(0, dy))
+    }
+
+    public func aligned(to corner: Corner) -> Self { Self(dimensions: dimensions, origin: corner.alignment.offset &* (dimensions &- span), span: span) }
+
+    public func contains(_ point: SIMD2<Int>) -> Bool { columnRange.contains(point.x) && rowRange.contains(point.y) }
+
+    public func moved(_ direction: Direction, by distance: Int = 1) -> Self? {
+        let (dx, dy) = direction.step
+        let start = origin &+ (SIMD2(dx, dy) &* distance)
+        let destination = Self(dimensions: dimensions, origin: start, span: span)
+        return destination.origin == start && destination.span == span ? destination : nil
+    }
+
+    public func adjacent(_ direction: Direction) -> Self? {
+        let (dx, dy) = direction.step
+        return moved(direction, by: abs(dx) * columnSpan + abs(dy) * rowSpan)
+    }
+
+    public func isAdjacent(to other: Self) -> Bool {
+        func touch(_ first: Range<Int>, _ second: Range<Int>) -> Bool { first.upperBound == second.lowerBound || second.upperBound == first.lowerBound }
+        return dimensions == other.dimensions
+            && (touch(columnRange, other.columnRange) && rowRange.overlaps(other.rowRange) || touch(rowRange, other.rowRange) && columnRange.overlaps(other.columnRange))
+    }
+
+    public func zones(in grid: GridZoneModel) -> [Int]? {
+        let isMatching = grid.columns == columns && grid.rows == rows
+        let covered: [Int]? = isMatching ? grid.cellZones[rowRange].flatMap { line in line[columnRange] } : nil
+        return covered.map { zones in Array(zones.filter { zone in zone >= 0 }.uniqued()) }
+    }
+}
+
 public struct GridZoneModel: Hashable, Codable, Sendable {
     private struct Region: Sendable {
         let rows: Range<Int>
@@ -103,16 +213,11 @@ public struct GridZoneModel: Hashable, Codable, Sendable {
         return weights.isEmpty ? [origin] : weights.lazy.reductions(0, +).map { edge in origin + edge / total * length }
     }
 
-    private func tracks(along axis: LayoutAxis) -> [Double] { axis == .horizontal ? columnWeights : rowWeights }
-
-    private func replacing(_ axis: LayoutAxis, tracks: [Double], cells: [[Int]]) -> Self {
-        switch axis {
-        case .horizontal: Self(rows: rowWeights, columns: tracks, cells: cells)
-        case .vertical: Self(rows: tracks, columns: columnWeights, cells: cells)
-        }
+    private func oriented(along axis: LayoutAxis) -> Self {
+        axis == .horizontal ? self : Self(rows: columnWeights, columns: rowWeights, cells: columnWeights.indices.map { column in cellZones.map { row in row[column] } })
     }
 
-    // --- [TEMPLATES] -------------------------------------------------------------------
+    // --- [TEMPLATES]
 
     public static func uniform(rows: Int, columns: Int) -> Self { Self(rows: max(1, rows), columns: max(1, columns)) }
 
@@ -135,46 +240,31 @@ public struct GridZoneModel: Hashable, Codable, Sendable {
         }
     }
 
-    // --- [EDITING] ---------------------------------------------------------------------
+    // --- [EDITING]
 
     public func splittingCell(_ zone: Int, along axis: LayoutAxis, fraction: Double, tolerance: Double = 1e-9) -> Self {
-        let regions = regions
-        switch regions[zone] {
-        case let region? where region.isFilled && fraction > 0 && fraction < 1:
-            let span = axis == .horizontal ? region.columns : region.rows
-            let weights = tracks(along: axis)
-            let edges = Self.boundaries(weights)
-            let target = edges[span.lowerBound] + (edges[span.upperBound] - edges[span.lowerBound]) * fraction
-            let tolerance = max(0, tolerance)
-            let split = span.dropFirst().partitioningIndex { target - edges[$0] <= tolerance }
-            func divided(with tracks: [Double]) -> Self {
-                let inserted = tracks.count != weights.count
-                let (rows, columns) = axis == .horizontal ? (rowWeights.indices, tracks.indices) : (tracks.indices, columnWeights.indices)
-                func source(_ index: Int, along direction: LayoutAxis) -> Int { inserted && axis == direction && index >= split ? index - 1 : index }
-                let cells = rows.map { row in
-                    let line = cellZones[source(row, along: .vertical)]
-                    return columns.map { column in
-                        let cell = line[source(column, along: .horizontal)]
-                        return cell == zone && (axis == .horizontal ? column : row) >= split ? regions.count : cell
-                    }
+        let grid = oriented(along: axis)
+        let regions = grid.regions
+        return regions[zone].flatMap { region -> Self? in
+            let (edges, fractions) = (Self.boundaries(grid.columnWeights), Self.fractions(grid.columnWeights))
+            let (start, end) = (edges[region.columns.lowerBound], edges[region.columns.upperBound])
+            let target = start + (end - start) * fraction
+            let split = region.columns.dropFirst().partitioningIndex { target - edges[$0] <= max(0, tolerance) }
+            let isAligned = split < region.columns.upperBound && edges[split] - target <= max(0, tolerance)
+            let halves = [target - edges[split - 1], edges[split] - target]
+            let tracks = isAligned ? grid.columnWeights : Array(fractions[..<(split - 1)]) + halves + fractions[split...]
+            let cells = grid.cellZones.map { row in
+                tracks.indices.map { column in
+                    let cell = row[isAligned || column < split ? column : column - 1]
+                    return cell == zone && column >= split ? regions.count : cell
                 }
-                return replacing(axis, tracks: tracks, cells: cells)
             }
-            switch split {
-            case span where edges[split] - target <= tolerance: return divided(with: weights)
-            case _ where edges[split - 1] < target && target < edges[split]:
-                var tracks = Self.fractions(weights)
-                tracks.replaceSubrange((split - 1)..<split, with: [target - edges[split - 1], edges[split] - target])
-                return divided(with: tracks)
-            default: return self
-            }
-        default: return self
-        }
+            let isDivided = region.isFilled && fraction > 0 && fraction < 1 && (isAligned || halves.allSatisfy { $0 > 0 })
+            return isDivided ? Self(rows: grid.rowWeights, columns: tracks, cells: cells).oriented(along: axis) : nil
+        } ?? self
     }
 
-    public func mergingZones(_ zones: some Sequence<Int>) -> Self { mergingZones(zones, selection: []).grid }
-
-    public func mergingZones(_ zones: some Sequence<Int>, selection: Set<Int>) -> (grid: Self, selection: Set<Int>) {
+    public func mergingZones(_ zones: some Sequence<Int>, selection: Set<Int> = []) -> (grid: Self, selection: Set<Int>) {
         let regions = regions
         let indices = 0..<regions.count
         let selected = Set(zones.lazy.filter(indices.contains))
@@ -189,68 +279,56 @@ public struct GridZoneModel: Hashable, Codable, Sendable {
     }
 
     public func movingDivider(along axis: LayoutAxis, dividerIndex divider: Int, normalizedPosition position: Double, minimumTrackFraction: Double = 0.05) -> Self {
-        let weights = tracks(along: axis)
+        let grid = oriented(along: axis)
+        var tracks = Self.fractions(grid.columnWeights)
         switch divider {
-        case weights.indices.dropLast() where position.isFinite:
-            var normalized = Self.fractions(weights)
-            let pair = normalized[divider] + normalized[divider + 1]
+        case tracks.indices.dropLast() where position.isFinite:
+            let pair = tracks[divider] + tracks[divider + 1]
             let minimum = min(pair / 2, max(.ulpOfOne, minimumTrackFraction))
-            let leading = min(max(position - normalized[..<divider].reduce(0, +), minimum), pair - minimum)
-            normalized[divider] = leading
-            normalized[divider + 1] = pair - leading
-            return replacing(axis, tracks: normalized, cells: cellZones)
+            let leading = min(max(position - tracks[..<divider].reduce(0, +), minimum), pair - minimum)
+            (tracks[divider], tracks[divider + 1]) = (leading, pair - leading)
+            return Self(rows: grid.rowWeights, columns: tracks, cells: grid.cellZones).oriented(along: axis)
         default: return self
         }
     }
 
-    public func deletingZone(_ zone: Int) -> Self {
-        zone < 0
-            ? self
-            : relabeling { cell in
-                switch cell {
-                case zone: -1
-                case ..<zone: cell
-                default: cell - 1
-                }
-            }
-    }
+    public func deletingZone(_ zone: Int) -> Self { zone < 0 ? self : relabeling { cell in cell == zone ? -1 : cell < zone ? cell : cell - 1 } }
 
     private func relabeling(_ relabel: (Int) -> Int) -> Self { Self(rows: rowWeights, columns: columnWeights, cells: cellZones.map { row in row.map(relabel) }) }
 
-    // --- [GEOMETRY] --------------------------------------------------------------------
+    // --- [GEOMETRY]
 
     public func dividers(along axis: LayoutAxis) -> [(index: Int, position: Double, crossPosition: Double)] {
-        let (weights, cross) = (tracks(along: axis), tracks(along: axis.opposite))
-        let (edges, crossEdges) = (Self.boundaries(weights), Self.boundaries(cross))
-        func zone(_ index: Int, _ track: Int) -> Int { axis == .horizontal ? cellZones[track][index] : cellZones[index][track] }
-        return weights.indices.dropLast().compactMap { index in
-            cross.indices.lazy.filter { track in zone(index, track) != zone(index + 1, track) }.max { first, second in cross[first] < cross[second] }.map { track in
-                (index, edges[index + 1], (crossEdges[track] + crossEdges[track + 1]) / 2)
+        let grid = oriented(along: axis)
+        let (edges, crossEdges) = (Self.boundaries(grid.columnWeights), Self.boundaries(grid.rowWeights))
+        return grid.columnWeights.indices.dropLast().compactMap { index in
+            grid.cellZones.indices.lazy.filter { row in grid.cellZones[row][index] != grid.cellZones[row][index + 1] }.max { lhs, rhs in grid.rowWeights[lhs] < grid.rowWeights[rhs] }.map { row in
+                (index, edges[index + 1], (crossEdges[row] + crossEdges[row + 1]) / 2)
             }
         }
     }
 
-    func resolved(in bounds: CGRect, gap: Double) -> [CGRect] {
+    func resolved(in bounds: CGRect, gap: CGSize) -> [CGRect] {
         let x = Self.boundaries(columnWeights, from: bounds.minX, length: bounds.width)
         let y = Self.boundaries(rowWeights, from: bounds.minY, length: bounds.height)
         let regions = regions
         let tiles = (0..<regions.count).map { index -> (rect: CGRect, shares: PaddingInsets)? in
-            switch regions[index] {
-            case let region? where region.isFilled:
+            regions[index].flatMap { region -> (rect: CGRect, shares: PaddingInsets)? in
                 let (left, right, top, bottom) = (region.columns.lowerBound, region.columns.upperBound, region.rows.lowerBound, region.rows.upperBound)
                 let shares = PaddingInsets(top: top == 0 ? 1 : 0.5, bottom: bottom == rows ? 1 : 0.5, left: left == 0 ? 1 : 0.5, right: right == columns ? 1 : 0.5)
-                return (CGRect(x: x[left], y: y[top], width: x[right] - x[left], height: y[bottom] - y[top]), shares)
-            default: return nil
+                return region.isFilled ? (CGRect(x: x[left], y: y[top], width: x[right] - x[left], height: y[bottom] - y[top]), shares) : nil
             }
         }
-        let limits = tiles.lazy.compactMap(\.self).map { rect, shares -> Double in min(Double(rect.width) / (shares.left + shares.right), Double(rect.height) / (shares.top + shares.bottom)) }
-        let gap = gap > 0 ? min(gap, limits.min() ?? 0) : 0
-        func remaining(_ length: CGFloat, shares: Double) -> CGFloat { gap >= length / shares ? 0 : length - gap * shares }
+        let fitted = tiles.lazy.compactMap(\.self).reduce(gap.nonnegative) { limit, tile in
+            let inset = tile.shares
+            return limit.capped(to: CGSize(width: tile.rect.width / (inset.left + inset.right), height: tile.rect.height / (inset.top + inset.bottom)))
+        }
+        func remaining(_ length: CGFloat, shares: Double, gap: CGFloat) -> CGFloat { gap >= length / shares ? 0 : length - gap * shares }
         return tiles.map { tile in
             tile.map { rect, shares in
                 CGRect(
-                    x: rect.minX + shares.left * gap, y: rect.minY + shares.top * gap, width: remaining(rect.width, shares: shares.left + shares.right),
-                    height: remaining(rect.height, shares: shares.top + shares.bottom))
+                    x: rect.minX + shares.left * fitted.width, y: rect.minY + shares.top * fitted.height, width: remaining(rect.width, shares: shares.left + shares.right, gap: fitted.width),
+                    height: remaining(rect.height, shares: shares.top + shares.bottom, gap: fitted.height))
             } ?? .zero
         }
     }

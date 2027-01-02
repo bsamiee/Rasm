@@ -5,163 +5,127 @@ internal import CasePaths
 internal import Concurrency
 internal import CoreGraphics
 internal import CoreHID
-internal import Desktop
 internal import Dispatch
 internal import Encoding
 internal import Foundation
 internal import InputMapping
+internal import Interface
 internal import Keyboard
 internal import OrderedCollections
 internal import Pointer
-internal import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 final class InputOutputSession {
-    private enum Hold {
-        case virtual(Set<Modifier>)
-        case modifiers(Set<Modifier>)
-        case event(InputTrigger, CGEvent)
-        case motion(Task<Void, Never>, scrolling: CGEventFlags?)
-
-        var modifiers: Set<Modifier> {
-            switch self {
-            case .virtual(let flags), .modifiers(let flags): flags
-            default: []
-            }
-        }
-
-        func holds(_ trigger: InputTrigger) -> Bool {
-            switch self {
-            case .event(let input, _): input == trigger
-            default: false
-            }
-        }
+    private struct Hold {
+        let id = UUID()
+        var modifiers: Set<Modifier> = []
+        var trigger: Trigger?
+        let finish: @MainActor (InputOutputSession, Session?, CGScrollPhase) throws(ActionError) -> Void
     }
 
     private var held: OrderedDictionary<UUID, Hold> = [:]
-    private var sticky: [UUID: Set<Modifier>] = [:]
-    private let source: CGEventSource? = {
-        let source = CGEventSource(stateID: .privateState)
-        source?.userData = Motion.tag
-        source?.localEventsSuppressionInterval = 0
-        source?.pixelsPerLine = Motion.pointsPerLine
-        return source
-    }()
-
     private var fallback = HeldKeys<UUID>()
+    private var modifiers: Set<Modifier> { Set(held.values.lazy.flatMap(\.modifiers)) }
+    private let source: Result<CGEventSource, PointerError> = Result { () throws(PointerError) in try CGEventSource.synthetic(taggedWith: Motion.tag, pointsPerLine: Motion.pointsPerLine) }
 
-    func send(_ action: ActionValue, _ context: ActionContext, in session: Session) async throws(ActionError) {
-        let press = context.press
-        let sustained = context.edge == .down && context.hold == .zero
-        let modifiers = context.modifiers.union(held.values.lazy.flatMap(\.modifiers))
-        switch action {
-        case .sticky(let flags):
-            try ActionError.require(!flags.isEmpty, .unavailable(action))
-            switch sticky.first(where: { $0.value == flags }) {
-            case let existing?:
-                sticky[existing.key] = nil
-                session.indicators.dismiss(existing.key)
-            case nil:
-                sticky[press] = flags
-                session.indicators.layer(flags.symbols, for: press)
-            }
-        case .capsLockLED(let enabled): try ActionError.require(session.keyboard.setCapsLockLED(enabled), .unavailable(action))
-        case .usage, .modifiers:
-            let key = action[case: \.usage].map { HIDUsage(page: $0.page, usage: $0.usage) }
-            let physical = key.flatMap(Modifier.flags(for:))
-            let latched = key != nil && physical == nil ? Set(sticky.values.joined()) : []
-            let flags = context.modifiers.union(action[case: \.modifiers] ?? []).union(latched)
-            let usages = Modifier.allCases.filter(flags.contains).map(\.usage) + [key].compactMap(\.self)
-            try ActionError.require(!usages.isEmpty, .unavailable(action))
-            switch key {
-            case _ where session.keyboard.hold(usages, for: press):
-                held[press] = .virtual(flags.union(physical?.modifiers ?? []))
-                switch key {
-                case .some where !latched.isEmpty: clearSticky(in: session)
-                default: break
-                }
-            case nil: try change(flags, for: press)
-            case .some: throw .unavailable(action)
-            }
-            try await complete(context, sustain: sustained, in: session)
+    func type(_ invocation: Actions.Invocation) async throws(ActionError) {
+        let (context, session) = (invocation.context, invocation.session)
+        let active = context.modifiers.union(modifiers)
+        let strokes: [Stroke]
+        let sustain: Bool
+        switch invocation.action {
         case .key(let chord):
-            let combined = KeyChord(chord.key, chord.modifiers.union(modifiers).union(sticky.values.joined()))
-            let strokes = try Result { try combined.strokes(on: KeyboardLayout.current()) }.mapError { ActionError.failed(action, $0) }.get()
-            clearSticky(in: session)
-            try await type(strokes, context, sustain: sustained, in: session)
-        case .text(let text):
-            let flags = CGEventFlags(modifiers.union(consumeSticky(in: session)))
-            let strokes = Stroke.typing(text).map { Stroke(code: $0.code, flags: $0.flags.union(flags), text: $0.text) }
-            try await type(strokes, context, sustain: false, in: session)
-        case .click(let button, let count):
-            let point = try ActionError.require(context.location ?? CGEvent(source: nil)?.location, or: .pointer)
-            let flags = CGEventFlags(modifiers.union(consumeSticky(in: session)))
-            try ActionError.require(count > 0, .unavailable(action))
-            try await (1...count).async.forEach { index async throws(ActionError) in
-                try ActionError.checkCancellation()
-                @MainActor func event(_ type: CGEventType) throws(ActionError) -> CGEvent {
-                    let made = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: button.cgMouseButton)
-                    let event = try ActionError.require(made, or: .unavailable(action))
-                    event.setIntegerValueField(.mouseEventClickState, value: Int64(index))
-                    return event
-                }
-                try await post(.button(button), down: event(button.eventTypes.down), up: event(button.eventTypes.up), flags: flags, context, sustain: sustained && index == count, in: session)
+            let combined = KeyChord(chord.key, chord.modifiers.union(active))
+            strokes = try Result { try combined.strokes(on: KeyboardLayout.current()) }.mapError { ActionError.failed(invocation.action, $0) }.get()
+            sustain = true
+        case .text(let text?):
+            let flags = CGEventFlags(active)
+            strokes = Stroke.typing(text.rawValue).map { Stroke(code: $0.code, flags: $0.flags.union(flags), text: $0.text) }
+            sustain = false
+        default: throw .unavailable(invocation.action)
+        }
+        try await strokes.enumerated().async.forEach { offset, stroke async throws(ActionError) in
+            try ActionError.checkCancellation()
+            try await self.post(
+                .keyCode(stroke.code), down: self.key(stroke, down: true), up: self.key(stroke, down: false), flags: stroke.flags.union(context.flags), context,
+                sustain: sustain && offset == strokes.count - 1, in: session)
+        }
+    }
+
+    func click(_ button: MouseButton, count: Int, for invocation: Actions.Invocation) async throws(ActionError) {
+        let context: ActionContext =
+            switch count {
+            case 1: invocation.context
+            default: .init(press: invocation.context.press, flags: invocation.context.flags)
             }
-        case .move, .scroll:
-            let flags = CGEventFlags(modifiers.union(consumeSticky(in: session)))
-            try await motion(action, context, flags: flags, in: session)
-        default: throw .unavailable(action)
+        let point = try ActionError.require(context.location ?? CGEvent(source: nil)?.location, or: .pointer)
+        try ActionError.require(count > 0, .unavailable(invocation.action))
+        let flags = pointerFlags(for: invocation)
+        let source = try source.mapError { ActionError.failed(invocation.action, $0) }.get()
+        try await (1...count).async.forEach { index async throws(ActionError) in
+            try ActionError.checkCancellation()
+            do {
+                let down = try source.mouseEvent(button, .down, at: point, clickCount: Int64(index))
+                let up = try source.mouseEvent(button, .up, at: point, clickCount: Int64(index))
+                try await self.post(.button(button), down: down, up: up, flags: flags, context, sustain: count == 1, in: invocation.session)
+            } catch { throw ActionError(error, during: invocation.action) }
         }
     }
 
-    func release(_ press: UUID, in session: Session, cancelling: Bool = false) throws(ActionError) {
-        switch sticky[press] {
-        case .some where cancelling:
-            sticky[press] = nil
-            session.indicators.dismiss(press)
-        default: break
-        }
-        switch held[press] {
-        case .modifiers: try change([], for: press)
-        case .virtual:
-            held[press] = nil
-            try ActionError.require(session.keyboard.hold([], for: press), .release(press))
-        case .motion(let task, let flags):
-            held[press] = nil
-            task.cancel()
-            switch flags {
-            case let flags?: try scroll(.zero, phase: cancelling ? .cancelled : .ended, flags: flags)
-            case nil: break
+    func move(_ vector: SIMD2<Double>, for invocation: Actions.Invocation) async throws(ActionError) {
+        let flags = pointerFlags(for: invocation)
+        try await motion(invocation.context, in: invocation.session, update: { owner, _ throws(ActionError) in try owner.move(vector, flags: flags) })
+    }
+
+    func scroll(_ vector: SIMD2<Double>, for invocation: Actions.Invocation) async throws(ActionError) {
+        let flags = pointerFlags(for: invocation)
+        try await motion(
+            invocation.context, in: invocation.session, finish: { owner, phase throws(ActionError) in try owner.scroll(.zero, phase, flags) },
+            update: { owner, phase throws(ActionError) in try owner.scroll(vector, phase, flags) })
+    }
+
+    private func pointerFlags(for invocation: Actions.Invocation) -> CGEventFlags { invocation.context.flags.union(CGEventFlags(modifiers)) }
+
+    // --- [LIFETIME]
+
+    func release(_ press: UUID, in session: Session?, phase: CGScrollPhase = .ended) throws(ActionError) { try held.removeValue(forKey: press)?.finish(self, session, phase) }
+
+    func releaseAll(in session: Session?) { held.keys.reversed().forEach { press in do { try release(press, in: session, phase: .cancelled) } catch { session?.report(error) } } }
+
+    private func hold(_ value: Hold, _ context: ActionContext, sustain: Bool, in session: Session) async throws(ActionError) {
+        let press = context.press
+        switch (context.edge, context.hold) {
+        case (.down, .zero) where sustain: held[press] = value
+        case (_, ...Duration.zero): try value.finish(self, session, .ended)
+        default:
+            held[press] = value
+            do { try await Task.sleep(for: context.hold) } catch {
+                try ActionError.require(held[press]?.id == value.id, .cancelled)
+                try release(press, in: session, phase: .cancelled)
+                throw .cancelled
             }
-        case .event(let trigger, let up):
-            held[press] = nil
-            switch trigger {
-            case _ where held.values.contains(where: { $0.holds(trigger) }): break
-            case .button:
-                up.location = CGEvent(source: nil)?.location ?? up.location
-                post(up, flags: up.flags)
-            default: post(up, flags: up.flags)
-            }
-        case nil: break
+            try ActionError.require(held[press]?.id == value.id, .cancelled)
+            try release(press, in: session)
         }
     }
 
-    func releaseAll(in session: Session?) {
-        switch session {
-        case let owner?:
-            held.keys.reversed().forEach { press in do { try release(press, in: owner, cancelling: true) } catch { owner.report(error) } }
-            clearSticky(in: owner)
-        case nil: break
+    // --- [KEYBOARD]
+
+    func press(_ requested: Set<Modifier>, for invocation: Actions.Invocation) async throws(ActionError) {
+        let (context, session) = (invocation.context, invocation.session)
+        let flags = context.modifiers.union(requested)
+        try ActionError.require(!flags.isEmpty, .unavailable(invocation.action))
+        switch (context.edge, session.keyboard.emit(.modifiers(requested), for: context)) {
+        case (.up, _), (.cancel, _): try invocation.release()
+        case (.down, true), (.pulse, true), (.change, true): return
+        case (.down, false), (.pulse, false), (.change, false):
+            let press = context.press
+            try change(flags, for: press)
+            let value = Hold(modifiers: flags) { owner, _, _ throws(ActionError) in try owner.change([], for: press) }
+            try await hold(value, context, sustain: true, in: session)
         }
     }
-
-    private func consumeSticky(in session: Session) -> Set<Modifier> {
-        defer { clearSticky(in: session) }
-        return Set(sticky.values.joined())
-    }
-
-    private func clearSticky(in session: Session) { exchange(&sticky, with: [:]).keys.forEach(session.indicators.dismiss) }
 
     private func change(_ flags: Set<Modifier>, for press: UUID) throws(ActionError) {
         var next = fallback
@@ -172,142 +136,118 @@ final class InputOutputSession {
                 case .pressed(let usage): (usage, true)
                 case .released(let usage): (usage, false)
                 }
-            let modifier = try ActionError.require(Modifier.allCases.first { $0.usage == usage }, or: .unavailable(.modifiers(flags)))
-            let event = CGEvent(keyboardEventSource: source, virtualKey: modifier.key.code, keyDown: down)
-            return try ActionError.require(event, or: .key(modifier.key.code))
+            let modifier = try ActionError.require(Modifier(usage: usage), or: .unavailable(.modifiers(flags)))
+            return try key(Stroke(code: modifier.key.code), down: down)
         }
         fallback = next
-        held[press] = flags.isEmpty ? nil : .modifiers(flags)
-        let combined = CGEventFlags(Set(held.values.lazy.flatMap(\.modifiers)))
-        events.forEach { post($0, flags: combined) }
-    }
-
-    private func type(_ strokes: [Stroke], _ context: ActionContext, sustain: Bool, in session: Session) async throws(ActionError) {
-        try await strokes.enumerated().async.forEach { offset, stroke async throws(ActionError) in
-            try ActionError.checkCancellation()
-            try await post(
-                .keyCode(stroke.code), down: key(stroke, down: true), up: key(stroke, down: false), flags: stroke.flags, context, sustain: sustain && offset == strokes.count - 1, in: session)
-        }
-    }
-
-    private func post(_ trigger: InputTrigger, down: CGEvent, up: CGEvent, flags: CGEventFlags, _ context: ActionContext, sustain: Bool, in session: Session) async throws(ActionError) {
-        let repeated = held.values.contains { $0.holds(trigger) }
-        switch trigger {
-        case .button where repeated: break
-        case .keyCode where repeated:
-            down.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
-            post(down, flags: flags)
-        default: post(down, flags: flags)
-        }
-        up.flags = flags
-        held[context.press] = .event(trigger, up)
-        try await complete(context, sustain: sustain, in: session)
-    }
-
-    private func complete(_ context: ActionContext, sustain: Bool, in session: Session) async throws(ActionError) {
-        switch context.edge {
-        case .down where sustain: return
-        default:
-            do { try await wait(context.hold) } catch {
-                try release(context.press, in: session, cancelling: true)
-                throw error
-            }
-            try ActionError.require(held[context.press] != nil, .cancelled)
-            try release(context.press, in: session)
-        }
+        let combined = CGEventFlags(modifiers).union(next.flags)
+        events.forEach { $0.deliver(combined) }
     }
 
     private func key(_ stroke: Stroke, down: Bool) throws(ActionError) -> CGEvent {
+        let source = try source.mapError { _ in ActionError.key(stroke.code) }.get()
         let event = try ActionError.require(CGEvent(keyboardEventSource: source, virtualKey: stroke.code, keyDown: down), or: .key(stroke.code))
-        switch stroke.text {
-        case .unicode(let text) where stroke.code == Key.unmappedCode:
-            let units = Array(text.utf16)
-            unsafe event.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
-        default: ()
-        }
+        let units: [UInt16]? =
+            switch stroke.text {
+            case .unicode(let text) where stroke.code == Key.unmappedCode: Array(text.utf16)
+            case .deadKey, .unicode, nil: nil
+            }
+        units?.write(to: event)
         return event
     }
 
-    private func motion(_ action: ActionValue, _ context: ActionContext, flags: CGEventFlags, in session: Session) async throws(ActionError) {
+    private func post(_ trigger: Trigger, down: CGEvent, up: CGEvent, flags: CGEventFlags, _ context: ActionContext, sustain: Bool, in session: Session) async throws(ActionError) {
+        let event: CGEvent?
+        switch (trigger, held.values.contains { $0.trigger == trigger }) {
+        case (.button, true): event = nil
+        case (.keyCode, true):
+            down.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
+            event = down
+        default: event = down
+        }
+        event?.deliver(flags)
+        let value = Hold(trigger: trigger) { owner, _, _ in
+            let final: CGEvent? =
+                switch owner.held.values.first(where: { $0.trigger == trigger }) {
+                case .some: nil
+                case nil: up
+                }
+            final?.location =
+                switch (trigger, sustain) {
+                case (.button, true): CGEvent(source: nil)?.location ?? up.location
+                default: up.location
+                }
+            final?.deliver(flags)
+        }
+        try await hold(value, context, sustain: sustain, in: session)
+    }
+
+    // --- [POINTER]
+
+    private func motion(
+        _ context: ActionContext, in session: Session, finish: (@MainActor (InputOutputSession, CGScrollPhase) throws(ActionError) -> Void)? = nil,
+        update: @escaping @MainActor (InputOutputSession, CGScrollPhase) throws(ActionError) -> Void
+    ) async throws(ActionError) {
         let press = context.press
-        let scrolling: CGEventFlags? =
-            switch action {
-            case .scroll: flags
-            default: nil
+        try release(press, in: session, phase: .cancelled)
+        let display: FramePacer.Target? =
+            switch context.hold {
+            case ...Duration.zero where context.edge != .down: nil
+            default: try ActionError.require(FramePacer.Target.best(for: nil), or: .pointer)
             }
-        try release(press, in: session, cancelling: true)
-        let sustained = context.edge == .down || context.hold > .zero
-        let screen = sustained ? NSScreen.screens.screen(at: NSEvent.mouseLocation) ?? NSScreen.main : nil
-        try ActionError.require(!sustained || screen != nil, .pointer)
-        try shift(action, flags: flags, phase: .began)
-        switch screen {
-        case let screen?:
-            let frames = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-            let link = DisplayLink(on: screen) { [ticks = frames.continuation] _, _ in ticks.yield() }
-            let task = Task { [weak self, weak session] in
-                defer { link.invalidate() }
-                do throws(ActionError) {
-                    try await frames.stream.forEach { _ async throws(ActionError) in
-                        try ActionError.checkCancellation()
-                        try self?.shift(action, flags: flags, phase: .changed)
-                    }
-                } catch .cancelled { return } catch {
-                    switch session {
-                    case let session?:
-                        session.report(error)
-                        do { try self?.release(press, in: session, cancelling: true) } catch { session.report(error) }
-                    case nil: break
-                    }
+        try update(self, .began)
+        switch display {
+        case let target?:
+            let frames = FramePacer { [weak self, weak session] _ in
+                do { try self?.advance(update) } catch {
+                    session?.report(error)
+                    do { try self?.release(press, in: session, phase: .cancelled) } catch { session?.report(error) }
                 }
             }
-            held[press] = .motion(task, scrolling: scrolling)
-            try await complete(context, sustain: context.hold == .zero, in: session)
-        case nil:
-            switch scrolling {
-            case let flags?: try scroll(.zero, phase: .ended, flags: flags)
-            case nil: break
+            frames.attach(to: target)
+            let value = Hold { owner, _, phase throws(ActionError) in
+                frames.stop()
+                try finish?(owner, phase)
             }
+            try await hold(value, context, sustain: true, in: session)
+        case nil: try finish?(self, .ended)
         }
     }
 
-    private func shift(_ action: ActionValue, flags: CGEventFlags, phase: CGScrollPhase) throws(ActionError) {
-        switch action {
-        case .move(let vector):
-            let point = try ActionError.require(CGEvent(source: nil)?.location, or: .pointer)
-            let button = held.values.reversed().firstNonNil { hold -> MouseButton? in
-                switch hold {
-                case .event(.button(let button), _): button
-                default: nil
+    private func advance(_ update: (InputOutputSession, CGScrollPhase) throws(ActionError) -> Void) throws(ActionError) { try update(self, .changed) }
+
+    private func move(_ vector: SIMD2<Double>, flags: CGEventFlags) throws(ActionError) {
+        let point = try ActionError.require(CGEvent(source: nil)?.location, or: .pointer)
+        let button = held.values.reversed().firstNonNil { $0.trigger?[case: \.button] }
+        let event: CGEvent
+        do {
+            let source = try source.get()
+            event =
+                switch button {
+                case let button?: try source.mouseEvent(button, .dragged, at: point)
+                case nil: try PointerError.require(CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left), or: .eventCreation)
                 }
-            }
-            let made = CGEvent(mouseEventSource: source, mouseType: button?.eventTypes.dragged ?? .mouseMoved, mouseCursorPosition: point, mouseButton: button?.cgMouseButton ?? .left)
-            let event = try ActionError.require(made, or: .unavailable(action))
-            _ = event.rewritePointer(from: point, by: CGVector(dx: vector.x, dy: vector.y))
-            post(event, flags: flags)
-        case .scroll(let vector): try scroll(vector, phase: phase, flags: flags)
-        default: throw .unavailable(action)
-        }
+        } catch { throw ActionError(error, during: .move(vector)) }
+        _ = event.rewritePointer(from: point, by: vector)
+        event.deliver(flags)
     }
 
-    private func scroll(_ vector: SIMD2<Double>, phase: CGScrollPhase, flags: CGEventFlags) throws(ActionError) {
+    private func scroll(_ vector: SIMD2<Double>, _ phase: CGScrollPhase, _ flags: CGEventFlags) throws(ActionError) {
         let action = ActionValue.scroll(vector)
         let x = try ActionError.require(Int64(exactly: vector.x.rounded()), or: .unavailable(action))
         let y = try ActionError.require(Int64(exactly: vector.y.rounded()), or: .unavailable(action))
-        let source = try ActionError.require(source, or: .unavailable(action))
-        do { try source.postScroll(SIMD2(x, y), phase: .direct(phase), flags: flags) } catch { throw .failed(action, error) }
+        do { try source.get().postScroll(SIMD2(x, y), phase: .direct(phase), flags: flags) } catch { throw ActionError(error, during: action) }
     }
+}
 
-    private func post(_ event: CGEvent, flags: CGEventFlags) {
-        event.flags = flags
-        event.timestamp = DispatchTime.now().uptimeNanoseconds
-        event.setIntegerValueField(.eventSourceUserData, value: Motion.tag)
-        event.post(tap: .cgSessionEventTap)
-    }
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-    private func wait(_ duration: Duration) async throws(ActionError) {
-        switch duration {
-        case ...Duration.zero: try ActionError.checkCancellation()
-        default: do { try await Task.sleep(for: duration) } catch { throw .cancelled }
-        }
+extension Array where Element == UInt16 { fileprivate func write(to event: CGEvent) { unsafe event.keyboardSetUnicodeString(stringLength: count, unicodeString: self) } }
+
+extension CGEvent {
+    fileprivate func deliver(_ modifiers: CGEventFlags) {
+        flags = modifiers
+        timestamp = DispatchTime.now().uptimeNanoseconds
+        post(tap: .cgSessionEventTap)
     }
 }

@@ -10,17 +10,27 @@ final class PanelDropReceiver: NSView {
         let onEnd: (@MainActor (Int, Bool) -> Void)?
     }
 
-    private final class Claim {
+    @MainActor private final class Drag {
         let sequence: Int
         let handling: Handling
         var operation: NSDragOperation = []
-        var pin: NotchSurfacePin?
+        private(set) var pin: NotchSurfacePin?
 
         init(sequence: Int, handling: Handling) { (self.sequence, self.handling) = (sequence, handling) }
+
+        func hold(_ next: NotchSurfacePin?, releasing refreshPointer: () -> Void) {
+            refreshPointer()
+            pin = next
+        }
+
+        func finish(isAccepted: Bool, releasing refreshPointer: () -> Void) {
+            hold(nil, releasing: refreshPointer)
+            handling.onEnd?(sequence, isAccepted)
+        }
     }
 
-    private var handling: Reference<Handling>?
-    private var claim: Claim?
+    private var handling: Handling?
+    private var drag: Drag?
     private let holdOpen: @MainActor () -> NotchSurfacePin?
     private let refreshPointer: @MainActor () -> Void
 
@@ -33,28 +43,19 @@ final class PanelDropReceiver: NSView {
     required init?(coder _: NSCoder) { nil }
 
     func install(_ next: Handling, for types: [NSPasteboard.PasteboardType]) {
-        handling = nil
-        finishDrag()
-        switch handling {
-        case .some: ()
-        case nil:
-            handling = Reference(next)
-            unregisterDraggedTypes()
-            registerForDraggedTypes(types)
-        }
+        let interrupted = retire(sequence: nil)
+        handling = next
+        unregisterDraggedTypes()
+        registerForDraggedTypes(types)
+        interrupted?.finish(isAccepted: false, releasing: refreshPointer)
     }
 
     override func hitTest(_: NSPoint) -> NSView? { nil }
 
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        let installation = handling
         finishDrag()
-        switch installation {
-        case let current? where current === handling && claim == nil:
-            claim = Claim(sequence: sender.draggingSequenceNumber, handling: current.value)
-            return admit(sender, by: \.accepts)
-        case .some, nil: return []
-        }
+        drag = handling.map { Drag(sequence: sender.draggingSequenceNumber, handling: $0) }
+        return admit(sender, by: \.accepts)
     }
 
     override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation { admit(sender) { handling in handling.updates ?? handling.accepts } }
@@ -63,47 +64,28 @@ final class PanelDropReceiver: NSView {
 
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
         let released = retire(sequence: sender.draggingSequenceNumber)
-        let isAdmitted = released.map { claim in !claim.operation.isEmpty && sender.draggingSourceOperationMask.isSuperset(of: claim.operation) } == true
+        let isAdmitted = released.map { drag in !drag.operation.isEmpty && sender.draggingSourceOperationMask.isSuperset(of: drag.operation) } == true
         let isAccepted = isAdmitted && released?.handling.performs(sender) == true
-        end(released, isAccepted: isAccepted)
+        released?.finish(isAccepted: isAccepted, releasing: refreshPointer)
         return isAccepted
     }
 
-    func finishDrag(sequence: Int? = nil) { end(retire(sequence: sequence), isAccepted: false) }
+    func finishDrag(sequence: Int? = nil) { retire(sequence: sequence)?.finish(isAccepted: false, releasing: refreshPointer) }
 
     private func admit(_ sender: any NSDraggingInfo, by decision: (Handling) -> @MainActor (any NSDraggingInfo) -> NSDragOperation) -> NSDragOperation {
-        let current = claim.flatMap { claim in claim.sequence == sender.draggingSequenceNumber ? claim : nil }
-        let operation = current.map { claim in decision(claim.handling)(sender).single(in: sender.draggingSourceOperationMask) } ?? []
-        switch current {
-        case let current? where current === claim:
-            current.operation = operation
-            let pin = operation.isEmpty ? nil : current.pin ?? holdOpen()
-            let released = exchange(&current.pin, with: current === claim ? pin : nil)
-            switch released {
-            case let released? where released !== current.pin:
-                refreshPointer()
-                released.invalidate()
-            case .some, nil: ()
-            }
-            return current === claim ? operation : []
-        case .some, nil: return []
-        }
+        let current = drag.flatMap { drag in drag.sequence == sender.draggingSequenceNumber ? drag : nil }
+        let operation = current.map { drag in decision(drag.handling)(sender).single(in: sender.draggingSourceOperationMask) } ?? []
+        let pin = operation.isEmpty || current !== drag ? nil : current?.pin ?? holdOpen()
+        let isHeld = current != nil && current === drag
+        current?.operation = operation
+        current?.hold(isHeld ? pin : nil, releasing: refreshPointer)
+        return isHeld ? operation : []
     }
 
-    private func retire(sequence: Int?) -> Claim? {
-        let retired = claim.flatMap { claim in sequence == nil || claim.sequence == sequence ? claim : nil }
-        claim = retired == nil ? claim : nil
+    private func retire(sequence: Int?) -> Drag? {
+        let retired = drag.flatMap { drag in sequence == nil || drag.sequence == sequence ? drag : nil }
+        drag = retired == nil ? drag : nil
         return retired
-    }
-
-    private func end(_ claim: Claim?, isAccepted: Bool) {
-        switch claim {
-        case let claim?:
-            refreshPointer()
-            claim.pin = nil
-            claim.handling.onEnd?(claim.sequence, isAccepted)
-        case nil: ()
-        }
     }
 }
 

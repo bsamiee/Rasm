@@ -3,6 +3,7 @@ internal import Algorithms
 internal import Concurrency
 public import CoreGraphics
 internal import CoreMedia
+internal import Dispatch
 internal import Encoding
 internal import Files
 public import Foundation
@@ -282,11 +283,11 @@ public enum ImageSource: Hashable, Sendable {
     }
 
     private func stored(_ index: Int?) async throws(RenderingError) -> StoredPicture {
-        try await OperationQueue.reading.run { () throws(RenderingError) in try withFrame(at: index, drawing: true) { frame throws(RenderingError) in try StoredPicture(frame, at: url) } }
+        try await readImage { () throws(RenderingError) in try withFrame(at: index, drawing: true) { frame throws(RenderingError) in try StoredPicture(frame, at: url) } }
     }
 
     private func reading<Value: Sendable>(_ stored: StoredPicture, _ body: @escaping @Sendable (SourceFrame) throws(RenderingError) -> Value) async throws(RenderingError) -> Value {
-        try await OperationQueue.reading.run { () throws(RenderingError) in
+        try await readImage { () throws(RenderingError) in
             try scope.withSecurityScope { () throws(RenderingError) in
                 try stored.frame.withLock { frame throws(RenderingError) in
                     defer { CGImageSourceRemoveCacheAtIndex(frame.source, frame.index) }
@@ -391,7 +392,7 @@ public enum ImageSource: Hashable, Sendable {
         }
     }
 
-    private func moment(of url: URL, at time: Duration, _ selection: Selection, within memory: PixelBudget) async throws(RenderingError) -> (image: CGImage, reservation: Reservation) {
+    @concurrent private func moment(of url: URL, at time: Duration, _ selection: Selection, within memory: PixelBudget) async throws(RenderingError) -> (image: CGImage, reservation: Reservation) {
         try await [url].withSecurityScope { () async throws(RenderingError) in
             let asset = AVURLAsset(url: url)
             let range = selection.range
@@ -404,29 +405,17 @@ public enum ImageSource: Hashable, Sendable {
             }
             let reservation = try await memory.reserve((selection.isWhole ? 1 : 2) * Int128(memory.admit(sizes)))
             try RenderingError.checkCancellation()
-            let answer = Deferred<CGImage, RenderingError>()
-            let request = Mutex(AVAssetImageGenerator(asset: asset))
-            request.withLock { generator in
+            let image = try await RenderingError.bridging(as: RenderingError.interrupted) {
+                let generator = AVAssetImageGenerator(asset: asset)
                 generator.appliesPreferredTrackTransform = true
                 generator.requestedTimeToleranceBefore = .zero
                 generator.requestedTimeToleranceAfter = .zero
                 generator.dynamicRangePolicy = range == .sdr ? .forceSDR : .matchSource
                 generator.maximumSize = selection.maximumSide.map { side in CGSize(width: side, height: side) } ?? .zero
-                generator.generateCGImagesAsynchronously(forTimes: [NSValue(time: CMTime(time))]) { _, image, _, result, error in
-                    switch (result, image) {
-                    case (.succeeded, let image?): answer.resolve(image)
-                    case (.cancelled, _): answer.resolve(with: .failure(.cancelled))
-                    default: answer.resolve(with: .failure(error.map { cause in RenderingError.interrupted(cause as NSError) } ?? .unreadable(url)))
-                    }
-                }
-            }
-            let outcome = await withTaskCancellationHandler {
-                await answer.wait()
-            } onCancel: {
-                request.withLock { generator in generator.cancelAllCGImageGeneration() }
+                return try await generator.image(at: CMTime(time)).image
             }
             try RenderingError.checkCancellation()
-            return (try outcome.get(), reservation)
+            return (image, reservation)
         }
     }
 
@@ -696,23 +685,12 @@ private struct SourceFrame {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension OperationQueue {
-    static let reading = {
-        let queue = OperationQueue()
-        queue.qualityOfService = .userInitiated
-        return queue
-    }()
-
-    func run<Value: Sendable>(_ work: @escaping @Sendable () throws(RenderingError) -> Value) async throws(RenderingError) -> Value {
+func readImage<Value: Sendable>(_ work: @Sendable () throws(RenderingError) -> Value) async throws(RenderingError) -> Value {
+    try await withTaskExecutorPreference(DispatchQueue.global(qos: .userInitiated)) { () throws(RenderingError) in
         try RenderingError.checkCancellation()
-        let answer = Deferred<Value, RenderingError>()
-        let operation = BlockOperation { answer.resolve(with: Result(catching: work)) }
-        return try await withTaskCancellationHandler { () async throws(RenderingError) in
-            addOperation(operation)
-            return try await answer.value()
-        } onCancel: {
-            operation.cancel()
-        }
+        let value = try work()
+        try RenderingError.checkCancellation()
+        return value
     }
 }
 

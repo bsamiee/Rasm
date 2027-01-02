@@ -73,9 +73,14 @@ struct LayoutsAndFeedbackTests {
     @Test func layersComeApartAboutTheMiddleOfTheirView() {
         let size = CGSize(width: 100, height: 60)
         let middle = CGPoint(x: 50, y: 30)
-        let placed = { (level: CGFloat, spread: LayerSpread) in LayerPlacement(spread: spread, level: level).effectValue(size: size) }
-        #expect(placed(1, LayerSpread()).isIdentity)
-        let (near, far) = (placed(1, LayerSpread(distance: 200)), placed(-1, LayerSpread(distance: 200)))
+        let placed = { (level: CGFloat, offset: DepthOffset) in LayerPlacement(offset: offset, level: level).effectValue(size: size) }
+        #expect(placed(1, DepthOffset()).isIdentity)
+        let translated = placed(2, DepthOffset(translation: CGSize(width: 4, height: -3)))
+        #expect(middle.applying(translated) == CGPoint(x: 58, y: 24))
+        let turned = placed(0, DepthOffset(roll: .degrees(90), anchor: .topLeading))
+        let rotated = CGPoint(x: 10, y: 0).applying(turned)
+        #expect(hypot(rotated.x, rotated.y - 10) < 1e-9)
+        let (near, far) = (placed(1, DepthOffset(distance: 200)), placed(-1, DepthOffset(distance: 200)))
         #expect([near, far].allSatisfy { placement in hypot(middle.applying(placement).x - 50, middle.applying(placement).y - 30) < 1e-9 })
         #expect(CGPoint.zero.applying(near).x < 0)
         #expect(CGPoint.zero.applying(far).x > 0)

@@ -12,24 +12,14 @@ internal import System
 // --- [TYPES] ---------------------------------------------------------------------------
 
 extension ApplicationSession {
-    struct EventReceipt: Sendable {
+    struct ProcessedEvent: Sendable {
         let userData: Int64
         let stateID: Int64
 
-        static func decode(_ fields: [NSAccessibility.NotificationUserInfoKey: AttributeValue<AXElementHandle>], from process: pid_t) -> Self? {
-            switch (
-                fields[.eventSourceProcessID]?.integer.flatMap(pid_t.init(exactly:)), fields[.eventSourceUserData]?.integer.flatMap(Int64.init(exactly:)),
-                fields[.eventSourceStateID]?.integer.flatMap(Int64.init(exactly:))
-            ) {
-            case (.some(process), let userData?, let stateID?): Self(userData: userData, stateID: stateID)
-            case (.some, _, _), (nil, _, _): nil
-            }
-        }
-
-        static func supported(_ answer: AttributeObservation<AXElementHandle>) throws(AccessibilityError) -> Bool {
-            switch answer {
-            case .refused(.attributeUnsupported), .refused(.noValue): false
-            default: try answer.requiredValue().flag.required()
+        init?(_ notification: ElementNotification<some Hashable & Sendable>, from process: pid_t = getpid()) {
+            switch notification.eventSource {
+            case (process, let userData, let stateID)?: (self.userData, self.stateID) = (userData, stateID)
+            case .some, nil: return nil
             }
         }
     }
@@ -39,25 +29,25 @@ extension ApplicationSession {
         let since: ContinuousClock.Instant
         var menu: (name: NSAccessibility.Notification, at: ContinuousClock.Instant)?
 
-        var createsSurface: Bool { includes(anyOf: passiveSessionNotifications) }
-        var changesFocus: Bool { names.contains(.focusedUIElementChanged) || includes(anyOf: windowSelectionNotifications) }
+        var createsSurface: Bool { includes(anyOf: .createsSurface) }
+        var changesFocus: Bool { names.contains(.focusedUIElementChanged) || includes(anyOf: .selectsWindow) }
         var changesContent: Bool { names.contains(.valueChanged) || names.contains(.selectedTextChanged) }
 
         func includes(anyOf asked: Set<NSAccessibility.Notification>) -> Bool { !names.isDisjoint(with: asked) }
 
         func followed(by later: Self) -> Self {
-            let visibility =
-                switch (menu, later.menu) {
-                case (let held?, let next?) where held.at > next.at: menu
-                default: later.menu ?? menu
-                }
-            return Self(names: names.union(later.names), since: max(since, later.since), menu: visibility)
+            Self(names: names.union(later.names), since: max(since, later.since), menu: [later.menu, menu].compactMap(\.self).max { first, second in first.at < second.at })
         }
     }
 
     struct NotificationBuffer: Sendable {
         var marks: OrderedDictionary<AXElementHandle, NotificationSummary> = [:]
         var announcements: [InstanceEvent.Change] = []
+
+        mutating func record(_ mark: NotificationSummary, on targets: [AXElementHandle], announcing announcement: InstanceEvent.Change?) {
+            marks.merge(targets.lazy.map { ($0, mark) }) { held, later in held.followed(by: later) }
+            announcements += [announcement].compactMap(\.self)
+        }
     }
 
     final class Channels: Sendable {
@@ -71,8 +61,8 @@ extension ApplicationSession {
         let updates = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let windowUpdates = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let live = Broadcast<Message>()
-        let eventReceipts = Broadcast<EventReceipt>()
-        let dragNotices = Broadcast<DragNotice>()
+        let processedEvents = Broadcast<ProcessedEvent>()
+        let dragNotifications = Broadcast<DragNotification>()
         let absorbing = Broadcast<Bool>()
         let windowAppeared = Broadcast<Void>()
         let demanded = Broadcast<Void>()
@@ -93,9 +83,9 @@ extension ApplicationSession {
             }
         }
 
-        func notices(of name: NSAccessibility.Notification) -> AsyncStream<Void> {
+        func signals(of name: NSAccessibility.Notification) -> AsyncStream<Void> {
             let stream = notifications.withLock { active -> AsyncStream<Void>? in
-                let source = active != nil && sessionNotifications.contains(name) ? active?.sources[name] ?? Broadcast<Void>() : nil
+                let source = active != nil && Set<NSAccessibility.Notification>.session.contains(name) ? active?.sources[name] ?? Broadcast<Void>() : nil
                 active?.sources[name] = source
                 return source?.stream(bufferingPolicy: .bufferingNewest(1))
             }
@@ -103,31 +93,19 @@ extension ApplicationSession {
         }
 
         func receive(_ notification: ElementNotification<AXElementHandle>, at instant: ContinuousClock.Instant) {
-            let (name, fields) = (notification.name, notification.fields)
-            switch (name, DragNotice.notifications[name]) {
-            case (.eventProcessed, _):
-                switch EventReceipt.decode(fields, from: getpid()) {
-                case let receipt?: notifications.withLock { $0 == nil ? nil : eventReceipts.enqueue([receipt]) }?()
-                case nil: ()
-                }
-            case (_, let notice?): notifications.withLock { $0 == nil ? nil : dragNotices.enqueue([notice]) }?()
+            let name = notification.name
+            switch (name, DragNotification.notifications[name]) {
+            case (.eventProcessed, _): ProcessedEvent(notification).flatMap { event in notifications.withLock { $0 == nil ? nil : processedEvents.enqueue([event]) } }?()
+            case (_, let drag?): notifications.withLock { $0 == nil ? nil : dragNotifications.enqueue([drag]) }?()
             case (_, nil):
-                let named: [AXElementHandle] = [NSAccessibility.NotificationUserInfoKey.uiElements, .remoteApplicationElements].flatMap(notification.elements)
+                let named = notification.elements() + notification.elements(.remoteApplicationElements)
                 let targets = name == .uiElementDestroyed || named.isEmpty ? [notification.element] + named : named
-                let message = name == .announcementRequested ? fields[.announcement]?.string : nil
-                let spoken = message.flatMap { text in text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text }
-                let announced = spoken.map { text in InstanceEvent.Change.announced(text: text, priority: fields[.priority]?.integer.flatMap(InstanceEvent.Change.Priority.level)) }
-                let mark: NotificationSummary =
-                    switch name {
-                    case .menuOpened, .menuClosed: NotificationSummary(names: [], since: instant, menu: (name, instant))
-                    default: NotificationSummary(names: [name], since: instant)
-                    }
+                let spoken = notification.announcement.flatMap { message in message.text.allSatisfy(\.isWhitespace) ? nil : message }
+                let announcement = spoken.map { message in InstanceEvent.Change.announced(text: message.text, priority: message.priority.flatMap(InstanceEvent.Change.Priority.init)) }
+                let changesMenu = name == .menuOpened || name == .menuClosed
+                let mark = NotificationSummary(names: changesMenu ? [] : [name], since: instant, menu: changesMenu ? (name, instant) : nil)
                 let deliver = notifications.withLock { active in
-                    active?.buffer.marks.merge(targets.lazy.map { ($0, mark) }) { held, later in held.followed(by: later) }
-                    switch announced {
-                    case let change?: active?.buffer.announcements.append(change)
-                    case nil: break
-                    }
+                    active?.buffer.record(mark, on: targets, announcing: announcement)
                     return active?.sources[name]?.enqueue([()])
                 }
                 deliver?()
@@ -157,8 +135,8 @@ extension ApplicationSession {
             demanded.finish()
             windowAppeared.finish()
             finished?.sources.values.forEach { $0.finish() }
-            eventReceipts.finish()
-            dragNotices.finish()
+            processedEvents.finish()
+            dragNotifications.finish()
             absorbing.finish()
             return finished?.buffer.announcements ?? []
         }

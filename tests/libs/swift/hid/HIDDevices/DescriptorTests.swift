@@ -1,5 +1,6 @@
 internal import CoreHID
 internal import CustomDump
+internal import Encoding
 internal import Foundation
 internal import Testing
 
@@ -27,13 +28,18 @@ private let damagedReports: [(items: String, offset: Int, cause: HIDConnection.D
     ("05 07 85 01 75 08 95 01 09 04 81 02 85 02 95 00 81 02 85 01 95 01 09 05 81 02", 16, .invalidExtent, 3)
 ]
 
+private let packedFields: [(items: String, report: String, value: Int64?)] = [
+    ("75 04 95 01 81 01 16 00 F8 26 FF 07 75 0C 81 02", "F0 FF", -1), ("75 04 95 01 81 01 15 00 26 FF 0F 75 0C 81 02", "F0 FF", 4_095), ("75 04 95 01 81 01 15 00 26 FF 0F 75 0C 81 02", "F0", nil),
+    ("15 00 25 01 75 41 95 01 81 02", "FF FF FF FF FF FF FF FF 00", nil)
+]
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct DescriptorTests {
     @Test func globalsResumeAtThePayloadBitOfEachDirectionAndReport() throws {
         let descriptor = HIDConnection.Descriptor(bytes: keyboardDescriptor)
         let fields = descriptor.fields
-        let layout = fields.map { field in [Int(field.reportID?.rawValue ?? 0), field.offset, field.size, field.count, field.usageCount, Int(field.flags)] }
+        let layout = fields.map { field in [Int(field.reportID?.rawValue ?? 0), field.offset, field.size, field.count, field.usageCount, Int(field.flags.rawValue)] }
         #expect(descriptor.failure == nil)
         expectNoDifference(fields.map(\.type), [.input, .input, .input, .output, .output, .input])
         expectNoDifference(layout, [[2, 0, 1, 3, 3, 2], [2, 3, 5, 1, 0, 1], [4, 0, 8, 1, 1, 0x46], [2, 0, 1, 2, 1, 2], [2, 2, 6, 1, 0, 1], [2, 8, 8, 6, 102, 0]])
@@ -51,12 +57,24 @@ struct DescriptorTests {
         #expect(fields[3].logicalMaximum == 1)
     }
 
+    @Test func resolutionMultipliersApplyOnlyWithinTheirLogicalCollection() throws {
+        let bytes = wire("05 01 09 01 A1 02 09 48 15 00 25 0F 35 01 45 10 75 08 95 01 B1 02 09 38 81 06 C0 09 30 81 06")
+        let descriptor = HIDConnection.Descriptor(bytes: bytes)
+        let value = HIDReport(type: .feature, id: nil, payload: Data([7]))
+        #expect(try descriptor.resolutionMultiplier(for: descriptor.fields[1], reports: [value]) == 8)
+        #expect(try descriptor.resolutionMultiplier(for: descriptor.fields[2], reports: [value]) == 1)
+        #expect(throws: DeviceError.unanswered) { try descriptor.resolutionMultiplier(for: descriptor.fields[1], reports: []) }
+    }
+
     @Test func siblingCollectionsOfTheSameUsageRetainDifferentAncestry() {
         let descriptor = HIDConnection.Descriptor(bytes: keyboardDescriptor)
         let button = HIDUsage(page: 9, usage: 1)
         expectNoDifference(
             descriptor.collections,
-            [.init(id: 0, parent: nil, usage: .genericDesktop(.keyboard), type: 1), .init(id: 1, parent: 0, usage: button, type: 2), .init(id: 2, parent: 0, usage: button, type: 2)])
+            [
+                .init(id: 0, parent: nil, usage: .genericDesktop(.keyboard), type: .known(.application)), .init(id: 1, parent: 0, usage: button, type: .known(.logical)),
+                .init(id: 2, parent: 0, usage: button, type: .known(.logical))
+            ])
         expectNoDifference(descriptor.fields.map { field in descriptor.ancestry(of: field).map(\.id) }, [[0, 1], [0, 1], [0, 2], [0], [0], [0]])
     }
 
@@ -65,7 +83,8 @@ struct DescriptorTests {
         let (buttons, leds, keys, capsLock) = (fields[0], fields[3], fields[5], HIDUsage.led(.capsLock))
         expectNoDifference((-1...3).map(buttons.usage(at:)), [nil, .init(page: 9, usage: 1), .init(page: 9, usage: 2), .init(page: 9, usage: 3), nil])
         expectNoDifference((0...2).map(leds.usage(at:)), [capsLock, capsLock, nil])
-        expectNoDifference([leds.positions(of: capsLock)?.first, leds.positions(of: capsLock)?.last, leds.positions(of: .led(nil))?.first], [0, 1, nil])
+        expectNoDifference(leds.positions(of: capsLock), [0..<2])
+        #expect(leds.positions(of: .led(nil)).isEmpty)
         expectNoDifference([0, 4, 101, 102].map(keys.usage(at:)), [.init(page: 7, usage: 0), .keyboardOrKeypad(.keyboardA), .init(page: 7, usage: 101), nil])
     }
 
@@ -76,6 +95,11 @@ struct DescriptorTests {
         #expect(field.logicalMaximum == 255)
         expectNoDifference((0...1).map(field.usage(at:)), [.keyboardOrKeypad(.keyboardA), .genericDesktop(.x)])
         #expect(descriptor.wireLength(.feature, id: nil) == 3)
+    }
+
+    @Test(arguments: packedFields) func aFieldAcrossBytesTakesItsSignFromItsLogicalMinimumAndNeverTruncates(items: String, report: String, value: Int64?) throws {
+        let field = try #require(HIDConnection.Descriptor(bytes: wire(items)).fields.last)
+        expectNoDifference(try field.value(at: 0, in: HIDReport(type: .input, id: nil, wireBytes: wire(report))), value)
     }
 
     @Test(arguments: malformedItems) func anIncompleteItemIdentifiesItsOriginalByteAndWithdrawsTheLayout(items: String, offset: Int, cause: HIDConnection.Descriptor.Failure.Cause) {
@@ -93,7 +117,7 @@ struct DescriptorTests {
     }
 
     @Test func aPageOnlyUsageMatchesAnySecondaryUsageOfThatPage() {
-        let descriptor = HIDConnection.Descriptor(bytes: Data(), usages: [.init(page: 0xFF43, usage: 0x0202)], primaryUsage: .genericDesktop(.mouse))
+        let descriptor = HIDConnection.Descriptor(bytes: Data(), .init(usages: [.init(page: 0xFF43, usage: 0x0202)], primaryUsage: .genericDesktop(.mouse)))
         let usages: [HIDUsage] = [.genericDesktop(.mouse), .init(page: 0xFF43, usage: nil), .init(page: 0xFF43, usage: 0x0202), .init(page: 0xFF43, usage: 1)]
         expectNoDifference(usages.map(descriptor.supports), [true, true, true, false])
     }

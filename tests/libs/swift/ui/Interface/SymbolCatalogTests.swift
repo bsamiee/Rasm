@@ -21,7 +21,7 @@ struct SymbolCatalogTests {
 
     @Test func eachPictureIsListedOnceInTheOrderOfTheSystem() {
         expectNoDifference(catalog.symbols.ids.elements, ["0.circle", "character.book.closed", "arrow.trianglehead.pull", "cloud", "cloud.fan", "heart"])
-        expectNoDifference(catalog["0.circle"]?.scripts, ["0.circle.ar"])
+        expectNoDifference(catalog["0.circle"]?.scripts.map(\.name), ["0.circle.ar"])
     }
 
     @Test(arguments: [("a.book.closed", "character.book.closed"), ("a.book.closed.rtl", "character.book.closed"), ("character.book.closed.rtl", "character.book.closed"), ("heart", "heart")])
@@ -30,6 +30,7 @@ struct SymbolCatalogTests {
     @Test func whatASymbolCanDoIsNoSubject() {
         expectNoDifference(catalog.categories.ids.elements, ["health"])
         expectNoDifference(catalog["heart"]?.categories, ["health"])
+        #expect(catalog["heart"]?.filled?.name == "heart.fill")
         #expect(catalog["heart"]?.takesVariableValue ?? false)
         #expect(catalog["heart"]?.isMulticolor ?? false)
     }

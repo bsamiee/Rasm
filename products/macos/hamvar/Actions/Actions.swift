@@ -1,301 +1,316 @@
-internal import AccessibilityControl
-internal import Algorithms
+internal import AppKit
 internal import Applications
 internal import AsyncAlgorithms
+internal import CasePaths
 internal import Concurrency
-internal import CoreAudio
 internal import CoreGraphics
+internal import Darwin
 internal import Desktop
 internal import Encoding
+internal import Files
 internal import Foundation
 internal import Host
 internal import IdentifiedCollections
 internal import InputMapping
 internal import Interface
-internal import Keyboard
-internal import NowPlaying
 internal import Observation
 internal import Processes
-internal import Subprocess
-internal import System
 internal import Tagged
-internal import UniformTypeIdentifiers
 internal import WindowControl
+internal import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-nonisolated enum ActionError: LocalizedError, CancellableError {
+@CasePathable nonisolated enum ActionError: LocalizedError, CancellableError {
     case cancelled
     case unavailable(ActionValue)
     case recursion(UUID)
     case failed(ActionValue, any Error)
     case key(CGKeyCode)
-    case release(UUID)
     case pointer
-    case selection
-    case window(CGPoint)
-    case waitingForWindow(String)
     case level(ActionValue.Level)
     case pointerLock(PointerLockReleaseReason?)
 
-    var errorDescription: String? {
-        switch self {
-        case .cancelled: "Action cancelled."
-        case .unavailable(let action): "\(action.title) is unavailable."
-        case .recursion(let id): "Macro \(id) calls itself."
-        case .failed(let action, let cause): "\(action.title) failed. \(cause.localizedDescription)"
-        case .key(let code): "Could not create a keyboard event for key \(code)."
-        case .release: "Could not release the virtual keyboard output."
-        case .pointer: "The pointer position is unavailable."
-        case .selection: "The selected text or its field changed."
-        case .window: "No matching window at the pointer."
-        case .waitingForWindow(let app): "No window became available for \(app)."
-        case .level(let target): "\(target.title) is unavailable."
-        case .pointerLock: "Could not lock the pointer."
+    init(_ error: any Error, during action: ActionValue) {
+        switch error {
+        case _ where Task.isCancelled || error.isCancellation: self = .cancelled
+        case let failure as Self: self = failure
+        default: self = .failed(action, error)
         }
+    }
+
+    var isCancellation: Bool { self.is(\.cancelled) || self[case: \.failed]?.1.isCancellation == true }
+    var failureReason: String? { self[case: \.failed]?.1.localizedDescription }
+
+    var errorDescription: String? {
+        let message: String.LocalizationValue =
+            switch self {
+            case .cancelled: "Action cancelled."
+            case .unavailable(let action): "\(action.descriptor.title) is unavailable."
+            case .recursion(let id): "Macro \(id.uuidString) calls itself."
+            case .failed(let action, _): "\(action.descriptor.title) failed."
+            case .key(let code): "Could not create a keyboard event for key \(code.formatted())."
+            case .pointer: "The pointer position is unavailable."
+            case .level(let target): "\(target.kind.title) is unavailable."
+            case .pointerLock: "Could not lock the pointer."
+            }
+        return String(localized: message)
     }
 }
 
 @Observable final class Actions {
     @ObservationIgnored private weak var session: Session?
     private var runs: [UUID: (press: UUID, run: ActionRun)] = [:]
+    @ObservationIgnored private var launches: [ActionValue.Kind: ActionRun] = [:]
     @ObservationIgnored private let output = InputOutputSession()
-    private nonisolated let menu: RingSession
+    @ObservationIgnored private var notices: [String: (text: String, expiry: Task<Void, Never>?)] = [:]
+    @ObservationIgnored private var sleeps: [UUID: Task<Void, Never>] = [:]
+    private let noticePress = UUID()
+    let shell = Shell()
+    private(set) var applicationNames: [String: String] = [:]
+    nonisolated let menu: RadialMenuActions
 
     var selectedStep: UUID?
     var selectedSlot: UUID?
     var application: String?
-    var isShowingRing: Bool { menu.presented }
+
+    private var display: Display.ID { NSScreen.screens.screen(at: NSEvent.mouseLocation)?.displayID ?? .main }
 
     func level(_ target: ActionValue.Level) async throws(ActionError) -> Double? {
         try await menu.finishEditing()
-        return try RingLevels.read(target)
+        return try await target.read(on: display)?.value
     }
 
-    init() { menu = RingSession() }
+    init() { menu = RadialMenuActions() }
 
     func attach(in session: Session) { self.session = session }
+
+    func observeApplications(in session: Session) async {
+        let applications = Observations {
+            Set(session.actionUses.compactMap { $0.action?[case: \.application]?.0?.rawValue }).union(session.store.macros.radialMenu.overrides.keys).union(
+                [session.motion.application, session.actions.application].compactMap(\.self))
+        }
+        await applications.removeDuplicates().forEach { identifiers in
+            let resolved = await Array(identifiers.async.compactMap { identifier in (try? await Installation.read(bundleIdentifier: identifier)).map { (identifier, $0.name) } })
+            self.applicationNames = Dictionary(uniqueKeysWithValues: resolved)
+        }
+    }
 
     func detach() {
         interrupt()
         session = nil
+        applicationNames = [:]
     }
 
     func interrupt() {
         exchange(&runs, with: [:]).values.forEach { $0.run.cancel() }
+        exchange(&launches, with: [:]).values.forEach { $0.cancel() }
+        exchange(&sleeps, with: [:]).values.forEach { $0.cancel() }
+        exchange(&notices, with: [:]).values.forEach { $0.expiry?.cancel() }
+        session?.indicators.dismiss(noticePress)
         menu.interrupt()
         output.releaseAll(in: session)
     }
 
-    func preview() {
-        Task.immediate { [weak session, menu, application] in
-            do { try await menu.receive(.init(), in: ActionError.require(session, or: .cancelled), application: application) } catch ActionError.cancelled { return } catch { session?.report(error) }
+    private func notify(_ notice: ActionValue.Notification, symbol: String) {
+        let id = notice.id
+        notices[id]?.expiry?.cancel()
+        switch (notice.text, notice.duration) {
+        case ("", _): notices[id] = nil
+        case (let text, let duration?) where duration > .zero:
+            notices[id] = (
+                text,
+                Task { [weak self] in
+                    do {
+                        try await Task.sleep(for: duration)
+                        try Task.checkCancellation()
+                        self?.notify(.init(id: id, text: ""), symbol: symbol)
+                    } catch { return }
+                }
+            )
+        case (let text, _): notices[id] = (text, nil)
+        }
+        let message = notices.keys.sorted().compactMap { notices[$0]?.text }.joined(separator: "\n")
+        switch message {
+        case "": session?.indicators.dismiss(noticePress)
+        default: session?.indicators.present(.init(.label(message, symbol), press: noticePress))
         }
     }
 
-    nonisolated func intercept(_ input: NormalizedInput) -> Bool { menu.intercept(input) }
+    func preview() {
+        launch(ActionValue.radialMenu.descriptor.kind) { [weak session, menu, application] () async throws(ActionError) in
+            try await menu.receive(.init(), in: ActionError.require(session, or: .cancelled), application: application)
+        }
+    }
+
+    func run(_ action: ActionValue) { launch(action.descriptor.kind) { [weak self] () async throws(ActionError) in try await ActionError.require(self, or: .cancelled).perform(action) } }
+
+    private func launch(_ kind: ActionValue.Kind, _ work: @escaping @MainActor () async throws(ActionError) -> Void) {
+        launches = launches.filter { $0.value.isRunning }
+        let run = launches[kind] ?? ActionRun()
+        launches[kind] = run
+        run.start(.restartLatest) { _ async throws(ActionError) in
+            try await work()
+        } onFailure: { [weak self] error in
+            self?.session?.report(error)
+        }
+    }
 
     func isRunning(_ id: UUID) -> Bool { runs[id]?.run.isRunning == true }
 
     func cancel(_ id: UUID) { runs.removeValue(forKey: id)?.run.cancel() }
 
-    var catalog: [ActionValue] {
-        let available = session?.devices.all.filter(\.canToggleConnection) ?? []
-        let (others, preferred) = available.partitioned { $0.id == session?.store.preferences.devices.favorite }
-        let devices = preferred + others
-        let connections = devices.map { device in device.isConnected ? ActionValue.disconnect(device.id.rawValue) : .connect(device.id.rawValue) }
-        return ActionValue.commands + connections
-    }
-
-    // --- [DISPATCH]
-
     func perform(_ action: ActionValue, in context: ActionContext = .init()) async throws(ActionError) {
-        let session = try ActionError.require(session, or: .cancelled)
-        switch (action, context.edge) {
-        case (.ring, _): try await menu.receive(context, in: session, application: session.motion.application)
-        case (.message, .up), (.message, .cancel): session.indicators.dismiss(context.press)
-        case (.sequence(let id), .cancel) where runs[id]?.press == context.press: cancel(id)
-        case (_, .up), (_, .cancel): try output.release(context.press, in: session, cancelling: context.edge == .cancel)
-        case (.sequence(let id), _):
-            let macros = session.store.preferences.macros.entries
-            let macro = try ActionError.require(macros[id: id]?.known, or: .unavailable(action))
-            let run = runs[id]?.run ?? ActionRun()
-            let started = run.start(macro.retrigger) { [weak self] _ async throws(ActionError) in
-                let owner = try ActionError.require(self, or: .cancelled)
-                try await owner.execute(macro.steps, from: macros, context: context, path: [id], in: session)
-            } onCompletion: { [weak self, weak run] outcome in
-                switch self?.runs[id] {
-                case let active? where active.run === run: self?.runs[id] = nil
-                default: break
-                }
-                switch outcome {
-                case .failure(.cancelled)?, .success?, nil: break
-                case .failure(let error)?: session.report(error)
-                }
-            }
-            runs[id] = started && run.isRunning ? (context.press, run) : runs[id]
-        default: try await deliver(action, context, in: session)
-        }
-    }
-
-    private func execute(
-        _ steps: [JSONDocument<Macro.Step>], from macros: IdentifiedArrayOf<JSONDocument<Macro>>, context: ActionContext, path: Set<UUID>, in session: Session
-    ) async throws(ActionError) {
-        try await steps.async.forEach { step async throws(ActionError) in
-            try ActionError.checkCancellation()
-            switch step.known.operation {
-            case .action(let action, let target, let modifiers, let hold):
-                let pulse = ActionContext(target: target ?? context.target, location: context.location, modifiers: context.modifiers.union(modifiers), hold: hold, device: context.device)
-                switch action {
-                case .sequence(let id):
-                    try ActionError.require(!path.contains(id), .recursion(id))
-                    let macro = try ActionError.require(macros[id: id]?.known, or: .unavailable(action))
-                    try await execute(macro.steps, from: macros, context: pulse, path: path.union([id]), in: session)
-                default: try await perform(action, in: pulse)
-                }
-            case .wait(let duration): do { try await Task.sleep(for: duration) } catch { throw .cancelled }
-            case .onlyIf(let condition, let children): try await execute(session.input.matches(condition) ? children : [], from: macros, context: context, path: path, in: session)
-            case .times(let count, let children):
-                let iterations = children.isEmpty ? 0 : max(0, count)
-                try await (0..<iterations).async.forEach { _ async throws(ActionError) in
-                    try await execute(children, from: macros, context: context, path: path, in: session)
-                    await Task.yield()
-                }
-            }
-        }
-    }
-
-    private func deliver(_ action: ActionValue, _ context: ActionContext, in session: Session) async throws(ActionError) {
-        try ActionError.checkCancellation()
+        let invocation = Invocation(session: try ActionError.require(session, or: .cancelled), action: action, context: context)
+        let descriptor = action.descriptor
         do {
-            switch action {
-            case .key, .usage, .modifiers, .sticky, .capsLockLED, .text, .click, .move, .scroll: try await output.send(action, context, in: session)
-            case .variable(let name, let value): session.input.setVariable(name, to: value)
-            case .message(let text): session.indicators.show(text, for: context.edge == .down ? context.press : nil)
-            case .status: session.indicators.status()
-            case .panel: session.navigation.open()
-            case .configuration(let name): try await session.store.select(name: name)
-            case .application(let bundle, let placement):
-                let app = try ActionError.require(await Installation.read(bundleIdentifier: bundle), or: .unavailable(action))
-                let timeout = await session.windows.settings.policy.windowReadinessTimeout
-                let launched = try await app.open(within: timeout, stateRestoration: .system)
-                switch placement {
-                case let placement?: try await place(placement, for: launched, within: timeout, with: session.windows)
-                case nil: break
-                }
-            case .file(let url), .url(let url): _ = try await Installation.open(url)
-            case .shortcut(let shortcut):
-                try ActionError.require(!shortcut.isEmpty, .unavailable(action))
-                try await session.shortcuts(["run", shortcut]).output(.discarded)
-            case .transformSelection(let shortcut):
-                try ActionError.require(!shortcut.isEmpty, .unavailable(action))
-                let run = session.shortcuts(["run", shortcut, "--output-type", UTType.utf8PlainText.identifier])
-                try await AccessibilityClient.withClient { client async throws(any Error) in
-                    let selection = try await client.focusedSelection()
-                    let replacement = try await run.output(input: .string(selection.text))
-                    try ActionError.checkCancellation()
-                    try ActionError.require(await selection.replace(with: replacement), .selection)
-                }
-            case .command(let command):
-                let shell = ProcessInfo.processInfo.environment["SHELL"].map { Executable.path(FilePath($0)) } ?? .name("sh")
-                try await Configuration(executable: shell, arguments: ["-c", command], platformOptions: .session(shutDownWithin: session.devices.timing.request)).output(.discarded)
-            case .window(let command): try await place(command, context, with: session.windows)
-            case .inputSource(let id):
-                let source = try ActionError.require(KeyboardLayout.InputSource.selectable.first { $0.id == id }, or: .unavailable(action))
-                try source.select()
-            case .system(let command): try await system(command, in: session)
-            case .level(let kind, let value):
-                try await menu.finishEditing(kind)
-                try await RingLevels.set(value, on: kind)
-            case .connect(let id), .disconnect(let id): try await session.devices.setConnected(action == .connect(id), for: .init(rawValue: id))
-            case .muteInput:
-                let controls = try AudioDevice.Route.input.current?.controls.get()
-                let control = controls?.first { $0.direction == .input && $0.isMuted != nil }
-                let muted = try ActionError.require(control?.isMuted?.get(), or: .unavailable(action))
-                session.indicators.muted(try await AudioDevice.setInputMuted(!muted))
-            case .sequence, .ring: throw ActionError.unavailable(action)
+            switch context.edge {
+            case .up, .cancel: try await descriptor.release(invocation)
+            case .down, .change, .pulse:
+                try ActionError.checkCancellation()
+                try await descriptor.run(invocation)
             }
-        } catch where Task.isCancelled || error is CancellationError { throw .cancelled } catch let error as ActionError { throw error } catch { throw .failed(action, error) }
+        } catch { throw ActionError(error, during: action) }
     }
 
-    private func place(_ placement: WindowCommand.Placement, for app: RunningApplication, within timeout: Duration, with windows: WindowController) async throws(any Error) {
-        let pid = app.process.pid
-        let failure = ActionError.waitingForWindow(app.displayName)
-        let id = try await Task.withDeadline(in: timeout, clock: ContinuousClock(), or: failure) { () async throws(ActionError) -> UUID in
-            let instance = await windows.snapshots().compactMap { snapshot in
-                snapshot.windows.lazy.filter { $0.pid == pid && $0.instance != nil && !$0.isHidden && !$0.isMinimized && !$0.isFullscreen }.min { candidate, current in
-                    (candidate.stackingOrder, candidate.mruRank) < (current.stackingOrder, current.mruRank)
-                }?.instance
-            }.first { _ in true }
-            try ActionError.checkCancellation()
-            return try ActionError.require(instance, or: failure)
+    struct Invocation {
+        let session: Session
+        let action: ActionValue
+        let context: ActionContext
+
+        var owner: Actions { session.actions }
+
+        func require<Value>(_ value: Value?) throws(ActionError) -> Value { try ActionError.require(value, or: .unavailable(action)) }
+
+        var output: InputOutputSession { owner.output }
+
+        func release() throws(ActionError) {
+            let phase: CGScrollPhase =
+                switch context.edge {
+                case .cancel: .cancelled
+                case .down, .up, .change, .pulse: .ended
+                }
+            try output.release(context.press, in: session, phase: phase)
         }
-        try ActionError.checkCancellation()
-        try app.requireLive()
-        _ = try await windows.execute(.place(placement), target: .instance(id: id))
-    }
 
-    private func place(_ command: WindowCommand, _ context: ActionContext, with windows: WindowController) async throws(any Error) {
-        let targets: [WindowTarget]
-        switch (context.target, command.requiresTargetWindow(shiftHeld: context.modifiers.contains(.shift))) {
-        case (.focused, _), (_, false): targets = [.focused]
-        case (.underPointer, true):
-            let point = try ActionError.require(context.location ?? CGEvent(source: nil)?.location, or: .pointer)
-            let selected: [WindowSnapshot]?
-            switch try await windows.hit(at: point) {
-            case .dockItem(let app?, let items):
-                let matched = items.filter { $0.pid == app.process.pid && $0.instance != nil }
-                try ActionError.require(!matched.isEmpty, .window(point))
-                selected =
-                    switch command {
-                    case .system(.minimize): matched.filter { !$0.isMinimized }
-                    case .system(.unminimize): matched.filter(\.isMinimized)
-                    default: Array(matched.prefix(1))
+        func emit() throws(ActionError) { try ActionError.require(session.keyboard.emit(action.descriptor.mapping.output, for: context), .unavailable(action)) }
+
+        func notify(_ notice: ActionValue.Notification) { owner.notify(notice, symbol: action.descriptor.symbol) }
+
+        func sleep(after delay: Duration) {
+            let request = UUID()
+            owner.sleeps[request] = Task { [weak owner, action] in
+                defer { owner?.sleeps[request] = nil }
+                do {
+                    try await Task.sleep(for: delay)
+                    try Task.checkCancellation()
+                    try SystemSleep.request()
+                } catch is CancellationError { return } catch { owner?.session?.report(ActionError(error, during: action)) }
+            }
+        }
+
+        func send(_ command: ActionValue.UserCommand) throws {
+            let path = command.endpoint ?? "/Library/Application Support/org.pqrs/tmp/user/\(geteuid())/user_command_receiver.sock"
+            try URL(filePath: path).localPath.sendDatagram(command.data)
+        }
+
+        func activate(_ history: ActionValue.RecentApplication) throws {
+            let running = RunningApplication.listed.filter { !$0.isTerminated && $0.bundleURL?.pathExtension == "app" }
+            let candidates = session.input.context.applications.compactMap { entry in
+                running.first { app in entry.executable.map { $0 == app.executableURL?.path(percentEncoded: false) } ?? (entry.identifier != nil && entry.identifier == app.bundleIdentifier) }.map {
+                    app in (entry, app)
+                }
+            }
+            let start = min(max(history.index, 0), max(0, candidates.count - 1))
+            let target = candidates.dropFirst(start).first { !history.excluding.matches([$0.0]) }
+            try RunningApplication(require(target?.1)).activate()
+        }
+
+        func position(_ target: ActionValue.Position) async throws {
+            func screen() throws -> CGRect {
+                switch target.screen {
+                case nil: return owner.display.bounds
+                case let index?:
+                    let screens = try Display.ids()
+                    try ActionError.require(screens.indices.contains(index), .unavailable(action))
+                    return screens[index].bounds
+                }
+            }
+            let frame: CGRect
+            switch target.relativeTo {
+            case .screen: frame = try screen()
+            case .focusedWindow:
+                let desktop = await session.windows.snapshot
+                let window = desktop.windows.first { $0.id == desktop.focusedWindowID }
+                switch (window, target.fallback) {
+                case (let window?, _): frame = window.frame
+                case (nil, .screen): frame = try screen()
+                case (nil, .stay): return
+                }
+            }
+            try DesktopCursor.warp(to: CGPoint(x: frame.minX + target.x.offset(in: frame.width), y: frame.minY + target.y.offset(in: frame.height)))
+        }
+
+        func radialMenu() async throws(ActionError) { try await owner.menu.receive(context, in: session, application: session.motion.application) }
+
+        func set(_ level: ActionValue.Level, to value: Double) async throws {
+            try await owner.menu.finishEditing(level)
+            try await level.source(on: owner.display).set(Float(ActionValue.Level.scale.fraction(of: value)))
+        }
+
+        func open(_ identifier: String, placement: WindowCommand.Placement? = nil) async throws {
+            let limit = await session.windows.settings.policy.windowReadinessTimeout
+            let installation = try require(await Installation.read(bundleIdentifier: identifier))
+            _ = try await installation.open(within: limit, stateRestoration: .system)
+            let place = placement.map { placement in { try await session.windows.execute(.place(placement), on: .application(bundleID: installation.identifier), waiting: limit) } }
+            _ = try await place?()
+        }
+
+        func execute(_ command: WindowCommand, target: WindowTarget?) async throws {
+            try await session.windows.execute(
+                command, on: target ?? (context.target == .underPointer ? .underCursor(point: context.location) : .focused), modifiers: context.modifiers, hit: context.hit)
+        }
+
+        func finish(_ id: Tagged<MacroSettings, UUID>) throws(ActionError) {
+            switch (context.edge, owner.runs[id.rawValue]?.press) {
+            case (.cancel, let press?) where press == context.press: owner.cancel(id.rawValue)
+            case (.cancel, _), (.up, _), (.down, _), (.change, _), (.pulse, _): try release()
+            }
+        }
+
+        func play(_ id: Tagged<MacroSettings, UUID>) throws(ActionError) {
+            let macros = session.store.macros.entries
+            let macro = try require(macros[id: id.rawValue]?.known)
+            owner.runs = owner.runs.filter { $0.value.run.isRunning }
+            let run = owner.runs[macro.id]?.run ?? ActionRun()
+            run.start(macro.retrigger) { [weak owner, session, context] _ async throws(ActionError) in
+                let owner = try ActionError.require(owner, or: .cancelled)
+                owner.runs[macro.id] = (context.press, run)
+                try await macro.play(
+                    target: context.target, flags: context.flags, reference: { $0[case: \.sequence]?.rawValue }, resolve: { macros[id: $0]?.known }, matches: session.input.router.matches,
+                    failure: { problem -> ActionError in
+                        switch problem {
+                        case .cancelled: .cancelled
+                        case .missing(let missing): .unavailable(.sequence(.init(rawValue: missing)))
+                        case .recursion(let cycle): .recursion(cycle)
+                        }
                     }
-            case .menuBar: selected = nil
-            case .titleBar(let item, _), .content(let item), .control(let item), .window(let item): selected = [item]
-            case .dockItem(nil, _), nil: throw ActionError.window(point)
+                ) { output, target async throws(ActionError) in
+                    let pulse = ActionContext(target: target, location: context.location, hit: context.hit, flags: output.flags, hold: output.hold, device: context.device)
+                    try await owner.perform(output.action, in: pulse)
+                }
+            } onFailure: { [weak owner] error in
+                owner?.session?.report(error)
             }
-            targets = try selected?.map { item throws(ActionError) in .instance(id: try ActionError.require(item.instance, or: .window(point))) } ?? [.focused]
-        }
-        try await targets.async.forEach { target async throws(WindowControlError) in _ = try await windows.execute(command, target: target, modifiers: context.modifiers) }
-    }
-
-    private func system(_ command: ActionValue.System, in session: Session) async throws(any Error) {
-        switch command {
-        case .missionControl: try await perform(.key(.init(.special(.missionControl))))
-        case .expose: try await perform(.key(.init(.special(.down), [.control])))
-        case .screenshot: try await perform(.key(.init(Key("5"), [.command, .shift])))
-        case .lock: try await perform(.key(.init(Key("q"), [.command, .control])))
-        case .sleep: try SystemSleep.request()
-        case .mute:
-            try await menu.finishEditing(.volume)
-            let output = try ActionError.require(AudioOutput.current, or: .level(.volume))
-            _ = try await output.apply(.toggleMute)
-        case .pause: try await session.playback.control(.pause)
-        case .resume: try await session.playback.control(.resume)
-        case .skipBack, .skipForward:
-            let seconds = session.store.preferences.indicators.skip
-            try await session.playback.control(.skip(by: .seconds(command == .skipBack ? -seconds : seconds)))
         }
     }
-
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension Session {
-    func shortcuts(_ arguments: Arguments) -> Configuration { Configuration(executable: .name("shortcuts"), arguments: arguments, platformOptions: .session(shutDownWithin: devices.timing.request)) }
-}
-
-extension ActionValue {
-    static let commands: [Self] = { () -> [Self] in
-        let windows = SystemWindowCommand.allCases.map { Self.window(.system(command: $0)) }
-        let directions = Direction.allCases.map { Self.window(.display(.direction(direction: $0))) }
-        let app: [Self] = [
-            .panel, .ring, .status, .muteInput, .window(.display(.next)), .window(.display(.previous)), .window(.space(.next)), .window(.space(.previous)), .window(.moveToSpace(.next)),
-            .window(.moveToSpace(.previous))
-        ]
-        return app + directions + windows + System.allCases.map(Self.system) + WindowCommandEntity.catalog.map { Self.window($0.command) }
-    }().uniqued(on: \.self)
+nonisolated extension MappingAction.Coordinate {
+    fileprivate func offset(in length: CGFloat) -> CGFloat {
+        switch self {
+        case .points(let value): CGFloat(value)
+        case .percent(let percent): (length.rounded(.towardZero) * CGFloat(percent) / 100).rounded(.towardZero)
+        }
+    }
 }

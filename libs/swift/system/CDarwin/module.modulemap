@@ -1,10 +1,13 @@
 module CDarwin {
-    module Backtrace { header "backtrace.h" export * }
-    module DiskArbitration { header "disk_arbitration.h" link framework "DiskArbitration" export * }
-    module HID { header "hid.h" export * }
+    module Backtrace { header "backtrace.h" }
+    module Bundle { header "bundle.h" }
+    module CoreAudio { header "core_audio.h" }
+    module DiskArbitration { header "disk_arbitration.h" link framework "DiskArbitration" }
+    module HID { header "hid.h" }
     explicit module IOBluetooth { header "io_bluetooth.h" }
-    module IOMessage { header "io_message.h" export * }
-    module PowerSources { header "power_sources.h" link framework "IOKit" export * }
-    module Quarantine { header "quarantine.h" export * }
-    module Responsibility { header "responsibility.h" export * }
+    module IOMessage { header "io_message.h" }
+    module PowerSources { header "power_sources.h" link framework "IOKit" }
+    module Process { header "process.h" }
+    module Quarantine { header "quarantine.h" link framework "Security" }
+    module Responsibility { header "responsibility.h" }
 }

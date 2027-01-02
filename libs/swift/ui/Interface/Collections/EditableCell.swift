@@ -12,7 +12,7 @@ struct CellEdit<Value: Equatable>: Equatable {
 
     mutating func type(_ typed: String, over value: Value, shown: String) { self = typed == shown ? Self() : Self(text: typed, origin: origin ?? value) }
 
-    @MainActor mutating func commit<Format: ParseableFormatStyle>(to value: Binding<Value>, as format: Format, rule: FieldRule<Value>?, submitting: Bool = true)
+    @discardableResult @MainActor mutating func commit<Format: ParseableFormatStyle>(to value: Binding<Value>, as format: Format, rule: FieldRule<Value>?, submitting: Bool = true) -> Bool
     where Format.FormatInput == Value, Format.FormatOutput == String {
         let current = value.wrappedValue
         let refused = FieldValidation.invalid(Text(.enterAValidValue))
@@ -33,6 +33,7 @@ struct CellEdit<Value: Equatable>: Equatable {
                     text: text, validation: .invalid(Text("This changed to \(format.format(current)) while you typed. Press Return to replace it.", bundle: .module)), origin: origin, conflict: current
                 )
             }
+        return text == nil
     }
 }
 
@@ -40,6 +41,7 @@ public struct EditableCell<Format: ParseableFormatStyle>: View where Format.Form
     private let title: Text
     private let format: Format
     private let rule: FieldRule<Format.FormatInput>?
+    private let isEditing: Binding<Bool>?
 
     @Binding private var value: Format.FormatInput
 
@@ -51,10 +53,11 @@ public struct EditableCell<Format: ParseableFormatStyle>: View where Format.Form
 
     @State private var edit = CellEdit<Format.FormatInput>()
 
-    public init(_ title: Text, value: Binding<Format.FormatInput>, format: Format, rule: FieldRule<Format.FormatInput>? = nil) {
+    public init(_ title: Text, value: Binding<Format.FormatInput>, format: Format = TrimmedTextFormat(), rule: FieldRule<Format.FormatInput>? = nil, isEditing: Binding<Bool>? = nil) {
         self.title = title
         self.format = format
         self.rule = rule
+        self.isEditing = isEditing
         _value = value
     }
 
@@ -62,16 +65,36 @@ public struct EditableCell<Format: ParseableFormatStyle>: View where Format.Form
         let localized = format.locale(locale)
         let shown = localized.format(value)
         let feedback = inherited.merging(with: edit.validation).traits
+        let exit: (() -> Void)? = edit.text == nil && isEditing == nil ? nil : { cancel() }
+        let text = Binding(get: { edit.text ?? shown }, set: { edit.type($0, over: value, shown: shown) })
         return HStack(spacing: theme.spacing.xxs) {
-            TextField(text: Binding(get: { edit.text ?? shown }, set: { edit.type($0, over: value, shown: shown) })) { title }.labelsHidden().textFieldStyle(.plain).focused($isFocused).onSubmit {
-                edit.commit(to: $value, as: localized, rule: rule)
-            }.onExitCommand(perform: edit.text.map { _ in { edit = CellEdit() } })
+            TextField(text: text) { title }.labelsHidden().textFieldStyle(.plain).focused($isFocused).onSubmit {
+                let committed = edit.commit(to: $value, as: localized, rule: rule)
+                isEditing?.commit(!committed)
+            }.onExitCommand(perform: exit)
             feedback.caption.map { message in Glyph(theme.failureIcon, label: message).foregroundStyle(theme.colors[feedback.role ?? .destructive]).help(message) }
-        }.preference(key: FieldDraftKey.self, value: edit.validation).onChange(of: isFocused) { _, focused in
-            let leave = { edit.commit(to: $value, as: localized, rule: rule, submitting: false) }
-            (focused ? nil : leave)?()
+        }.preference(key: FieldDraftKey.self, value: edit.validation).onAppear { isFocused = isEditing?.wrappedValue ?? isFocused }.onChange(of: isFocused) { _, focused in
+            switch focused {
+            case true: isEditing?.commit(true)
+            case false:
+                let committed = edit.commit(to: $value, as: localized, rule: rule, submitting: false)
+                isEditing?.commit(!committed)
+            }
         }
     }
+
+    private func cancel() {
+        edit = CellEdit()
+        isEditing?.commit(false)
+    }
+}
+
+public struct TrimmedTextFormat: ParseableFormatStyle, ParseStrategy, Sendable {
+    public init() {}
+
+    public var parseStrategy: Self { self }
+    public func parse(_ value: String) -> String { value.trimmingCharacters(in: .whitespacesAndNewlines) }
+    public func format(_ value: String) -> String { value }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -79,8 +102,7 @@ public struct EditableCell<Format: ParseableFormatStyle>: View where Format.Form
 extension ParseableFormatStyle where FormatOutput == String {
     fileprivate func value(of text: String) -> FormatInput? {
         let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let isWhole = (self as? any CustomConsumingRegexComponent).map { style in style.spans(typed) } ?? true
-        return isWhole ? try? parseStrategy.parse(typed) : nil
+        return (self as? any CustomConsumingRegexComponent)?.spans(typed) == false ? nil : try? parseStrategy.parse(typed)
     }
 }
 

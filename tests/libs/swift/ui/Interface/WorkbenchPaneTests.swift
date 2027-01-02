@@ -1,5 +1,6 @@
 internal import CustomDump
 internal import SwiftUI
+internal import Tagged
 internal import Testing
 
 @testable internal import Interface
@@ -68,5 +69,13 @@ internal import Testing
                 return .cancel
             }, report: { _ in })
         #expect((closes, asked) == (false, 1))
+    }
+
+    @Test func aProductNamesTheCommandsOfItsWorkbenchAndTheirShortcuts() {
+        let configuration = WorkbenchConfiguration(commandNamespace: "editor", shortcuts: [.newTab: [.key("n")]])
+        let newTab = configuration.command(.newTab, in: ControlSymbols(), action: nil)
+        #expect(newTab.id == "editor.newTab")
+        #expect(newTab.shortcuts == [.key("n")])
+        #expect(configuration.command(.closeTab, in: ControlSymbols(), action: nil).shortcuts.isEmpty)
     }
 }

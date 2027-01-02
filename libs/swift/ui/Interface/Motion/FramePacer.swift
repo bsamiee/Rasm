@@ -14,6 +14,16 @@ public import QuartzCore
 }
 
 @MainActor public final class FramePacer {
+    public enum Target: ~Sendable {
+        case view(NSView)
+        case window(NSWindow)
+        case screen(NSScreen)
+
+        @MainActor public static func best(for window: NSWindow?, at pointer: CGPoint = NSEvent.mouseLocation) -> Self? {
+            window.map(Self.window) ?? (NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main).map(Self.screen)
+        }
+    }
+
     private var state: FramePacerState
     private var displayLink: CADisplayLink?
     private let onTick: @MainActor (FrameTick) -> Void
@@ -51,23 +61,25 @@ public import QuartzCore
         }
     }
 
-    public func attach(to view: NSView, mode: RunLoop.Mode = .common) { install(in: mode) { target, selector in view.displayLink(target: target, selector: selector) } }
-    public func attach(to screen: NSScreen, mode: RunLoop.Mode = .common) { install(in: mode) { target, selector in screen.displayLink(target: target, selector: selector) } }
-
-    public func receiveFrame(timestamp: TimeInterval, targetTimestamp: TimeInterval) { state.recordFrame(timestamp: timestamp, targetTimestamp: targetTimestamp).map { tick in onTick(tick) } }
+    public func receiveFrame(timestamp: TimeInterval, targetTimestamp: TimeInterval) {
+        switch state.recordFrame(timestamp: timestamp, targetTimestamp: targetTimestamp) {
+        case let tick?: onTick(tick)
+        case nil: return
+        }
+    }
 
     public func stop() {
         displayLink.take()?.invalidate()
         state.reset()
     }
 
-    private func install(in mode: RunLoop.Mode, _ makeLink: @MainActor (DisplayLinkTarget, Selector) -> CADisplayLink) {
+    public func attach(to target: Target, mode: RunLoop.Mode = .common) {
         stop()
         let proxy = DisplayLinkTarget { [weak self] link in
             let owner = self?.displayLink === link ? self : nil
             owner?.receiveFrame(timestamp: link.timestamp, targetTimestamp: link.targetTimestamp)
         }
-        let link = makeLink(proxy, #selector(DisplayLinkTarget.handle(_:)))
+        let link = target.displayLink(target: proxy, selector: #selector(DisplayLinkTarget.handle(_:)))
         displayLink = link
         settle()
         link.add(to: .main, forMode: mode)
@@ -89,10 +101,10 @@ public import QuartzCore
     var isResting: Bool { activity.isPaused || isPaused }
 
     var frameRateRange: CAFrameRateRange? {
-        switch activity.effectiveHz {
-        case nil: preferredFrameRateRange
-        case 0: nil
-        case let hz?: (preferredFrameRateRange ?? .default).limited(to: Float(hz))
+        switch activity {
+        case .active: preferredFrameRateRange
+        case .paused: nil
+        case .throttled(let hz): (preferredFrameRateRange ?? .default).limited(to: Float(max(1, hz)))
         }
     }
 

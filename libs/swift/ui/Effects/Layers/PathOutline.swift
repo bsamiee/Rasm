@@ -123,10 +123,10 @@ public struct PathOutline: Equatable, Sendable {
         sequence(state: [(start, control, end)]) { pending -> (corner: SIMD2<Float>, bulge: Float)? in
             func first(_ a: SIMD2<Double>, _ b: SIMD2<Double>, _ c: SIMD2<Double>) -> (SIMD2<Float>, Float) {
                 let (chord, arm) = (c - a, b - a)
-                let square = simd_length_squared(chord)
+                let square = simd.length_squared(chord)
                 let length = square.squareRoot()
                 let bulge = (arm.x * chord.y - arm.y * chord.x) / square
-                let skew = abs(simd_dot(arm, chord) / square - 0.5)
+                let skew = abs(simd.dot(arm, chord) / square - 0.5)
                 let bend = bulge * bulge
                 let deviation = length * abs(bulge) * (skew + skew * skew + bend / 4) / (1 + bend)
                 switch tolerance {

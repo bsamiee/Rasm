@@ -47,7 +47,7 @@ extension HostQuery {
         var issues: [HostError] = []
 
         mutating func count(_ key: String) -> Int? { read(key) { (value: Int) in value >= 0 ? value : nil } }
-        mutating func percentage(_ key: String) -> Double? { read(key) { (value: Double) in (0...100).contains(value) ? value : nil } }
+        mutating func percentage(_ key: String) -> Double? { read(key) { (value: Double) in BatteryLevel.percentage.contains(value) ? value : nil } }
 
         mutating func collect<Value>(_ read: () throws(HostError) -> Value) -> Value? {
             do throws(HostError) { return try read() } catch {
@@ -80,10 +80,7 @@ extension HostQuery {
 
         mutating func identifier<Value: RawRepresentable & SendableMetatype>(_ key: String) -> OpenEnum<Value>? where Value.RawValue == String {
             let value = read(key, as: OpenEnum<Value>.init(rawValue:))
-            switch value {
-            case .unknown(let raw)?: issues.append(.unrecognized(query(key), raw))
-            default: break
-            }
+            issues.append(contentsOf: value?.unknown.map { [HostError.unrecognized(query(key), $0)] } ?? [])
             return value
         }
 

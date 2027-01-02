@@ -1,10 +1,11 @@
 private import Algorithms
-private import Concurrency
 public import CoreHID
 private import Encoding
 public import Foundation
+private import Host
 internal import IOKit.hid
 private import MemberwiseInit
+private import Synchronization
 public import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -52,9 +53,10 @@ extension HIDConnection {
         private func place(in field: Descriptor.Field) -> (position: Int?, usage: HIDUsage)? {
             let size = Int(reportSize)
             let isWhole = field.size * field.count == size && field.logicalMinimum == logicalMinimum && field.logicalMaximum == logicalMaximum && field.holds(page: usage.page)
-            return switch (field.isVariable, field.positions(of: usage), usage.usage) {
+            let positions = field.positions(of: usage)
+            return switch (field.isVariable, positions.first, usage.usage) {
             case _ where isRelative != nil && isRelative != field.isRelative: nil
-            case (true, let position?, _) where position.first == position.last && field.size == size: (position.first, usage)
+            case (true, let position?, _) where positions.count == 1 && position.count == 1 && field.size == size: (position.lowerBound, usage)
             case (true, .some, _) where isWhole && field.usageCount == 1: (nil, usage)
             case (false, .some, _) where size == 1 && logicalMinimum == 0 && logicalMaximum == 1: (nil, usage)
             case (false, .some, _) where isWhole: (nil, usage)
@@ -97,7 +99,7 @@ extension HIDConnection {
             let paths = sources.map { Array(sequence(first: $0.parentCollection, next: \.parentCollection)) }
             let numbers = Dictionary(uniqueKeysWithValues: paths.joined().uniqued().enumerated().map { ($0.element, $0.offset) })
             elements = zip(sources, paths).map { source, path in
-                let ancestry = Descriptor.Collection.path(path) { parent in numbers[parent].flatMap { id in parent.type.code.map { (id, parent.usage, $0) } } }
+                let ancestry = Descriptor.Collection.path(path) { parent in numbers[parent].flatMap { id in parent.type.kind.map { (id, parent.usage, .known($0)) } } }
                 return Element(
                     type: source.type, usage: source.usage, reportID: source.reportID, reportSize: source.reportSize, unit: source.unit, unitExponent: source.unitExponent,
                     logicalMinimum: source.logicalMinimum, logicalMaximum: source.logicalMaximum, physicalMinimum: source.physicalMinimum, physicalMaximum: source.physicalMaximum
@@ -110,6 +112,16 @@ extension HIDConnection {
 
         func resolve(_ ids: some Sequence<Element.ID>) throws(DeviceError) -> [HIDElement] { try ids.map { id throws(DeviceError) in try DeviceError.require(native[id], or: .staleTarget) } }
 
+        func ordered(_ bytes: [Element.ID: Data]) throws(DeviceError) -> [(element: HIDElement, bytes: Data)] {
+            let written = try elements.inDescriptorOrder.compactMap { element in bytes[element.id].map { (element.id, $0) } }.map { id, bytes throws(DeviceError) in
+                (element: try DeviceError.require(native[id], or: .staleTarget), bytes: bytes)
+            }
+            try DeviceError.require(written.count == bytes.count, .staleTarget)
+            return written
+        }
+
+        func values(_ sources: [HIDElement.Value]) throws(DeviceError) -> [Value] { try sources.map { source throws(DeviceError) in try DeviceError.require(value(source), or: .inputLost) } }
+
         func value(_ source: HIDElement.Value) -> Value? {
             ids[source.element].map { id in
                 let (bytes, bits) = (source.bytes, Int(source.element.reportSize))
@@ -120,7 +132,11 @@ extension HIDConnection {
                         physicalValue: source.physicalValue(fromTypeTruncatingIfNeeded: type, as: Double.self))
                 }
                 let fits = (1...Int128.bitWidth).contains(bits) && bytes.count == (bits - 1) / UInt8.bitWidth + 1
-                return fits ? (source.element.logicalMinimum ?? 0) < 0 ? value(as: Int128.self) : value(as: UInt128.self) : Value(id: id, bytes: bytes, timestamp: .coreHID(source.timestamp))
+                return switch (fits, source.element.logicalMinimum) {
+                case (false, _): Value(id: id, bytes: bytes, timestamp: .coreHID(source.timestamp))
+                case (true, let minimum?) where minimum < 0: value(as: Int128.self)
+                case (true, _): value(as: UInt128.self)
+                }
             }
         }
     }
@@ -128,8 +144,16 @@ extension HIDConnection {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension [HIDConnection.Element] {
+    var inDescriptorOrder: Self {
+        indexed().sorted { first, second in
+            (first.element.fieldIndex ?? .max, first.element.position ?? .max, first.index) < (second.element.fieldIndex ?? .max, second.element.position ?? .max, second.index)
+        }.map(\.element)
+    }
+}
+
 extension HIDConnection.Descriptor.Collection {
-    fileprivate static func path<Node>(_ path: [Node], read: (Node) -> (id: Int, usage: HIDUsage?, type: UInt8)?) -> [Self]? {
+    fileprivate static func path<Node>(_ path: [Node], read: (Node) -> (id: Int, usage: HIDUsage?, type: OpenEnum<Kind>)?) -> [Self]? {
         let nodes = path.reversed().compactMap(read)
         return nodes.count == path.count
             ? nodes.indices.map { index in Self(id: nodes[index].id, parent: index > 0 ? nodes[index - 1].id : nil, usage: nodes[index].usage, type: nodes[index].type) } : nil
@@ -151,7 +175,9 @@ extension HIDConnection.Descriptor {
                 default: nil
                 }
             let parents = IOHIDElementGetParent(element).map { Array(sequence(first: $0) { IOHIDElementGetParent($0) }) } ?? []
-            let ancestry = Collection.path(parents) { parent in UInt8(exactly: IOHIDElementGetCollectionType(parent).rawValue).map { (Int(IOHIDElementGetCookie(parent)), usage(of: parent), $0) } }
+            let ancestry = Collection.path(parents) { parent in
+                UInt8(exactly: IOHIDElementGetCollectionType(parent).rawValue).map { (Int(IOHIDElementGetCookie(parent)), usage(of: parent), OpenEnum(rawValue: $0)) }
+            }
             let (size, overflow) = IOHIDElementGetReportSize(element).multipliedReportingOverflow(by: IOHIDElementIsArray(element) ? IOHIDElementGetReportCount(element) : 1)
             return switch (type, usage(of: element), UInt8(exactly: IOHIDElementGetReportID(element))) {
             case (let type?, let usage?, let id?) where !overflow:
@@ -168,31 +194,32 @@ extension HIDConnection.Descriptor {
 }
 
 extension HIDElementCollection.CollectionType {
-    fileprivate var code: UInt8? {
-        let native: IOHIDElementCollectionType? =
-            switch self {
-            case .physical: kIOHIDElementCollectionTypePhysical
-            case .application: kIOHIDElementCollectionTypeApplication
-            case .logical: kIOHIDElementCollectionTypeLogical
-            case .report: kIOHIDElementCollectionTypeReport
-            case .namedArray: kIOHIDElementCollectionTypeNamedArray
-            case .usageSwitch: kIOHIDElementCollectionTypeUsageSwitch
-            case .usageModifier: kIOHIDElementCollectionTypeUsageModifier
-            @unknown default: nil
-            }
-        return native.flatMap { UInt8(exactly: $0.rawValue) }
+    fileprivate var kind: HIDConnection.Descriptor.Collection.Kind? {
+        switch self {
+        case .physical: .physical
+        case .application: .application
+        case .logical: .logical
+        case .report: .report
+        case .namedArray: .namedArray
+        case .usageSwitch: .usageSwitch
+        case .usageModifier: .usageModifier
+        @unknown default: nil
+        }
     }
 }
 
 extension HIDDeviceClient {
     func opened(for connection: HIDConnection) -> HIDConnection.Client {
-        let reader = Deferred<Task<Void, Never>, Never>()
+        let reader = Mutex<Task<Void, Never>?>(nil)
         let (description, index, operations) = generation()
         return HIDConnection.Client(
             descriptor: description, elements: index.elements, transport: operations, seize: { admit async throws(DeviceError) in try await self.seize(admit) },
-            monitor: { selection, admit async throws(DeviceError) in reader.resolve(try await self.monitor(connection, selection: selection, index: index, admit: admit)) },
+            monitor: { selection, admit async throws(DeviceError) in
+                let task = try await self.monitor(connection, selection: selection, index: index, admit: admit)
+                reader.withLock { $0 = task }
+            },
             close: { () async throws(DeviceError) in
-                let task = reader.result?.get()
+                let task = reader.withLock { $0.take() }
                 task?.cancel()
                 await task?.value
             })
@@ -200,9 +227,11 @@ extension HIDDeviceClient {
 
     private func generation() -> (HIDConnection.Descriptor, HIDConnection.Index, HIDConnection.Transport) {
         let description = HIDConnection.Descriptor(
-            bytes: descriptor, vendorID: vendorID, productID: productID, usages: deviceUsages, primaryUsage: primaryUsage, transport: transport, versionNumber: versionNumber, locationID: locationID,
-            isBuiltIn: isBuiltIn, localizationCode: localizationCode, product: product, manufacturer: manufacturer, modelNumber: modelNumber, serialNumber: serialNumber, uniqueID: uniqueID,
-            registryID: deviceReference.deviceID, service: RegistryEntry.Device(matching: deviceReference.deviceID), property: { self[$0]?.unsafeObject })
+            bytes: descriptor,
+            .init(
+                vendorID: vendorID, productID: productID, usages: deviceUsages, primaryUsage: primaryUsage, transport: transport, versionNumber: versionNumber, locationID: locationID,
+                isBuiltIn: isBuiltIn, localizationCode: localizationCode, product: product, manufacturer: manufacturer, modelNumber: modelNumber, serialNumber: serialNumber, uniqueID: uniqueID),
+            registryID: deviceReference.deviceID, service: RegistryEntry(matching: deviceReference.deviceID, conformingTo: kIOHIDDeviceKey), property: { self[$0]?.unsafeObject })
         let index = HIDConnection.Index(self, description)
         let operations = HIDConnection.Transport(send: send, report: report) { step, admit async throws(DeviceError) in try await self.update(step, index: index, admit: admit) }
         return (description, index, operations)
@@ -222,28 +251,27 @@ extension HIDDeviceClient {
     }
 
     private func update(_ step: HIDConnection.Update, index: HIDConnection.Index, admit: @Sendable () throws(DeviceError) -> Duration) async throws(DeviceError) -> HIDConnection.Outcome {
+        func outcome<Value, Failure: Error>(_ result: Result<Value, Failure>?, writing: Bool, success: (Value) -> HIDConnection.Outcome) -> HIDConnection.Outcome {
+            switch result {
+            case .success(let value)?: return success(value)
+            case .failure(let error)?:
+                let failure = DeviceError(classifying: error)
+                return writing && failure.isUnresolved ? .uncertain(failure) : .failed(failure)
+            case nil: return .missing
+            }
+        }
         switch step {
         case .read(let ids, let poll):
             let request = RequestElementUpdate(elements: try index.resolve(ids), pollDevice: poll)
-            switch try await updateElements([request], timeout: admit())[request] {
-            case .success(let values)?:
+            return try await outcome(updateElements([request], timeout: admit())[request], writing: false) { values in
                 let readings = values.lazy.compactMap(index.value).keyed(by: \.id)
                 return .values(ids.map { readings[$0] })
-            case .failure(let error)?: return .failed(DeviceError(classifying: error))
-            case nil: return .missing
             }
         case .write(let bytes):
             let now = SuspendingClock.now
-            let values = try bytes.map { pair throws(DeviceError) in HIDElement.Value(element: try DeviceError.require(index.native[pair.key], or: .staleTarget), fromBytes: pair.value, timestamp: now)
-            }
+            let values = try index.ordered(bytes).map { element, bytes in HIDElement.Value(element: element, fromBytes: bytes, timestamp: now) }
             let request = ProvideElementUpdate(values: values)
-            switch try await updateElements([request], timeout: admit())[request] {
-            case .success?: return .written
-            case .failure(let error)?:
-                let failure = DeviceError(classifying: error)
-                return failure.isUnresolved ? .uncertain(failure) : .failed(failure)
-            case nil: return .missing
-            }
+            return try await outcome(updateElements([request], timeout: admit())[request], writing: true) { _ in .written }
         }
     }
 
@@ -260,7 +288,7 @@ extension HIDDeviceClient {
                     try Task.checkCancellation()
                     switch notice {
                     case .inputReport(let id, let data, let timestamp): connection.receive(bytes: data, id: id, timestamp: .coreHID(timestamp))
-                    case .elementUpdates(let values): connection.receive(values: values.compactMap(current.value))
+                    case .elementUpdates(let values): connection.receive { [current] () throws(DeviceError) in try current.values(values) }
                     case .deviceSeized: connection.seized()
                     case .deviceUnseized:
                         let (descriptor, refreshed, transport) = generation()

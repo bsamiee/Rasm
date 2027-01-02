@@ -1,3 +1,4 @@
+public import CasePaths
 public import CoreGraphics
 public import Foundation
 internal import MemberwiseInit
@@ -6,16 +7,9 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum AdjustmentPointer: Hashable, Sendable {
+@CasePathable @dynamicMemberLookup public enum AdjustmentPointer: Hashable, Sendable {
     case position(in: CGRect? = nil, isReversed: Bool = false)
     case steps(every: CGFloat? = nil, movesScale: Bool = false)
-
-    var isPositional: Bool {
-        switch self {
-        case .position: true
-        case .steps: false
-        }
-    }
 }
 
 public enum AdjustmentFeedback: Hashable, CaseIterable, Sendable {
@@ -41,21 +35,22 @@ public enum AdjustmentFeedback: Hashable, CaseIterable, Sendable {
     }
 
     public var distance: CGFloat? = nil
+    public var sliderReach: NumericScale.Reach = .distance(0.016)
+    public var horizontalReach: NumericScale.Reach = .distance(0.04)
+    public var verticalReach: NumericScale.Reach = .distance(0.1)
     public var coarseFactor: Double = 10
     public var fineFactor: Double = 0.1
     public var respondsToScroll: Bool = true
     public var drag: Drag.Configuration = .init()
-    public var coarse: EventModifiers = .shift
-    public var fine: EventModifiers = .option
-    public var bypass: EventModifiers = .option
+    public var coarse: EventModifiers? = nil
+    public var fine: EventModifiers? = nil
+    public var bypass: EventModifiers? = nil
     public var reset: EventModifiers = .option
 
     var centered: Self {
-        let defaults = Self()
-        let standard = coarse == defaults.coarse && fine == defaults.fine && bypass == defaults.bypass
         var bar = self
-        (bar.coarse, bar.fine, bar.bypass) = ([], .shift, .command)
-        return standard ? bar : self
+        (bar.coarse, bar.fine, bar.bypass) = (coarse ?? [], fine ?? .shift, bypass ?? .command)
+        return bar
     }
 
     public func hash(into hasher: inout Hasher) {
@@ -64,22 +59,35 @@ public enum AdjustmentFeedback: Hashable, CaseIterable, Sendable {
         hasher.combine(fineFactor)
         hasher.combine(respondsToScroll)
         hasher.combine(drag)
-        hasher.combine(SIMD4(coarse.rawValue, fine.rawValue, bypass.rawValue, reset.rawValue))
+        hasher.combine(sliderReach)
+        hasher.combine(horizontalReach)
+        hasher.combine(verticalReach)
+        hasher.combine(coarse?.rawValue)
+        hasher.combine(fine?.rawValue)
+        hasher.combine(bypass?.rawValue)
+        hasher.combine(reset.rawValue)
     }
 
     public func response(to modifiers: EventModifiers) -> (factor: Double, bypassesAttraction: Bool) {
+        let (coarse, fine, bypass) = (self.coarse ?? .shift, self.fine ?? .option, self.bypass ?? .option)
         let (isCoarse, isFine) = (matches(coarse, in: modifiers), matches(fine, in: modifiers))
         let factor = isCoarse == isFine ? 1 : (isCoarse ? coarseFactor : fineFactor).positiveFinite ?? 1
         return (factor, bypass == fine ? isFine && !isCoarse : matches(bypass, in: modifiers))
     }
 
+    func response(for press: KeyPress) -> (factor: Double, bypassesAttraction: Bool)? {
+        let shortcuts = press.modifiers.intersection([.command, .control])
+        let response = response(to: press.modifiers)
+        return shortcuts.isEmpty || response.bypassesAttraction && (bypass ?? .option).isSuperset(of: shortcuts) ? response : nil
+    }
+
     func activation(for press: Contact, isRepeat: Bool, canEdit: Bool, canReset: Bool, doubleClickInterval: TimeInterval) -> Activation? {
-        switch press.clickCount {
-        case _ where canReset && matches(reset, in: press.modifiers): press.clickCount == 1 ? .reset : nil
-        case _ where !canEdit: .place
-        case 2 where isRepeat: .edit
-        case 1 where press.modifiers.isDisjoint(with: [.command, .control]): .step(at: press.timestamp + doubleClickInterval)
-        default: nil
+        switch (canReset && matches(reset, in: press.modifiers), canEdit, press.clickCount, isRepeat) {
+        case (true, _, 1, _): .reset
+        case (false, false, _, _): .place
+        case (false, true, 2, true): .edit
+        case (false, true, 1, _) where press.modifiers.isDisjoint(with: [.command, .control]): .step(at: press.timestamp + doubleClickInterval)
+        case (true, _, _, _), (false, true, _, _): nil
         }
     }
 
@@ -97,19 +105,17 @@ public struct AdjustableAxis: ~Sendable {
         _ title: LocalizedStringResource, on scale: NumericScale, limits: ClosedRange<Double>? = nil, format: some NumericFormatStyle = FloatingPointFormatStyle<Double>.number, unit: Text? = nil
     ) { self.init(Text(title), on: scale, limits: limits, format: format, unit: unit) }
 
-    init(_ title: Text, on scale: NumericScale, admitted: NumericScale? = nil, describe: @escaping @MainActor (Double, Locale) -> Text) {
-        (self.title, self.scale, self.admitted, self.describe) = (title, scale, admitted ?? scale, describe)
-    }
-
-    init(_ title: Text, on scale: NumericScale, limits: ClosedRange<Double>? = nil, format: any NumericFormatStyle, unit: Text?) {
-        self.init(title, on: scale, admitted: scale.restricted(to: limits), field: scale.field(in: limits), format: format, unit: unit)
-    }
-
-    init(_ title: Text, on scale: NumericScale, admitted: NumericScale, field: NumericScale, format: any NumericFormatStyle, unit: Text?) {
-        self.init(title, on: scale, admitted: admitted) { value, locale in
-            let number = Text(verbatim: format.text(value, on: field, locale: locale))
-            return unit.map { Text("\(number) \($0)", bundle: .module) } ?? number
-        }
+    init(
+        _ title: Text, on scale: NumericScale, limits: ClosedRange<Double>? = nil, admitted: NumericScale? = nil, field: NumericScale? = nil,
+        format: any NumericFormatStyle = FloatingPointFormatStyle<Double>.number, unit: Text? = nil, describe: (@MainActor (Double, Locale) -> Text)? = nil
+    ) {
+        (self.title, self.scale, self.admitted) = (title, scale, admitted ?? scale.restricted(to: limits))
+        let formatting = field ?? scale.field(in: limits)
+        self.describe =
+            describe ?? { value, locale in
+                let number = Text(verbatim: format.text(value, on: formatting, locale: locale))
+                return unit.map { Text("\(number) \($0)", bundle: .module) } ?? number
+            }
     }
 
     public func along(_ axis: Axis) -> Self {
@@ -158,10 +164,15 @@ struct AdjustmentTrack: Equatable {
     private var isRange: Bool { parts.count == 2 && parts[0].axis == parts[1].axis }
 
     private var area: (rect: CGRect, isReversed: Bool) {
-        let whole = CGRect(origin: .zero, size: size)
-        return switch pointer {
-        case .position(let area, let isReversed): (area ?? whole, isReversed)
-        case .steps: (whole, false)
+        let placement = pointer.position
+        return (placement?.in ?? CGRect(origin: .zero, size: size), placement?.isReversed ?? false)
+    }
+
+    func pointerStyle(isActive: Bool) -> PointerStyle? {
+        switch pointer {
+        case .position: nil
+        case .steps(_, movesScale: true): isActive ? .grabActive : .grabIdle
+        case .steps: parts.allSatisfy { $0.axis == .horizontal } ? .columnResize : parts.allSatisfy { $0.axis == .vertical } ? .rowResize : .rectSelection
         }
     }
 
@@ -217,12 +228,12 @@ struct AdjustmentTrack: Equatable {
         let (factor, bypass) = metrics.response(to: modifiers)
         let isUndecided = isRange && hold.parts.isEmpty && hold.isRelative
         let ahead = isUndecided ? travel(of: 0, by: delta, factor: factor) : 0
-        let thumb = ahead < 0 ? 0 : 1
-        let isFree = ahead != 0 && parts[thumb].admitted.neighbor(of: values[thumb], by: ahead < 0 ? -1 : 1) != nil
+        let (thumb, step): (Int, Double) = ahead < 0 ? (0, -1) : (1, 1)
+        let isFree = ahead != 0 && parts[thumb].admitted.neighbor(of: values[thumb], by: step) != nil
         let targets = isFree ? [thumb] : hold.parts
         let proposals = targets.lazy.compactMap { part -> (index: Int, axis: Axis.Set, distance: Double)? in
             let movement = isUndecided ? ahead : travel(of: part, by: delta, factor: factor)
-            let axis: Axis.Set = parts[part].axis == .horizontal ? .horizontal : .vertical
+            let axis: Axis.Set = parts[part].axis.dimensions.axes
             let retarget = !hold.isRelative || hold.moved.contains(axis) && bypass != hold.bypassesAttraction
             let allowed = movement == 0 ? retarget : !parts[part].admitted.isPassed(by: hold.cursor[part], toward: movement)
             return allowed ? (part, axis, movement) : nil
@@ -260,30 +271,20 @@ struct AdjustmentTrack: Equatable {
     }
 
     func movement(for press: KeyPress) -> (key: RovingDelta, factor: Double, bypass: Bool)? {
-        let shortcuts = press.modifiers.intersection([.command, .control])
-        let response = metrics.response(to: press.modifiers)
-        let allowed = shortcuts.isEmpty || metrics.bypass.isSuperset(of: shortcuts) && response.bypassesAttraction
-        let key = allowed ? RovingDelta.movement(for: press.key, axes: [.horizontal, .vertical], layoutDirection: layoutDirection) : nil
-        return key.map { ($0, response.factor, response.bypassesAttraction) }
+        metrics.response(for: press).flatMap { response in
+            RovingDelta.movement(for: press.key, axes: [.horizontal, .vertical], layoutDirection: layoutDirection).map { ($0, response.factor, response.bypassesAttraction) }
+        }
     }
 
     func press(_ key: RovingDelta, factor: Double, bypass: Bool = false, only part: Int?, values: SIMD2<Double>, reversedAxes: Axis.Set = []) -> SIMD2<Double>? {
         let (axis, steps): (Axis?, Double) =
-            switch key {
-            case .right: (.horizontal, factor)
-            case .left: (.horizontal, -factor)
-            case .up: (.vertical, factor)
-            case .down: (.vertical, -factor)
-            case .pageUp: (.vertical, metrics.coarseFactor.positiveFinite ?? 1)
-            case .pageDown: (.vertical, -(metrics.coarseFactor.positiveFinite ?? 1))
-            case .end: (nil, .infinity)
-            case .home: (nil, -.infinity)
+            switch key.move {
+            case .boundary(let isEnd): (nil, isEnd ? .infinity : -.infinity)
+            case .step(let axis, let delta, let page): (axis, (axis == .vertical ? -1 : 1) * (delta < 0 ? -1 : 1) * (page ? metrics.coarseFactor.positiveFinite ?? 1 : factor))
             }
         let isLine = parts.allSatisfy { $0.axis == parts.first?.axis }
         let targets = parts.indices.filter { index in (part ?? index) == index && (axis.map { isLine || parts[index].axis == $0 } ?? parts[index].admitted.isBounded) }
-        let next = stepped(targets, from: values, bypass: bypass) { part in
-            axis == part.axis && (area.isReversed || reversedAxes.contains(part.axis == .horizontal ? .horizontal : .vertical)) ? -steps : steps
-        }
+        let next = stepped(targets, from: values, bypass: bypass) { part in axis == part.axis && (area.isReversed || reversedAxes.contains(part.axis.dimensions.axes)) ? -steps : steps }
         return Edit.matches(next, values) ? nil : next
     }
 
@@ -300,7 +301,7 @@ struct AdjustmentTrack: Equatable {
         }
     }
 
-    private func forward(_ movement: CGSize, along axis: Axis) -> CGFloat { axis == .vertical ? -movement.height : layoutDirection == .rightToLeft ? -movement.width : movement.width }
+    private func forward(_ movement: CGSize, along axis: Axis) -> CGFloat { axis == .vertical || layoutDirection == .rightToLeft ? -movement[axis] : movement[axis] }
 
     private func travel(of part: Int, by movement: CGSize, factor: Double) -> Double {
         let (extent, isBackward): (CGFloat, Bool) =
@@ -314,22 +315,18 @@ struct AdjustmentTrack: Equatable {
 
     private func push(_ index: Int, from cursor: Double, by travel: Double, factor: Double, bypass: Bool, value: Double) -> (cursor: Double, value: Double) {
         let part = parts[index]
-        let next =
-            switch pointer {
-            case _ where travel == 0: cursor
-            case .position: part.admitted.clamp(part.scale.value(at: part.scale.fraction(of: cursor) + travel))
-            case .steps: part.admitted.travelling(from: cursor, by: travel)
-            }
-        return switch pointer {
-        case .position: (next, part.admitted.snap(next, bypassingAttraction: bypass))
-        case .steps: (next, part.admitted.resting(at: next, from: travel == 0 ? nil : value, factor: factor, bypassingAttraction: bypass))
+        switch pointer {
+        case .position:
+            let next = travel == 0 ? cursor : part.admitted.clamp(part.scale.value(at: part.scale.fraction(of: cursor) + travel))
+            return (next, part.admitted.snap(next, bypassingAttraction: bypass))
+        case .steps:
+            let next = travel == 0 ? cursor : part.admitted.travelling(from: cursor, by: travel)
+            return (next, part.admitted.resting(at: next, from: travel == 0 ? nil : value, factor: factor, bypassingAttraction: bypass))
         }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension CGPoint { fileprivate subscript(axis: Axis) -> CGFloat { axis == .horizontal ? x : y } }
 
 extension SIMD2 {
     fileprivate func replacing(_ index: Int, with scalar: Scalar) -> Self {

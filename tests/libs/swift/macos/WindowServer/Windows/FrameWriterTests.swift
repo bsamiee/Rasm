@@ -4,6 +4,7 @@ internal import CoreGraphics
 internal import CustomDump
 internal import Desktop
 internal import Encoding
+internal import Interface
 internal import SwiftUI
 internal import Synchronization
 internal import Tagged
@@ -84,7 +85,7 @@ struct FrameWriterTests {
     private static let writeCases: [WriteCase] = [
         .init(policy: .init(), initial: CGRect(origin: start.origin, size: target.size), written: [.position(target.origin)], toggles: [false, true]),
         .init(policy: .init(), initial: held, written: [.size(target.size)], toggles: [false, true]),
-        .init(policy: .init(mode: .tripleSet), written: [.size(target.size), .position(target.origin), .size(target.size)], toggles: [false, true]), .init(enhanced: .success(false)),
+        .init(policy: .init(mode: .sizePositionSize), written: [.size(target.size), .position(target.origin), .size(target.size)], toggles: [false, true]), .init(enhanced: .success(false)),
         .init(enhanced: .failure(.absent)), .init(policy: .init(mode: .sizeThenPosition), assistive: true, written: [.size(target.size), .position(target.origin)]),
         .init(policy: .init(mode: .positionThenSize, enhancedUserInterface: .kept)), .init(policy: .init(mode: .positionThenSize, enhancedUserInterface: .disabled), toggles: [false]),
         .init(failures: [false: .unansweredMayHaveRun], toggles: [false, true]), .init(failures: [true: .unansweredMayHaveRun], toggles: [false, true]),
@@ -123,13 +124,10 @@ struct FrameWriterTests {
     // --- [REQUESTS]
 
     @Test func onlyTheLastRequestForAWindowIsLookedUpAndARefusedOneIsNeverSent() async throws {
-        let looked = Recorded<[CGWindowID]>()
+        let looked = Recorded<WindowSelection>()
         let connection = try ServerConnection(
             transport: ServerTransport(windows: { _, selection, _, _ in
-                switch selection {
-                case .ids(let ids): looked.append(ids)
-                case .all, .onscreen, .above, .below: ()
-                }
+                looked.append(selection)
                 return [1, 2].map { id in WindowRecord(id: id, ownerPID: .max, bounds: start) }
             }))
         defer { await connection.finish() }
@@ -137,7 +135,7 @@ struct FrameWriterTests {
         let requests = [request, FrameWriteRequest(windowID: 2, pid: .max - 1, targetFrame: target), FrameWriteRequest(windowID: 1, pid: .max, targetFrame: flat)]
         let report = await connection.setFrames(requests, in: [])
         expectNoDifference(report.outcomes, [1: .failure(.invalidValue(.rect(flat))), 2: .failure(.absent)])
-        expectNoDifference(looked.elements, [[1, 2]])
+        expectNoDifference(looked.elements, [.ids([1, 2])])
     }
 
     // --- [WRITES]
@@ -255,7 +253,7 @@ struct FrameWriterTests {
         shown: Result<Bool, WindowServerError>, outcome: FrameWriteOutcome, toggles: [Bool], isPending: Bool
     ) async {
         let worker = ProcessRequests(pid: .max)
-        let assistance = ApplicationAssistance(worker)
+        let assistance = EnhancedUserInterfaceSession(worker)
         defer { assistance.relinquish() }
         let refused = await windows.writer(enhanced: .success(true), failures: [true: .refused], workers: { _ in worker }).write([request], policy: positionFirst, displays: [])
         expectNoDifference(refused.outcomes, [1: .applied(target)])
@@ -270,7 +268,7 @@ struct FrameWriterTests {
 
     @Test(arguments: [(true, [false]), (false, [false, true])]) func onlyTheOwningSessionCanReleaseASuspendedSetting(shared: Bool, toggles: [Bool]) async {
         let worker = ProcessRequests(pid: .max)
-        let session = ApplicationAssistance(shared ? worker : ProcessRequests(pid: .max))
+        let session = EnhancedUserInterfaceSession(shared ? worker : ProcessRequests(pid: .max))
         let clock = HeldClock { _ in try await session.withLock { session.relinquish() } }
         let report = await windows.writer(enhanced: .success(true), workers: { _ in worker }).write(
             [request], from: [1: start], motion: interruption, policy: positionFirst, displays: [], clock: clock)

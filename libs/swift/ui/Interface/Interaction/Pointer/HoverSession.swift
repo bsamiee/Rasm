@@ -9,48 +9,52 @@ public import SwiftUI
 
         fileprivate init(_ session: HoverSession) {
             (self.session, lifetime) = (session, session.lifetime)
-            session.warmth = session.warmth.opened
+            session.activation = session.activation.opened
         }
 
-        isolated deinit { session.warmth = lifetime == session.lifetime ? session.warmth.closed(at: .now, grace: session.grace) : session.warmth }
+        isolated deinit { session.activation = lifetime == session.lifetime ? session.activation.closed(at: session.now(), grace: session.grace) : session.activation }
     }
 
     public var grace: Duration
-    private var warmth = HoverWarmth.cold
+    private var activation = HoverActivation.idle
     private var lifetime: UInt64 = 0
 
-    public init(grace: Duration = .milliseconds(400)) { self.grace = grace }
+    private let now: @MainActor () -> ContinuousClock.Instant
 
-    public func dwell(_ dwell: HoverDwell) -> HoverDwell { warmth.dwell(dwell, at: .now) }
+    public init(grace: Duration = .milliseconds(400), now: @escaping @MainActor () -> ContinuousClock.Instant = { .now }) { (self.grace, self.now) = (grace, now) }
+
+    public func dwell(_ dwell: HoverDwell) -> HoverDwell { activation.dwell(dwell, at: now()) }
     public func hold() -> Hold { Hold(self) }
-    public func reset() { (warmth, lifetime) = (.cold, lifetime &+ 1) }
+    public func reset() { reset(interrupted: true) }
+
+    func reset(interrupted: Bool) { (activation, lifetime) = interrupted ? (.idle, lifetime &+ 1) : (activation, lifetime) }
 }
 
-enum HoverWarmth: Equatable, Sendable {
-    case cold
+enum HoverActivation: Equatable, Sendable {
+    case idle
     case open(Int)
-    case cooling(until: ContinuousClock.Instant)
+    case gracePeriod(until: ContinuousClock.Instant)
 
     var opened: Self {
         switch self {
         case .open(let count): .open(count + 1)
-        case .cold, .cooling: .open(1)
+        case .idle, .gracePeriod: .open(1)
         }
     }
 
     func closed(at now: ContinuousClock.Instant, grace: Duration) -> Self {
         switch self {
         case .open(let count) where count > 1: .open(count - 1)
-        case .open: .cooling(until: now + grace)
-        case .cold, .cooling: self
+        case .open: .gracePeriod(until: now + grace)
+        case .idle, .gracePeriod: self
         }
     }
 
     func dwell(_ dwell: HoverDwell, at now: ContinuousClock.Instant) -> HoverDwell {
         switch self {
-        case .cooling(let end) where now >= end: dwell
-        case .open, .cooling: HoverDwell(exitDelay: dwell.exitDelay)
-        case .cold: dwell
+        case .gracePeriod(let end) where now >= end: dwell
+        case .open, .gracePeriod: HoverDwell(exitDelay: dwell.exitDelay)
+        case .idle: dwell
         }
     }
 }

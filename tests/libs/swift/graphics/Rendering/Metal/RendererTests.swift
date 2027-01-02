@@ -1,5 +1,6 @@
 internal import AsyncAlgorithms
 internal import Fixtures
+internal import Foundation
 @unsafe @preconcurrency internal import Metal
 internal import SchedulingLayout
 internal import ShadingLayout
@@ -47,6 +48,21 @@ private let shaders = """
     init() throws { renderer = try Renderer(device: GPU.current.device) }
 
     // --- [PASSES]
+
+    @Test func anUnrecognizedCompletionReplacesTheRingBeforeTheNextDraw() async throws {
+        let first = renderer.offscreen
+        let failure = NSError(domain: MTL4CommandQueueError.errorDomain, code: Int.max)
+        let error = try await #require(throws: RenderingError.self) { try await first.execute(at: first.history.revision) { finish in finish(failure) } }
+        #expect(first.needsReplacement)
+        let id = try #require(first.faultedSubmissionID)
+        #expect(error == .submissionFailed(id, failure))
+        let target = try device.output(.rgba8, 4, 4)
+        let library = try await PipelineLibrary.compiled(from: shaders, on: device)
+        _ = try await renderer.run([Pass("inked", bindings: [.texture(0): .texture(target), .buffer(0): .value(SIMD2<Float>(1, 0))], library: .pipeline(library))])
+        #expect(renderer.offscreen !== first)
+        #expect(!renderer.offscreen.needsReplacement)
+        #expect(try target.raster(.rgba8)[0, 0] == SIMD4<UInt8>(255, 0, 0, 255))
+    }
 
     @Test func aBindingTheShaderDeclaresOtherwiseIsRefusedBeforeAnyCommand() async throws {
         let (output, input) = (try device.output(.rgba8, 4, 4), try device.output(.rgba8, 4, 4))

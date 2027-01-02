@@ -32,24 +32,20 @@ struct OverlayBody: View {
         let overlay = presentation.overlay
         let isExposed = isVisible && presentation.exposure.isVisible && presentation.phase.isLive
         let isInteractive = isExposed && presentation.exposure.acceptsInput && overlay.interaction.acceptsInput
-        let isFront = isInteractive && overlay.interaction.isModal && focus?.isFront == true
+        let isFront = isInteractive && overlay.interaction.is(\.modal) && focus?.isFront == true
         let isHeld = isExposed ? overlay.pausesTimeoutFor.map { !$0.isDisjoint(with: reading) } : nil
         let canDismiss = overlay.interaction.acceptsInput && overlay.allowsInteractiveDismissal
         let card = content(overlay, isDismissible: isInteractive && canDismiss && presentation.phase.confirmingClose == nil)
-        let element = Group {
-            if let focus, overlay.interaction.isModal {
-                card.background { Color.clear.contentShape(.rect).onTapGesture {}.accessibilityHidden(true) }.focusTrap(isActive: isFront && focus.takesKeys, restoreStack: focus.stack) { [commands] in
-                    commands?.mayRestoreWindowFocus ?? true
-                }
-            } else {
-                card
-            }
-        }.accessibilityElement(children: .contain).accessibilityAddTraits(overlay.interaction.isModal ? .isModal : []).accessibilityFocused($hasFocus)
-        Group { if canDismiss { element.accessibilityAction(.escape) { controller?.escape(id) } } else { element } }.disabled(!isInteractive).allowsHitTesting(isInteractive).accessibilityHidden(
-            !isExposed
-        ).onHoverIntent { controller?.send(.hovered(id, $0 && isInteractive)) }.onChange(of: isFront && !reading.isEmpty, initial: true) { _, front in hasFocus = front }.onChange(
-            of: isHeld, initial: true
-        ) { _, held in presentation.holdAutomaticTimeout(held, by: mount) }.onDisappear { presentation.holdAutomaticTimeout(nil, by: mount) }.environment(\.overlayPresentation, presentation)
+        let element = card.background { Color.clear.contentShape(.rect).onTapGesture {}.allowsHitTesting(focus != nil && overlay.interaction.is(\.modal)).accessibilityHidden(true) }.focusTrap(
+            isActive: isFront && focus?.takesKeys == true, restoreStack: focus?.stack
+        ) { [commands] in commands?.mayRestoreWindowFocus ?? true }.accessibilityElement(children: .contain).accessibilityAddTraits(overlay.interaction.is(\.modal) ? .isModal : [])
+            .accessibilityFocused($hasFocus).accessibilityHidden(!isExposed)
+        let accessible = canDismiss ? element.accessibilityAction(.escape) { controller?.escape(id) } : element
+        accessible.disabled(!isInteractive).allowsHitTesting(isInteractive).onHoverIntent { controller?.send(.hovered(id, $0 && isInteractive)) }.onChange(
+            of: isFront && !reading.isEmpty, initial: true
+        ) { _, front in hasFocus = front }.onChange(of: isHeld, initial: true) { _, held in presentation.holdAutomaticTimeout(held, by: mount) }.onDisappear {
+            presentation.holdAutomaticTimeout(nil, by: mount)
+        }.environment(\.overlayPresentation, presentation)
     }
 
     private func content(_ overlay: Overlay, isDismissible: Bool) -> some View {
@@ -58,14 +54,14 @@ struct OverlayBody: View {
         let layout = FittedContent.bounded(width: overlay.maxWidth, height: overlay.maxHeight)
         return layout {
             OverlayContents(content: presentation.content).overlay(alignment: overlay.escapeHint?.alignment ?? .bottom) {
-                if presentation.isEscapeArmed, let hint = overlay.escapeHint {
+                presentation.activeEscapeHint.map { hint in
                     let spacing = theme.spacing
                     let padding = hint.padding ?? EdgeInsets(top: spacing.xs, leading: spacing.sm, bottom: spacing.xs, trailing: spacing.sm)
-                    Text(hint.message).textRole(hint.role).padding(padding).surface(hint.surface, in: theme.surfaceShape(hint.corners)).padding(hint.inset ?? spacing.sm).allowsHitTesting(false)
+                    return Text(hint.message).textRole(hint.role).padding(padding).surface(hint.surface, in: theme.surfaceShape(hint.corners)).padding(hint.inset ?? spacing.sm).allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
             }
-        }.modifier(SwipeModifier(swipe: overlay.swipe, isEnabled: isDismissible) { presentation.dismiss(.gesture) }).background {
+        }.modifier(SwipeModifier(presentation: presentation, isEnabled: isDismissible)).background {
             Color.clear.contentShape(.rect).allowsHitTesting(isDismissible && taps > 0).accessibilityHidden(true)
         }.gesture(tapped, isEnabled: isDismissible && taps == 1).simultaneousGesture(tapped, isEnabled: isDismissible && taps > 1)
     }
@@ -78,41 +74,69 @@ private struct OverlayContents: View {
 }
 
 private struct SwipeModifier: ViewModifier {
+    private enum Input {
+        case drag(CGSize)
+        case scroll(WheelSample, Axis)
+        case interrupted
+    }
+
+    private struct Wheel {
+        var axis = Axis.vertical
+        var sequence = WheelSequence<CGFloat>.idle
+
+        mutating func receive(_ input: Input, swipe: Overlay.Swipe, direction: LayoutDirection, id: Overlay.Presentation.ID) -> (consumed: Bool, inputs: [OverlaySchedule.Input]) {
+            let dismisses: Bool
+            let consumed: Bool
+            switch input {
+            case .drag(let travel):
+                dismisses = swipe.dismisses(at: travel, layoutDirection: direction)
+                consumed = true
+            case .scroll(let sample, let proposed):
+                let step = swipe.receiving(sample, along: proposed, after: sequence, layoutDirection: direction)
+                (axis, sequence) = (step.isConsumed ? proposed : axis, step.wheel)
+                (dismisses, consumed) = (step.dismisses, step.isConsumed)
+            case .interrupted:
+                sequence = .idle
+                return (false, [])
+            }
+            return (consumed, dismisses ? [.dismiss(id, .gesture, animated: true)] : [])
+        }
+    }
+
     @Environment(\.layoutDirection) private var layoutDirection
     @GestureState private var pull = CGSize.zero
-    @State private var wheel = (axis: Axis.vertical, sequence: WheelSequence<CGFloat>.idle)
+    @State private var wheel = Wheel()
 
-    let swipe: Overlay.Swipe?
+    let presentation: Overlay.Presentation
     let isEnabled: Bool
-    let dismiss: @MainActor () -> Void
 
-    func body(content: Content) -> some View { if let swipe, !swipe.edges.isEmpty { tracking(swipe, in: content) } else { content } }
-
-    private func tracking(_ swipe: Overlay.Swipe, in content: Content) -> some View {
+    func body(content: Content) -> some View {
+        let swipe = presentation.overlay.swipe ?? Overlay.Swipe(toward: [])
+        let isEnabled = isEnabled && !swipe.edges.isEmpty
         let scrolled = CGSize(along: wheel.axis, by: wheel.sequence.pendingPosition ?? 0)
         let offset = isEnabled ? swipe.shift(for: pull == .zero ? scrolled : pull, layoutDirection: layoutDirection) : .zero
+        func receive(_ input: Input) -> Bool {
+            let step = wheel.receive(input, swipe: swipe, direction: layoutDirection, id: presentation.id)
+            presentation.controller?.send(step.inputs)
+            return step.consumed
+        }
         return content.offset(offset).motionAnimation(offset == .zero ? swipe.rebound : .instant, value: offset == .zero).gesture(
-            DragGesture(minimumDistance: swipe.minimumDistance).updating($pull) { value, pull, _ in pull = value.translation }.onEnded { value in
-                (swipe.dismisses(at: value.predictedEndTranslation, layoutDirection: layoutDirection) ? dismiss : nil)?()
-            }, isEnabled: isEnabled
+            DragGesture(minimumDistance: swipe.minimumDistance).updating($pull) { value, pull, _ in pull = value.translation }.onEnded { value in _ = receive(.drag(value.predictedEndTranslation)) },
+            isEnabled: isEnabled
         ).onRoutedWheel(isEnabled: isEnabled) { delivery in
             switch delivery {
-            case .packet(let packet, _, _, let onset) where isEnabled:
+            case .packet(let packet, _, _, let onset):
                 let axis = onset.map { _ in swipe.axis(along: packet.delta) } ?? wheel.axis
-                let sample = WheelSample(packet, axis: axis, startsSequence: onset != nil)
-                let step = swipe.receiving(sample, along: axis, after: wheel.sequence, layoutDirection: layoutDirection)
-                wheel = (step.isConsumed ? axis : wheel.axis, step.wheel)
-                (step.dismisses ? dismiss : nil)?()
-                return step.isConsumed
-            case .packet, .interrupted:
-                wheel.sequence = .idle
-                return false
+                return receive(.scroll(WheelSample(packet, axis: axis, startsSequence: onset != nil), axis))
+            case .interrupted: return receive(.interrupted)
             }
         }.onChange(of: isEnabled) { wheel.sequence = .idle }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Overlay.Presentation { fileprivate var activeEscapeHint: Overlay.EscapeHint? { isEscapeArmed ? overlay.escapeHint : nil } }
 
 extension EnvironmentValues {
     var overlayReadingTechnologies: AccessibilityTechnologies {

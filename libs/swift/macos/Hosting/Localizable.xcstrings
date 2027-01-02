@@ -1,0 +1,132 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "%@ %@": {},
+    "A file needed by the app is unavailable.": {},
+    "Allow this app in %@.": {},
+    "An administrator did not approve the change.": {
+      "comment": "A person cancelled or failed the administrator prompt for a background item."
+    },
+    "Ask an administrator to install this update.": {},
+    "Cancel": {},
+    "Cancel Installation": {},
+    "Cancel and Skip Upgrade": {},
+    "Cancel and Skip Version": {},
+    "Change it in %@.": {
+      "comment": "Recovery from a choice made in System Settings. The argument is a path there."
+    },
+    "Check Automatically": {},
+    "Check Manually": {},
+    "Check Now": {},
+    "Check automatically": {},
+    "Check for updates again. If the update still fails, reinstall the app.": {},
+    "Check for updates automatically?": {},
+    "Check your internet connection, then check for updates again.": {},
+    "Checking for updates": {},
+    "Checking login status…": {},
+    "Critical update": {},
+    "Done": {},
+    "Download updates in the background": {},
+    "Downloading update": {},
+    "Hours": {},
+    "Hours between checks": {},
+    "Install": {},
+    "Install a newer release of the app.": {},
+    "Install and Open": {},
+    "Install and Relaunch": {},
+    "Install in Applications?": {},
+    "Install on Quit": {},
+    "Install the app again in Applications.": {},
+    "Install the app again.": {
+      "comment": "Recovery from a damaged app or a background item without a program."
+    },
+    "Installing update": {},
+    "Keep for Later": {},
+    "Last checked %@": {},
+    "Later": {},
+    "Latest release": {},
+    "More information": {},
+    "More than one service is declared for this connection.": {},
+    "Move the app to the Applications folder, then open it again.": {
+      "comment": "Recovery from running in a temporary place."
+    },
+    "Move this app to Applications, then reopen it and check for updates.": {},
+    "Newer than the latest release": {},
+    "No release notes supplied.": {},
+    "No update available": {},
+    "Open the installed app to change its background items.": {},
+    "Open Login Items…": {},
+    "Retry Login Change": {},
+    "Open the installed copy to use login items and background services. Your settings will stay with you.": {},
+    "Preparing update": {},
+    "Quit": {},
+    "Quit any other copies, then open the app from Applications.": {},
+    "Release notes could not be downloaded.": {},
+    "Reopen": {},
+    "Reopen the app to use the new version.": {},
+    "Retry Quit": {},
+    "Review this app in Login Items.": {},
+    "Share system information with update checks": {},
+    "Skip Upgrade": {},
+    "Skip Version": {},
+    "Software updates": {},
+    "System Settings holds another choice for this background item.": {
+      "comment": "The person changed a background item in System Settings."
+    },
+    "The app could not communicate with its helper.": {},
+    "The app could not read or save its settings.": {},
+    "The change was cancelled.": {
+      "comment": "An operation ended before it finished."
+    },
+    "The installed copy could not open.": {},
+    "The settings of this app could not be opened.": {
+      "comment": "The preferences domain is unavailable."
+    },
+    "This build has no update feed.": {},
+    "This copy has no background service for the app to contact.": {},
+    "This process records its activity already.": {
+      "comment": "Telemetry was installed a second time."
+    },
+    "This release cannot read the update feed. Install the latest version of the app.": {},
+    "This release has an invalid background item.": {},
+    "Try again with the name and password of an administrator.": {
+      "comment": "Recovery from a refused administrator prompt."
+    },
+    "Try again. Install the app again if it still fails.": {
+      "comment": "Recovery from a failure of Service Management."
+    },
+    "Up to date": {},
+    "Update failed": {},
+    "Update installed": {},
+    "Update options": {},
+    "Update ready": {},
+    "Update requires Apple silicon": {},
+    "Update requires a newer macOS": {},
+    "Update requires an older macOS": {},
+    "Updated and relaunched": {},
+    "Use This Copy": {},
+    "View release notes": {},
+    "macOS cannot find this background item.": {},
+    "macOS cannot find this login item. Reinstall the app in Applications.": {},
+    "macOS cannot run the background item of this app.": {
+      "comment": "Service Management refused the signature, program or description of a launchd job."
+    },
+    "macOS could not complete the operation.": {},
+    "macOS did not complete the change.": {
+      "comment": "Service Management failed to change a background item."
+    },
+    "macOS kept the app out of the Dock.": {
+      "comment": "The system refused a change of the activation policy."
+    },
+    "“%@” could not be used.": {
+      "comment": "A file or folder refused an operation. The argument is its name."
+    },
+    "“%@” names no program this app can run.": {
+      "comment": "The description of a background item states no program. The argument is its file name."
+    },
+    "“%@” runs from a place that macOS can remove.": {
+      "comment": "The app runs from a disk image or a quarantined copy. The argument is its name."
+    }
+  },
+  "version": "1.0"
+}

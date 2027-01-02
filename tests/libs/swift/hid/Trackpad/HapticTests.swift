@@ -1,5 +1,4 @@
 internal import AppKit
-internal import Concurrency
 internal import CustomDump
 internal import Foundation
 internal import TestSupport
@@ -21,16 +20,10 @@ private let pulses: [(open: Int32, actuate: Int32, close: Int32, error: Trackpad
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct HapticTests {
-    @Test(.timeLimit(.minutes(1))) func anUnavailableDeviceSchedulesOnlyTheFallbackThatWasRequested() async throws {
+    @Test func anUnavailableDeviceReturnsTheFallbackThatWasRequested() throws {
         let device = MultitouchDevice(id: 0)
         #expect(throws: TrackpadError.deviceNotFound(0)) { try device.actuate(.init(fallback: nil)) }
-        let asked = Deferred<Void, Never>()
-        let outcome = try device.actuate(.alignment) {
-            asked.resolve()
-            return false
-        }
-        expectNoDifference(outcome, .fallbackScheduled(after: .deviceNotFound(0)))
-        try await asked.value()
+        expectNoDifference(try device.actuate(.levelChange), .fallback(.levelChange, after: .deviceNotFound(0)))
     }
 
     @Test(arguments: stored) func aStoredPulseKeepsEveryFieldAndAPatternNobodyKnows(text: String, pattern: Int?) throws {

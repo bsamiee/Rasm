@@ -1,3 +1,4 @@
+internal import CasePathsCore
 internal import CustomDump
 internal import Encoding
 internal import Foundation
@@ -17,7 +18,9 @@ private let branches: [(path: [(content: Page, step: RecognizedDocument.List.Ste
     ([], contents, [0, 1, 2], []), ([(contents, .item(list: 1, index: 0))], chapter, [0], []), ([(contents, .item(list: 1, index: 0)), (chapter, .item(list: 0, index: 0))], contents, [0, 2], [1]),
     ([(contents, .item(list: 1, index: 0)), (chapter, .item(list: 0, index: 0))], Page(lists: ["preface", "plates", "index"]), [0, 1, 2], []),
     ([(contents, .item(list: 1, index: 0)), (chapter, .cell(table: 0, rows: 2...4, columns: 7...8))], contents, [0, 2], [1]),
-    ([(contents, .item(list: 1, index: 0)), (chapter, .cell(table: 0, rows: 2...4, columns: 7...9))], contents, [0, 1, 2], [])
+    ([(contents, .item(list: 1, index: 0)), (chapter, .cell(table: 0, rows: 2...4, columns: 7...9))], contents, [0, 1, 2], []),
+    ([(contents, .item(list: 1, index: 0)), (chapter, .cell(table: 0, rows: 2...4, columns: 7...8)), (contents, .cell(table: 1, rows: 3...4, columns: 7...8))], contents, [0, 2], [1]),
+    ([(contents, .item(list: 1, index: 0)), (chapter, .cell(table: 0, rows: 2...4, columns: 7...8)), (contents, .cell(table: 1, rows: 3...5, columns: 7...8))], contents, [0, 1, 2], [])
 ]
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -63,11 +66,25 @@ struct RecognizedDocumentTests {
             following: { page, step, _ in
                 switch step {
                 case .item(let list, _): openings[page.lists[list]]
-                case .cell(_, _, let columns): columns == 7...8 ? contents : nil
+                case .cell(let table, let rows, let columns): columns == 7...8 && rows == (table == 0 ? 2...4 : 3...4) ? contents : nil
                 }
             })
         expectNoDifference(parts.expanded, expanded)
         expectNoDifference(parts.unexpanded, unexpanded)
+    }
+
+    @Test func aClosedBranchEncodesItsSiblingsAndThePositionOfTheRepeat() throws(any Error) {
+        let text = RecognizedDocument.Text(transcript: "chapters", bounds: nil, alignment: nil, lines: [], words: nil, detectedData: nil)
+        func page(_ lists: [RecognizedDocument.List], closed: [Int]? = nil) -> RecognizedDocument {
+            RecognizedDocument(bounds: nil, text: text, title: nil, paragraphs: [], barcodes: [], lists: lists, unexpandedListIndices: closed, tables: [])
+        }
+        func list(_ title: String, _ content: RecognizedDocument) -> RecognizedDocument.List { .init(bounds: nil, items: [.init(marker: "-", markerType: nil, transcript: title, content: content)]) }
+        let repeated = page([list("preface", page([])), list("index", page([]))], closed: [1])
+        let encoded = try JSONValue(encoding: page([list("chapters", repeated)]))
+        let child = encoded["lists"]?.array?.first?["items"]?.array?.first?["content"]
+        expectNoDifference(child?["unexpandedListIndices"], .array([.integer(1)]))
+        expectNoDifference(child?["lists"]?.array?.compactMap { $0["items"]?.array?.first?["transcript"]?.string }, ["preface", "index"])
+        #expect(encoded["unexpandedListIndices"] == nil)
     }
 
     @Test func eachSymbologyTakesVisionsCaseName() {

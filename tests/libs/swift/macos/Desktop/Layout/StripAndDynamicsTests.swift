@@ -9,13 +9,13 @@ internal import Testing
 struct StripAndDynamicsTests {
     private static let pair = StripWorkspace(
         columns: [StripColumn(members: [1, 2], width: .points(value: 300)), StripColumn(members: [3], width: .points(value: 200))], in: CGSize(width: 500, height: 400),
-        policy: StripLayoutPolicy(gap: 10))
+        policy: StripLayoutPolicy(gap: CGSize(width: 10, height: 10)))
 
     private func workspace(_ codes: [Int]) -> StripWorkspace<Int> {
         let columns = codes.enumerated().map { index, code in StripColumn(members: index * 3...index * 3 + code % 3, width: .points(value: Double(200 + code % 5 * 50)), activeMemberIndex: code % 2) }
         return StripWorkspace(
             columns: columns, viewport: StripViewport(activeColumnIndex: codes[0] % codes.count, offset: Double(codes[0] % 700)), in: CGSize(width: 800, height: 600),
-            policy: StripLayoutPolicy(gap: 10))
+            policy: StripLayoutPolicy(gap: CGSize(width: 10, height: 10)))
     }
 
     // --- [SPANS]
@@ -26,7 +26,7 @@ struct StripAndDynamicsTests {
 
         let main = CGRect(x: 0, y: 0, width: 1920, height: 1080)
         let leftMonitor = CGRect(x: -1920, y: 0, width: 1920, height: 1080)
-        let hidden = CGRect(x: 560, y: 240, width: 800, height: 600).moved(beyond: .left, of: main, peek: 1, avoiding: [leftMonitor])
+        let hidden = CGRect(x: 560, y: 240, width: 800, height: 600).placement(beyond: .left, of: main, avoiding: [leftMonitor]) { _ in 1 }.frame
         expectNoDifference(hidden.minX, main.maxX - 1)
     }
 
@@ -57,10 +57,10 @@ struct StripAndDynamicsTests {
                 let strip = workspace(codes)
                 strip.columns.filter { column in column.id != strip.activeColumn?.id }.flatMap(\.members).forEach { member in
                     let others = strip.columns.map { column in (isActive: column.id == strip.activeColumn?.id, members: column.members.filter { other in other != member }) }
-                    let taken = strip.consuming(member)
+                    let taken = strip.addingToActiveColumn(member)
                     expectNoDifference(taken.activeMember, member)
                     expectNoDifference(taken.columns.map(\.members), others.map { column in column.isActive ? column.members + [member] : column.members }.filter { members in !members.isEmpty })
-                    let expelled = taken.expellingActiveMember()
+                    let expelled = taken.movingActiveMemberToNewColumn()
                     expectNoDifference(expelled.activeMember, member)
                     expectNoDifference(
                         expelled.columns.map(\.members), others.flatMap { column in column.isActive ? [column.members, [member]] : [column.members] }.filter { members in !members.isEmpty })
@@ -133,8 +133,8 @@ struct StripAndDynamicsTests {
     {
         let strip = StripWorkspace(
             columns: (1...4).map { member in StripColumn(members: [member], width: .points(value: 300)) }, viewport: StripViewport(activeColumnIndex: 2, offset: 500),
-            in: CGSize(width: 800, height: 600), policy: StripLayoutPolicy(gap: 10))
-        expectNoDifference(strip.fitted(to: size, policy: StripLayoutPolicy(gap: gap)).frames()[3], expected)
+            in: CGSize(width: 800, height: 600), policy: StripLayoutPolicy(gap: CGSize(width: 10, height: 10)))
+        expectNoDifference(strip.fitted(to: size, policy: StripLayoutPolicy(gap: CGSize(width: gap, height: gap))).frames()[3], expected)
     }
 
     @Test func hidingWindowsLeavesTheActiveOneInPlaceAndShowingThemReturnsTheStrip() async {
@@ -162,7 +162,9 @@ struct StripAndDynamicsTests {
 
     @Test func columnsStandApartByTheirOwnGapAndByTheGapOfTheWindowsWithoutOne() {
         let strip = StripWorkspace(columns: (1...2).map { member in StripColumn(members: [member], width: .points(value: 300)) }, in: CGSize(width: 800, height: 600))
-        let policies = [StripLayoutPolicy(gap: 10, columnGap: 40), StripLayoutPolicy(gap: 10), StripLayoutPolicy(columnGap: 40), StripLayoutPolicy()]
+        let policies = [
+            StripLayoutPolicy(gap: CGSize(width: 10, height: 10), columnGap: 40), StripLayoutPolicy(gap: CGSize(width: 10, height: 10)), StripLayoutPolicy(columnGap: 40), StripLayoutPolicy()
+        ]
         expectNoDifference(policies.map { policy in strip.fitted(to: CGSize(width: 800, height: 600), policy: policy).tracks.map(\.start) }, [[0, 340], [0, 310], [0, 340], [0, 300]])
     }
 
@@ -188,7 +190,12 @@ struct StripAndDynamicsTests {
     }
 
     @Test func activeApplicationTilesOnlySelectedWindowsAcrossRows() {
-        let tiled = WindowArrangement.tile(columns: 2).frames(of: [1, 3, 4].map { id in (id, .zero) }, in: CGRect(x: 50, y: 40, width: 410, height: 250), gap: 10)
+        let tiled = WindowArrangement.tile(lineLength: 2).frames(of: [1, 3, 4].map { id in (id, .zero) }, in: CGRect(x: 50, y: 40, width: 410, height: 250), gap: CGSize(width: 10, height: 10))
         expectNoDifference(tiled, [1: CGRect(x: 50, y: 40, width: 200, height: 120), 3: CGRect(x: 260, y: 40, width: 200, height: 120), 4: CGRect(x: 50, y: 170, width: 410, height: 120)])
+    }
+    @Test func verticalTilingStartsAtTheSelectedCorner() {
+        let area = CGRect(x: 20, y: 30, width: 110, height: 90)
+        let frames = WindowArrangement.tile(lineLength: 2, direction: .up, reverseLines: true).frames(of: [1, 2, 3].map { ($0, .zero) }, in: area, gap: CGSize(width: 10, height: 6))
+        expectNoDifference(frames, [1: CGRect(x: 80, y: 78, width: 50, height: 42), 2: CGRect(x: 80, y: 30, width: 50, height: 42), 3: CGRect(x: 20, y: 30, width: 50, height: 90)])
     }
 }

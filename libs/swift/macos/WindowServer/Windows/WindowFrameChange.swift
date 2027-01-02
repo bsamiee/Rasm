@@ -5,6 +5,7 @@ public import CoreGraphics
 public import Desktop
 internal import Encoding
 internal import IdentifiedCollections
+public import Interface
 internal import MemberwiseInit
 internal import OrderedCollections
 
@@ -21,13 +22,9 @@ internal import OrderedCollections
     public let previous: CGRect
     public let requested: CGRect
     public let achieved: CGRect
+    @Init(default: CGRect.zero) public let tolerance: CGRect
 
-    public var outcome: Outcome {
-        switch achieved {
-        case requested: achieved == previous ? .unchanged : .applied
-        default: .constrained
-        }
-    }
+    public var outcome: Outcome { FrameWritePolicy(tolerance: tolerance).matches(achieved, expected: requested) ? achieved == previous ? .unchanged : .applied : .constrained }
 }
 
 public struct WindowFrameCapabilities: Equatable, Sendable {
@@ -54,21 +51,12 @@ extension ServerConnection {
 
     // --- [BATCH_WRITES]
 
-    public func setFrames(
+    @discardableResult public func setFrames(
         _ requests: [FrameWriteRequest], motion: FrameMotion = .instant, policy: FrameWritePolicy = .init(), in displays: [Display]? = nil, clock: some Clock<Duration> = ContinuousClock(),
         onSettled: (FrameWriteReport) async -> Void = { _ in }
     ) async -> FrameWriteReport {
         let ordered = OrderedDictionary(requests.lazy.map { ($0.windowID, $0) }) { _, last in last }
         return await submit(ordered.keys, motion: motion, policy: policy, displays: displays, clock: clock, onSettled: onSettled) { ordered[$0.id] }
-    }
-
-    @discardableResult public func setFrames(
-        _ frames: [CGWindowID: CGRect], motion: FrameMotion = .instant, policy: FrameWritePolicy = .init(), in displays: [Display]? = nil, clock: some Clock<Duration> = ContinuousClock(),
-        onSettled: (FrameWriteReport) async -> Void = { _ in }
-    ) async -> FrameWriteReport {
-        await submit(frames.keys.sorted(), motion: motion, policy: policy, displays: displays, clock: clock, onSettled: onSettled) { window in
-            frames[window.id].map { FrameWriteRequest(window, to: $0) }
-        }
     }
 
     package func submit(
@@ -100,19 +88,19 @@ extension ServerConnection {
     // --- [SINGLE_WRITES]
 
     public func setFrame(
-        _ requested: CGRect, for window: WindowRecord, motion: FrameMotion = .instant, policy: FrameWritePolicy = .init(), clock: some Clock<Duration> = ContinuousClock()
+        _ request: FrameWriteRequest, motion: FrameMotion = .instant, policy: FrameWritePolicy = .init(), in displays: [Display]? = nil, clock: some Clock<Duration> = ContinuousClock()
     ) async throws(WindowServerError) -> (change: WindowFrameChange, restorationFailure: WindowServerError?) {
         try WindowServerError.checkCancellation()
-        let target = try currentWindow(matching: window)
-        let request = try FrameWriteRequest(target, to: requested).validated()
-        let (outcome, restoration) = await write(request, from: target.bounds, motion: motion, policy: policy, clock: clock)
+        let previous = try WindowServerError.require(window(id: request.windowID, reading: []), or: .absent).bounds
+        let report = await setFrames([request], motion: motion, policy: policy, in: displays, clock: clock)
+        let restoration = report.restorationFailures[request.pid]
         let achieved: CGRect =
-            switch outcome {
-            case .applied(let frame), .failure(.readBack(.rect(let frame)?)): frame
-            case .failure(let error): throw error.adding([restoration])
-            case .superseded: throw WindowServerError.cancelled.adding([restoration])
+            switch report.outcomes[request.windowID] {
+            case .applied(let frame)?, .failure(.readBack(.rect(let frame)?))?: frame
+            case .failure(let error)?: throw error.adding([restoration])
+            case .superseded?, nil: throw WindowServerError.cancelled.adding([restoration])
             }
-        return (WindowFrameChange(windowID: target.id, previous: target.bounds, requested: requested, achieved: achieved), restoration)
+        return (WindowFrameChange(windowID: request.windowID, previous: previous, requested: request.targetFrame, achieved: achieved, tolerance: policy.tolerance), restoration)
     }
 
     public func setFrame(
@@ -123,7 +111,7 @@ extension ServerConnection {
         let role = try await WindowServerError.catching { try await element.role() }
         let written = await setFrame(requested, for: element, windowID: id, role: role, in: displays, accepting: placement, motion: motion, policy: policy, clock: clock)
         let achieved = try written.result.mapError { error in error.adding([written.restorationFailure]) }.get()
-        return (WindowFrameChange(windowID: id, previous: written.before ?? achieved, requested: requested, achieved: achieved), written.restorationFailure)
+        return (WindowFrameChange(windowID: id, previous: written.before ?? achieved, requested: requested, achieved: achieved, tolerance: policy.tolerance), written.restorationFailure)
     }
 
     package func setFrame(
@@ -154,7 +142,7 @@ extension ServerConnection {
     }
 
     private func write(
-        _ request: FrameWriteRequest, from before: CGRect, motion: FrameMotion, policy: FrameWritePolicy, through access: WindowAccess? = nil, displays: [Display]? = nil, clock: some Clock<Duration>
+        _ request: FrameWriteRequest, from before: CGRect, motion: FrameMotion, policy: FrameWritePolicy, through access: WindowAccess, displays: [Display]?, clock: some Clock<Duration>
     ) async -> (FrameWriteOutcome, WindowServerError?) {
         switch request.targetFrame {
         case before: return (.applied(before), nil)

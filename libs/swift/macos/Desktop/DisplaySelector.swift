@@ -1,4 +1,5 @@
 internal import Algorithms
+public import AppKit
 public import CoreGraphics
 internal import Encoding
 public import Foundation
@@ -7,15 +8,52 @@ public import Tagged
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @TaggedCodable(tag: "action") public enum DisplaySelector: Hashable, Sendable {
-    public enum Order: String, Codable, Sendable {
+    public enum Order: Hashable, Codable, Sendable {
         case rows
         case clockwise
+        case grid(primary: Direction, secondary: Direction)
+        case counterclockwise
     }
 
     case next
     case previous
     case direction(direction: Direction)
     case index(slot: Int)
+}
+
+public enum DisplayChoice: RawRepresentable, Hashable, Codable, Sendable {
+    case notched
+    case focused
+    case menuBar
+    case id(UUID)
+
+    public init?(rawValue: String) {
+        switch [Self.notched, .focused, .menuBar].first(where: { $0.rawValue == rawValue }) ?? UUID(uuidString: rawValue).map(Self.id) {
+        case let choice?: self = choice
+        case nil: return nil
+        }
+    }
+
+    public var rawValue: String {
+        switch self {
+        case .notched: "notched"
+        case .focused: "focused"
+        case .menuBar: "menuBar"
+        case .id(let id): id.uuidString
+        }
+    }
+
+    @MainActor public func screen(orElse fallback: NSScreen? = nil) -> NSScreen? {
+        let screens = NSScreen.screens
+        let chosen: NSScreen? =
+            switch self {
+            case .notched: screens.first { screen in screen.safeAreaInsets.top > 0 }
+            case .focused: .main
+            case .menuBar: screens.first
+            case .id(let id): screens.first { screen in screen.displayID?.uuid == id }
+            }
+        return chosen ?? fallback
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -26,9 +64,11 @@ extension Collection<Display> {
     public subscript(id id: Display.ID) -> Display? { first { display in display.id == id } }
     public subscript(uuid uuid: UUID) -> Display? { first { display in display.uuid == uuid } }
 
-    // --- [HOLDING] ---------------------------------------------------------------------
+    // --- [HOLDING]
 
-    public func display(chosen id: Display.ID?, during session: LoginSession) -> Display? { session.locked ? first(where: \.isMain) : id.flatMap { id in self[id: id] } }
+    public func display(chosen id: Display.ID?, during session: LoginSession, whenLocked: (Display) -> Bool = { $0.isMain }) -> Display? {
+        session.locked ? first(where: whenLocked) : id.flatMap { id in self[id: id] }
+    }
 
     public func display(at point: CGPoint, leaving previous: Display.ID? = nil, moving velocity: CGVector = .zero) -> Display? {
         let velocity = velocity.finiteOrZero
@@ -62,17 +102,19 @@ extension Collection<Display> {
         }.min { lhs, rhs in lhs.rank < rhs.rank }?.display
     }
 
-    // --- [STEPPING] --------------------------------------------------------------------
+    // --- [STEPPING]
 
     public func display(_ selector: DisplaySelector, from origin: Display.ID, order: DisplaySelector.Order = .clockwise, wraps: Bool = true, minimumAlignment: Double? = nil) -> Display? {
         switch selector {
         case .direction(let direction): return neighbor(of: origin, toward: direction, wraps: wraps, minimumAlignment: minimumAlignment)
-        case .index(let slot) where slot > 0: return usable.arranged(.rows, by: \.bounds).element(at: slot - 1)
-        case .index: return nil
+        case .index(let slot): return usable.arranged(order, by: \.bounds).element(at: slot &- 1)
         case .next, .previous:
-            let ring = usable.arranged(order == .clockwise && !usable.dropFirst(2).isEmpty ? .clockwise : .rows, by: \.bounds)
-            let forward = selector == .next
-            return ring.firstIndex { $0.id == origin }.flatMap { index in ring.element(at: index + (forward ? 1 : -1)) ?? (wraps ? (forward ? ring.first : ring.last) : nil) }
+            let ring = usable.arranged(order, by: \.bounds)
+            let step = selector == .next ? 1 : -1
+            return ring.firstIndex { $0.id == origin }.flatMap { index in
+                let destination = index + step
+                return ring.element(at: wraps ? (destination + ring.count) % ring.count : destination)
+            }
         }
     }
 
@@ -85,24 +127,22 @@ extension Collection<Display> {
                 let overlap = frame.verticalOverlap(with: source)
                 let aligned = overlap.shared >= overlap.shorter * (minimumAlignment ?? 0.1)
                 let rise = abs(frame.midY - source.midY)
-                return switch frame.midX - source.midX {
-                case _ where display.id == origin.id: nil
-                case let travel where travel > 0: (display, (aligned && frame.midX > source.maxX ? 0 : 1, hypot(travel, rise), 0, display.id))
-                case _ where wraps: (display, (aligned ? 2 : 3, frame.midX, rise, display.id))
-                default: nil
-                }
+                let travel = frame.midX - source.midX
+                let rank: (Int, CGFloat, CGFloat, Display.ID) =
+                    travel > 0 ? (aligned && frame.midX > source.maxX ? 0 : 1, hypot(travel, rise), 0, display.id) : (aligned ? 2 : 3, frame.midX, rise, display.id)
+                return display.id != origin.id && (travel > 0 || wraps) ? (display, rank) : nil
             }.min { lhs, rhs in lhs.rank < rhs.rank }?.display
         }
     }
 
-    public func outermost(toward edge: Direction, from origin: Display.ID? = nil, minimumOverlap: Double? = nil) -> Display? {
+    public func outermost(toward edge: Direction, from origin: Display.ID? = nil, minimumOverlap: Double? = nil, minimumFraction: CGFloat = 0.5) -> Display? {
         let usable = usable
         let outward = { (display: Display) -> Display? in
             let source = display.bounds.facing(edge)
             return usable.compactMap { other -> (display: Display, distance: CGFloat)? in
                 let frame = other.bounds.facing(edge)
                 let overlap = frame.verticalOverlap(with: source)
-                let aligned = Swift.max(0, overlap.shared) >= (minimumOverlap ?? Swift.min(100, overlap.shorter / 2))
+                let aligned = Swift.max(0, overlap.shared) >= (minimumOverlap ?? overlap.shorter * minimumFraction)
                 return frame.midX > source.maxX && aligned ? (other, hypot(frame.midX - source.midX, frame.midY - source.midY)) : nil
             }.min { lhs, rhs in (lhs.distance, lhs.display.id) < (rhs.distance, rhs.display.id) }?.display
         }
@@ -119,6 +159,14 @@ extension Sequence where Element: Identifiable, Element.ID: Comparable {
         return switch order {
         case .rows: Self.rows(framed)
         case .clockwise: Self.clockwise(framed)
+        case .counterclockwise: Array(Self.clockwise(framed).reversed())
+        case .grid(let primary, let secondary):
+            Self.rows(
+                framed.map { item, frame in
+                    let row = frame.facing(primary)
+                    let cross = secondary.sign > 0 ? row.minY : -row.maxY
+                    return (item, CGRect(x: row.minX, y: cross, width: row.width, height: row.height))
+                })
         }
     }
 
@@ -147,5 +195,27 @@ extension Sequence where Element: Identifiable, Element.ID: Comparable {
             next.frame.minY < row.bottom ? (row.row, Swift.min(row.bottom, next.frame.maxY)) : (row.row + 1, next.frame.maxY)
         }
         return zip(rows, fromTop).sorted { lhs, rhs in (lhs.0.row, lhs.1.frame.minX, lhs.1.frame.minY, lhs.1.item.id) < (rhs.0.row, rhs.1.frame.minX, rhs.1.frame.minY, rhs.1.item.id) }.map(\.1.item)
+    }
+}
+
+extension Collection<NSScreen> {
+    @MainActor public func screen(at point: CGPoint) -> NSScreen? { first { screen in screen.frame.contains(point) } }
+
+    @MainActor public func screen(holding rect: CGRect) -> NSScreen? {
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        return lazy.compactMap { screen -> (screen: NSScreen, rank: (Int, CGFloat, Int))? in
+            let frame = screen.frame
+            let area = frame.intersection(rect).areaMagnitude
+            let centered = frame.contains(center)
+            return area.significand > 0 || centered ? (screen, (area.exponent, area.significand, centered ? 1 : 0)) : nil
+        }.max { lhs, rhs in lhs.rank < rhs.rank }?.screen
+    }
+
+    @MainActor public func screen(matching id: CGDirectDisplayID?, orElse fallback: NSScreen? = nil) -> NSScreen? {
+        func current(_ previous: NSScreen) -> NSScreen? {
+            let previousID = previous.cgDirectDisplayID
+            return first { screen in screen === previous || (previousID != nil && screen.cgDirectDisplayID == previousID) }
+        }
+        return id.flatMap { id in first { screen in screen.cgDirectDisplayID == id } } ?? fallback.flatMap(current)
     }
 }

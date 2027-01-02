@@ -46,43 +46,8 @@ public enum ZonePreviewOrigin: Codable, Equatable, Sendable {
         return switch self {
         case .cursor(let point): seed(at: point ?? cursor ?? center, radius: halfExtent ?? 1)
         case .windowFrame(let frame): frame
-        case .targetWindow, .targetCenter: (self == .targetWindow ? windowFrame : nil) ?? seed(at: center, radius: halfExtent ?? 2)
-        }
-    }
-}
-
-public enum ZonePreviewCurve: Codable, Equatable, Sendable {
-    public enum Timing: Codable, Equatable, Sendable {
-        case linear
-        case easeIn
-        case easeOut
-        case easeInOut
-        case circularEaseIn
-        case circularEaseOut
-        case circularEaseInOut
-        case bezier(start: CGPoint, end: CGPoint)
-
-        fileprivate var curve: UnitCurve {
-            switch self {
-            case .linear: .linear
-            case .easeIn: .easeIn
-            case .easeOut: .easeOut
-            case .easeInOut: .easeInOut
-            case .circularEaseIn: .circularEaseIn
-            case .circularEaseOut: .circularEaseOut
-            case .circularEaseInOut: .circularEaseInOut
-            case .bezier(let start, let end): .bezier(startControlPoint: UnitPoint(x: start.x, y: start.y), endControlPoint: UnitPoint(x: end.x, y: end.y))
-            }
-        }
-    }
-
-    case spring(duration: TimeInterval = 0.26, bounce: Double = 0.15)
-    case timing(Timing, duration: TimeInterval = 0.22)
-
-    var animation: Animation {
-        switch self {
-        case .spring(let duration, let bounce): .spring(duration: duration, bounce: bounce)
-        case .timing(let timing, let duration): .timingCurve(timing.curve, duration: duration)
+        case .targetWindow: windowFrame ?? seed(at: center, radius: halfExtent ?? 2)
+        case .targetCenter: seed(at: center, radius: halfExtent ?? 2)
         }
     }
 }
@@ -92,12 +57,20 @@ public enum ZonePreviewCurve: Codable, Equatable, Sendable {
         case always
         case snappingOnly
         case hidden
+
+        fileprivate func shows(isSnapping: Bool) -> Bool {
+            switch self {
+            case .always: true
+            case .snappingOnly: isSnapping
+            case .hidden: false
+            }
+        }
     }
 
     public var appearance: ZoneAppearance = .glass
     public var origin: ZonePreviewOrigin = .targetCenter
     public var originHalfExtent: CGFloat? = nil
-    public var curve: ZonePreviewCurve = .spring()
+    public var curve: MotionCurve = MotionCurve(shape: .spring(bounce: 0.15), duration: .milliseconds(260))
     public var borderWidth: Float = 1.5
     public var glowRadius: Float = 14
     public var mergeDistance: Float = 24
@@ -138,11 +111,7 @@ public enum ZonePreviewCurve: Codable, Equatable, Sendable {
         originHalfExtent = originHalfExtent.finiteLength
         glassThickness = glassThickness.finiteLength
         dropOpacity = dropOpacity.clamped(to: 0...1, fallback: Self().dropOpacity)
-        curve =
-            switch curve {
-            case .spring(let duration, let bounce): .spring(duration: duration.clamped(fallback: 0), bounce: bounce.clamped(to: -1...1, fallback: 0))
-            case .timing(let timing, let duration): .timing(timing, duration: duration.clamped(fallback: 0))
-            }
+        curve = curve.clamped
         (borderWidth, glowRadius, mergeDistance, shadowFeather, hdrBoost, glassRimIntensity, padding) = clampedHUDMetrics(
             borderWidth, glowRadius, mergeDistance, shadowFeather, hdrBoost, glassRimIntensity, padding)
     }
@@ -178,7 +147,7 @@ public struct ZonePreviewSnapshot: Editable, Equatable, Sendable {
         let covered = chain(zoneRects, [target, guide?.bounds ?? .null, entrance])
         let footprint = covered.lazy.filter(\.isFiniteNonEmpty).reduce(CGRect.null) { bounds, zone in bounds.union(zone) }
         return displays.compactMap { display in
-            let margin = max(padding, spread.map { $0 + appearance.overscan(pixelLength: 1 / display.drawingScale) } ?? 0)
+            let margin = max(padding, spread.map { $0 + appearance.overscan(pixelLength: 1 / display.effectiveScale) } ?? 0)
             let frame = footprint.insetBy(dx: -margin, dy: -margin).intersection(display.bounds)
             return !display.isRetired && frame.isFiniteNonEmpty ? (display, frame) : nil
         }
@@ -260,24 +229,26 @@ struct ZonePreviewEntrance {
         let zone = inverse(snap.displayID).map { frame.applying($0) }
         let source = window.flatMap { window in inverse(window.screen?.displayID).map { transform in window.frame.applying(transform) } }
         let corners = window?.contentView?.effectiveCornerRadii.map { radii in
-            BezelRadii(topLeading: radii.topLeft, topTrailing: radii.topRight, bottomLeading: radii.bottomLeft, bottomTrailing: radii.bottomRight)
+            BezelRadii(
+                topLeft: CGSize(width: radii.topLeft, height: radii.topLeft), topRight: CGSize(width: radii.topRight, height: radii.topRight),
+                bottomLeft: CGSize(width: radii.bottomLeft, height: radii.bottomLeft), bottomRight: CGSize(width: radii.bottomRight, height: radii.bottomRight))
         }
-        switch zone {
-        case let zone? where zone.isFiniteNonEmpty:
-            present(
+        let shown = zone.flatMap { zone in zone.isFiniteNonEmpty ? zone : nil }
+        present(
+            shown.map { zone in
                 ZonePreviewSnapshot(
                     displayID: snap.displayID, canvasBounds: zone, zoneRects: [zone], activeIndices: [0], windowFrame: source, windowCornerRadii: corners, displays: displays, isSnapping: true,
-                    cursor: cursor))
-        case .some, nil: dismiss()
-        }
+                    cursor: cursor)
+            })
     }
 
     public func present(_ snapshot: ZonePreviewSnapshot?, accent: AdaptiveColor? = nil) {
         let prior = exchange(&preview, with: snapshot.map { ($0, accent) })
         switch (prior, snapshot) {
         case (let current?, let next?)
-        where current.accent == accent && current.snapshot.with({ $0.cursor = next.cursor }) == next && panels.isPresented && next.displays.allSatisfy(\.configuration.isCurrentAttachment): ()
-        default: refresh()
+        where current.accent == accent && current.snapshot.with({ $0.cursor = next.cursor }) == next && panels.isPresented && next.displays.allSatisfy(\.configuration.isCurrentAttachment): return
+        case (_, nil): dismiss()
+        case (_, .some): refresh()
         }
     }
 
@@ -290,8 +261,8 @@ struct ZonePreviewEntrance {
     private func refresh() {
         let style = configuration
         let admitted = preview.flatMap { candidate in
-            let visible = style.visibility == .always || style.visibility == .snappingOnly && candidate.snapshot.isSnapping
-            return visible && candidate.snapshot.display?.isRetired == false && candidate.snapshot.display?.quartzToAppKit != nil && candidate.snapshot.target.isFiniteNonEmpty ? candidate : nil
+            style.visibility.shows(isSnapping: candidate.snapshot.isSnapping) && candidate.snapshot.display?.isRetired == false && candidate.snapshot.display?.quartzToAppKit != nil
+                && candidate.snapshot.target.isFiniteNonEmpty ? candidate : nil
         }
         switch admitted {
         case .some(let (snapshot, accent)):

@@ -15,7 +15,7 @@ const encodeApplications = Schema.encodeEffect(AutomationTools.tools.application
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const { container, control, instance, open, window } = FakeApplication;
-const stillOptions = Record.toEntries({ annotations: [true, { fontSize: 12 }], text: [true], names: [true, { margin: 0 }, { maxConcurrent: 2 }] });
+const stillOptions = Record.toEntries({ annotations: [true, { fontSize: 12 }], text: [true], names: [true, { margin: 0 }, { maxConcurrent: 2 }, { maxWords: 3 }] });
 const { view, act, inspect, applications } = Record.map(Struct.pick(AutomationTools.tools, ['view', 'act', 'inspect', 'applications']), ({ parametersSchema }) => new TestSchema.Asserts(parametersSchema).decoding());
 
 const canvas = container(1, '["AXWindow","Canvas"]', {
@@ -41,7 +41,12 @@ it.effect.each([{ steps: [], path: ['steps'] }, ...[[1], [1, 2, 3, 4], [1, 2, 3,
     ({ steps, path }) => refusedAt(act.decodeUnknownEffect({ steps }), path),
 );
 
-it.effect.each([[1, 2] as const, [1, 2, 0.5] as const, [1, 2, 0.5, 0.1, -0.2] as const])('accepts valid pointer sample length: %j', (pointer) => act.succeedEffect({ steps: [{ pointer }] }, { steps: [{ _tag: 'pointer', pointer, modifiers: [] }] }));
+it.effect.each([
+    { pointer: [1, 2], expected: { at: [1, 2] } },
+    { pointer: [1, 2, 0.5], expected: { at: [1, 2], pressure: 0.5 } },
+    { pointer: [1, 2, 0.5, 0.1, -0.2], expected: { at: [1, 2], pressure: 0.5, tilt: [0.1, -0.2] } },
+    { pointer: { at: [1, 2], tilt: [0, 0], rotation: 0 }, expected: { at: [1, 2], tilt: [0, 0], rotation: 0 } },
+] as const)('reads a pointer sample from $pointer', ({ pointer, expected }) => act.succeedEffect({ steps: [{ pointer }] }, { steps: [{ _tag: 'pointer', pointer: expected, modifiers: [] }] }));
 
 it.effect('takes the last key code a keyboard has, and the lift of a pixel scroll', () =>
     act.succeedEffect(
@@ -93,7 +98,7 @@ it.effect.each([
             { input: { of: 'object', id: 'rectangle', [field]: value }, refusal: `not taken with of:"object"\n  at ["${field}"]` },
         ]),
     ),
-    ...Record.toEntries({ movie: 'file:///synthetic/recording.mov', keyFrameLimit: 2, showsCursor: false, showMouseClicks: false }).map(([field, value]) => ({ input: { [field]: value }, refusal: `takes duration\n  at ["${field}"]` })),
+    ...Record.toEntries({ movie: 'file:///synthetic/recording.mov', keyFrameLimit: 2, maxFrameRate: 24, showsCursor: false, showMouseClicks: false }).map(([field, value]) => ({ input: { [field]: value }, refusal: `takes duration\n  at ["${field}"]` })),
     ...['document', 'object'].map((of) => ({ input: { of }, refusal: 'required with of:"document" or of:"object"\n  at ["id"]' })),
     { input: { id: 'file:///synthetic/board.sketch' }, refusal: 'takes of:"document" or of:"object"\n  at ["id"]' },
     { input: { in: 7 }, refusal: 'takes a rectangle in of\n  at ["in"]' },
@@ -113,11 +118,13 @@ it.effect.each([
     { input: { annotations: { textColor: { red: 1, green: 0, blue: 0, alpha: 1.01 } } }, path: ['annotations', 'textColor', 'alpha'] },
     { input: { annotations: { fillColor: { red: 1, blue: 0 } } }, path: ['annotations', 'fillColor', 'green'] },
     { input: { names: { margin: -1 } }, path: ['names', 'margin'] },
+    { input: { names: { maxWords: 1.5 } }, path: ['names', 'maxWords'] },
+    { input: { duration: 300, maxFrameRate: 0 }, path: ['maxFrameRate'] },
     ...[0, 1.5].map((maxConcurrent) => ({ input: { names: { maxConcurrent } }, path: ['names', 'maxConcurrent'] })),
 ])('refuses capture options $input at $path', ({ input, path }) => refusedAt(view.decodeUnknownEffect(input), path));
 
 it.effect('takes a recording longer than a minute, of a rectangle left of the main display, into a file', () => {
-    const options = { of: [-30, 0, 11, 12], in: 7, space: 'screen', keyFrameLimit: 3, showsCursor: true, showMouseClicks: false, annotations: false, names: false, text: false } as const;
+    const options = { of: [-30, 0, 11, 12], in: 7, space: 'screen', keyFrameLimit: 3, maxFrameRate: 29.97, showsCursor: true, showMouseClicks: false, annotations: false, names: false, text: false } as const;
     return view.succeedEffect({ ...options, duration: 90_000, movie: '/synthetic/drawing.mov' }, { ...options, duration: Duration.seconds(90), movie: new URL('file:///synthetic/drawing.mov') });
 });
 

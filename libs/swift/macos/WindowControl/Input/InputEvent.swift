@@ -1,17 +1,58 @@
 internal import CasePaths
 internal import Clocks
+internal import Concurrency
 internal import CoreGraphics
 internal import Desktop
+internal import Dispatch
 internal import Foundation
 public import Keyboard
 internal import MemberwiseInit
 internal import OrderedCollections
 internal import Pointer
+internal import Synchronization
 internal import Tagged
 internal import Trackpad
 internal import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+final class InputBuffer<Element: Sendable>: Sendable {
+    private let ring: RingBuffer<Element>
+    private let interrupted = Atomic(false)
+    private let signal = DispatchSource.makeUserDataAddSource(queue: .global(qos: .userInteractive))
+
+    init(capacity: Int) { ring = RingBuffer(capacity: capacity) }
+
+    deinit { signal.cancel() }
+
+    func start(_ receive: @escaping @Sendable (Element?) -> Void) {
+        signal.setEventHandler { [weak self] in self?.drain(receive) }
+        signal.activate()
+    }
+
+    func submit(_ value: Element?) {
+        switch value {
+        case nil: return
+        case let value? where !interrupted.load(ordering: .acquiring) && ring.write({ $0 = value }) != nil: signal.add(data: 1)
+        case .some: interrupt()
+        }
+    }
+
+    func interrupt() {
+        interrupted.store(true, ordering: .releasing)
+        signal.add(data: 1)
+    }
+
+    private func drain(_ receive: (Element?) -> Void) {
+        sequence(state: ring) { [self] buffer -> Element?? in
+            switch buffer.popFirst() {
+            case let value?: .some(value)
+            case nil where interrupted.exchange(false, ordering: .acquiringAndReleasing): .some(nil)
+            case nil: nil
+            }
+        }.forEach(receive)
+    }
+}
 
 @CasePathable enum InputEvent: Hashable, Sendable {
     case hotKeyAvailabilityChanged
@@ -30,22 +71,27 @@ internal import WindowServer
         switch self {
         case .hotKey(let link, .pressed): (link, nil)
         case .keyChord(let chord, let link?): (link, chord)
-        default: nil
+        case .hotKey, .keyChord, .hotKeyAvailabilityChanged, .eventTapCutOff, .eventTapRestored, .targeted, .switcher, .radial, .trackpadGesture, .dragHover, .pointerMoved: nil
+        }
+    }
+
+    var repeated: Self? {
+        switch self {
+        case .switcher(.began(let hold, let direction)): hold.link.openedSlot.map { slot in .switcher(.acted(.cycle(slot: slot, direction), from: .keys(hold))) }
+        case .switcher(.acted(.cycle, from: .keys)), .switcher(.acted(.navigate, from: .keys)): self
+        case .radial(let input) where input.action == .step(.forward) || input.action == .step(.reverse): self
+        case .switcher, .radial, .hotKeyAvailabilityChanged, .eventTapCutOff, .eventTapRestored, .hotKey, .keyChord, .targeted, .trackpadGesture, .dragHover, .pointerMoved: nil
         }
     }
 
     func targeted(at focus: WindowSnapshot?) -> InputEvent? { press?.link.requiresWindow == true ? focus.flatMap { window in window.hasIdentity ? .targeted(window, self) : nil } : self }
 
     func keyPress(in bindings: BindingStore<SystemShortcut>, windows: [WindowSnapshot.ID: WindowSnapshot]) -> (link: BindingLink<SystemShortcut>, target: WindowSnapshot?)? {
-        let (event, target): (InputEvent, WindowSnapshot?) =
-            switch self {
-            case .targeted(let target, let event): (event, target)
-            default: (self, nil)
-            }
-        return event.press.flatMap { link, chord in
+        let addressed = self[case: \.targeted]
+        let live = addressed.flatMap { target, _ in windows[target.id].flatMap { window in window.matches(target) ? window : nil } }
+        return (addressed?.1 ?? self).press.flatMap { link, chord in
             let winner = chord.map(bindings.link(matching:)) ?? bindings.link(for: link.trigger)
-            let live = target.flatMap { target in windows[target.id].flatMap { window in window.matches(target) ? window : nil } }
-            return winner == link && link.requiresWindow == (target != nil) && (live != nil) == (target != nil) ? (link, live) : nil
+            return winner == link && link.requiresWindow == (addressed != nil) && (live != nil) == (addressed != nil) ? (link, live) : nil
         }
     }
 }
@@ -56,12 +102,15 @@ struct SwitcherHold: Hashable, Sendable {
     let shortcut: SystemShortcut
     let link: BindingLink<SystemShortcut>
     let beganAt: Duration
+    var reversing: Set<Modifier> = [.shift]
 
     var modifiers: Set<Modifier> {
         let held = link.trigger.modifiers
-        let primary = held.subtracting([.shift])
+        let primary = held.subtracting(reversing)
         return primary.isEmpty ? held : primary
     }
+
+    func direction(of pressed: Set<Modifier>) -> SwitcherNavigation { pressed.isSuperset(of: reversing) && !modifiers.isSuperset(of: reversing) ? .previous : .next }
 }
 
 enum SwitcherEvent: Hashable, Sendable {
@@ -81,6 +130,11 @@ enum SwitcherEvent: Hashable, Sendable {
         case activate(SwitcherCandidate.Target)
         case perform(SystemWindowCommand, on: SwitcherCandidate.Target? = nil)
         case cancel
+
+        static let keys: [Key.Special: Self] = [
+            .left: .navigate(.left), .right: .navigate(.right), .up: .navigate(.up), .down: .navigate(.down), .home: .navigate(.first), .end: .navigate(.last), .escape: .cancel, .return: .commit,
+            .enter: .commit
+        ]
     }
 
     case began(SwitcherHold, SwitcherNavigation)
@@ -106,6 +160,10 @@ struct RadialInput: Hashable, Sendable {
         case step(SortOrder)
         case activate(Int? = nil)
         case cancel
+
+        static let latchedKeys: [Key.Special: Self] = [
+            .left: .step(.reverse), .up: .step(.reverse), .right: .step(.forward), .down: .step(.forward), .return: .activate(), .enter: .activate(), .escape: .cancel
+        ]
     }
 
     let invocation: UUID
@@ -119,48 +177,10 @@ struct RadialInput: Hashable, Sendable {
 struct GestureSender: Hashable, Sendable {
     let id: UInt64
     let registrationID: UUID
-    let inventory: UInt64
+    let generation: UInt64
 }
 
-@MemberwiseInit struct TrackpadGestureEvent: Hashable, Sendable {
-    @CasePathable enum Kind: Hashable, Sendable {
-        case swipe(direction: Direction, fingerCount: Int)
-        case pinch(scale: Double, fingerCount: Int)
-        case rotation(radians: Double, fingerCount: Int)
-
-        init?(_ event: TouchRecognizer.Event) {
-            let fingers = event.fingerCount
-            switch (event.gesture, event.axis, event.rotation) {
-            case (.swipe, .horizontal, _): self = .swipe(direction: event.translation.dx >= 0 ? .right : .left, fingerCount: fingers)
-            case (.swipe, .vertical, _): self = .swipe(direction: event.translation.dy >= 0 ? .up : .down, fingerCount: fingers)
-            case (.pinch, _, _): self = .pinch(scale: event.scale, fingerCount: fingers)
-            case (.rotation, _, let radians?): self = .rotation(radians: radians, fingerCount: fingers)
-            case (.rotation, _, nil): return nil
-            }
-        }
-
-        var binding: GestureBinding? {
-            switch self {
-            case .swipe(let direction, let fingers): .swipe(direction: direction, fingerCount: fingers)
-            case .pinch(let scale, let fingers) where scale < 1: .pinchIn(fingerCount: fingers)
-            case .pinch(let scale, let fingers) where scale > 1: .pinchOut(fingerCount: fingers)
-            case .rotation(let angle, let fingers) where angle < 0: .rotateClockwise(fingerCount: fingers)
-            case .rotation(let angle, let fingers) where angle > 0: .rotateCounterclockwise(fingerCount: fingers)
-            case .pinch, .rotation: nil
-            }
-        }
-
-        func pinchRing(using policy: MultitouchPolicy) -> Int {
-            switch self {
-            case .pinch(let scale, _) where scale.isFinite && policy.recognition.pinchThreshold > 0:
-                let limit = policy.maximumPinchRing
-                let quotient = (scale - 1) / policy.recognition.pinchThreshold
-                return Int(exactly: quotient.rounded(.towardZero)).map { ring in min(limit, max(-limit, ring)) } ?? (quotient.sign == .minus ? -limit : limit)
-            case .swipe, .pinch, .rotation: return 0
-            }
-        }
-    }
-
+@MemberwiseInit @dynamicMemberLookup struct TrackpadGestureEvent: Hashable, Sendable {
     @MemberwiseInit struct Origin: Hashable, Sendable {
         let location: CGPoint
         let modifiers: Set<Modifier>
@@ -182,6 +202,7 @@ struct GestureSender: Hashable, Sendable {
         var enabled = true
         var acceptsStart = true
         var bindings: [GestureBinding: GestureBinding.Action] = [:]
+        var radialGestures = DesktopPolicy.standard.radialGestures
         var radialInvocation: UUID?
         var focused: WindowSnapshot?
         var windows: [WindowSnapshot.ID: WindowSnapshot] = [:]
@@ -190,6 +211,8 @@ struct GestureSender: Hashable, Sendable {
 
         var admits: Bool { enabled && acceptsStart }
 
+        func claims(_ motion: DockSwipe.Motion) -> Bool { enabled && (radialInvocation != nil || bindings.keys.contains { binding in binding.dockMotion == motion }) }
+
         func window(at location: CGPoint) -> WindowSnapshot? {
             windows.values.lazy.filter { window in window.frame.contains(location) }.min { lhs, rhs in (lhs.stackingOrder, lhs.id) < (rhs.stackingOrder, rhs.id) }.flatMap { first in
                 first.isPointerTarget ? first : nil
@@ -197,24 +220,20 @@ struct GestureSender: Hashable, Sendable {
         }
 
         func origin(at location: CGPoint, modifiers: Set<Modifier>, region: GestureActivationRegion) -> Origin? {
-            let target: WindowSnapshot?? =
-                switch region.height {
-                case let height?: window(at: location).flatMap { window in (0...height).contains(location.y - window.frame.minY) ? .some(window) : nil }
-                case nil: .some(focused)
-                }
-            return (admits && location.x.isFinite && location.y.isFinite ? target : nil).map { target in
-                let display = target.map { window in displays[id: window.displayID] } ?? displays.display(at: location)
-                return Origin(location: location, modifiers: modifiers, target: target, display: display, surface: display.flatMap { surfaces[$0.id] }, region: region)
-            }
+            let target = region == .anywhere ? focused : window(at: location)
+            let display = target.flatMap { window in displays[id: window.displayID] } ?? displays.display(at: location)
+            let accepts = region == .anywhere || target.map { region.contains(location, in: $0.frame) } == true
+            return admits && location.isFinite && accepts
+                ? Origin(location: location, modifiers: modifiers, target: target, display: display, surface: display.flatMap { surfaces[$0.id] }, region: region) : nil
         }
 
-        func claims(_ kind: Kind, at origin: Origin) -> Decision? {
-            switch (radialInvocation, kind) {
-            case _ where !admits: nil
-            case (let invocation?, .swipe), (let invocation?, .pinch): .radial(invocation: invocation)
-            case (_?, .rotation): nil
-            case (nil, _): kind.binding.flatMap { binding in bindings[binding].map { action in Decision.binding(binding, action, origin) } }.flatMap { decision in accepts(decision) ? decision : nil }
-            }
+        func decision(for event: TouchRecognizer.Event, at origin: Origin) -> Decision? {
+            let claimed: Decision? =
+                switch radialInvocation {
+                case let invocation?: radialGestures.contains(event.gesture) ? .radial(invocation: invocation) : nil
+                case nil: GestureBinding(event).flatMap { binding in bindings[binding].map { action in .binding(binding, action, origin) } }
+                }
+            return claimed.flatMap { decision in admits && accepts(decision) ? decision : nil }
         }
 
         func accepts(_ origin: Origin) -> Bool {
@@ -229,7 +248,7 @@ struct GestureSender: Hashable, Sendable {
             case _ where !enabled: false
             case .radial(let invocation): radialInvocation == invocation
             case .binding(let binding, let action, _) where radialInvocation != nil || bindings[binding] != action: false
-            case .binding(.swipe, .stripViewport, let origin) where origin.surface != nil: origin.region == .anywhere ? retainsSurface(of: origin) : accepts(origin)
+            case .binding(let binding, .stripViewport, let origin) where binding.edge != nil && origin.surface != nil: origin.region == .anywhere ? retainsSurface(of: origin) : accepts(origin)
             case .binding(_, .execute(let command), let origin), .binding(_, .stripViewport(let command?), let origin):
                 origin.region == .anywhere && !command.requiresTargetWindow(shiftHeld: origin.shiftHeld) || accepts(origin)
             case .binding(_, .stripViewport(nil), _): false
@@ -254,18 +273,21 @@ struct GestureSender: Hashable, Sendable {
         func matches(_ other: Self) -> Bool { (registrationID, id) == (other.registrationID, other.id) }
     }
 
-    let deviceID: UInt64
-    let kind: Kind
-    let transition: TouchRecognizer.Transition
+    let recognized: TouchRecognizer.Event
     let session: Session
-    @Init(default: CGVector.zero) let translation: CGVector
-    @Init(default: CGPoint.zero) let centroid: CGPoint
-    @Init(default: Duration.zero) let timestamp: Duration
     @Init(default: Duration.zero) let receivedAt: Duration
-    @Init(default: nil) let velocity: TouchRecognizer.Velocity?
     @Init(default: 0) let pinchSteps: Int
 
-    var phase: GesturePhase { transition.phase }
+    var phase: GesturePhase { recognized.phase }
+
+    func continues(as next: Self) -> Bool {
+        session.matches(next.session)
+            && (recognized.deviceID, session.inputRevision, session.recognitionRevision) == (next.recognized.deviceID, next.session.inputRevision, next.session.recognitionRevision)
+    }
+
+    var dockMotion: DockSwipe.Motion? { GestureBinding(recognized)?.dockMotion }
+
+    subscript<Value>(dynamicMember field: KeyPath<TouchRecognizer.Event, Value>) -> Value { recognized[keyPath: field] }
 }
 
 // --- [DRAGGING]
@@ -282,9 +304,10 @@ struct ZonePreview: Hashable, Sendable {
     let frame: CGRect
 }
 
-struct DragGrip: Hashable, Sendable {
+struct DragSource: Hashable, Sendable {
     let window: WindowRecord
     let origin: CGPoint
+    var button = MouseButton.left
     var beganAt: Duration?
     var kind = DragKind.move
     var isModifierDrag = false
@@ -302,7 +325,7 @@ struct DragGrip: Hashable, Sendable {
 }
 
 struct DragHoverEvent: Hashable, Sendable {
-    let grip: DragGrip
+    let source: DragSource
     let cursor: CGPoint
     var phase: GesturePhase
     var velocity = CGVector.zero
@@ -320,16 +343,16 @@ struct DragHoverEvent: Hashable, Sendable {
     }
 
     func settled(by window: WindowRecord?) -> Self {
-        let travel = grip.travel(to: cursor)
-        let start = grip.window.bounds
+        let travel = source.travel(to: cursor)
+        let start = source.window.bounds
         let followed = window.flatMap { window in
             let end = window.bounds
-            let moves = grip.kind != .move || (end.minX - start.minX) * travel.dx + (end.minY - start.minY) * travel.dy > 0
-            return grip.matches(window) && end.isFiniteNonEmpty && moves ? window : nil
+            let moves = source.kind != .move || (end.minX - start.minX) * travel.dx + (end.minY - start.minY) * travel.dy > 0
+            return source.matches(window) && end.isFiniteNonEmpty && moves ? window : nil
         }
         var event = self
         event.phase = followed == nil ? .cancelled : phase
-        event.nativeResize = grip.kind == .move ? nil : followed
+        event.nativeResize = source.kind == .move ? nil : followed
         return event
     }
 }
@@ -337,23 +360,23 @@ struct DragHoverEvent: Hashable, Sendable {
 enum DragConfirmation: Sendable {
     case idle
     case waiting(began: DragHoverEvent, askedAt: AnyClock<Duration>.Instant?)
-    case confirmed(DragGrip)
+    case confirmed(DragSource)
 
     init() { self = .idle }
 
-    mutating func admit(_ hover: DragHoverEvent, at now: AnyClock<Duration>.Instant, askingEvery interval: Duration, for window: () -> WindowRecord?) -> [DragHoverEvent] {
+    mutating func accept(_ hover: DragHoverEvent, at now: AnyClock<Duration>.Instant, askingEvery interval: Duration, for window: () -> WindowRecord?) -> [DragHoverEvent] {
         func confirm(_ began: DragHoverEvent) -> (Self, [DragHoverEvent]) {
             let settled = hover.settled(by: window())
             let followed = settled.phase == hover.phase
-            let next: Self = followed ? .confirmed(hover.grip) : .waiting(began: began, askedAt: now)
+            let next: Self = followed ? .confirmed(hover.source) : .waiting(began: began, askedAt: now)
             return (hover.phase.isTerminal ? .idle : next, followed ? [began, settled] : [])
         }
         let (next, events): (Self, [DragHoverEvent]) =
             switch (hover.phase, self) {
-            case _ where hover.grip.isModifierDrag: (self, [hover])
-            case (.began, _): hover.grip.kind == .move ? (.waiting(began: hover, askedAt: nil), []) : (.confirmed(hover.grip), [hover])
-            case (_, .waiting(let began, _)) where began.grip != hover.grip: (self, [])
-            case (_, .confirmed(let grip)) where grip != hover.grip: (self, [])
+            case _ where hover.source.isModifierDrag: (self, [hover])
+            case (.began, _): hover.source.kind == .move ? (.waiting(began: hover, askedAt: nil), []) : (.confirmed(hover.source), [hover])
+            case (_, .waiting(let began, _)) where began.source != hover.source: (self, [])
+            case (_, .confirmed(let source)) where source != hover.source: (self, [])
             case (.changed, .waiting(_, let askedAt?)) where askedAt.advanced(by: interval) > now: (self, [])
             case (.changed, .waiting(let began, _)), (.ended, .waiting(let began, _)): confirm(began)
             case (.changed, .confirmed): (self, [hover])
@@ -368,21 +391,21 @@ enum DragConfirmation: Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension GesturePhase { var isTerminal: Bool { self == .ended || self == .cancelled } }
+extension MultitouchPolicy {
+    func pinchStep(of event: TouchRecognizer.Event) -> Int {
+        let isScaled = event.gesture == .pinch && event.scale.isFinite && recognition.pinchThreshold > 0
+        let steps = isScaled ? ((event.scale - 1) / recognition.pinchThreshold).rounded(.towardZero) : 0
+        let limit = max(0, maximumPinchSteps)
+        let count = Int(exactly: steps) ?? (steps < 0 ? -limit : limit)
+        return min(limit, max(-limit, count))
+    }
+}
 
 extension WindowSnapshot { var isPointerTarget: Bool { hasIdentity && isVisible && nativeMembershipConfirmed && !isFullscreen } }
 
 extension SwitcherConfiguration {
-    private static let standardShortcuts: [SystemWindowCommand: KeyChord] = [
-        .close: KeyChord(Key("w"), [.command]), .minimize: KeyChord(Key("m"), [.command]), .minimizeOthers: KeyChord(Key("m"), [.command, .option]), .fullscreen: KeyChord(Key("f"), [.command]),
-        .hide: KeyChord(Key("h"), [.command]), .quit: KeyChord(Key("q"), [.command])
-    ]
-
-    public var commandShortcuts: [SystemWindowCommand: KeyChord] { shortcuts ?? Self.standardShortcuts }
-
-    func switcherShortcuts(on layouts: [KeyboardLayout]) -> OrderedDictionary<SystemShortcut, SystemWindowCommand> {
-        let bindings = commandShortcuts
-        return OrderedDictionary(
-            SystemWindowCommand.allCases.compactMap { command in (try? bindings[command]?.shortcut(on: layouts)).map { shortcut in (shortcut, command) } }, uniquingKeysWith: { first, _ in first })
+    func shortcuts(on layouts: [KeyboardLayout]) -> OrderedDictionary<SystemShortcut, SystemWindowCommand> {
+        let available = SystemWindowCommand.allCases.compactMap { command in (try? shortcuts[command]?.shortcut(on: layouts)).map { shortcut in (shortcut, command) } }
+        return OrderedDictionary(available, uniquingKeysWith: { first, _ in first })
     }
 }

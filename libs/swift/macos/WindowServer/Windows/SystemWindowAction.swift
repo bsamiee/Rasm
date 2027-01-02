@@ -3,13 +3,55 @@ internal import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import CasePathsCore
 internal import CoreGraphics
+public import Desktop
 internal import Encoding
 internal import MacOSSPI
 internal import OrderedCollections
+public import Processes
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public enum SystemWindowAction: CaseIterable, Hashable, Sendable {
+    @TaggedCodable(tag: "layout") public enum Tiling: CaseIterable, Hashable, Sendable {
+        case fill, center, returnToPreviousSize
+        case half(edge: Direction)
+        case quarter(corner: GridCell.Corner)
+        case halves(first: Direction)
+        case halfAndQuarters(first: Direction)
+        case quarters
+
+        public static let allCases: [Self] = {
+            let corners = GridCell.Corner.allCases.map(Self.quarter)
+            let edges = Direction.allCases.flatMap { edge -> [Self] in [.half(edge: edge), .halves(first: edge), .halfAndQuarters(first: edge)] }
+            return [.fill, .center, .returnToPreviousSize, .quarters] + corners + edges
+        }()
+
+        fileprivate var selector: Selector {
+            switch self {
+            case .fill: #selector(NSWindow._zoomFill(_:))
+            case .center: #selector(NSWindow._zoomCenter(_:))
+            case .returnToPreviousSize: #selector(NSWindow._zoomUntile(_:))
+            case .half(.left): #selector(NSWindow._zoomLeft(_:))
+            case .half(.right): #selector(NSWindow._zoomRight(_:))
+            case .half(.up): #selector(NSWindow._zoomTop(_:))
+            case .half(.down): #selector(NSWindow._zoomBottom(_:))
+            case .quarter(.topLeft): #selector(NSWindow._zoomTopLeft(_:))
+            case .quarter(.topRight): #selector(NSWindow._zoomTopRight(_:))
+            case .quarter(.bottomLeft): #selector(NSWindow._zoomBottomLeft(_:))
+            case .quarter(.bottomRight): #selector(NSWindow._zoomBottomRight(_:))
+            case .halves(.left): #selector(NSWindow._zoomLeftAndRight(_:))
+            case .halves(.right): #selector(NSWindow._zoomRightAndLeft(_:))
+            case .halves(.up): #selector(NSWindow._zoomTopAndBottom(_:))
+            case .halves(.down): #selector(NSWindow._zoomBottomAndTop(_:))
+            case .quarters: #selector(NSWindow._zoomQuarters(_:))
+            case .halfAndQuarters(.left): #selector(NSWindow._zoomLeftThreeUp(_:))
+            case .halfAndQuarters(.right): #selector(NSWindow._zoomRightThreeUp(_:))
+            case .halfAndQuarters(.up): #selector(NSWindow._zoomTopThreeUp(_:))
+            case .halfAndQuarters(.down): #selector(NSWindow._zoomBottomThreeUp(_:))
+            }
+        }
+    }
+
     private enum Direct {
         case attribute(NSAccessibility.Attribute, Bool)
         case toggle(NSAccessibility.Attribute)
@@ -28,9 +70,9 @@ public enum SystemWindowAction: CaseIterable, Hashable, Sendable {
     }
 
     case enterFullScreen, exitFullScreen, toggleFullScreen, minimize, unminimize, minimizeAll, close, zoom
-    case fill, center, returnToPreviousSize
-    case leftHalf, rightHalf, topHalf, bottomHalf
-    case topLeftQuarter, topRightQuarter, bottomLeftQuarter, bottomRightQuarter
+    case tile(Tiling)
+
+    public static let allCases: [Self] = [.enterFullScreen, .exitFullScreen, .toggleFullScreen, .minimize, .unminimize, .minimizeAll, .close, .zoom] + Tiling.allCases.map(Self.tile)
 
     private var route: (direct: Direct?, selector: Selector) {
         switch self {
@@ -41,34 +83,25 @@ public enum SystemWindowAction: CaseIterable, Hashable, Sendable {
         case .close: (.button(.closeButton), #selector(NSWindow.performClose(_:)))
         case .zoom: (.button(.zoomButton), #selector(NSWindow.performZoom(_:)))
         case .minimizeAll: (nil, #selector(NSApplication.miniaturizeAll(_:)))
-        case .fill: (nil, #selector(NSWindow._zoomFill(_:)))
-        case .center: (nil, #selector(NSWindow._zoomCenter(_:)))
-        case .leftHalf: (nil, #selector(NSWindow._zoomLeft(_:)))
-        case .rightHalf: (nil, #selector(NSWindow._zoomRight(_:)))
-        case .topHalf: (nil, #selector(NSWindow._zoomTop(_:)))
-        case .bottomHalf: (nil, #selector(NSWindow._zoomBottom(_:)))
-        case .topLeftQuarter: (nil, #selector(NSWindow._zoomTopLeft(_:)))
-        case .topRightQuarter: (nil, #selector(NSWindow._zoomTopRight(_:)))
-        case .bottomLeftQuarter: (nil, #selector(NSWindow._zoomBottomLeft(_:)))
-        case .bottomRightQuarter: (nil, #selector(NSWindow._zoomBottomRight(_:)))
-        case .returnToPreviousSize: (nil, #selector(NSWindow._zoomUndo(_:)))
+        case .tile(let layout): (nil, layout.selector)
         }
     }
 
     func perform(on element: AXUIElement, windowID: CGWindowID?, through worker: ProcessRequests, menuDepth: Int) throws(AccessibilityError) {
         let route = route
-        do throws(AccessibilityError) { try route.direct.required(or: .absent).perform(on: element, through: worker) } catch where error.isAbsent && error.cause != .missing {
+        let direct = Result { () throws(AccessibilityError) -> Void? in try route.direct?.perform(on: element, through: worker) }
+        switch (direct, route.direct) {
+        case (.success(.some), _): return
+        case (.failure(let error), _) where !error.isAbsent || error == .missing: throw error
+        case (.failure, .attribute(.fullScreen, let requested)) where try element.value(.fullScreen).required(or: .absent).flag.required() == requested: return
+        case (.success(nil), _), (.failure, _):
             let application = windowID.map { _ in worker.application } ?? element
             let bar = try application.element(.menuBar).required(or: .absent)
             let item = try menuItem(NSStringFromSelector(route.selector), under: [bar], visited: [bar], depth: menuDepth, through: worker)
-            switch route.direct {
-            case .attribute(.fullScreen, let requested)? where try element.value(.fullScreen).required(or: .absent).flag.required() == requested: ()
-            default:
-                let focused = try windowID.map { _ throws(AccessibilityError) in try application.element(.focusedWindow)?.associatedWindow(for: worker.pid) }.flatMap(\.self)
-                try AccessibilityError.require(self == .minimizeAll ? windowID == nil : focused == windowID && windowID != nil, .absent)
-                try item.requireReceiver(worker.pid)
-                try item.perform(.press)
-            }
+            let focused = try windowID.flatMap { _ throws(AccessibilityError) in try application.element(.focusedWindow)?.associatedWindow(for: worker.pid) }
+            try AccessibilityError.require((self == .minimizeAll) == (windowID == nil) && focused == windowID, .absent)
+            try item.requireReceiver(worker.pid)
+            try item.perform(.press)
         }
     }
 
@@ -94,16 +127,25 @@ public enum SystemWindowAction: CaseIterable, Hashable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ServerConnection {
+    public func minimizeAll(of process: ProcessInstance, menuSearchDepth: Int? = nil) async throws(WindowServerError) {
+        try requireOpen()
+        try process.requireLiving()
+        let access = try windowAccess.incumbent(for: process.pid)
+        try await access.perform(pid: process.pid, priority: .medium, call: .action) { () throws(WindowServerError) in
+            try process.requireLiving()
+            try access.send(.system(.minimizeAll, menuSearchDepth: menuSearchDepth), kCGNullWindowID, process.pid)
+        }
+    }
+
     public func perform(
-        _ action: SystemWindowAction, on window: WindowRecord, verifying verification: FocusVerification = FocusVerification(timeout: .seconds(3), interval: .milliseconds(100)),
-        clock: some Clock<Duration> = ContinuousClock()
+        _ action: SystemWindowAction, on window: WindowRecord, menuSearchDepth: Int? = nil, verifying verification: FocusVerification = .standard, clock: some Clock<Duration> = ContinuousClock()
     ) async throws(WindowServerError) {
         let target = try currentWindow(matching: window)
         let access = try windowAccess.incumbent(for: target.ownerPID)
         func send(_ action: SystemWindowAction) async throws(WindowServerError) {
             try await access.perform(pid: target.ownerPID, priority: .medium, call: .action) { () throws(WindowServerError) in
                 _ = try self.currentWindow(matching: target)
-                try access.send(.system(action), target.id, target.ownerPID)
+                try access.send(.system(action, menuSearchDepth: menuSearchDepth), target.id, target.ownerPID)
             }
         }
         switch action {
@@ -113,7 +155,7 @@ extension ServerConnection {
                 try await verification.confirm(clock: clock) { timeout async throws(WindowServerError) in try await access.closeButton(of: target, timeout: timeout)?.isEnabled == true }
                 try await send(action)
             } catch { throw error.afterSubmission }
-        default: try await send(action)
+        case .close, .enterFullScreen, .exitFullScreen, .toggleFullScreen, .minimize, .unminimize, .minimizeAll, .zoom, .tile: try await send(action)
         }
     }
 }

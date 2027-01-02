@@ -5,21 +5,19 @@ internal import Encoding
 internal import Foundation
 internal import IOKit.pwr_mgt
 internal import System
+internal import TestSupport
 internal import Testing
 
 @testable internal import Host
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private func load(
-    _ processors: [SIMD4<UInt32>] = [], size: Int = MemoryLayout<vm_statistics64>.size, free: Result<Int, HostError> = .success(0), swapped: UInt64 = 0,
-    _ edit: (inout vm_statistics64) -> Void = { _ in }
-) -> SystemLoad {
+private func load(_ processors: [SIMD4<UInt32>] = [], free: Result<Int, HostError> = .success(0), swapped: UInt64 = 0, _ edit: (inout vm_statistics64) -> Void = { _ in }) -> SystemLoad {
     var memory = vm_statistics64()
     edit(&memory)
     var swap = xsw_usage()
     swap.xsu_used = swapped
-    return SystemLoad(processors: processors, vmStatistics: memory, statisticsSize: size, swapUsage: swap, memoryFreePercentage: free, loadAverage: .zero)
+    return SystemLoad(processors: processors, vmStatistics: memory, swapUsage: swap, memoryFreePercentage: free, loadAverage: .zero)
 }
 
 private func wire(_ value: some Encodable) throws -> JSONValue { try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(value)) }
@@ -48,26 +46,42 @@ struct SystemLoadTests {
         expectNoDifference(try wire(interval)["vmStatistics"]?["free_count"], .integer(-60))
     }
 
-    @Test func leavesOutWhatAnOlderKernelNeverFilled() throws {
-        let older = try load(size: #require(MemoryLayout<vm_statistics64>.offset(of: \.swapped_count))) { memory in memory.swapouts = 3 }
-        #expect(older.vmStatistics == nil)
-        expectNoDifference([older[\.swapouts], older[\.swapped_count]], [3, nil])
-        let pages = try wire(SystemLoad.Interval(start: older, end: load { memory in memory.swapouts = 5 }))
-        expectNoDifference([pages["vmStatistics"]?["swapouts"], pages["vmStatistics"]?["swapped_count"], pages["end"]?["vmStatistics"]?["swapped_count"]], [.integer(2), nil, .integer(0)])
+    @Test(arguments: [(2, 8, true), (2, 7, false), (2, 4, false), (0, 0, true)] as [(natural_t, Int, Bool)]) func processorTicksNeedFourCountsEachAndReleaseTheirBufferOnce(
+        processors: natural_t, words: Int, isWhole: Bool
+    ) {
+        let released = Recorded<Int>()
+        let buffer = UnsafeMutablePointer<integer_t>.allocate(capacity: 8)
+        unsafe buffer.initialize(repeating: 3, count: 8)
+        defer { unsafe buffer.deallocate() }
+        let ticks = Result { () throws(HostError) in
+            try unsafe SystemLoad.processorTicks(
+                reading: { count, loads, size in
+                    (count, size) = (processors, mach_msg_type_number_t(words))
+                    unsafe loads = buffer
+                    return KERN_SUCCESS
+                },
+                releasing: { _, size in
+                    released.append(Int(size))
+                    return KERN_SUCCESS
+                })
+        }
+        let expected = HostError.size(.systemLoad, expected: 4 * Int(processors), read: words)
+        expectNoDifference(ticks, isWhole ? .success(Array(repeating: SIMD4(repeating: 3), count: Int(processors))) : .failure(expected))
+        expectNoDifference(released.elements, [words * 4])
     }
 
-    @Test func eachKernelRevisionPublishesOnlyItsMeasuredPrefix() throws {
-        let additions: [KeyPath<vm_statistics64, UInt64>] = [\.decompressions, \.swapped_count, \.total_tag_storage_pages, \.speculative_pages_created, \.swap_count, \.executable_count]
-        let prefixes = try additions.map { field in try #require(MemoryLayout<vm_statistics64>.offset(of: field)) } + [MemoryLayout<vm_statistics64>.size]
-        try prefixes.enumerated().forEach { revision, size in
-            let sample = load(size: size)
-            let stored = try wire(sample)["vmStatistics"]
-            let measured = additions.compactMap { field in sample[field] }
-            expectNoDifference(measured, Array(repeating: 0, count: revision))
-            #expect((sample.vmStatistics != nil) == (revision == additions.count))
-            let keys = ["decompressions", "swapped_count", "total_tag_storage_pages", "speculative_pages_created", "swap_count", "executable_count"]
-            expectNoDifference(keys.filter { key in stored?[key] != nil }, Array(keys.prefix(revision)))
+    @Test(arguments: [0, 1, 103]) func memoryCountsShortOfTheRecordAreRefused(words: Int) throws {
+        func counts(filling filled: Int) throws(HostError) -> vm_statistics64 {
+            try unsafe SystemLoad.statistics(as: vm_statistics64.self, for: .vmStatistics) { buffer, count in
+                unsafe buffer?.update(repeating: 0, count: Int(count))
+                unsafe buffer?.pointee = 9
+                count = mach_msg_type_number_t(filled)
+                return KERN_SUCCESS
+            }
         }
+        let whole = MemoryLayout<vm_statistics64>.size / MemoryLayout<integer_t>.size
+        expectNoDifference(try counts(filling: whole).free_count, 9)
+        #expect(throws: HostError.size(.vmStatistics, expected: whole, read: words)) { try counts(filling: words) }
     }
 
     @Test func aFailedMemoryLevelLeavesTheRestOfItsReading() throws {

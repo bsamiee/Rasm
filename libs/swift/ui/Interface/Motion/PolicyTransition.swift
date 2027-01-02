@@ -107,7 +107,8 @@ nonisolated struct Rebound: GeometryEffect {
     let perspective: CGFloat
 
     func body(content: Content) -> some View {
-        let rotation: (x: CGFloat, y: CGFloat, z: CGFloat) = axis == .horizontal ? (1, 0, 0) : (0, 1, 0)
+        let (x, y) = axis.oriented(CGFloat(1), 0)
+        let rotation = (x: x, y: y, z: CGFloat.zero)
         content.rotation3DEffect(angle, axis: rotation, anchor: anchor, perspective: perspective).opacity(abs(angle.degrees) < 90 ? 1 : 0)
     }
 }
@@ -130,7 +131,7 @@ extension Transition where Self == TurnTransition {
     public static func unfold(from edge: Edge, angle: Angle = .degrees(90), perspective: CGFloat = 0.5) -> Self {
         let outward = edge.outwardNormal
         let folded = angle * Double(outward.dy - outward.dx)
-        return Self(arrival: folded, departure: folded, axis: edge.isHorizontal ? .vertical : .horizontal, anchor: edge.unitPoint, perspective: perspective)
+        return Self(arrival: folded, departure: folded, axis: edge.axis.dimensions.cross, anchor: edge.unitPoint, perspective: perspective)
     }
 }
 

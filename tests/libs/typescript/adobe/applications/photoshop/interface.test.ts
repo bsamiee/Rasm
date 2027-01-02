@@ -33,10 +33,10 @@ FakePhotoshop.suite('PhotoshopInterface', (it) => {
                     ['toolbar', 'tool'],
                     ['region', 'canvas'],
                 ],
-                input: { pointer: [110, 210, 0.5, 0.1, 0.4], path: [[120, 230, 0.5]], modifiers: ['shift', 'command'], hold: Duration.millis(33) },
+                input: { pointer: { at: [110, 210], pressure: 0.5, tilt: [0.1, 0.4] }, path: [{ at: [120, 230], pressure: 0.5, rotation: 0 }], stylus: { pointingDevice: 'pen' }, modifiers: ['shift', 'command'], hold: Duration.millis(33) },
             });
             assert.deepStrictEqual(document.selection.selectRectangle.mock.calls, [[{ left: 15, top: 25, right: 35, bottom: 65 }, 'addTo', undefined, undefined]]);
-            assert.deepInclude(receipt, { member: 'Selection.selectRectangle', approximated: ['feather of the tool', 'smoothing of the tool', 'tilt', 'timing', 'modifiers'] });
+            assert.deepInclude(receipt, { member: 'Selection.selectRectangle', approximated: ['feather of the tool', 'smoothing of the tool', 'tilt', 'rotation', 'stylus', 'timing', 'modifiers'] });
         }),
     );
 });

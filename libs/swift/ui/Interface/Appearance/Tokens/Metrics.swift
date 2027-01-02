@@ -1,3 +1,4 @@
+private import CasePathsCore
 public import Color
 public import CoreFoundation
 internal import Encoding
@@ -11,18 +12,19 @@ public enum Density: String, CaseIterable, Codable, CodingKeyRepresentable, Hash
     case regular
     case comfortable
 
-    public var metrics: (spacing: SpacingScale, radii: CornerRadii) {
+    public var metrics: (spacing: SpacingScale, radii: CornerRadii) { descriptor.metrics }
+
+    var descriptor: (metrics: (spacing: SpacingScale, radii: CornerRadii), title: LocalizedStringResource) {
         switch self {
-        case .compact: (.compact, .compact)
-        case .regular: (.regular, .regular)
-        case .comfortable: (.comfortable, .comfortable)
+        case .compact: ((.compact, .compact), .compact)
+        case .regular: ((SpacingScale(), CornerRadii()), .regular)
+        case .comfortable: ((.comfortable, .comfortable), .comfortable)
         }
     }
 }
 
 @MemberwiseInit(.public) public struct SpacingScale: Codable, Hashable, Sendable {
     public static let compact = Self(sm: 6, md: 8, lg: 12, xl: 16, xxl: 24, item: 4, section: 12, contentPadding: 8)
-    public static let regular = Self()
     public static let comfortable = Self(xxs: 4, xs: 6, sm: 10, md: 16, lg: 20, xl: 28, xxl: 40, item: 10, section: 20, contentPadding: 16)
 
     public var xxs: CGFloat = 2
@@ -38,20 +40,25 @@ public enum Density: String, CaseIterable, Codable, CodingKeyRepresentable, Hash
 }
 
 @MemberwiseInit(.public) public struct CornerRadii: Codable, Hashable, Sendable {
+    private enum CodingKeys: String, CodingKey {
+        case control, card, panel, sheet
+        case capsuleLimit = "capsule"
+    }
+
     public enum Tier: String, CaseIterable, Codable, CodingKeyRepresentable, Hashable, Sendable {
         case control
         case card
         case panel
         case sheet
-        case pill
+        case capsule
 
-        fileprivate var path: WritableKeyPath<CornerRadii, CGFloat> {
+        var descriptor: (path: WritableKeyPath<CornerRadii, CGFloat>, title: LocalizedStringResource) {
             switch self {
-            case .control: \.control
-            case .card: \.card
-            case .panel: \.panel
-            case .sheet: \.sheet
-            case .pill: \.pill
+            case .control: (\.control, .controlCorners)
+            case .card: (\.card, .cardCorners)
+            case .panel: (\.panel, .panelCorners)
+            case .sheet: (\.sheet, .sheetCorners)
+            case .capsule: (\.capsule, .capsuleCorners)
             }
         }
     }
@@ -70,9 +77,9 @@ public enum Density: String, CaseIterable, Codable, CodingKeyRepresentable, Hash
             }
         }
 
-        var edgeCornerStyle: Edge.Corner.Style {
+        func edgeCornerStyle(in theme: Theme) -> Edge.Corner.Style {
             switch self {
-            case .themed(let tier): Theme.system.cornerStyle(for: tier).edgeCornerStyle
+            case .themed(let tier): theme.cornerStyle(for: tier).edgeCornerStyle(in: theme)
             case .concentric: .concentric
             case .concentricMinimum(let minimum): .concentric(minimum: .fixed(minimum))
             case .fixed(let radius): .fixed(radius)
@@ -82,18 +89,22 @@ public enum Density: String, CaseIterable, Codable, CodingKeyRepresentable, Hash
     }
 
     public static let compact = Self(control: 5, card: 8, panel: 10, sheet: 14)
-    public static let regular = Self()
     public static let comfortable = Self(control: 8, card: 12, panel: 16, sheet: 22)
 
     public var control: CGFloat = 6
     public var card: CGFloat = 10
     public var panel: CGFloat = 14
     public var sheet: CGFloat = 18
-    public var pill: CGFloat = 999
+    @Init(.public, label: "capsule") private var capsuleLimit: CGFloat? = nil
+
+    public var capsule: CGFloat {
+        get { capsuleLimit ?? .infinity }
+        set { capsuleLimit = newValue == .infinity ? nil : newValue }
+    }
 
     public subscript(tier: Tier) -> CGFloat {
-        get { self[keyPath: tier.path] }
-        set { self[keyPath: tier.path] = newValue }
+        get { self[keyPath: tier.descriptor.path] }
+        set { self[keyPath: tier.descriptor.path] = newValue }
     }
 }
 
@@ -119,6 +130,11 @@ public enum Density: String, CaseIterable, Codable, CodingKeyRepresentable, Hash
 
 @MemberwiseInit(.public) public struct PanelMetrics: Codable, Hashable, Sendable {
     public var fallbackSize: CGSize = .init(width: 320, height: 240)
+    public var menuWidth: CGFloat = 420
+    public var editorSize: CGSize = .init(width: 720, height: 640)
+    public var hudSize: CGSize = .init(width: 320, height: 44)
+    public var circularHUDAnchor: UnitPoint = .init(x: 0.5, y: 1.0 / 3)
+    public var hudDiameter: CGFloat = 150
     public var popoverMinWidth: CGFloat = 220
     public var popoverIdealWidth: CGFloat = 320
     public var contextMenuVerticalOffset: CGFloat = 4
@@ -191,20 +207,15 @@ public enum Density: String, CaseIterable, Codable, CodingKeyRepresentable, Hash
         try decoder.rejectUnknownKeys(CodingKeys.self)
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         let length = { (key: CodingKeys) throws(any Error) -> CGFloat? in
-            switch try fields.decodeIfPresent(CGFloat.self, forKey: key) {
-            case let negative? where negative < 0: throw DecodingError.dataCorruptedError(forKey: key, in: fields, debugDescription: "Negative length")
-            case let value: value
-            }
+            let value = try fields.decodeIfPresent(CGFloat.self, forKey: key)
+            try DecodingError.require(value == nil || value?.nonnegativeFinite != nil, .dataCorruptedError(forKey: key, in: fields, debugDescription: "Negative length"))
+            return value
         }
         let radii = try fields.decodeIfPresent([CornerRadii.Tier: CGFloat].self, forKey: .radii) ?? [:]
         let shadows = try fields.decodeIfPresent([Elevation.Level: [Elevation.Shadow]].self, forKey: .shadows) ?? [:]
-        let hasReadableShadows = shadows.values.joined().allSatisfy(\.isReadable)
-        switch (radii.values.allSatisfy { radius in radius >= 0 }, hasReadableShadows) {
-        case (false, _): throw DecodingError.dataCorruptedError(forKey: .radii, in: fields, debugDescription: "Negative length")
-        case (true, false): throw DecodingError.dataCorruptedError(forKey: .shadows, in: fields, debugDescription: "Negative length")
-        case (true, true):
-            try self.init(density: fields.decodeIfPresent(Density.self, forKey: .density), itemSpacing: length(.itemSpacing), contentPadding: length(.contentPadding), radii: radii, shadows: shadows)
-        }
+        try DecodingError.require(radii.values.allSatisfy { $0.nonnegativeFinite != nil }, .dataCorruptedError(forKey: .radii, in: fields, debugDescription: "Negative length"))
+        try DecodingError.require(shadows.values.joined().allSatisfy(\.isReadable), .dataCorruptedError(forKey: .shadows, in: fields, debugDescription: "Invalid shadow"))
+        try self.init(density: fields.decodeIfPresent(Density.self, forKey: .density), itemSpacing: length(.itemSpacing), contentPadding: length(.contentPadding), radii: radii, shadows: shadows)
     }
 
     public func encode(to encoder: any Encoder) throws(any Error) {
@@ -252,6 +263,24 @@ private struct HairlineBorderModifier<Border: View>: ViewModifier {
     func body(content: Content) -> some View { content.overlay { stroke(hairline * widthMultiplier).opacity(widthMultiplier > 0 ? 1 : 0).allowsHitTesting(false).accessibilityHidden(true) } }
 }
 
+private enum FirstTextMidlineAlignment: AlignmentID {
+    static func defaultValue(in context: ViewDimensions) -> CGFloat { (context.height - context[.lastTextBaseline] + context[.firstTextBaseline]) / 2 }
+}
+
+private struct FirstTextMidlineGuide: ViewModifier {
+    @Environment(\.theme.typography) private var typography
+    @Environment(\.font) private var inherited
+    @Environment(\.fontResolutionContext) private var fontContext
+    @Environment(\.pixelLength) private var pixelLength
+
+    let font: (Typography) -> Font?
+
+    func body(content: Content) -> some View {
+        let capHeight = Typography.capHeight(of: font(typography) ?? inherited ?? typography.body, in: fontContext)
+        content.alignmentGuide(.firstTextMidline) { [pixelLength] dimensions in (dimensions[.firstTextBaseline] - capHeight / 2).rounded(toPixel: pixelLength) }
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension EnvironmentValues { @Entry public var containerCornerRadii = RectangleCornerRadii() }
@@ -266,5 +295,20 @@ extension View {
 
     public func hairlineBorder(_ style: some ShapeStyle, in shape: some Shape = ConcentricRectangle(), widthMultiplier: CGFloat = 1.0) -> some View {
         modifier(HairlineBorderModifier(widthMultiplier: widthMultiplier) { shape.stroke(style, lineWidth: $0) })
+    }
+}
+
+extension BinaryFloatingPoint {
+    var nonnegativeFinite: Self? { isFinite && self >= 0 ? self : nil }
+    var positiveFinite: Self? { isFinite && self > 0 ? self : nil }
+}
+
+extension CGFloat { func rounded(toPixel pixelLength: Self) -> Self { pixelLength.positiveFinite.map { (self / $0).rounded() * $0 } ?? self } }
+
+extension VerticalAlignment { public static let firstTextMidline = VerticalAlignment(FirstTextMidlineAlignment.self) }
+
+extension View {
+    public func firstTextMidlineGuide(font: Font? = nil, role: Typography.Role? = nil) -> some View {
+        modifier(FirstTextMidlineGuide { typography in role.map { typography.font(for: $0, inheriting: font) } ?? font })
     }
 }

@@ -15,30 +15,27 @@ internal import Testing
     @Test(.timeLimit(.minutes(1)), arguments: [(ActionConcurrencyPolicy.ignoreWhileRunning, false), (.cancelWhileRunning, false), (.restartLatest, true)])
     func aReplacementOwnsTheResultEvenWhileTheCancelledActionFinishes(policy: ActionConcurrencyPolicy, replaces: Bool) async throws {
         let upload = Deferred<Void, Never>()
-        let end = Deferred<Void, Never>()
+        let finished = Deferred<Void, Never>()
         var results: [String?] = []
-        let record = { @MainActor (result: Result<String, Never>?) in results.append(result?.get()) }
+        let record = { @MainActor (result: String?) in results.append(result) }
         var cancelled = false
         run.start(
             action: { _ in
                 _ = await upload.wait()
                 cancelled = Task.isCancelled
-                (replaces ? end : nil)?.resolve()
+                finished.resolve()
                 return "old"
-            },
-            onCompletion: { result in
-                record(result)
-                end.resolve()
-            })
+            }, onSuccess: record, onCancel: { record(nil) })
         let cancel = policy == .ignoreWhileRunning ? run.cancel() : false
         #expect(cancel == (policy == .ignoreWhileRunning))
-        let start = { @MainActor in run.start(policy, action: { _ in "new" }, onCompletion: record) }
+        let start = { @MainActor in run.start(policy, action: { _ in "new" }, onSuccess: record, onCancel: { record(nil) }) }
         let overlapping = start()
         #expect(overlapping == replaces)
         #expect(run.isRunning != replaces)
         #expect(results == (replaces ? ["new"] : []))
         upload.resolve()
-        try await end.value()
+        try await finished.value()
+        await run.settled()
         #expect(cancelled)
         #expect(!run.isRunning)
         let expected: [String?] = [replaces ? "new" : nil]
@@ -48,9 +45,21 @@ internal import Testing
         #expect(results == expected + ["new"])
     }
 
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func waitingForARunEndsOnceItsAnswerWasHeard(isCancelled: Bool) async {
+        let upload = Deferred<Void, Never>()
+        var answers = 0
+        run.start(action: { _ in _ = await upload.wait() }, onSuccess: { answers += 1 }, onCancel: { answers += 1 })
+        #expect(isCancelled == (isCancelled && run.cancel()))
+        #expect(run.isRunning)
+        upload.resolve()
+        await run.settled()
+        #expect(answers == 1)
+        #expect(!run.isRunning)
+    }
+
     @Test func anActionThatNeverWaitsIsDoneWithItsClick() {
         var runs = 0
-        run.start(action: { _ in runs += 1 }, onCompletion: { (_: Result<Void, Never>?) in })
+        run.start { _ in runs += 1 }
         #expect(runs == 1)
         #expect(!run.isRunning)
     }

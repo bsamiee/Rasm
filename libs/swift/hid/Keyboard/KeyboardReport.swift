@@ -1,7 +1,7 @@
 internal import Algorithms
 public import CoreHID
 internal import Encoding
-internal import Foundation
+public import Foundation
 public import HIDDevices
 internal import IOKit.hid
 private import OrderedCollections
@@ -10,10 +10,13 @@ public import Tagged
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct KeyboardReport: Sendable {
-    public enum StandardType: CaseIterable, Codable, Hashable, Sendable {
+    public enum StandardType: CaseIterable, Codable, Hashable, Identifiable, Sendable {
         case ansi
         case iso
         case jis
+        case korean
+        case abnt
+        case vendor
 
         init?(standard: Int?, layout: Int?) {
             let standard = standard == Int(kIOHIDStandardTypeUnspecified) ? nil : standard
@@ -28,13 +31,20 @@ public struct KeyboardReport: Sendable {
             }
         }
 
-        var identifiers: (standard: Int, layout: Int) {
+        private var properties: (standard: Int, layout: Int, title: LocalizedStringResource) {
             switch self {
-            case .ansi: (Int(kIOHIDStandardTypeANSI), Int(kIOHIDKeyboardPhysicalLayoutType101))
-            case .iso: (Int(kIOHIDStandardTypeISO), Int(kIOHIDKeyboardPhysicalLayoutType102))
-            case .jis: (Int(kIOHIDStandardTypeJIS), Int(kIOHIDKeyboardPhysicalLayoutType106))
+            case .ansi: (Int(kIOHIDStandardTypeANSI), Int(kIOHIDKeyboardPhysicalLayoutType101), "ANSI")
+            case .iso: (Int(kIOHIDStandardTypeISO), Int(kIOHIDKeyboardPhysicalLayoutType102), "ISO")
+            case .korean: (Int(kIOHIDStandardTypeUnspecified), Int(kIOHIDKeyboardPhysicalLayoutType103), "Korean")
+            case .abnt: (Int(kIOHIDStandardTypeUnspecified), Int(kIOHIDKeyboardPhysicalLayoutType104), "ABNT")
+            case .vendor: (Int(kIOHIDStandardTypeUnspecified), Int(kIOHIDKeyboardPhysicalLayoutTypeVendor), "Vendor-specific")
+            case .jis: (Int(kIOHIDStandardTypeJIS), Int(kIOHIDKeyboardPhysicalLayoutType106), "JIS")
             }
         }
+
+        public var id: Self { self }
+        public var title: LocalizedStringResource { properties.title }
+        var identifiers: (standard: Int, layout: Int) { (properties.standard, properties.layout) }
     }
 
     public struct Press: Hashable, Sendable {
@@ -42,11 +52,18 @@ public struct KeyboardReport: Sendable {
         public let ordinal: UInt64
         public let usage: HIDUsage
         public let offset: Int
+        public let integerValue: Int
     }
 
     public enum Change: Equatable, Sendable {
         case pressed(HIDUsage)
         case released(HIDUsage)
+
+        public var usage: HIDUsage {
+            switch self {
+            case .pressed(let usage), .released(let usage): usage
+            }
+        }
     }
 
     public enum Sample: Sendable {
@@ -58,6 +75,14 @@ public struct KeyboardReport: Sendable {
         private struct Control: Hashable, Sendable {
             let offset: Int
             let usage: HIDUsage
+            var value = 1
+
+            static func == (lhs: Self, rhs: Self) -> Bool { lhs.offset == rhs.offset && lhs.usage == rhs.usage }
+
+            func hash(into hasher: inout Hasher) {
+                hasher.combine(offset)
+                hasher.combine(usage)
+            }
         }
 
         private struct Route: Sendable {
@@ -81,9 +106,10 @@ public struct KeyboardReport: Sendable {
         }
 
         private enum Phase: Comparable, Sendable {
+            case keyUp
+            case modifierUp
             case modifierDown
             case key
-            case modifierUp
         }
 
         private static let swapped: [HIDUsage: HIDUsage] = [
@@ -124,7 +150,7 @@ public struct KeyboardReport: Sendable {
                 let supported = complete && keyboard && declared.allSatisfy { $0.isPassThrough || $0.isKeyboardError || $0.usage == 0 }
                 switch field.reportID {
                 case _ where keys.isEmpty: return nil
-                case _ where field.isVariable && (field.logicalMaximum ?? 1) > 1 && field.size > 1 && !keys.allSatisfy(\.isFunction): return nil
+
                 case .some: return (index, applications.last, keys, [], supported)
                 case nil:
                     let elements = candidates[index, default: []].filter { $0.ancestry.isEmpty || $0.ancestry == ancestry }
@@ -138,13 +164,19 @@ public struct KeyboardReport: Sendable {
             let sources = inputs.compactMap(source(at:))
             let physical = Set(sources.lazy.flatMap(\.keys))
             usages = physical.union(Self.swapped.compactMap { physical.contains($0.key) ? $0.value : nil })
-            isReplaceable = descriptor.hasCompleteInput && !sources.isEmpty && sources.count == inputs.count && sources.allSatisfy(\.complete)
+            let decoded = Set(sources.lazy.map(\.index))
+            let others = inputs.filter { !decoded.contains($0) }
+            let isCovered = others.allSatisfy { index in descriptor.fields[index].isVendorDefined }
+            isReplaceable = descriptor.hasCompleteInput && !sources.isEmpty && isCovered && sources.allSatisfy(\.complete)
+            let isCarried = output?.isSuperset(of: physical) != false
             replacing = output != nil
             canSwapISO = output?.isSuperset(of: usages) != false
-            try DeviceError.require(!sources.isEmpty && (!replacing || isReplaceable && output?.isSuperset(of: physical) == true), .unsupportedReport)
+            try DeviceError.require(!sources.isEmpty && (!replacing || isReplaceable && isCarried), .unsupportedReport)
             let applications = sources.compactMap(\.application)
-            capsLockLEDs = unique.filter { element in
-                element.type == .output && element.usage.canonical == .led(.capsLock) && element.ancestry.last(where: \.isApplication).map(applications.contains) == true
+            capsLockLEDs = unique.filter { element -> Bool in
+                let application = element.ancestry.last(where: \.isApplication)
+                let isIndicator: Bool = element.type == .output && element.usage.canonical == HIDUsage.led(.capsLock)
+                return isIndicator && applications.contains { $0 == application }
             }
             standardType = StandardType(standard: descriptor.standardType, layout: descriptor.keyboardLayoutValue)
             let numbered = sources.lazy.compactMap { source in descriptor.fields[source.index].reportID.map { id in (id, source.index) } }
@@ -210,7 +242,7 @@ public struct KeyboardReport: Sendable {
                 default:
                     let usage = try DeviceError.require(field.usage(at: field.isVariable ? position : Int(value - lower)), or: .inputLost)
                     try DeviceError.require(!usage.isKeyboardError, .inputLost)
-                    return usage.isKey ? Control(offset: field.offset + (field.isVariable ? position * field.size : 0), usage: usage) : nil
+                    return usage.isKey ? Control(offset: field.offset + (field.isVariable ? position * field.size : 0), usage: usage, value: field.isVariable ? Int(value) : 1) : nil
                 }
             }
             do { return .snapshot(OrderedSet(try (0..<field.count).compactMap(control(at:)))) } catch { return .unknown }
@@ -266,7 +298,7 @@ public struct KeyboardReport: Sendable {
                 let changes = values.compactMap { route, bytes -> (control: Control, pressed: Bool)? in
                     let value = field.isVariable ? field.value(at: 0, in: bytes.bytes) : bytes.first.map(Int64.init)
                     return switch (bytes.encodes(width), value, route.control) {
-                    case (true, let value?, let control?) where value <= upper: (control, value != 0)
+                    case (true, let value?, let control?) where value <= upper: (Control(offset: control.offset, usage: control.usage, value: Int(value)), value != 0)
                     case (true, .some, let control?) where field.isVariable && field.hasNullState: (control, false)
                     default: nil
                     }
@@ -292,18 +324,22 @@ public struct KeyboardReport: Sendable {
                 switch reading {
                 case .unknown: return [(index, .key, .unknown)]
                 case .snapshot(let controls): active = controls
-                case .changes(let up, let down):
-                    active = (rollover ?? held.keys).subtracting(up).union(down)
-                    rollover = active.contains { $0.usage.isKeyboardError } ? active : nil
+                case .changes(let up, let down): active = (rollover ?? held.keys).subtracting(up).union(down)
                 }
+                rollover = active.contains { $0.usage.isKeyboardError } ? active : nil
                 switch rollover {
                 case .some: return [(index, .key, .unknown)]
                 case nil where active.isEqualSet(to: held.keys): return [(index, .key, .changes([]))]
-                case nil: break
+                case nil: return transitions(to: active, index: index, connection: connection, ordinal: &ordinal, swaps: swaps)
                 }
+            }
+
+            private mutating func transitions(
+                to active: OrderedSet<Control>, index: Int, connection: HIDConnection.ID, ordinal: inout UInt64, swaps: [HIDUsage: HIDUsage]
+            ) -> [(index: Int, phase: Phase, sample: Sample)] {
                 let (kept, lifted) = held.elements.partitioned { !active.contains($0.key) }
                 let landed = active.subtracting(held.keys).enumerated().map { offset, control in
-                    let press = Press(connectionID: connection, ordinal: ordinal &+ UInt64(offset + 1), usage: control.usage, offset: control.offset)
+                    let press = Press(connectionID: connection, ordinal: ordinal &+ UInt64(offset + 1), usage: control.usage, offset: control.offset, integerValue: control.value)
                     return (key: control, value: (press: press, output: swaps[control.usage] ?? control.usage))
                 }
                 ordinal &+= UInt64(landed.count)
@@ -312,7 +348,8 @@ public struct KeyboardReport: Sendable {
                 let pressed = landed.lazy.map { (press: $0.value.press, change: Change.pressed($0.value.output)) }
                 let phases = chain(released, pressed).grouped { edge -> Phase in
                     switch edge.change {
-                    case _ where Modifier.flags(for: edge.press.usage) == nil: .key
+                    case .released where Modifier.flags(for: edge.press.usage) == nil: .keyUp
+                    case .pressed where Modifier.flags(for: edge.press.usage) == nil: .key
                     case .pressed: .modifierDown
                     case .released: .modifierUp
                     }
@@ -351,8 +388,6 @@ public struct KeyboardReport: Sendable {
 extension HIDUsage {
     fileprivate var isKeyboardError: Bool { page == KeyboardOrKeypadUsage.page && (KeyboardOrKeypadUsage.errorRollOver.rawValue...KeyboardOrKeypadUsage.errorUndefined.rawValue).contains(usage ?? 0) }
 
-    fileprivate var isFunction: Bool { Modifier.flags(for: self) == Modifier.function.flag }
-
     fileprivate var isPassThrough: Bool {
         switch (page, usage ?? 0) {
         case (KeyboardOrKeypadUsage.page, _): isKey
@@ -367,7 +402,8 @@ extension HIDUsage {
                 || (GenericDesktopUsage.systemDisplayInvert.rawValue...GenericDesktopUsage.systemDisplayToggleLCDAutoscale.rawValue).contains(value)
                 || value == GenericDesktopUsage.wirelessRadioButton.rawValue || value == GenericDesktopUsage.systemDisplayRotationLockButton.rawValue
                 || value == GenericDesktopUsage.callMuteToggle.rawValue
-        default: isFunction
+        case (Modifier.function.usage.page, _), (0xFF01, _): true
+        default: false
         }
     }
 
@@ -382,17 +418,20 @@ extension HIDUsage {
 }
 
 extension HIDConnection.Descriptor.Collection {
-    fileprivate var isApplication: Bool { type == kIOHIDElementCollectionTypeApplication.rawValue }
+    fileprivate var isApplication: Bool { type == .known(.application) }
 
     fileprivate var supportsKeyboard: Bool {
         switch usage?.canonical {
-        case .genericDesktop(.keyboard), .genericDesktop(.keypad), .genericDesktop(.systemControl), .consumer(.consumerControl): true
-        default: false
+        case .genericDesktop(.keyboard), .genericDesktop(.keypad), .genericDesktop(.systemControl), .consumer(.consumerControl), .consumer(.programmableButtons): true
+        case let vendor?: vendor.page == Modifier.function.usage.page || vendor.page == 0xFF01
+        case nil: false
         }
     }
 }
 
 extension HIDConnection.Descriptor.Field {
+    fileprivate var isVendorDefined: Bool { Int(usagePage ?? 0) >= kHIDPage_VendorDefinedStart }
+
     fileprivate var selectors: Range<Int> {
         let lower = Int(logicalMinimum ?? 0)
         let upper = Int(logicalMaximum ?? 1)

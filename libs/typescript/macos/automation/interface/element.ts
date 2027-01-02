@@ -13,6 +13,19 @@ const Scalar = Schema.Union([Schema.Boolean, Schema.Finite, Schema.String, Frame
 const Unsigned = Schema.String.check(Schema.makeFilter((text) => /^(?:0|[1-9]\d{0,19})$/v.test(text) && BigInt(text) <= 2n ** 64n - 1n, { expected: 'unsigned 64-bit decimal string' }));
 const Integer = Schema.String.check(Schema.makeFilter((text) => /^(?:-?[1-9]\d{0,18}|0)$/v.test(text) && BigInt.asIntN(64, BigInt(text)).toString() === text, { expected: 'signed 64-bit decimal string' }));
 
+const Color = Schema.Struct({ kCGColorSpace: Schema.Union([Schema.Int, Schema.String, Schema.JsonObject]), kCGColorContentHeadroom: Schema.Finite, kCGColorComponents: Schema.Array(Schema.Finite) });
+
+const PathElement = Schema.Union([
+    Schema.Struct({ move: Schema.Struct({ _0: Point }) }),
+    Schema.Struct({ line: Schema.Struct({ _0: Point }) }),
+    Schema.Struct({ quadratic: Schema.Struct(Struct.Record(['control', 'end'], Point)) }),
+    Schema.Struct({ cubic: Schema.Struct(Struct.Record(['first', 'second', 'end'], Point)) }),
+    Schema.Struct({ close: Schema.Struct({}) }),
+]);
+
+const MarkerBytes = Schema.String.check(Schema.isBase64());
+const textMarkers = { textMarker: { bytes: MarkerBytes }, textMarkerRange: Struct.Record(['start', 'end'], MarkerBytes) };
+
 const scalars = Schema.TaggedUnion({
     bool: { value: Schema.Boolean },
     real: { value: Schema.Finite },
@@ -22,7 +35,9 @@ const scalars = Schema.TaggedUnion({
     date: { value: Timestamp },
     ...Struct.Record(['point', 'size'], { value: Point }),
     rect: { value: Frame },
-    color: Struct.Record(['red', 'green', 'blue', 'alpha'], Schema.Finite),
+    color: { value: Color },
+    path: { elements: Schema.Array(PathElement) },
+    ...textMarkers,
     range: Struct.Record(['location', 'length'], Schema.Finite),
     refused: { error: Schema.Int },
     ...Struct.Record(['null', 'malformed', 'truncated', 'unresolved'], {}),
@@ -141,6 +156,7 @@ const InterfaceElement = Object.assign(
         Point,
         Ref,
         Scalar,
+        textMarkers,
         TextRange,
         Unsigned,
         textOf: Match.type<typeof AttributeValue.Type | undefined>().pipe(

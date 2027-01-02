@@ -14,6 +14,11 @@ internal import UniformTypeIdentifiers
 
 private struct Row: Identifiable, Equatable, Sendable { let id: Int }
 
+private struct Nest: Identifiable, Equatable, Sendable {
+    let id: Int
+    var children: [Self]?
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct DragDropTests {
@@ -66,6 +71,22 @@ struct DragDropTests {
         try files.forEach { file in try Data().write(to: file) }
         expectNoDifference(FileDropPolicy(allowedContentTypes: [.plainText], allowsDirectories: false, allowsMultiple: false).accepted(files), Array(files.prefix(1)))
         expectNoDifference(FileDropPolicy(allowedContentTypes: [.plainText], allowsDirectories: false, allowsMultiple: true).accepted(files), files)
+    }
+
+    @Test(arguments: [(2, [20, 21], [1, 20, 21, 3]), (2, [], [1, 3]), (9, [20], [1, 2, 3])] as [(Int, [Int], [Int])]) func aRowGivesItsPlaceToTheOnesThatReplaceIt(
+        id: Int, replacements: [Int], expected: [Int]
+    ) {
+        let rows = [1, 2, 3].map { id in Nest(id: id) }
+        expectNoDifference(rows.replacing(id, with: replacements.map { id in Nest(id: id) }, children: \.children).map(\.id), expected)
+        let nested = [Nest(id: 0, children: rows)].replacing(id, with: replacements.map { id in Nest(id: id) }, children: \.children)
+        expectNoDifference(nested.map { row in row.children?.map(\.id) }, [expected])
+    }
+
+    @Test func aValueMovesByItsChosenKeyAndAnAmbiguousMoveDoesNothing() {
+        let before = ReorderDifference<String, String>.Destination(position: .before("a"), collectionID: "letters")
+        expectNoDifference(["a", "b", "c"].moving(["c"], to: before, id: \.self), ["c", "a", "b"])
+        #expect(["a", "b", "b"].moving(["b"], to: before, id: \.self) == nil)
+        #expect(["a", "b"].moving(["b", "b"], to: before, id: \.self) == nil)
     }
 
     @Test func aMoveKeepsEveryRowAndSetsTheMovedOnesDownTogether() async {

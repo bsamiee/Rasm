@@ -92,20 +92,17 @@ package struct Traversal<Node: Hashable & Sendable, Match: Sendable>: Sendable {
     }
 
     fileprivate mutating func next(maxWidth: Int) -> [Visit] {
-        let redundant = pending.prefix { visit in order == .depthFirst && minimumDepths[visit.node].map { $0 <= visit.depth } == true }.count
+        let breadthFirst = order == .breadthFirst
+        let redundant = breadthFirst ? 0 : pending.prefix { visit in minimumDepths[visit.node].map { $0 <= visit.depth } == true }.count
         pending.removeFirst(redundant)
         let room = budget - attempted
         let remaining = end - found.count
         let canEnqueue = pending.count < room && pending.first.map { visit in levels.map { visit.depth < $0 } == true } == true
-        let width =
-            switch order {
-            case _ where Task.isCancelled || cuts.contains(.deadline): 0
-            case .breadthFirst where !canEnqueue: maxWidth
-            default: 1
-            }
+        let batch = breadthFirst && !canEnqueue ? maxWidth : 1
+        let width = Task.isCancelled || cuts.contains(.deadline) ? 0 : batch
         let count = max(0, min(pending.count, room, remaining, width))
         attempted += count
-        let queued = order == .breadthFirst ? pending.count - count : 0
+        let queued = breadthFirst ? pending.count - count : 0
         let capacity = max(0, budget - attempted - queued)
         let visits = pending.prefix(count).map { visit in
             let limit =
@@ -114,7 +111,7 @@ package struct Traversal<Node: Hashable & Sendable, Match: Sendable>: Sendable {
                 case 0? where countsBelow: Optional(0)
                 default: Optional<Int>.none
                 }
-            let first = order == .breadthFirst || minimumDepths.updateValue(visit.depth, forKey: visit.node) == nil
+            let first = breadthFirst || minimumDepths.updateValue(visit.depth, forKey: visit.node) == nil
             return Visit(node: visit.node, depth: visit.depth, isCandidate: visit.isCandidate && first, childLimit: limit)
         }
         pending.removeFirst(count)
@@ -204,7 +201,7 @@ public struct TraversalSequence: AsyncSequence, Sendable {
                 }
             } catch {
                 (expansion, events, isFinished) = (nil, [], true)
-                throw error.located(file: source.file, line: source.line)
+                throw error
             }
         }
 
@@ -226,15 +223,15 @@ public struct TraversalSequence: AsyncSequence, Sendable {
         }
 
         private mutating func expand(_ visit: Traversal<AccessibilityControl.Element, Never>.Visit) async throws(AccessibilityError) -> [Event] {
-            let (relation, include, priority) = (source.relationship, source.include, source.priority)
+            let (relation, include) = (source.relationship, source.include)
             var started: ContinuousClock.Instant?
             do throws(AccessibilityError) {
                 let page = try await ProcessRequests.withDeadline(deadline) { () async throws(AccessibilityError) -> (slots: [Result<AXElementHandle, AccessibilityError>], truncated: Bool) in
                     switch visit.childLimit {
                     case let limit? where try await include(visit.node):
                         started = visit.node.client.currentInstant()
-                        return try await visit.node.access(priority: priority, startingAt: started) { element throws(AccessibilityError) in try relation.page(from: element, limit: limit) }
-                    default: return ([], false)
+                        return try await visit.node.access(startingAt: started) { element throws(AccessibilityError) in try relation.page(from: element, limit: limit) }
+                    case .some, nil: return ([], false)
                     }
                 }
                 try source.client.requireOpen()
@@ -248,12 +245,10 @@ public struct TraversalSequence: AsyncSequence, Sendable {
                 }
                 let failures = children.compactMap(\.failure)
                 source.traversal.record([visit], readings: [.init(children: expired ? [] : children.compactMap(\.success), isTruncated: !expired && page.truncated, isComplete: failures.isEmpty)])
-                return failures.map { .failure(visit.node, $0.located(file: source.file, line: source.line)) }
-            } catch where error.cause == .system(.timedOut) && hasExpired && started.map({ visit.node.expires(with: deadline, startingAt: $0) }) != false { return [] } catch
-                where error.cause != .cancelled
-            {
+                return failures.map { .failure(visit.node, $0) }
+            } catch where error == .system(.timedOut) && hasExpired && started.map({ visit.node.expires(with: deadline, startingAt: $0) }) != false { return [] } catch where error != .cancelled {
                 source.traversal.record([visit], readings: [nil])
-                return [.failure(visit.node, error.located(file: source.file, line: source.line))]
+                return [.failure(visit.node, error)]
             }
         }
     }
@@ -261,11 +256,8 @@ public struct TraversalSequence: AsyncSequence, Sendable {
     fileprivate let client: AccessibilityClient
     fileprivate var traversal: Traversal<AccessibilityControl.Element, Never>
     fileprivate let relationship: Relationship
-    fileprivate let priority: AccessibilityClient.Priority
     fileprivate let timeout: Duration?
     fileprivate let include: @Sendable (AccessibilityControl.Element) async throws(AccessibilityError) -> Bool
-    fileprivate let file: StaticString
-    fileprivate let line: UInt
 
     public func makeAsyncIterator() -> AsyncIterator { AsyncIterator(source: self) }
 
@@ -291,96 +283,74 @@ extension ProcessRequests {
 
 extension Element {
     func expires(with deadline: ContinuousClock.Instant?, startingAt start: ContinuousClock.Instant) -> Bool {
-        let own = requestTimeout(limitedTo: nil)
+        let own = requestTimeout()
         return deadline.map { own == .zero || $0 <= start.advanced(by: own) } == true
     }
 
     public func traverse(
-        through relationship: TraversalSequence.Relationship = .children, depth: Int? = nil, order: TraversalOrder = .breadthFirst, includingRoot: Bool = false, budget: Int,
-        priority: AccessibilityClient.Priority = .medium, timeout: Duration? = nil, descendingInto include: @escaping @Sendable (Element) async throws(AccessibilityError) -> Bool = { _ in true },
-        file: StaticString = #fileID, line: UInt = #line
+        through relationship: TraversalSequence.Relationship = .children, depth: Int? = nil, reportingDepthLimit: Bool = true, order: TraversalOrder = .breadthFirst, includingRoot: Bool = false,
+        budget: Int, timeout: Duration? = nil, descendingInto include: @escaping @Sendable (Element) async throws(AccessibilityError) -> Bool = { _ in true }
     ) -> TraversalSequence {
         TraversalSequence(
-            client: client, traversal: Traversal(from: [self], levels: depth ?? .max, order: order, offset: 0, limit: .max, budget: budget, includingRoot: includingRoot), relationship: relationship,
-            priority: priority, timeout: timeout, include: include, file: file, line: line)
-    }
-
-    public func firstChild(
-        withRole role: NSAccessibility.Role, budget: Int, priority: AccessibilityClient.Priority = .medium, timeout: Duration? = nil, file: StaticString = #fileID, line: UInt = #line
-    ) async throws(AccessibilityError) -> Element? { try await firstMatch(.role, equals: role.rawValue, depth: 1, budget: budget, priority: priority, timeout: timeout, file: file, line: line) }
-
-    public func firstDescendant(
-        identifiedBy identifier: String, through relationship: TraversalSequence.Relationship = .children, budget: Int, priority: AccessibilityClient.Priority = .medium, timeout: Duration? = nil,
-        file: StaticString = #fileID, line: UInt = #line
-    ) async throws(AccessibilityError) -> Element? {
-        try await firstMatch(.identifier, equals: identifier, through: relationship, budget: budget, priority: priority, timeout: timeout, file: file, line: line)
+            client: client,
+            traversal: Traversal(from: [self], levels: depth ?? .max, countingBelow: reportingDepthLimit, order: order, offset: 0, limit: .max, budget: budget, includingRoot: includingRoot),
+            relationship: relationship, timeout: timeout, include: include)
     }
 
     public func firstAncestor<Match: Sendable>(
-        reading request: ElementSnapshotRequest, includingRoot: Bool = false, budget: Int, priority: AccessibilityClient.Priority = .medium, timeout: Duration? = nil, file: StaticString = #fileID,
-        line: UInt = #line, _ select: @Sendable (ElementSnapshot<Element>) async throws(AccessibilityError) -> Match?
+        reading request: ElementSnapshotRequest, includingRoot: Bool = false, budget: Int, _ select: @Sendable (ElementSnapshot<Element>) async throws(AccessibilityError) -> Match?
     ) async throws(AccessibilityError) -> Match? {
-        let start = client.currentInstant()
-        let interval = requestTimeout(limitedTo: timeout)
-        let end = ProcessRequests.deadline(after: interval, startingAt: start)
+        let (start, interval) = (client.currentInstant(), requestTimeout())
         let climbing = request.requiring(.parent)
-        let root = ElementSnapshotRequest(attributes: [], retryingOmissions: request.retryingOmissions, excludingProtectedContent: request.excludingProtectedContent).requiring(.parent)
-        do throws(AccessibilityError) {
+        let root = ElementSnapshotRequest(attributes: [], options: request.options, retryingOmissions: request.retryingOmissions, excludingProtectedContent: request.excludingProtectedContent)
+            .requiring(.parent)
+        func requireActive() throws(AccessibilityError) {
             try client.requireOpen()
             try client.requireTime(interval, startingAt: start)
-            return try await ProcessRequests.withDeadline(end) { () async throws(AccessibilityError) in
-                var seen: Set<Element> = []
-                func read(_ element: Element) async throws(AccessibilityError) -> ElementSnapshot<Element> {
-                    try AccessibilityError.require(seen.count <= budget, .incomplete(.nodes))
-                    let request = includingRoot || seen.count > 1 ? climbing : root
-                    return try await element.snapshot(request, priority: priority, file: file, line: line)
-                }
-                var cursor = self
-                while seen.insert(cursor).inserted, case let sample = try await read(cursor) {
-                    try client.requireTime(interval, startingAt: start)
-                    let match = includingRoot || seen.count > 1 ? try await select(sample) : nil
-                    try client.requireOpen()
-                    try client.requireTime(interval, startingAt: start)
-                    switch match {
-                    case let value?: return value
-                    case nil:
-                        do throws(AccessibilityError) { cursor = try sample.value(\.parent, file: file, line: line) } catch where error.cause == .accessibility(AccessibilityStatus(.noValue)) {
-                            return nil
-                        }
-                    }
-                }
-                return nil
+        }
+        try requireActive()
+        return try await ProcessRequests.withDeadline(ProcessRequests.deadline(after: interval, startingAt: start)) { () async throws(AccessibilityError) in
+            var seen: Set<Element> = []
+            func read(_ element: Element) async throws(AccessibilityError) -> ElementSnapshot<Element> {
+                try AccessibilityError.require(seen.count <= budget, .incomplete(.nodes))
+                return try await element.snapshot(includingRoot || seen.count > 1 ? climbing : root)
             }
-        } catch { throw error.located(file: file, line: line) }
+            var cursor = self
+            while seen.insert(cursor).inserted, case let sample = try await read(cursor) {
+                try client.requireTime(interval, startingAt: start)
+                let match = includingRoot || seen.count > 1 ? try await select(sample) : nil
+                try requireActive()
+                switch match {
+                case let value?: return value
+                case nil: do throws(AccessibilityError) { cursor = try sample.value(\.parent) } catch where error == .init(.noValue) { return nil }
+                }
+            }
+            return nil
+        }
     }
 
-    private func firstMatch(
-        _ attribute: NSAccessibility.Attribute, equals text: String, through relationship: TraversalSequence.Relationship = .children, depth: Int? = nil, budget: Int,
-        priority: AccessibilityClient.Priority, timeout: Duration?, file: StaticString, line: UInt
+    public func firstMatch<Value: Equatable & Sendable>(
+        _ attribute: KeyPath<Names, Attribute<Value>>, equals expected: Value, through relationship: TraversalSequence.Relationship = .children, depth: Int? = nil,
+        order: TraversalOrder = .breadthFirst, includingRoot: Bool = false, budget: Int
     ) async throws(AccessibilityError) -> Element? {
-        let walk = TraversalSequence(
-            client: client, traversal: Traversal(from: [self], levels: depth ?? .max, countingBelow: false, offset: 0, limit: .max, budget: budget), relationship: relationship, priority: priority,
-            timeout: timeout, include: { _ in true }, file: file, line: line)
+        let descriptor = Self.names[keyPath: attribute]
+        let descendants = traverse(through: relationship, depth: depth, reportingDepthLimit: false, order: order, includingRoot: includingRoot, budget: budget)
         var failure: AccessibilityError?
-        do throws(AccessibilityError) {
-            let match = try await walk.firstReading { event async throws(AccessibilityError) -> Element? in
-                do throws(AccessibilityError) {
-                    switch event {
-                    case .element(let element, _):
-                        let value = try await element.access(priority: priority) { raw throws(AccessibilityError) in
-                            try raw.value(attribute).map { value throws(AccessibilityError) in try value.text.required() }
-                        }
-                        return value == text ? element : nil
-                    case .failure(_, let error): throw error
-                    case .limit(let limit): throw .incomplete(limit)
-                    }
-                } catch where error.cause != .cancelled {
-                    failure = failure ?? error
-                    return nil
+        let match = try await descendants.firstReading { event async throws(AccessibilityError) -> Element? in
+            do throws(AccessibilityError) {
+                switch event {
+                case .element(let element, _): return try await element.attribute(descriptor)() == expected ? element : nil
+                case .failure(_, let error): throw error
+                case .limit(let limit): throw .incomplete(limit)
                 }
+            } catch where error.isAbsent { return nil } catch where error != .cancelled {
+                failure = failure ?? error
+                return nil
             }
-            try (match == nil ? failure : nil)?.raise()
-            return match
-        } catch { throw error.located(file: file, line: line) }
+        }
+        return switch (match, failure) {
+        case (nil, let failure?): throw failure
+        case (let match, _): match
+        }
     }
 }

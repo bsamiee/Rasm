@@ -42,12 +42,13 @@ const PhotoshopInterface = InterfaceSource.toolbar({
     },
     canvas: {
         view: Photoshop.viewport,
-        apply: Effect.fnUntraced(function* ({ pointer, path = [], modifiers, hold, every, jitter }: typeof Action.PointerInput.Type) {
+        apply: Effect.fnUntraced(function* ({ pointer, path = [], stylus, modifiers, hold, every, jitter }: typeof Action.PointerInput.Type) {
             const samples = Array.prepend(path, pointer);
             const tool = yield* PhotoshopTool.active;
-            const { member, approximated } = yield* tool.draw({ points: Array.map(samples, ([x, y, pressure = 1]) => [x, y, pressure] as const), modifiers: modifiers.filter(isStrokeModifier) });
-            const unsupported = { tilt: samples.some((sample) => sample[3] !== undefined), timing: [hold, every, jitter].some(Predicate.isNotUndefined), modifiers: !modifiers.every(isStrokeModifier) };
-            return { member, approximated: Array.dedupe([...approximated, ...Struct.keys(unsupported).filter((name) => unsupported[name])]) };
+            const { member, approximated } = yield* tool.draw({ points: Array.map(samples, ({ at, pressure = 1 }) => [...at, pressure] as const), modifiers: modifiers.filter(isStrokeModifier) });
+            const metrics = samples.flatMap((sample) => Struct.keys(Struct.omit(sample, ['at', 'pressure'])));
+            const unsupported = { stylus: stylus !== undefined, timing: [hold, every, jitter].some(Predicate.isNotUndefined), modifiers: !modifiers.every(isStrokeModifier) };
+            return { member, approximated: Array.dedupe([...approximated, ...metrics, ...Struct.keys(unsupported).filter((name) => unsupported[name])]) };
         }),
     },
 });

@@ -13,7 +13,7 @@ Agents use Rasad and Atelier to inspect and drive macOS applications. Both expos
 - `AutomationToolkit.layerNoDeps` adds the tools, or those named in `tools`, to any other MCP server
 - Tools of a product act on the application an agent chose through the `Target` service the layer provides
 
-Atelier claims the `com.adobe.` bundle prefix through `AutomationServerClaim` in `Info.plist` and drives matching applications alone. Rasad lists them with the server that owns them (`drivenBy`), refuses to open them and drives every other application.
+Atelier claims the `com.adobe.` bundle prefix through `AutomationServerClaim` in `Info.plist`, the key `AutomationServer.Configuration.claimKey` names, and drives matching applications alone. Rasad lists them with the server that owns them (`drivenBy`), refuses to open them and drives every other application.
 
 Atelier adds Adobe behavior to the shared tools:
 - Scripting dictionaries come from Adobe's caches
@@ -65,6 +65,7 @@ Swift pushes changes to installed applications, running instances, application e
 - Swift encodes variants with `_tag` and failures with `$error`, and the client keeps nested causes and each attempted input route in order
 - Sessions track one running instance each, serialize window, dialog and control updates and read back once notifications settle
 - Accessibility workers batch reads and order requests by priority, and a new sheet interrupts a walk through its parent
+- Pointer points are `[x, y, pressure, tiltX, tiltY]` or an object that also states `rotation`, `tangentialPressure` and `absoluteZ`. `stylus` identifies the pen, and a scroll takes a third distance for depth
 - An application read includes windows, menu bars, status items and visible menus in one request. Use `.menus` on `ApplicationSession` for a menu-only read
 - Interface trees name menus by their opener and mark unshown menus `closed`. Panels, popovers and dialogs a menu opens stay open after the call
 - Interface maps remember containers other than web areas and toolbars between runs, and each handle keeps its own references into the tree
@@ -88,15 +89,14 @@ func windowTitle(in application: NSRunningApplication) async throws(Accessibilit
 }
 ```
 
-- Use `try await window.values(\.title, \.position)` when both reads must succeed
-- `observations` preserves a `Result` for each position, including repeated keys. A failure of the whole request still throws
-- Writable bindings accept `assign:`. An unanswered write or action such as `try await button.press()` may already have taken effect
+- `try await window.observations(\.title, \.position)` reads both in one request and returns a `Result` for each position, including repeated keys. Call `get()` on each where both must succeed. A failure of the whole request still throws
+- Writable bindings accept `assign:`. An unanswered write or action such as `try await button.perform(.press)` may already have taken effect
 - Use `withNotifications` for a scoped stream. Its `registrations` map reports which notifications the application refused, and `requiringAll: true` throws the first refusal instead. Run it in a `Task` to keep a subscription past the current scope
 - For a manually managed client, `close()` rejects new work and cancels queued requests. `await client.finish()` also waits for active calls
 - Bound `hierarchy` through `Hierarchy.Request.bounds` (depth, nodes, attributes, items). The default mode reads each element separately
 - Pass `allowing:` to exclude references before following them. Rejected references keep their slot as unresolved. Use `expanding:` to stop at a node while keeping its reading. Both options use protected, per-element reads
 - `.bulk()` recovers through individual reads. `.bulk(required: true)` throws for unsupported requests and preserves errors in returned nodes
-- Use `writeXML(to:content:)` with `.metadata` to omit user text. The default `.unprotected` uses both `.subrole` and `.containsProtectedContent`
+- Use `xml(content:redaction:)` with `.metadata` to omit user text. The default redaction `.unconfirmed` also leaves out content whose protection was not read, and `.protected` leaves out only content known to be protected
 
 ### [03.2]-[INSPECTION]
 
@@ -219,10 +219,10 @@ Target and attachment decide what an agent hears.
 - Target instances and instances a running call holds use active observation, which registers the session's supported Accessibility notifications
 - `act` and interface reads through `inspect` use active observation on the target
 - Active observation requests `AXManualAccessibility`. The session tracks which switches to restore on passive observation or close
-- When manual accessibility is unavailable and a Chromium web area reports a node ID without a language, the session tries `AXEnhancedUserInterface`. A successful write starts `SessionPolicy.webContentDelay`
+- When manual accessibility is unavailable and a web area answers the `engine` attribute of a probe in `SessionPolicy.webContentProbes` but not its `content` attribute, the session tries `AXEnhancedUserInterface`. The default probe finds Chromium pages that report a node ID without a language. A successful write starts `SessionPolicy.Timing.webContentDelay`
 - Other attached instances use passive observation, which registers Accessibility notifications for window, sheet, and drawer creation, and for destroyed elements to see a dialog close
 - Passive sessions read a window when the window server reports it, which is how they see a new dialog. Changes inside a window cause no read
-- After each read a session rests for `SessionPolicy.observationRest` times as long as the read took (4 by default), so an app that never stops changing spends at most a fifth of its time answering. Steps and quits end the rest at once
+- After each read a session idles for `SessionPolicy.Timing.observationIdleRatio` times as long as the read took (4 by default), so an app that never stops changing spends at most a fifth of its time answering. Steps and quits end the idle time at once
 - `target.ts` watches each attached running instance once, switches the mode as handles change, and releases an instance no handle attaches
 - Calls on a target no answered watch describes yet ask for their own watch, and fail once the process exits
 - Failed watches reach every handle attaching the instance as a notice
@@ -248,7 +248,7 @@ Dialogs in an attached application other than the target name `applications open
 - Set `through: "window"` to exclude temporary window promotion. Set `from: "focused"` to request it when the target needs local focus
 - Native text fields can report a new value before their editor has applied it. For fields that advertise `AXConfirm`, `act` requests local focus before writing text. Read the affected result, such as the filtered list, before relying on the change. Submit separately only when the task calls for submission
 - Background focus, chrome buttons, `Cmd+<key>`, and Chromium `contenteditable` route through `InputRoute.withActivation` or keyboard entry
-- Extension-owned windows resolve to their remote input window through `inputWindow`. Chromium inputs can supply text through a text marker range when the ordinary value is unavailable
+- Extension-owned windows resolve to their remote input window through `inputWindows(using:)`. Chromium inputs can supply text through a text marker range when the ordinary value is unavailable
 - `observe: ["pixels"]` checks for a drawing change in the element or window when visual feedback is the expected effect
 - `accepted` records action acknowledgement. `posted` records the send and `delivered` confirms process receipt
 - `inputDelivery` reports `posted` as a count, `processReceipt` and `uncertain` separately. A posted event with uncertain delivery stops subsequent input. Inspect the result before sending another step
@@ -262,10 +262,10 @@ Input can stop before delivery when it would interfere with another action.
 | :-----: | :------------------- | :--------------------------------------------- | :------------------------------ |
 |  [01]   | `startsWindowDrag`   | Press on a draggable background or window edge | Set the frame or name a control |
 |  [02]   | `hardwareButtonHeld` | Press while the user holds a pointer button    | Retry after release             |
-|  [03]   | `foregroundRequired` | Access to a background application's menu bar  | `act` observing `foreground`    |
+|  [03]   | `foregroundRequired` | Background menu bar, or `AXRaise` on a window  | `act` observing `foreground`    |
 
 Steps on a background application keep it there through the permitted front list of LaunchServices, which holds every other application while the step runs:
-- An application the list leaves out cannot come forward by click, Dock or ⌘Tab, so no hold outlasts `SessionPolicy.foregroundHoldLimit` (30 seconds by default)
+- An application the list leaves out cannot come forward by click, Dock or ⌘Tab, so no hold outlasts `SessionPolicy.Timing.foregroundHold` (30 seconds by default)
 - `ExitCommand` keeps a waiting shell in a session of its own, which runs `SessionPolicy.foregroundRecovery` once the server ends without cancelling it, killed or crashed included
 - Each start empties the list an earlier holder left, unless a living one holds its lock
 
@@ -320,14 +320,14 @@ Import `AccessibilityControl` for typed element access or `Automation` for sessi
 |  [01]   | Attributes, actions and metadata   | [ElementSnapshot.swift][snapshot]         | [InterfaceQuery.swift][query]       |
 |  [02]   | Parameterized reads                | [ParameterizedAttribute.swift][parameter] | [InterfaceQuery.swift][query]       |
 |  [03]   | Paged relationships and XML        | [Hierarchy.swift][hierarchy]              | [Inspection.swift][projection]      |
-|  [04]   | Focus changes and element lifetime | [ElementObservation.swift][observation]   | [SessionLifecycle.swift][lifecycle] |
+|  [04]   | Focus changes and element lifetime | [Observer.swift][observer]                | [SessionLifecycle.swift][lifecycle] |
 
 [snapshot]: ../libs/swift/macos/AccessibilityControl/Hierarchy/ElementSnapshot.swift
 [parameter]: ../libs/swift/macos/AccessibilityControl/Attributes/ParameterizedAttribute.swift
 [query]: ../libs/swift/macos/Automation/Interface/InterfaceQuery.swift
 [hierarchy]: ../libs/swift/macos/AccessibilityControl/Hierarchy/Hierarchy.swift
 [projection]: ../libs/swift/macos/Automation/Interface/Inspection.swift
-[observation]: ../libs/swift/macos/AccessibilityControl/Notifications/ElementObservation.swift
+[observer]: ../libs/swift/macos/AccessibilityControl/Notifications/Observer.swift
 [lifecycle]: ../libs/swift/macos/Automation/Session/SessionLifecycle.swift
 
 For the checkbox example, `session` is the target's existing `ApplicationSession`. The Swift query returns the same projected fields as the agent request.
@@ -363,7 +363,7 @@ Compare the SDK result with the agent's observation for the same instance, windo
 
 Extend the [snapshot reader][snapshot] for new element metadata. A query can then collect it on matching elements in the same walk.
 
-A host can advertise private or application-specific attributes. Use the [tool schema][schema] to identify supported argument shapes. To expose another parameterized read through both servers, follow [`styleRangeForIndex`][parameter] through the existing `query` RPC.
+A host can advertise private or application-specific attributes. `InterfaceQuery.Parameterized.attribute(name:parameter:)` reads any of them with a scalar, text marker, text marker range, element or list, and `Criteria.attributes` matches on their values. Use the [tool schema][schema] to identify supported argument shapes. To expose another parameterized read through both servers, follow [`styleRangeForIndex`][parameter] through the existing `query` RPC.
 
 1. Reuse the typed attribute from `AccessibilityControl`
 2. Add the request to [Swift `InterfaceQuery.Parameterized`][query]. Preserve content protection, range bounds and per-field failures in the read

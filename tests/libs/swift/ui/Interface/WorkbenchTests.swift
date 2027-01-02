@@ -1,4 +1,5 @@
 internal import AppKit
+private import CasePathsCore
 internal import Concurrency
 internal import CustomDump
 internal import Foundation
@@ -55,6 +56,16 @@ internal import Testing
         controller.applyTree(Self.tree.removing("beta"))
         expectNoDifference(Array(controller.liveHosts.keys), ["alpha"])
         #expect(controller.children == [controller.hostController(for: "alpha")])
+    }
+
+    @Test func collapsedBranchesFollowAppKitItemOrder() throws {
+        let split = try #require(Self.tree.root.split)
+        let items = try #require((controller.children.first as? NSSplitViewController)?.splitViewItems)
+        items.forEach { $0.canCollapse = true }
+        controller.applyTree(Self.tree.resizing(splitID: split.id, ratio: split.ratio, collapsedBranch: .second))
+        #expect(items.map(\.isCollapsed) == [false, true])
+        controller.applyTree(Self.tree.resizing(splitID: split.id, ratio: split.ratio, collapsedBranch: .first))
+        #expect(items.map(\.isCollapsed) == [true, false])
     }
 
     @Test func newRatiosKeepTheSplitsThatAreShown() {

@@ -4,6 +4,7 @@ internal import Concurrency
 internal import CustomDump
 internal import Encoding
 internal import Foundation
+internal import IOBluetooth
 internal import IOKit
 internal import Processes
 internal import Synchronization
@@ -35,6 +36,10 @@ private final class FakeBluetooth: Sendable {
         self.refusesObserver = refusesObserver
         (retired, retirement) = AsyncStream<Int>.makeStream()
     }
+
+    var registrations: Int { state.withLock(\.tokens) }
+
+    func restartRadio() { state.withLock(\.observer)?.invalidate() }
 
     func pairing(_ id: String) -> ObjectIdentifier? { state.withLock { held in held.links[id].map { link in ObjectIdentifier(link.device) } } }
 
@@ -88,6 +93,25 @@ private final class FakeBluetooth: Sendable {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct BluetoothDeviceTests {
+    @Test func classNumbersAreScopedToTheirMajorClassAndServiceFlags() {
+        let gamepad = BluetoothDevice.Classification(classOfDevice: 0x20_05_C8)
+        #expect(gamepad.matches(major: kBluetoothDeviceClassMajorPeripheral, minor: kBluetoothDeviceClassMinorPeripheral2Gamepad, services: .audio))
+        #expect(!gamepad.matches(major: kBluetoothDeviceClassMajorComputer, minor: kBluetoothDeviceClassMinorComputerServer))
+        #expect(!gamepad.matches(major: kBluetoothDeviceClassMajorPeripheral, services: [.audio, .telephony]))
+        expectNoDifference(gamepad.peripheral, [.keyboard, .pointing])
+        expectNoDifference(gamepad.kind, .controller)
+        let speaker = BluetoothDevice.Classification(classOfDevice: 0x04_14)
+        expectNoDifference(speaker.kind, .speaker)
+        #expect(BluetoothDevice.Classification(classOfDevice: 0x04_15).major == nil)
+    }
+
+    @Test func assignedNumbersOutsideTheKnownListStayQueryable() {
+        let future = BluetoothDevice.Classification(classOfDevice: 0x1E_FC)
+        #expect(future.matches(major: 30, minor: 63))
+        #expect(future.kind == nil)
+        #expect(!BluetoothDevice.Classification().matches(major: 0))
+    }
+
     private let clock = HeldClock.stopped
     private var deadline: HeldClock.Instant { clock.now.advanced(by: .seconds(1)) }
 
@@ -112,6 +136,43 @@ private final class FakeBluetooth: Sendable {
             expectNoDifference([opening, changed], [[[false, true], [false, true]], [[true, true], [true, true]]])
         }
         #expect(await bluetooth.retired.contains(0))
+    }
+
+    @Test func aReplacedPairingIsReadByEveryReaderAndRetiresItsRegistration() async throws {
+        let bluetooth = FakeBluetooth(["a": true])
+        let links = bluetooth.links()
+        var (first, second) = (links.linkChanges().makeAsyncIterator(), links.linkChanges().makeAsyncIterator())
+        _ = (try await first.requireNext(), try await second.requireNext())
+        bluetooth.pair("a", connected: false)
+        let replaced = [try await first.requireNext().get(), try await second.requireNext().get()]
+        expectNoDifference(replaced.map { devices in devices.map(\.isConnected) }, [[false], [false]])
+        #expect(await bluetooth.retired.contains(1))
+    }
+
+    @Test func aRadioRestartRegistersEveryOpenLinkAgain() async throws {
+        let bluetooth = FakeBluetooth(["a": true, "b": false])
+        var changes = bluetooth.links().linkChanges().makeAsyncIterator()
+        _ = try await changes.requireNext()
+        bluetooth.restartRadio()
+        bluetooth.set(true, "b")
+        let reopened = try await changes.requireNext().get()
+        expectNoDifference(reopened.map(\.isConnected), [true, true])
+        #expect(await bluetooth.retired.contains(1))
+        expectNoDifference(bluetooth.registrations, 3)
+    }
+
+    @Test func aLateCallbackOfARetiredRegistrationWithdrawsNoRequest() throws {
+        let observer = BluetoothLinks.Observer()
+        let retired = Pairing()
+        observer.prepare("a", wakes: Broadcast())
+        observer.invalidate("a", from: ObjectIdentifier(retired))
+        let admitted = try observer.admit("a", remaining: .seconds(1))
+        observer.prepare("a", wakes: Broadcast())
+        observer.invalidate("a")
+        let refused = try observer.admit("a", remaining: .seconds(1))
+        expectNoDifference([admitted, refused], [true, false])
+        expectNoDifference(observer.takeInvalidations(), ["a"])
+        extendLifetime(retired)
     }
 
     @Test func aRefusedRegistrationIsAFailureOfTheReading() async {
@@ -165,16 +226,16 @@ private final class FakeBluetooth: Sendable {
     }
 
     @Test(arguments: [true, false]) func asksNothingOnceTheLinkOpensOrItsCallerLeaves(opens: Bool) async {
-        let reads = Atomic(0)
         let pairing = Pairing()
         let leave: (@Sendable () -> Void)? = opens ? nil : Task.cancelCurrent
+        let replies = Mutex<ArraySlice<(connected: Bool, action: (@Sendable () -> Void)?)>>([(false, nil), (opens, leave)])
         let links = BluetoothLinks(
             BluetoothLinks.Calls(
                 paired: { _ in [("a", pairing)] },
                 read: { id in
-                    let turn = reads.add(1, ordering: .relaxed).newValue
-                    (turn == 2 ? leave : nil)?()
-                    return BluetoothDevice(id: id, name: nil, isConnected: opens && turn > 1)
+                    let reply = replies.withLock { $0.popFirst() }
+                    reply?.action?()
+                    return BluetoothDevice(id: id, name: nil, isConnected: reply?.connected ?? opens)
                 }, connections: { _ in BluetoothLinks.Subscription {} }, disconnection: { _, _ in BluetoothLinks.Subscription {} },
                 link: { _, _, _, _ in
                     Issue.record("Asked for a link nobody waits for")
@@ -242,9 +303,10 @@ private final class FakeBluetooth: Sendable {
         let original = try #require(bluetooth.pairing("a"))
         let submitted = Deferred<Void, Never>()
         let release = Deferred<Void, Never>()
+        let holds = ["a": release]
         let links = bluetooth.links { id, connected in
             submitted.resolve()
-            _ = (id == "a" ? release : nil)?.wait()
+            _ = holds[id]?.wait()
             bluetooth.set(connected, id)
             return kIOReturnSuccess
         }

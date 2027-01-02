@@ -26,7 +26,7 @@ private struct ScrollPrefetch<Cursor: Hashable & Sendable, Page, Failure: Error>
             switch (Task.isCancelled, wanted) {
             case (false, let cursor?): await fetch(cursor)
             case (false, nil): finish()
-            case (true, _): break
+            case (true, _): ()
             }
         }.onDisappear(perform: finish)
     }
@@ -41,15 +41,13 @@ private struct ScrollPrefetch<Cursor: Hashable & Sendable, Page, Failure: Error>
             finish()
             apply(cursor, page)
         case id: finish()
-        default: break
+        case .some, nil: ()
         }
     }
 
     private func finish() {
-        switch (attempt.take(), shared) {
-        case (let ended?, let loading?) where loading.wrappedValue == ended.cursor: loading.wrappedValue = nil
-        default: break
-        }
+        let ended = attempt.take()?.cursor
+        shared?.commit(shared?.wrappedValue == ended ? nil : shared?.wrappedValue)
     }
 }
 
@@ -75,7 +73,7 @@ extension ScrollGeometry {
     }
 
     public func isNear(_ edge: Edge, within screens: CGFloat, layoutDirection: LayoutDirection = .leftToRight) -> Bool {
-        let viewport = edge.isHorizontal ? containerSize.width : containerSize.height
+        let viewport = edge.oriented(containerSize.width, containerSize.height).0
         return viewport > 0 && distance(to: edge, layoutDirection: layoutDirection) <= max(0, screens) * viewport
     }
 }

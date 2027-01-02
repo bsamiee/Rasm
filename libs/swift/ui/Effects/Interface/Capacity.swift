@@ -98,8 +98,8 @@ struct Capacity: Sendable {
     func surface(holding share: Double, falling down: SIMD2<Double>) throws(RenderingError) -> effect_level_surface {
         let (cells, size) = try measured()
         let across = SIMD2(down.y, -down.x)
-        let (reach, breadth) = (simd_dot(abs(down), size) / 2, simd_dot(abs(across), size) / 2)
-        let fallen = cells.map { cell in simd_dot(cell.place, down) }
+        let (reach, breadth) = (simd.dot(abs(down), size) / 2, simd.dot(abs(across), size) / 2)
+        let fallen = cells.map { cell in simd.dot(cell.place, down) }
         return fallen.minAndMax().map { ends in
             let (top, foot) = (ends.min - reach, ends.max + reach)
             func filled(_ cell: Double, above height: Double) -> Double { min(max((cell + reach - height) / (2 * reach), 0), 1) }
@@ -108,7 +108,7 @@ struct Capacity: Sendable {
             let place = { (step: Int) in top + (foot - top) * Double(step) / Double(steps) }
             let wanted = share * volume(top)
             let height = place((0..<steps).partitioningIndex { step in volume(place(step)) <= wanted })
-            let met = zip(cells, fallen).lazy.filter { cell in abs(cell.1 - height) <= reach }.map { cell in simd_dot(cell.0.place, across) }.minAndMax()
+            let met = zip(cells, fallen).lazy.filter { cell in abs(cell.1 - height) <= reach }.map { cell in simd.dot(cell.0.place, across) }.minAndMax()
             let walls = met.map { walls in SIMD2(walls.min - breadth, walls.max + breadth) } ?? .zero
             return effect_level_surface(down: SIMD2<Float>(down), height: Float(height), top: Float(top), foot: Float(foot), ends: SIMD2<Float>(walls))
         } ?? effect_level_surface()

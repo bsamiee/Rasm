@@ -5,6 +5,7 @@ internal import CoreGraphics
 internal import CustomDump
 internal import Encoding
 internal import IdentifiedCollections
+internal import MacOSSPI
 internal import Tagged
 internal import TestSupport
 internal import Testing
@@ -33,13 +34,23 @@ private let menus: [(item: AttributeValue<Element>, positioned: [Int: Accessibil
 
 struct WindowRecordTests {
     private static let documents = WindowFilterPolicy(
-        allowedLevels: CGWindowLevelForKey(.normalWindow)...CGWindowLevelForKey(.mainMenuWindow) - 1, excludedProcessNames: ["PIPAgent"], anyOfTags: [.document, .floating], excludeChildren: true)
+        minSize: CGSize(width: 48, height: 48), allowedLevels: [CGWindowLevelForKey(.normalWindow)...(CGWindowLevelForKey(.mainMenuWindow) - 1)], excludedProcessNames: ["PIPAgent"],
+        anyOfTags: [.document, .floating], excludeChildren: true)
 
-    @Test(arguments: [(Self.documents, [1]), (.standard, [1, 2, 3, 4])] as [(WindowFilterPolicy, [CGWindowID])]) func aPolicyAdmitsTheWindowsOfOneSpace(
+    @Test(arguments: [(Self.documents, [1]), (.standard, [1, 2, 3, 4, 5])] as [(WindowFilterPolicy, [CGWindowID])]) func aPolicyAdmitsTheWindowsOfOneSpace(
         policy: WindowFilterPolicy, admitted: [CGWindowID]
     ) throws {
         let connection = try ServerConnection(transport: ServerTransport(processDisplayName: { pid, _ in pid == 20 ? "PIPAgent" : "Editor" }, windows: { _, _, _, _ in listed }))
-        expectNoDifference(try connection.windows(matching: policy, on: 1).map(\.id), admitted)
+        expectNoDifference(try connection.windows(matching: policy, in: [1]).map(\.id), admitted)
+    }
+
+    @Test func onlyTitleAndSpaceReadsRequestNativeOptions() throws(any Error) {
+        let fields: [WindowRecord.Fields] = [[], .title, .spaces, [.title, .spaces], .cornerRadii]
+        let options: [SLSWindowQueryFlags] = [[], .title, .spaces, [.title, .spaces], []]
+        expectNoDifference(fields.map(\.queryOptions), options)
+        let connection = try ServerConnection(
+            transport: ServerTransport(windows: { _, _, _, _ in [WindowRecord(id: 1, ownerPID: 10, bounds: bounds, title: "Document"), WindowRecord(id: 2, ownerPID: 10, bounds: bounds)] }))
+        expectNoDifference(try connection.windows(reading: [.title, .metadata]).map(\.title), ["Document", nil])
     }
 
     @Test func aServerThatGaveNoAnswerIsNoDesktopWithoutWindows() async throws {
@@ -65,7 +76,7 @@ struct WindowRecordTests {
                     looked.append(id)
                     return [1]
                 }))
-        expectNoDifference(try connection.windows(on: 1, reading: [.title]).map(\.id), [3])
+        expectNoDifference(try connection.windows(in: [1], reading: [.title]).map(\.id), [3])
         expectNoDifference(requested.elements, [[.title, .spaces]])
         expectNoDifference(looked.elements, [3])
     }

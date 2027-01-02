@@ -1,6 +1,6 @@
 internal import Algorithms
 internal import Encoding
-internal import Foundation
+public import Foundation
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -24,7 +24,7 @@ public struct AccelerationTable: Codable, Equatable, Sendable {
         }
     }
 
-    private enum Signature: UInt32, Sendable {
+    public enum Signature: UInt32, Sendable {
         case standard = 0x4032_3030
         case multitouch = 0x5553_422A
     }
@@ -44,7 +44,7 @@ public struct AccelerationTable: Codable, Equatable, Sendable {
                 ])
         ])
 
-    private let signature: Signature
+    public let signature: Signature
     public let scale: Double
     public let rows: [Row]
 }
@@ -52,6 +52,24 @@ public struct AccelerationTable: Codable, Equatable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension AccelerationTable {
+    public init(scale: Double, rows: [(index: Double, points: [SIMD2<Double>])], signature: Signature = .standard) throws(PointerError) {
+        func count(_ size: Int) throws(PointerError) { try PointerError.require(UInt16(exactly: size) != nil, .unrepresentable(Double(size))) }
+        func fixed(_ value: Double) throws(PointerError) { try PointerError.require(value.fixedPointWord != nil, .unrepresentable(value)) }
+        try count(rows.count)
+        try fixed(scale)
+        let values = try rows.map { index, points throws(PointerError) in
+            try count(points.count)
+            try fixed(index)
+            try points.forEach { point throws(PointerError) in
+                try fixed(point.x)
+                try fixed(point.y)
+            }
+            return Row(index: index, points: points)
+        }
+        let bytes = Self(signature: signature, scale: scale, rows: values).data
+        try self.init(parsing: bytes.bytes)
+    }
+
     public init(parsing bytes: borrowing RawSpan) throws(PointerError) {
         var offset = 0
         scale = try bytes.fixed(at: &offset)
@@ -73,6 +91,11 @@ extension AccelerationTable {
     }
 
     public func encode(to encoder: any Encoder) throws(any Error) {
+        var field = encoder.singleValueContainer()
+        try field.encode(data)
+    }
+
+    public var data: Data {
         let header = Self.rowHeader + MemoryLayout<Signature.RawValue>.size
         let size = rows.reduce(header) { size, row in size + Self.rowHeader + row.points.count * Self.knotSize }
         var bytes = Data(count: size)
@@ -82,7 +105,7 @@ extension AccelerationTable {
             destination.storeBytes(of: word, toByteOffset: offset, as: Word.self, .bigEndian)
             offset += MemoryLayout<Word>.size
         }
-        func fixed(_ value: Double) { append(Int32(value * Double.fixedPointScale)) }
+        func fixed(_ value: Double) { append(Int32((value * Double.fixedPointScale).rounded())) }
         fixed(scale)
         append(signature.rawValue)
         append(UInt16(rows.count))
@@ -94,8 +117,7 @@ extension AccelerationTable {
                 fixed(point.y)
             }
         }
-        var field = encoder.singleValueContainer()
-        try field.encode(bytes)
+        return bytes
     }
 
     func points(at index: Double) throws(PointerError) -> [SIMD2<Double>] {

@@ -495,7 +495,8 @@ private struct FluidDesign: @unsafe RecordOverRows, Sendable {
                 _ = try prior?.awake(before: step)
                 return try unsafe buffer.withRows(of: UInt32.self, count: count) { words throws(RenderingError) in
                     try RenderingError.require((0..<readings).allSatisfy { index in Float(bitPattern: words[index]).isFinite }, .operationFailed(.diverged, nil))
-                    return words.extracting(droppingFirst: readings).withUnsafeBufferPointer { buffer in unsafe Array(buffer) }
+                    let values = words.extracting(droppingFirst: readings)
+                    return values.indices.map { values[$0] }
                 }
             }
             activity.answer(step, with: answer)

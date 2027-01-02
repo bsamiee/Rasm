@@ -1,4 +1,4 @@
-public import Desktop
+private import Desktop
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -20,11 +20,11 @@ public struct ScrollSnapSolver: ScrollTargetBehavior, Equatable, Sendable {
         deceleration = DecelerationCurve(rate: decelerationRate > 0 && decelerationRate < 1 ? decelerationRate : DecelerationCurve.defaultRate)
     }
 
-    public func resolveTarget(proposedOffset: CGFloat, velocity: CGFloat, containerLength: CGFloat, contentLength: CGFloat) -> CGFloat {
+    public func resolveTarget(proposedOffset: CGFloat, velocity: CGFloat, containerLength: CGFloat, contentLength: CGFloat, motion: Motion = Motion()) -> CGFloat {
         let length = contentLength.isFinite && containerLength.isFinite ? max(0, contentLength - max(0, containerLength)) : 0
         let limits = 0...length
         let current = proposedOffset.isFinite ? proposedOffset[within: limits] : 0
-        let momentum = QuarticMomentum(initialVelocity: Double(velocity))
+        let momentum = QuarticMomentum(initialVelocity: Double(velocity), deceleration: motion.momentumDeceleration, maxDuration: motion.maximumMomentumDuration)
         let tail = deceleration.displacement(momentum.initialVelocity, at: .infinity)
         let projected = (current + CGFloat((momentum.totalOffset + tail) / 2))[within: limits]
         switch mode {
@@ -44,13 +44,12 @@ public struct ScrollSnapSolver: ScrollTargetBehavior, Equatable, Sendable {
     }
 
     public func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
-        let x = target.rect.origin.x
-        let y = target.rect.origin.y
-        let horizontal =
-            axes.contains(.horizontal) ? resolveTarget(proposedOffset: x, velocity: context.velocity.dx, containerLength: context.containerSize.width, contentLength: context.contentSize.width) : x
-        let vertical =
-            axes.contains(.vertical) ? resolveTarget(proposedOffset: y, velocity: context.velocity.dy, containerLength: context.containerSize.height, contentLength: context.contentSize.height) : y
-        target.rect.origin = CGPoint(x: horizontal, y: vertical)
+        let motion = context.theme.motion
+        func resolved(_ axis: Axis.Set, _ offset: CGFloat, _ velocity: CGFloat, _ container: CGFloat, _ content: CGFloat) -> CGFloat {
+            axes.contains(axis) ? resolveTarget(proposedOffset: offset, velocity: velocity, containerLength: container, contentLength: content, motion: motion) : offset
+        }
+        let (origin, velocity, container, content) = (target.rect.origin, context.velocity, context.containerSize, context.contentSize)
+        target.rect.origin = CGPoint(x: resolved(.horizontal, origin.x, velocity.dx, container.width, content.width), y: resolved(.vertical, origin.y, velocity.dy, container.height, content.height))
     }
 }
 

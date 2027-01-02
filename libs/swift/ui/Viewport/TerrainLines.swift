@@ -310,7 +310,7 @@ extension ViewportSurfaces {
         case 0: return colored(by: selected, in: colors, around: labels, into: picture, resolving: context)
         default:
             try RenderingError.require(none: viewport_measure.refusals(of: aspect, at: \.aspect))
-            let flat = Float(shone.reduce(0.0) { sum, light in sum + light.weight / whole * Double(max(simd_dot(light.toward, SIMD3<Float>(ground)), 0)) })
+            let flat = Float(shone.reduce(0.0) { sum, light in sum + light.weight / whole * Double(max(simd.dot(light.toward, SIMD3<Float>(ground)), 0)) })
             let shade = viewport_measure.standard.with { measure in (measure.reading, measure.axis, measure.ambient, measure.aspect) = (.light, packed_float3(normal), ambientFloor, aspect) }
             let measure = selected.measure
             let matches = measure.reading == .light && measure.ambient == ambientFloor && measure.aspect == aspect && selected.lamps == lamps

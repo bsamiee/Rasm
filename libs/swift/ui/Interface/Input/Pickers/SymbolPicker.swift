@@ -68,12 +68,15 @@ public struct SymbolPicker<Cell: View>: View {
                 ForEach(catalog.categories) { category in Label(category.title, systemImage: category.icon.name) }
             }.labelsHidden().fixedSize()
         }
-        SelectableGrid(shown ?? [], selection: $selection, allowsEmptySelection: false) { symbol, _ in
-            cell(symbol).help(symbol.id).accessibilityLabel(Text(verbatim: active?.labels[symbol.id] ?? symbol.id))
+        let (items, spokenQuery) = shown.map { ($0, query) } ?? ([], "")
+        SelectableGrid(items, selection: $selection, allowsEmptySelection: false) { symbol, _ in cell(symbol).help(symbol.id).accessibilityLabel(Text(verbatim: active?.labels[symbol.id] ?? symbol.id))
         }.theme { theme in (theme.grid.minimumCellWidth, theme.grid.spacing) = (theme.symbolPicker.cellWidth, theme.symbolPicker.spacing ?? theme.spacing.xs) }.overlay {
-            shown == nil ? ProgressView() : nil
-            shown?.isEmpty == true && !matcher.isEmpty ? ContentUnavailableView.search(text: query) : nil
-        }.speaksMatches(shown?.count ?? 0, of: shown == nil ? "" : query).task(id: locale) {
+            switch shown {
+            case nil: ProgressView()
+            case let list? where list.isEmpty && !matcher.isEmpty: ContentUnavailableView.search(text: query)
+            case .some: EmptyView()
+            }
+        }.speaksMatches(items.count, of: spokenQuery).task(id: locale) {
             await read(catalog, in: locale, isSpoken: false)
             await read(catalog, in: locale, isSpoken: true)
         }.task(id: request) {

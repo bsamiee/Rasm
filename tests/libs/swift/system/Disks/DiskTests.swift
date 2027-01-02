@@ -87,12 +87,13 @@ private final class FakeSession: Sendable {
     @Test func wrongFieldTypesLeaveOnlyTheValidFacts() throws {
         var fields = Disk.Fields(values: [
             kDADiskDescriptionVolumeNameKey as String: "Work", kDADiskDescriptionVolumeMountableKey as String: NSNumber(value: 1), kDADiskDescriptionMediaSizeKey as String: NSNumber(value: true),
-            kDADiskDescriptionAppearanceTimeKey as String: NSNumber(value: Double.nan)
+            kDADiskDescriptionMediaBlockSizeKey as String: NSNumber(value: 7.0), kDADiskDescriptionAppearanceTimeKey as String: NSNumber(value: Double.nan)
         ])
         let disk = try #require(Disk(node: "disk4s1", &fields))
         #expect(disk.volume.name == "Work")
         #expect(disk.volume.isMountable == nil)
         #expect(disk.media.size == nil)
+        #expect(disk.media.blockSize == nil)
         #expect(disk.appearanceDate == nil)
     }
 
@@ -236,6 +237,18 @@ private final class FakeSession: Sendable {
             }
         }
         expectNoDifference(submitted.elements, ["disk4s1"])
+    }
+
+    @Test func aRefusalThatWinsBeforeCancellationIsKept() async throws {
+        let disk = try Record("disk4s1").disk()
+        let arbitration = FakeSession(finding: { _ in Record("disk4s1") }).arbitration()
+        let request = Task {
+            try await unsafe disk.arbitrate(through: arbitration) { _, context in
+                unsafe Disk.complete(in: context) { busy }
+                Task.cancelCurrent()
+            }
+        }
+        await #expect(throws: DiskError.refused(disk.id, busy)) { try await request.value }
     }
 
     @Test func anAnswerPastItsCancellationReachesNoLaterRequest() async throws {

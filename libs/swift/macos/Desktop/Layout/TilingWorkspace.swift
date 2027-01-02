@@ -57,7 +57,7 @@ public struct TilingWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable
         return self
     }
 
-    // --- [MEMBERSHIP] ------------------------------------------------------------------
+    // --- [MEMBERSHIP]
 
     public func inserting(_ id: WindowID, beside target: WindowID? = nil, axis: LayoutAxis = .horizontal, ratio: Double = 0.5) -> Self {
         var single: TilingNode<WindowID> { .stack(TileStack([id])) }
@@ -81,18 +81,11 @@ public struct TilingWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable
         return self
     }
 
-    public func settingFloating(_ floating: Bool, for id: WindowID) -> Self {
-        switch (floating, states[id]) {
-        case (true, .floating): self
-        case (true, _): settingState(.floating, for: id)
-        case (false, .floating): inserting(id).settingState(nil, for: id)
-        case (false, _): self
-        }
-    }
+    public func settingFloating(_ floating: Bool, for id: WindowID) -> Self { floating ? settingState(.floating, for: id) : states[id] == .floating ? inserting(id).settingState(nil, for: id) : self }
 
     public func togglingFloating(_ id: WindowID) -> Self { settingFloating(states[id] != .floating, for: id) }
 
-    // --- [ARRANGEMENT] -----------------------------------------------------------------
+    // --- [ARRANGEMENT]
 
     public func balancing() -> Self { with(root: root?.balanced()) }
 
@@ -122,7 +115,7 @@ public struct TilingWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable
 
     public func restoring(_ divider: TilingNode<WindowID>.Divider, from original: Self) -> Self { original.root.map { saved in with(root: root?.adjusting(divider, .restore(saved))) } ?? self }
 
-    // --- [STACKS] ----------------------------------------------------------------------
+    // --- [STACKS]
 
     public func focusing(_ id: WindowID) -> Self { with(root: root?.editing(id) { stack in .stack(stack.focusing(id)) } ?? root) }
 
@@ -130,21 +123,13 @@ public struct TilingWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable
 
     public func unstacking(_ id: WindowID, toward edge: Direction = .right) -> Self {
         let other = root?.stack(holding: id)?.members.first { member in member != id && states[member] == nil }
-        return other.map { dropping(.split(edge: edge), dragging: id, onto: $0) } ?? self
+        return other.flatMap { member in try? placing(id, at: .split(edge: edge), of: member) } ?? self
     }
 
-    // --- [DROPS] -----------------------------------------------------------------------
+    // --- [DROPS]
 
     public func swapping(_ id: WindowID, toward direction: Direction) -> Self {
-        tiled()?.neighbor(of: id, toward: direction, includingTabs: false).map { neighbor in dropping(.centerSwap, dragging: id, onto: neighbor) } ?? self
-    }
-
-    public func dropping(_ zone: DropZone, dragging id: WindowID, onto target: WindowID) -> Self {
-        do throws(Refusal) { return try placing(id, at: zone, of: target) } catch {
-            return switch error {
-            case .unavailableSource, .unavailableTarget, .stackCapacity: self
-            }
-        }
+        tiled()?.neighbor(of: id, toward: direction, includingTabs: false).flatMap { neighbor in try? placing(id, at: .centerSwap, of: neighbor) } ?? self
     }
 
     public func placing(_ id: WindowID, at zone: DropZone, of target: WindowID) throws(Refusal) -> Self {

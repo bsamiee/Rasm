@@ -55,6 +55,51 @@ extension ChartReadings where Positions.Element: Comparable & Numeric {
     }
 }
 
+public struct SampledChartReadings<Sample>: ChartReadings, ~Sendable {
+    private let samples: [Sample]
+    private let position: KeyPath<Sample, Double>
+    private let axis: Axis
+    private let series: [(value: KeyPath<Sample, Double>, style: AnyShapeStyle)]
+    private let read: (Sample, Locale) -> ChartReading
+
+    public init(
+        _ sorted: [Sample], position: KeyPath<Sample, Double>, along axis: Axis = .horizontal, series: [(value: KeyPath<Sample, Double>, style: AnyShapeStyle)] = [],
+        reading: @escaping (Sample, Locale) -> ChartReading
+    ) { (samples, self.position, self.axis, self.series, read) = (sorted, position, axis, series, reading) }
+
+    public var axes: Axis.Set { axis.dimensions.axes }
+    public var positions: Range<Int> { samples.indices }
+
+    public func nearest(to value: Double, preferUpperOnTie: Bool = false) -> Int? { nearest(to: value, preferUpperOnTie: preferUpperOnTie) { abs($0 - value) } }
+
+    private func nearest(to value: Double, preferUpperOnTie: Bool, distance: (Double) -> Double?) -> Int? {
+        let upper = samples.partitioningIndex { $0[keyPath: position] >= value }
+        func separation(_ index: Int) -> Double? { positions.contains(index) ? distance(samples[index][keyPath: position]) : nil }
+        return switch (value.isFinite, separation(upper - 1), separation(upper)) {
+        case (true, let a?, let b?): a < b || a == b && !preferUpperOnTie ? upper - 1 : upper
+        case (true, .some, nil): upper - 1
+        case (true, nil, .some): upper
+        default: nil
+        }
+    }
+
+    public func position(at point: CGPoint, in proxy: ChartProxy) -> Int? {
+        let coordinate = axis == .horizontal ? point.x : point.y
+        return proxy.value(at: coordinate, on: axis, as: Double.self).flatMap { input in
+            nearest(to: input, preferUpperOnTie: false) { value in proxy.coordinate(of: value, on: axis).map { Double(abs($0 - coordinate)) } }
+        }
+    }
+
+    public func coordinate(of index: Int, in proxy: ChartProxy) -> CGFloat? { positions.contains(index) ? proxy.coordinate(of: samples[index][keyPath: position], on: axis) : nil }
+
+    public func marks(of index: Int, in proxy: ChartProxy) -> [(coordinate: CGFloat, style: AnyShapeStyle)] {
+        let cross: Axis = axis.dimensions.cross
+        return positions.contains(index) ? series.compactMap { value, style in proxy.coordinate(of: samples[index][keyPath: value], on: cross).map { ($0, style) } } : []
+    }
+
+    public func reading(of position: Int, in locale: Locale) -> ChartReading? { positions.contains(position) ? read(samples[position], locale) : nil }
+}
+
 public struct ChartDimension<Value: Sendable>: Sendable {
     public let title: LocalizedStringResource
     public var span: ClosedRange<Double>?
@@ -86,7 +131,9 @@ extension ChartReading.Entry { func line(in locale: Locale) -> String { name.map
 struct ChartPlotFrames: Equatable, Sendable {
     let plot: CGRect
     let container: CGRect
+}
 
+extension ChartPlotFrames {
     init?(_ proxy: ChartProxy, in geometry: GeometryProxy) {
         func rect(_ anchor: Anchor<CGRect>) -> CGRect? {
             let frame = geometry[anchor]
@@ -311,16 +358,92 @@ extension Binding {
     }
 }
 
+extension GraphicsContext {
+    public func drawTicks<Tick>(
+        _ ticks: some Sequence<Tick>, from baseline: CGFloat, toward edge: Edge = .top, width: CGFloat, with shading: Shading, position: @escaping (Tick) -> CGFloat?,
+        length: @escaping (Tick) -> CGFloat
+    ) {
+        let normal = edge.physical(in: environment.layoutDirection).outwardNormal
+        fill(
+            Path { path in
+                ticks.lazy.compactMap { tick in position(tick).map { ($0, length(tick)) } }.forEach { x, height in
+                    let rect = edge.isHorizontal ? CGRect(x: baseline, y: x, width: normal.dx * height, height: width) : CGRect(x: x, y: baseline, width: width, height: normal.dy * height)
+                    path.addRect(rect.standardized)
+                }
+            }, with: shading)
+    }
+
+    public func hatch(_ rect: CGRect, spacing: CGFloat, lineWidth: CGFloat, color: Color, angle: Angle = .degrees(45)) {
+        let period = max(lineWidth, spacing, .leastNonzeroMagnitude)
+        let end = CGPoint(x: rect.minX + period * cos(angle.radians), y: rect.minY + period * sin(angle.radians))
+        let stop = lineWidth / period
+        let gradient = Gradient(stops: [.init(color: color, location: 0), .init(color: color, location: stop), .init(color: .clear, location: stop), .init(color: .clear, location: 1)])
+        fill(Path(rect), with: .linearGradient(gradient, startPoint: rect.origin, endPoint: end, options: .repeat))
+    }
+}
+
+private struct ChartChoice: View {
+    @Environment(\.chartStyle.inspection) private var style
+    @Environment(\.theme.spacing) private var spacing
+    @Environment(\.layoutDirection) private var direction
+    let title: Text
+    let value: Text
+    let frames: ChartPlotFrames
+    let position: CGFloat
+    let edge: Edge
+    let inset: CGFloat?
+    let symbol: BasicChartSymbolShape
+    let selected: Bool
+    let action: @MainActor () -> Void
+
+    var body: some View {
+        let size = style.markSize
+        let center = frames.anchor(position, on: edge.isHorizontal ? .vertical : .horizontal, inset: inset ?? size / 2, at: edge, direction: direction)
+        if frames.includes(center) {
+            Button(action: action) {
+                symbol.fill(.primary.opacity(selected ? 1 : 0)).overlay { symbol.strokeBorder(lineWidth: style.ringWidth) }.frame(width: size, height: size).padding(style.handlePadding ?? spacing.xs)
+                    .contentShape(.rect)
+            }.buttonStyle(.plain).help(Text("\(title) · \(value)", bundle: .module)).accessibilityLabel(title).accessibilityValue(value).accessibilityAddTraits(selected ? .isSelected : []).position(
+                center)
+        }
+    }
+}
+
 extension ChartProxy {
+    @MainActor public func choice<Value: Plottable>(
+        _ title: Text, value: Value, label: Text, in plot: CGRect, visible: CGRect? = nil, along edge: Edge, inset: CGFloat? = nil, symbol: BasicChartSymbolShape = .square, isSelected: Bool,
+        action: @escaping @MainActor () -> Void
+    ) -> some View {
+        coordinate(of: value, on: edge.isHorizontal ? .vertical : .horizontal).map { position in
+            ChartChoice(
+                title: title, value: label, frames: .init(plot: plot, container: visible ?? plot), position: position, edge: edge, inset: inset, symbol: symbol, selected: isSelected, action: action)
+        }
+    }
+
     func coordinate<Value: Plottable>(of value: Value, on axis: Axis) -> CGFloat? { axis == .horizontal ? position(forX: value) : position(forY: value) }
     func interval<Value: Plottable>(of value: Value, on axis: Axis) -> ClosedRange<CGFloat>? { axis == .horizontal ? positionRange(forX: value) : positionRange(forY: value) }
     func value<Value: Plottable>(at coordinate: CGFloat, on axis: Axis, as type: Value.Type) -> Value? { axis == .horizontal ? value(atX: coordinate, as: type) : value(atY: coordinate, as: type) }
 }
 
 extension View {
-    @MainActor public func chartInspection<Readings: ChartReadings>(_ readings: Readings, selection: Binding<Readings.Positions.Element?>? = nil) -> some View {
-        chartInspection(readings, selection: selection) { _, _ in EmptyView() }
+    @MainActor public func chartPlotBackground(clip: Bool = true, draw: @escaping (inout GraphicsContext, CGRect, ChartProxy) -> Void) -> some View {
+        chartBackground { proxy in
+            GeometryReader { geometry in
+                if let frames = ChartPlotFrames(proxy, in: geometry) {
+                    SwiftUI.Canvas { context, _ in
+                        context.translateBy(x: frames.plot.minX, y: frames.plot.minY)
+                        if clip { context.clip(to: Path(frames.visible)) }
+                        draw(&context, frames.visible, proxy)
+                    }.allowsHitTesting(false).accessibilityHidden(true)
+                }
+            }
+        }
     }
+
+    @MainActor public func chartInspection<Readings: ChartReadings>(
+        _ readings: Readings, selection: Binding<Readings.Positions.Element?>? = nil, pinsOnTap: Bool = true, showsCallout: Bool = false,
+        regions: @escaping @MainActor (_ plot: CGRect, _ container: CGRect) -> [CGRect] = { _, _ in [] }
+    ) -> some View { chartInspection(readings, selection: selection, pinsOnTap: pinsOnTap, showsCallout: showsCallout, regions: regions, overlay: { _, _, _, _, _ in EmptyView() }) }
 
     @MainActor public func chartInspection<Readings: ChartReadings, Overlay: View>(
         _ readings: Readings, selection: Binding<Readings.Positions.Element?>? = nil, pinsOnTap: Bool = true, showsCallout: Bool = false,

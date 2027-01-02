@@ -37,7 +37,7 @@ internal import Synchronization
     private let filter: denoising_filter
     private let limit: Duration
     private let schedule: FrameSchedule
-    private let worker = DispatchQueue(label: String(reflecting: Denoiser.self), qos: .userInitiated)
+    private let worker = DispatchSerialQueue(label: String(reflecting: Denoiser.self), qos: .userInitiated)
 
     public init(queue: any MTLCommandQueue, library: URL? = nil, limit: Duration = .seconds(20)) throws(RenderingError) {
         let loaded = try Library.loaded(from: library)

@@ -1,5 +1,6 @@
 internal import Algorithms
 public import AppKit
+public import CasePaths
 internal import Clocks
 internal import Color
 internal import Encoding
@@ -150,7 +151,7 @@ public struct FindReplacePanelMetrics: Codable, Hashable, Sendable {
         switch currentSearch {
         case _ where input.pattern.isEmpty: return input.ranges.map { _ in Search(input, clock: clock) }
         case let cached? where cached.input == input && cached.error == nil: return cached
-        default:
+        case .some, nil:
             let held = lastSearch.flatMap { search in
                 search.input.pattern.hasSameBytes(as: input.pattern) && search.input.options.symmetricDifference(input.options).isSubset(of: [.inSelection]) ? search.compiled : nil
             }
@@ -170,15 +171,16 @@ public struct FindReplacePanelMetrics: Codable, Hashable, Sendable {
     fileprivate mutating func publish(_ search: Search?, advancing plan: ReplacementPlan? = nil) {
         let previous = currentSearch
         let anchor = previous.flatMap { search in selectedIndex.map { search.matches[$0].location } }
-        let keepSelection = search === previous && plan == nil
         lastSearch = search
-        switch keepSelection ? nil : plan?.lastInsertion.upperBound ?? anchor {
+        switch plan?.lastInsertion.upperBound ?? anchor {
+        case _ where search === previous && plan == nil: return
         case let location?:
             let ranges = matches
             let skipped = plan?.replacedInsertionPoint == true ? NSRange(location: location, length: 0) : nil
             let index = ranges.partitioningIndex { $0.location >= location && $0 != skipped }
-            selectedIndex = ranges.indices.contains(index) ? index : options.contains(.wrapAround) ? ranges.indices.first { ranges[$0] != skipped } : nil
-        case nil: selectedIndex = keepSelection ? selectedIndex : nil
+            let wrapped = options.contains(.wrapAround) ? ranges.indices.first { ranges[$0] != skipped } : nil
+            selectedIndex = ranges.indices.contains(index) ? index : wrapped
+        case nil: selectedIndex = nil
         }
     }
 
@@ -198,7 +200,7 @@ public struct FindReplacePanelMetrics: Codable, Hashable, Sendable {
             func excluded(_ edge: Unicode.Scalar?) -> String {
                 switch edge {
                 case let scalar? where !isWordScalar(scalar) && !scalar.properties.isWhitespace: "(?:\(wordClass)|\(NSRegularExpression.escapedPattern(for: String(scalar))))"
-                default: wordClass
+                case .some, nil: wordClass
                 }
             }
             return "(?<!\(excluded(pattern.unicodeScalars.first)))\(NSRegularExpression.escapedPattern(for: pattern))(?!\(excluded(pattern.unicodeScalars.last)))"
@@ -247,7 +249,7 @@ public struct FindReplacePanelMetrics: Codable, Hashable, Sendable {
                 replacements = search.captures.withLock { hits in
                     hits[targets].map { hit in .init(range: hit.range, text: regex.replacementString(for: hit, in: input.text, offset: 0, template: replacement)) }
                 }
-            default: replacements = search.matches[targets].map { .init(range: $0, text: replacement) }
+            case .some, nil: replacements = search.matches[targets].map { .init(range: $0, text: replacement) }
             }
             let source = input.text as NSString
             let edit = EditorSourceEdit(replacements.filter { !source.substring(with: $0.range).hasSameBytes(as: $0.text) })
@@ -256,18 +258,18 @@ public struct FindReplacePanelMetrics: Codable, Hashable, Sendable {
                 let end = edit.translate(NSRange(location: last.range.upperBound, length: 0)).location
                 return ReplacementPlan(edit: edit, count: replacements.count, lastInsertion: NSRange(location: end - length, length: length), replacedInsertionPoint: last.range.length == 0)
             }
-        default: return nil
+        case .some, nil: return nil
         }
     }
 }
 
 public struct FindReplacePanel: View {
-    @MainActor public enum Document {
+    @CasePathable @dynamicMemberLookup public enum Document: Sendable {
         case readOnly(String)
         case editable(Binding<String>)
         case session(EditorSession)
 
-        var text: String {
+        @MainActor var text: String {
             switch self {
             case .readOnly(let text): text
             case .editable(let text): text.wrappedValue
@@ -275,10 +277,19 @@ public struct FindReplacePanel: View {
             }
         }
 
-        var session: EditorSession? {
+        @MainActor fileprivate func apply(_ plan: FindQuery.ReplacementPlan, for input: FindQuery.SearchInput, scope: FindQuery.Replacement, locale: Locale) -> Bool {
             switch self {
-            case .session(let session): session
-            case .readOnly, .editable: nil
+            case .readOnly: return false
+            case .editable(let text):
+                let proposal = plan.edit.applying(to: input.text)
+                text.wrappedValue = proposal
+                return text.wrappedValue.hasSameBytes(as: proposal)
+            case .session(let session):
+                return input.version.flatMap { version in
+                    session.replace(
+                        plan.edit, at: version, selectionStart: input.ranges == nil ? .after : .before, actionName: (scope == .all ? LocalizedStringResource.replaceAll : .replace).resolved(in: locale)
+                    )
+                }?.hasSameBytes(as: session.document.text) == true
             }
         }
     }
@@ -290,17 +301,17 @@ public struct FindReplacePanel: View {
         let scope: FindQuery.Replacement
     }
 
-    private struct AnnouncementKey: Equatable {
+    private struct Announcement: Equatable {
         let pattern: String
-        let matchCount: Int?
-        let activeIndex: Int?
-        let hasError: Bool
+        let message: String?
     }
 
     @Binding private var query: FindQuery
 
     private let document: Document
     private let options: [FindOption]
+    private let symbols: [FindOption: SystemSymbol]
+    private let shortcuts: (previous: KeyboardShortcut?, next: KeyboardShortcut?)
     private let onDismiss: @MainActor () -> Void
 
     @Environment(\.theme) private var theme
@@ -315,7 +326,11 @@ public struct FindReplacePanel: View {
     @FocusState private var isFindFocused: Bool
     @FocusState private var isDismissFocused: Bool
 
-    public init(query: Binding<FindQuery>, document: Document, options: [FindOption] = FindOption.allCases, showsReplacement: Bool = false, onDismiss: @escaping @MainActor () -> Void) {
+    public init(
+        query: Binding<FindQuery>, document: Document, options: [FindOption] = FindOption.allCases, showsReplacement: Bool = false, symbols: [FindOption: SystemSymbol] = [:],
+        shortcuts: (previous: KeyboardShortcut?, next: KeyboardShortcut?) = (KeyboardShortcut("g", modifiers: [.command, .shift]), KeyboardShortcut("g")), onDismiss: @escaping @MainActor () -> Void
+    ) {
+        (self.symbols, self.shortcuts) = (symbols, shortcuts)
         (_query, self.document, self.onDismiss) = (query, document, onDismiss)
         self.options = options.uniqued().filter { $0 != .inSelection || document.session != nil }
         _isReplaceExpanded = State(initialValue: showsReplacement)
@@ -336,7 +351,7 @@ public struct FindReplacePanel: View {
         let canReplaceAll = ready && result?.matches.isEmpty == false
         let (summary, announcement) = summary(for: result)
         let row = findRow(result, summary: summary, announcement: announcement ?? "")
-        let announcementKey = AnnouncementKey(pattern: query.pattern, matchCount: result?.matches.count, activeIndex: query.activeIndex, hasError: result?.error != nil)
+        let announcementKey = Announcement(pattern: query.pattern, message: announcement)
         return Group {
             switch document {
             case .editable, .session:
@@ -355,37 +370,32 @@ public struct FindReplacePanel: View {
             perform: onDismiss
         ).task(id: input) { [snapshot = query] in
             let result = await snapshot.search(input, clock: clock.timeline)
-            switch searchInput {
-            case input where !Task.isCancelled: query.publish(result, advancing: written.take().flatMap { $0.input == input ? $0.plan : nil })
-            default: break
-            }
-        }.task(id: request?.id) {
-            switch request {
-            case let held?:
-                let plan = await held.query.planned(for: held.input, replacing: held.scope)
-                let completed = request?.id == held.id && !Task.isCancelled ? request.take() : nil
-                completed.flatMap { _ in plan }.map { write($0, for: held) }
-            case nil: break
+            let isCurrent = searchInput == input && !Task.isCancelled
+            let plan = isCurrent ? written.take().flatMap { $0.input == input ? $0.plan : nil } : nil
+            var next = query
+            next.publish(result, advancing: plan)
+            $query.commit(isCurrent ? next : query)
+        }.background {
+            request.map { held in
+                SwiftUI.Color.clear.task(id: held.id) {
+                    let plan = await held.query.planned(for: held.input, replacing: held.scope)
+                    let completed = request?.id == held.id && !Task.isCancelled ? request.take() : nil
+                    write(completed.flatMap { _ in plan }, for: held)
+                }
             }
         }.onChange(of: input) { _, current in request = request.flatMap { $0.input == current ? $0 : nil } }.onDisappear { (request, written) = (nil, nil) }.onChange(of: announcementKey) {
-            (query.pattern.isEmpty ? nil : announcement).map { message in AccessibilityNotification.Announcement(message).post() }
+            let message = query.pattern.isEmpty ? nil : announcement
+            message.map { AccessibilityNotification.Announcement($0) }?.post()
         }.motionAnimation(.snappy, value: isReplaceExpanded)
     }
 
-    private func write(_ plan: FindQuery.ReplacementPlan, for request: Request) {
+    private func write(_ proposed: FindQuery.ReplacementPlan?, for request: Request) {
         let isCurrent = !isComposing && searchInput == request.input && query.activeIndex == request.query.activeIndex && query.replacement.hasSameBytes(as: request.query.replacement)
-        switch (isCurrent ? document : nil, request.input.version) {
-        case (nil, _), (.readOnly?, _), (.session?, nil): break
-        case _ where plan.edit.isEmpty: query.publish(query.currentSearch, advancing: plan)
-        case (.editable(let text)?, _):
-            let proposal = plan.edit.applying(to: request.input.text)
-            text.wrappedValue = proposal
-            written = text.wrappedValue.hasSameBytes(as: proposal) ? (searchInput, plan) : nil
-        case (.session(let session)?, let version?):
-            let accepted = session.replace(
-                plan.edit, at: version, selectionStart: request.input.ranges == nil ? .after : .before,
-                actionName: (request.scope == .all ? LocalizedStringResource.replaceAll : .replace).resolved(in: locale))
-            written = accepted.flatMap { text in text.hasSameBytes(as: session.document.text) ? (searchInput, plan) : nil }
+        switch proposed {
+        case _ where !isCurrent || document.is(\.readOnly): return
+        case let plan? where plan.edit.isEmpty: query.publish(query.currentSearch, advancing: plan)
+        case let plan?: written = document.apply(plan, for: request.input, scope: request.scope, locale: locale) ? (searchInput, plan) : nil
+        case nil: return
         }
     }
 
@@ -415,27 +425,33 @@ public struct FindReplacePanel: View {
                 query.adoptSharedPattern()
                 isFindFocused = true
             }.onFieldKey([.return], phases: .down) { press in
-                let accepts = press.heldModifiers.subtracting(.shift).isEmpty
-                (accepts ? step : nil)?(press.heldModifiers.contains(.shift) ? -1 : 1)
-                return accepts
+                switch press.heldModifiers {
+                case let modifiers where modifiers.isEmpty: step(by: 1)
+                case .shift: step(by: -1)
+                default: return false
+                }
+                return true
             }
             summary.font(theme.typography.caption).monospacedDigit().foregroundStyle(theme.colors[validation.traits.role ?? .secondary]).frame(minWidth: metrics.summaryMinWidth, alignment: .trailing)
                 .accessibilityLabel(Text(.matchCount)).accessibilityValue(Text(verbatim: announcement))
             ForEach(options, id: \.self) { option in
                 let (title, symbol) = option.label
                 Toggle(isOn: $query.options[contains: option]) {
-                    Label(title, systemImage: symbol).font(theme.typography.caption).frame(width: metrics.optionButtonSize, height: metrics.optionButtonSize)
+                    Label {
+                        Text(title)
+                    } icon: {
+                        (symbols[option] ?? SystemSymbol(symbol)).resolved.image
+                    }.font(theme.typography.caption).frame(width: metrics.optionButtonSize, height: metrics.optionButtonSize)
                 }.toggleStyle(ControlToggleStyle.icon).help(Text(title))
             }
             Group {
-                Button(LocalizedStringResource.previousMatch, systemImage: "chevron.up") { step(by: -1) }.keyboardShortcut("g", modifiers: [.command, .shift]).help(Text(.previousMatch))
-                Button(LocalizedStringResource.nextMatch, systemImage: "chevron.down") { step(by: 1) }.keyboardShortcut("g").help(Text(.nextMatch))
+                Button(LocalizedStringResource.previousMatch, systemImage: theme.symbols.up.name) { step(by: -1) }.keyboardShortcut(shortcuts.previous).help(Text(.previousMatch))
+                Button(LocalizedStringResource.nextMatch, systemImage: theme.symbols.down.name) { step(by: 1) }.keyboardShortcut(shortcuts.next).help(Text(.nextMatch))
             }.disabled(result?.matches.isEmpty != false)
-            Button(.dismiss, systemImage: "xmark", action: onDismiss).buttonStyle(.plain).help(Text(.dismiss)).focused($isDismissFocused).focusEffectDisabled().focusVisibleRing(
+            Button(.dismiss, systemImage: theme.symbols.close.name, action: onDismiss).buttonStyle(.plain).help(Text(.dismiss)).focused($isDismissFocused).focusEffectDisabled().focusVisibleRing(
                 isFocused: isDismissFocused)
         }.labelStyle(.iconOnly)
     }
-
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -444,8 +460,9 @@ extension NSPasteboard.Name {
     @MainActor fileprivate var searchString: String? { NSPasteboard(name: self).string(forType: .string) }
 
     @MainActor func share(_ searchString: String) {
-        let isNew = !searchString.isEmpty && self.searchString?.hasSameBytes(as: searchString) != true
-        _ = (isNew ? NSPasteboard(name: self) : nil)?.replaceText(searchString)
+        let change: String? = searchString.isEmpty || self.searchString?.hasSameBytes(as: searchString) == true ? nil : searchString
+        let write = change.map { value in { NSPasteboard(name: self).replaceText(value) } }
+        _ = write?()
     }
 }
 

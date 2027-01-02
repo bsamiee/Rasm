@@ -1,7 +1,8 @@
 internal import Algorithms
+public import AppKit
 public import CoreGraphics
-internal import CoreText
-internal import Desktop
+public import CoreText
+public import Desktop
 internal import Encoding
 internal import Foundation
 internal import MemberwiseInit
@@ -28,11 +29,13 @@ extension Capture {
 
         public static let standard = Self()
 
-        public var fillColor: CGColor = CGColor(srgbRed: 1, green: 0.231, blue: 0.188, alpha: 1)
-        public var textColor: CGColor = CGColor(gray: 1, alpha: 1)
-        public var fontSize: CGFloat = 11
+        public var fillColor: CGColor = NSColor.systemRed.cgColor
+        public var textColor: CGColor = NSColor.white.cgColor
+        public var font: CTFontUIFontType = .smallSystem
+        public var fontSize: CGFloat = NSFont.smallSystemFontSize
         public var lineWidth: CGFloat = 1
         public var horizontalPadding: CGFloat? = nil
+        public var sides: [Direction] = [.up, .down, .right, .left]
 
         public init(from decoder: any Decoder) throws(any Error) {
             let fields = try decoder.container(keyedBy: CodingKeys.self)
@@ -57,6 +60,17 @@ extension Capture {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension Direction {
+    fileprivate func origin(of size: CGSize, beside frame: CGRect) -> CGPoint {
+        switch self {
+        case .up: CGPoint(x: frame.minX, y: frame.minY - size.height)
+        case .down: CGPoint(x: frame.minX, y: frame.maxY)
+        case .right: CGPoint(x: frame.maxX, y: frame.minY)
+        case .left: CGPoint(x: frame.minX - size.width, y: frame.minY)
+        }
+    }
+}
+
 extension CGImage {
     func captureCrop(_ region: CGRect, in frame: CGRect) -> (image: CGImage, frame: CGRect)? {
         region.capturePixels(in: frame, size: CGSize(width: width, height: height), aligning: .alignAllEdgesOutward).flatMap { crop in cropping(to: crop.pixels).map { image in (image, crop.frame) } }
@@ -71,7 +85,7 @@ extension CGImage {
     private func marked(with annotations: [Capture.Annotation], in area: CGRect, style: Capture.AnnotationStyle) throws(AutomationError) -> CGImage {
         let scale = (x: CGFloat(width) / area.width, y: CGFloat(height) / area.height)
         let point = max(1, 1 / min(scale.x, scale.y))
-        let font = CTFont(.smallSystem, size: style.fontSize * point)
+        let font = CTFont(style.font, size: style.fontSize * point)
         let attributes: [NSAttributedString.Key: Any] = [
             NSAttributedString.Key(kCTFontAttributeName as String): font, NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true
         ]
@@ -84,10 +98,7 @@ extension CGImage {
             let frame = annotation.frame
             let corner = CGPoint(x: min(max(frame.minX, area.minX), area.maxX - size.width), y: min(max(frame.minY, area.minY), area.maxY - size.height))
             func isFree(_ spot: CGRect) -> Bool { area.contains(spot) && !placed.contains { spot.intersection($0.box).isFiniteNonEmpty } }
-            let beside = [
-                CGPoint(x: frame.minX, y: frame.minY - size.height), CGPoint(x: frame.minX, y: frame.maxY), CGPoint(x: frame.maxX, y: frame.minY), CGPoint(x: frame.minX - size.width, y: frame.minY)
-            ]
-            let adjoining = beside.lazy.map { origin in CGRect(origin: origin, size: size) }.first { spot in
+            let adjoining = style.sides.lazy.map { side in CGRect(origin: side.origin(of: size, beside: frame), size: size) }.first { spot in
                 isFree(spot) && !frames.contains { other in !other.contains(frame) && spot.intersection(other).isFiniteNonEmpty }
             }
             let clamped = CGRect(origin: corner, size: size)

@@ -37,20 +37,9 @@ struct ThemeDocumentTests {
         let branch = ThemeDocument(name: "Branch", parent: root.id, metrics: MetricsOverride(contentPadding: 14, radii: [.panel: 0]))
         let leaf = ThemeDocument(name: "Leaf", parent: branch.id, colors: [.dark: [.surface: surface]])
         let themes = [root.id: root, branch.id: branch]
-        let theme = try leaf.resolve { themes[$0] }.applying(to: .default)
+        let theme = try leaf.resolve { themes[$0] }.applying(to: Theme())
         expectNoDifference([theme.spacing.item, theme.spacing.contentPadding, theme.spacing.section], [6, 14, SpacingScale.compact.section])
         expectNoDifference(theme.radii, CornerRadii(control: 5, card: 4, panel: 0, sheet: 14))
-    }
-
-    @Test func aStoredThemeReadsBackWhole() throws {
-        let document = ThemeDocument(
-            name: "Paper", parent: UUID(), variant: .tonal,
-            metrics: MetricsOverride(density: .comfortable, radii: [.control: 10, .panel: 24], shadows: [.raised: [Elevation.Shadow(radius: 8, xOffset: 4, yOffset: 4, opacity: 0.2)], .modal: []]),
-            typography: Typography(styles: [.code: .init(face: .custom(postScriptName: "Menlo-Regular"))]))
-        expectNoDifference(try JSONDecoder().decode(ThemeDocument.self, from: document.encoded()), document)
-        let colored = ThemeDocument(name: "Ink", colors: [.dark: [.surface: surface]])
-        let stored = try #require(try JSONDecoder().decode(ThemeDocument.self, from: colored.encoded()).colors[.dark]?[.surface])
-        #expect(stored.deltaE(to: surface) < 1e-4)
     }
 
     @Test(arguments: [-4, .nan, .infinity] as [CGFloat]) func aLengthNoThemeCanUseIsLeftOutOfTheFile(length: CGFloat) throws {

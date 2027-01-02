@@ -123,11 +123,11 @@ private struct Rendition: Sendable {
         let staged = folder.appending(path: UUID().uuidString)
         let file = try RenderingError.bridging(as: RenderingError.unwritten) {
             let output = try FileDescriptor.open(staged.localPath, .writeOnly, options: [.create, .exclusiveCreate, .closeOnExec], permissions: .ownerReadWrite)
-            return FileHandle(fileDescriptor: output.rawValue, closeOnDealloc: true)
+            return OwnedFileDescriptor(output)
         }
-        try await strip.write(image, layout: layout, space: space, by: context, to: file)
+        try await strip.write(image, layout: layout, space: space, by: context, to: file.descriptor)
+        do throws(Errno) { try file.close() } catch { throw .unwritten(error as NSError) }
         let pixels = try RenderingError.bridging(as: RenderingError.unwritten) {
-            try file.close()
             let mapped = try Data(contentsOf: staged, options: .alwaysMapped)
             try FileManager.default.removeItem(at: staged)
             return mapped
@@ -238,14 +238,15 @@ extension RasterRevision {
 
 extension CGImage {
     public func encoded(as encoding: ImageEncoding = ImageEncoding()) throws(RenderingError) -> Data {
-        let (type, encoded) = (encoding.type ?? .png, NSMutableData())
+        let type = encoding.type ?? .png
+        let encoded = try RenderingError.require(CFDataCreateMutable(nil, 0), or: .unwritten(nil))
         let created = ImageEncoding.writableTypes.contains(type) ? CGImageDestinationCreateWithData(encoded, type.identifier as CFString, 1, nil) : nil
         let destination = try RenderingError.require(created, or: .unwritten(nil))
         let tags = try encoding.metadata.resolved(from: nil)
         let (range, baseLayout) = try encoding.rendered(into: type, extended: contentHeadroom > 1, opaque: BitmapLayout(holding: self).isOpaque)
         let (image, base, longestSide) =
             try baseLayout.map { layout throws(RenderingError) in try paired(as: encoding, layout: layout, in: range.traits.gainMap?.base) } ?? (self, nil, encoding.longestSide)
-        try destination.write(image, over: base, as: encoding, range: range, tags: tags, longestSide: longestSide) { CGImageSourceCreateWithData(encoded as Data as CFData, nil) }
+        try destination.write(image, over: base, as: encoding, range: range, tags: tags, longestSide: longestSide) { CGImageSourceCreateWithData(encoded, nil) }
         return encoded as Data
     }
 
@@ -263,7 +264,7 @@ extension CGImage {
 
 // --- [FILES]
 
-package func deliver(to folder: URL, _ write: (URL) async throws(RenderingError) -> [String]) async throws(RenderingError) -> [URL] {
+package func deliver<Names: Sequence<String>>(to folder: URL, _ write: (URL) async throws(RenderingError) -> Names) async throws(RenderingError) -> [URL] {
     try RenderingError.checkCancellation()
     let staging = try StagingFolder(beside: folder)
     defer { extendLifetime(staging) }
@@ -293,7 +294,7 @@ func writeFile(at url: URL, _ write: (URL) async throws(RenderingError) -> Void)
 }
 
 func copyFile(from source: URL, to target: URL) async throws(RenderingError) {
-    try await OperationQueue.reading.run { () throws(RenderingError) in
+    try await readImage { () throws(RenderingError) in
         try [source].withSecurityScope { () throws(RenderingError) in try RenderingError.bridging(as: RenderingError.unwritten) { try FileManager.default.copyItem(at: source.canonical(), to: target) }
         }
     }
@@ -339,10 +340,10 @@ extension CGImageMetadata {
         let copy = try RenderingError.require(CGImageMetadataCreateMutableCopy(self), or: .unwritten(nil))
         let turned = orientation.map { value in [(kCGImagePropertyTIFFDictionary, kCGImagePropertyTIFFOrientation, Int(value.rawValue))] } ?? []
         let sizes = [(kCGImagePropertyExifDictionary, kCGImagePropertyExifPixelXDimension, width), (kCGImagePropertyExifDictionary, kCGImagePropertyExifPixelYDimension, height)]
-        let updated = (turned + sizes).allSatisfy { group, property, value in CGImageMetadataSetValueMatchingImageProperty(copy, group, property, value as NSNumber) }
+        let updated = (turned + sizes).allSatisfy { group, property, value in CGImageMetadataSetValueMatchingImageProperty(copy, group, property, value as CFTypeRef) }
         let dimensions = [("ImageWidth", width), ("ImageLength", height)].allSatisfy { name, value in
             let path = "\(kCGImageMetadataPrefixTIFF):\(name)" as CFString
-            return CGImageMetadataCopyTagWithPath(copy, nil, path) == nil || CGImageMetadataSetValueWithPath(copy, nil, path, value as NSNumber)
+            return CGImageMetadataCopyTagWithPath(copy, nil, path) == nil || CGImageMetadataSetValueWithPath(copy, nil, path, value as CFTypeRef)
         }
         try RenderingError.require(updated && dimensions, .unwritten(nil))
         return copy

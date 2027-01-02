@@ -1,4 +1,5 @@
 internal import AVFoundation
+internal import AccessibilityControl
 internal import Algorithms
 internal import Applications
 internal import CasePathsCore
@@ -14,7 +15,7 @@ internal import Host
 internal import Imaging
 internal import MemberwiseInit
 internal import Processes
-@unsafe @preconcurrency internal import ScreenCaptureKit
+@unsafe @preconcurrency public import ScreenCaptureKit
 internal import Synchronization
 internal import UniformTypeIdentifiers
 internal import WindowServer
@@ -39,7 +40,8 @@ public enum Recording: Sendable {
             self =
                 switch sole {
                 case let number? where first == nil || intersecting.count != 1 || intersecting.first?.contains(area) != true: .window(number)
-                default: stack[..<(first ?? stack.endIndex)].contains { row in row.onScreen && !wanted.contains(row.number) && row.frame.intersection(area).isFiniteNonEmpty } ? .windows : .application
+                case .some, nil:
+                    stack[..<(first ?? stack.endIndex)].contains { row in row.onScreen && !wanted.contains(row.number) && row.frame.intersection(area).isFiniteNonEmpty } ? .windows : .application
                 }
         }
     }
@@ -51,6 +53,11 @@ public enum Recording: Sendable {
         public var movie: URL? = nil
         public var showsCursor: Bool? = nil
         public var showMouseClicks: Bool? = nil
+        public var maxFrameRate: Double? = nil
+        public var configureStream: @Sendable (SCStreamConfiguration) -> Void = { _ in }
+        public var configureMovie: @Sendable (SCRecordingOutputConfiguration) -> Void = { _ in }
+
+        private enum CodingKeys: CodingKey { case source, keyFrameLimit, longestSide, movie, showsCursor, showMouseClicks, maxFrameRate }
     }
 
     public struct KeyFrame: Encodable, Sendable {
@@ -144,7 +151,7 @@ extension Recording {
                     try AutomationError.checkCancellation()
                     return try await run { _ in }
                 }
-            default: attempted
+            case (_, _): attempted
             }
         return (outcome?.mapError { $0.adding([failure]) } ?? .failure(failure ?? .absent), frames, restored)
     }
@@ -185,16 +192,16 @@ extension RecordedFrame {
     init(_ sample: WindowFrameSample, longestSide: PositiveInteger?, using context: CIContext) async throws(AutomationError) {
         try AutomationError.checkCancellation()
         defer { extendLifetime(sample.frame) }
-        let raster = sample.frame.image
+        let raster = sample.frame.image()
         let space = raster.colorSpace.flatMap { space in space.model == .rgb && space.supportsOutput ? space : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)
         let extent = raster.extent
-        let pixels = sample.crop.pixels.flippedTopLeft(in: CGRect(origin: .zero, size: extent.size)).offsetBy(dx: extent.minX, dy: extent.minY)
+        let pixels = sample.crop.pixels.flipped(in: CGRect(origin: .zero, size: extent.size)).offsetBy(dx: extent.minX, dy: extent.minY)
         let image = try await AutomationError.catching {
             let clipped = raster.cropped(to: pixels)
             let result: CIImage =
                 switch longestSide {
                 case let limit? where max(pixels.width, pixels.height) > CGFloat(limit.rawValue): try clipped.fitted(longestSide: limit.rawValue).image
-                default: clipped
+                case .some, nil: clipped
                 }
             return try await context.cgImage(of: result, in: result.extent, format: .RGBA8, colorSpace: space)
         }
@@ -268,28 +275,31 @@ struct KeyFrameSelection: Sendable {
         let candidate = pending.take()
         let discarded = candidate.flatMap { $0.isSettled ? eviction(for: $0) : kept.endIndex }
         switch candidate {
-        case nil: return .null
-        case let sample? where discarded == kept.endIndex: return sample.changed
-        case let sample?: kept.append(try await RecordedFrame(sample, longestSide: longestSide, using: context))
-        }
-        switch discarded {
-        case nil: return .null
-        case let index?:
-            let previous = kept.remove(at: index)
-            let next = kept[index]
-            kept[index].changed = previous.bounds == next.bounds ? (previous.changed ?? .null).union(next.changed ?? .null).intersection(next.bounds) : next.bounds
+        case let sample? where discarded != kept.endIndex:
+            kept.append(try await RecordedFrame(sample, longestSide: longestSide, using: context))
+            kept = discarded.map(keeping(allBut:)) ?? kept
             return .null
+        case let sample?: return sample.changed
+        case nil: return .null
         }
+    }
+
+    private func keeping(allBut index: Int) -> [RecordedFrame] {
+        var frames = kept
+        let previous = frames.remove(at: index)
+        let next = frames[index]
+        frames[index].changed = previous.bounds == next.bounds ? (previous.changed ?? .null).union(next.changed ?? .null).intersection(next.bounds) : next.bounds
+        return frames
     }
 
     mutating func settle() async throws(AutomationError) {
         try AutomationError.checkCancellation()
-        switch pending.take() {
-        case nil: return
-        case let last?:
-            let rendered = try await RecordedFrame(last, longestSide: longestSide, using: context)
-            kept.replaceSubrange(min(kept.count, limit - 1)..., with: CollectionOfOne(rendered))
-        }
+        let last: [RecordedFrame] =
+            switch pending.take() {
+            case let sample?: [try await RecordedFrame(sample, longestSide: longestSide, using: context)]
+            case nil: []
+            }
+        kept.replaceSubrange((last.isEmpty ? kept.count : min(kept.count, limit - 1))..., with: last)
     }
 
     func frames(activation: ApplicationSession.ActivationState?) -> [Recording.KeyFrame] {
@@ -334,7 +344,7 @@ extension ApplicationSession {
     ) async throws(AutomationError) -> KeyFrameSelection {
         let documents = documents()
         let source = try await recordingSource(options)
-        let movie = try options.movie.map(movie)
+        let movie = try options.movie.map { url throws(AutomationError) in try movie(to: url, configuring: options.configureMovie) }
         let (process, windows, bound) = (instance.process, source.windows.map(\.windowID), policy.timing.recording)
         let seed = KeyFrameSelection(
             windows: windows, document: windows.firstNonNil { number in documents[number] }, limit: options.keyFrameLimit.rawValue, time: RecordingClock(), viewport: source.viewport,
@@ -345,7 +355,7 @@ extension ApplicationSession {
             let streamed = await Result { () async throws(WindowServerError) in
                 try await CaptureService.stream(
                     .filter(source.filter, requiring: source.windows), configuration: source.configuration, recording: movie,
-                    prepare: { _ in try WindowServerError.require(process.presence() == .living, .noSuchProcess) }
+                    prepare: { _ in try WindowServerError.require(process.presence() == .running, .noSuchProcess) }
                 ) { stream async throws(WindowServerError) in
                     let remaining = Mutex(Disconnected(Optional(stream.changes.makeAsyncIterator())))
                     consumed = await Result { () async throws(AutomationError) in
@@ -421,13 +431,19 @@ extension ApplicationSession {
         configuration.showsCursor = options.showsCursor ?? false
         configuration.showMouseClicks = options.showMouseClicks ?? configuration.showMouseClicks
         configuration.pixelFormat = configuration.showMouseClicks ? kCVPixelFormatType_32BGRA : configuration.pixelFormat
+        configuration.minimumFrameInterval =
+            try options.maxFrameRate.map { rate throws(AutomationError) in
+                try AutomationError.require(rate.isFinite && rate > 0, .invalidValue(.number(rate)))
+                return CMTime(seconds: 1 / rate, preferredTimescale: CMTimeScale(NSEC_PER_SEC))
+            } ?? configuration.minimumFrameInterval
         (configuration.includeChildWindows, configuration.ignoreGlobalClipSingleWindow) = (false, true)
         (configuration.ignoreShadowsSingleWindow, configuration.ignoreShadowsDisplay) = (true, true)
         configuration.sourceRect = display.map { shown.offsetBy(dx: -$0.frame.minX, dy: -$0.frame.minY) } ?? .zero
+        options.configureStream(configuration)
         return (filter, configuration, selected, viewport)
     }
 
-    private func movie(to url: URL) throws(AutomationError) -> CaptureStream.Recording {
+    private func movie(to url: URL, configuring configure: (SCRecordingOutputConfiguration) -> Void) throws(AutomationError) -> CaptureStream.Recording {
         let file = SCRecordingOutputConfiguration()
         let supported = file.availableOutputFileTypes.compactMap { file in UTType(file.rawValue).map { (file: file, type: $0) } }
         func container(_ type: UTType) -> AVFileType? { supported.first { $0.type == type }?.file }
@@ -435,6 +451,7 @@ extension ApplicationSession {
         let choice = UTType(filenameExtension: suffix).flatMap(container) ?? UTType.types(tag: suffix, tagClass: .filenameExtension, conformingTo: nil).firstNonNil(container)
         file.outputURL = url
         file.outputFileType = try AutomationError.require(choice, or: .noEncoder(url, supportedTypes: supported.map(\.type)))
+        configure(file)
         return CaptureStream.Recording(configuration: file, finishTimeout: policy.timing.recording)
     }
 }

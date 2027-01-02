@@ -4,8 +4,17 @@ internal import Foundation
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct MarkdownFormat {
-    let mark: String
+    private enum Delimiter {
+        case fixed(String)
+        case codeFence
+    }
+    private let delimiter: Delimiter
     let intent: InlinePresentationIntent
+
+    init(mark: String, intent: InlinePresentationIntent) {
+        delimiter = intent == .code ? .codeFence : .fixed(mark)
+        self.intent = intent
+    }
 
     func contents(in runs: [(range: NSRange, intent: InlinePresentationIntent)], of source: NSString) -> [NSRange] {
         runs.filter { run in run.intent.contains(intent) }.chunked { left, right in
@@ -14,7 +23,7 @@ struct MarkdownFormat {
     }
 
     func toggling(_ selections: [NSRange], contents: [NSRange], in source: NSString) -> (edit: EditorSourceEdit, selections: [NSRange]) {
-        let distinct = selections.uniqued { selection in selection.length > 0 ? selection : source.wordRange(around: selection.location) }
+        let distinct = selections.uniqued { selection in source.targetWord(for: selection) }
         let pieces = distinct.map { selection in Self.lines(of: selection, in: source) }
         let lines = pieces.flatMap(\.self)
         let targets = merging(lines, contents: contents, in: source)
@@ -37,7 +46,7 @@ struct MarkdownFormat {
 
     private func merging(_ pieces: [NSRange], contents: [NSRange], in source: NSString) -> [NSRange] {
         let reaching = pieces.map { piece in
-            let word = piece.length > 0 ? piece : source.wordRange(around: piece.location)
+            let word = source.targetWord(for: piece)
             let shared = contents.filter { content in NSIntersectionRange(content, word).length > 0 || Self.holds(content, piece) }
             return (piece: piece, reach: shared.reduce(piece) { whole, content in NSUnionRange(whole, content) })
         }
@@ -54,12 +63,16 @@ struct MarkdownFormat {
     }
 
     private func addition(to piece: NSRange, contents: [NSRange], in source: NSString) -> (replacements: [EditorSourceEdit.Replacement], selection: NSRange, delta: Int) {
-        let word = piece.length > 0 ? piece : source.wordRange(around: piece.location)
+        let word = source.targetWord(for: piece)
         let inner = contents.filter { content in NSIntersectionRange(content, word).length > 0 }.compactMap { content in marks(around: content, in: source) }
         let whole = inner.reduce(source.trimming(word)) { whole, marks in NSUnionRange(whole, NSUnionRange(marks.opening, marks.closing)) }
         let removed = inner.flatMap { marks in [marks.opening, marks.closing] }
         let text = EditorSourceEdit(removed.map { range in .init(range: range.shifted(by: -whole.location), text: "") }).applying(to: source.substring(with: whole))
-        let (opening, closing) = intent == .code ? text.markdownCodeMarks : (mark, mark)
+        let (opening, closing): (String, String) =
+            switch delimiter {
+            case .fixed(let mark): (mark, mark)
+            case .codeFence: text.markdownCodeMarks
+            }
         let replacements: [EditorSourceEdit.Replacement] =
             [EditorSourceEdit.Replacement(range: NSRange(location: whole.location, length: 0), text: opening)] + removed.map { range in .init(range: range, text: "") } + [
                 .init(range: NSRange(location: whole.upperBound, length: 0), text: closing)
@@ -75,10 +88,13 @@ struct MarkdownFormat {
         let after = source.rangeOfCharacter(from: text, range: NSRange(content.upperBound..<source.length))
         let head = NSRange((before.location == NSNotFound ? 0 : before.upperBound)..<content.location)
         let tail = NSRange(content.upperBound..<(after.location == NSNotFound ? source.length : after.location))
-        let fence = String(source.substring(with: head).suffix { character in character == "`" })
         let inner = source.substring(with: content)
-        let padding = intent == .code && inner.hasPrefix(" ") && inner.hasSuffix(" ") && !inner.allSatisfy(\.isWhitespace) ? 1 : 0
-        return (intent == .code ? [fence] : [mark, mark.replacing("*", with: "_")]).firstNonNil { mark in
+        let (choices, padding): ([String], Int) =
+            switch delimiter {
+            case .fixed(let mark): ([mark, mark.replacing("*", with: "_")], 0)
+            case .codeFence: ([String(source.substring(with: head).suffix { $0 == "`" })], inner.hasPrefix(" ") && inner.hasSuffix(" ") && !inner.allSatisfy(\.isWhitespace) ? 1 : 0)
+            }
+        return choices.firstNonNil { mark in
             let (opening, closing) = (source.range(of: mark, options: .backwards, range: head), source.range(of: mark, range: tail))
             return opening.location == NSNotFound || closing.location == NSNotFound
                 ? nil : (NSRange(opening.location..<(opening.upperBound + padding)), NSRange((closing.location - padding)..<closing.upperBound))
@@ -109,12 +125,12 @@ struct MarkdownFormat {
         return Set(commands.filter { command in command.markdown.map { format in format.isActive(over: pieces, contents: format.contents(in: runs, of: source)) } ?? false })
     }
 
-    func apply(_ command: RichTextCommand, to session: EditorSession, configuration: MarkdownEditingConfiguration) {
+    @discardableResult func apply(_ command: RichTextCommand, to session: EditorSession, configuration: MarkdownEditingConfiguration) -> Bool {
         let source = session.document.text as NSString
-        command.markdown.map { format in
+        return command.markdown.flatMap { format in
             let change = format.toggling(session.selectedRanges, contents: format.contents(in: runs(in: session, configuration: configuration), of: source), in: source)
-            session.replace(change.edit, at: session.document.version, selecting: change.selections, actionName: String(localized: command.label))
-        }
+            return session.replace(change.edit, at: session.document.version, selecting: change.selections, actionName: String(localized: command.label.title))
+        } != nil
     }
 
     private func runs(in session: EditorSession, configuration: MarkdownEditingConfiguration) -> [(range: NSRange, intent: InlinePresentationIntent)] {
@@ -138,6 +154,8 @@ struct MarkdownFormat {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension NSString {
+    fileprivate func targetWord(for piece: NSRange) -> NSRange { piece.length > 0 ? piece : wordRange(around: piece.location) }
+
     fileprivate func wordRange(around location: Int) -> NSRange {
         let others = CharacterSet.alphanumerics.inverted
         let start = rangeOfCharacter(from: others, options: .backwards, range: NSRange(0..<location))

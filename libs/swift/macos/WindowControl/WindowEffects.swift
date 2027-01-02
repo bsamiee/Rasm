@@ -48,12 +48,12 @@ extension WindowController {
         var movedToSpace: SpaceRecord.ID?
     }
 
-    private struct Turn {
+    private struct Transaction {
         let event: DesktopEvent
         let isCurrent: @Sendable () -> Bool
         var source: DesktopState
         var next: DesktopState
-        var savedZones: ZoneStore
+        var saved: WindowSettings
         var delivery = Delivery()
         var failures: [WindowControlError] = []
         var arrivals: [WindowSnapshot] = []
@@ -63,14 +63,12 @@ extension WindowController {
         var isFocusAccepted = false
 
         init(_ event: DesktopEvent, from state: DesktopState, whileCurrent isCurrent: @escaping @Sendable () -> Bool) {
-            (self.event, self.isCurrent, source, next, savedZones) = (event, isCurrent, state, state, event[case: \.settingsChanged]?.zones ?? state.zones)
+            (self.event, self.isCurrent, source, next, saved) = (event, isCurrent, state, state, event[case: \.settingsChanged] ?? state.settings)
         }
 
         var writing: (motion: WindowMotion, policy: FrameWritePolicy) {
-            switch (event, next.interactionMode) {
-            case (.stripMotionTick, _), (_, .dragging), (_, .swiping): (.instant, next.policy.trackingFrameWrite)
-            default: (next.settings.motion, next.policy.frameWrite)
-            }
+            let isTracking = event.is(\.stripMotionTick) || next.interactionMode.is(\.dragging) || next.interactionMode.is(\.swiping)
+            return isTracking ? (.instant, next.policy.trackingFrameWrite) : (next.settings.motion, next.policy.frameWrite)
         }
 
         func requireCurrent() throws(WindowControlError) { try WindowControlError.require(isCurrent(), .cancelled) }
@@ -82,7 +80,7 @@ extension WindowController {
         }
 
         mutating func observeSources(of writing: [CGWindowID: Int]) {
-            let observed = writing.isEmpty ? [] : event[case: \.windowsObserved] ?? [event[case: \.windowObserved]].compactMap(\.self)
+            let observed = writing.isEmpty ? [] : event[case: \.windowsObserved] ?? []
             let ranked = observed.lazy.filter { writing[$0.id.rawValue] != nil }.compactMap { [windows = next.windows] observed in
                 windows[observed.id].flatMap { current in
                     let window = observed.with { $0.creationRank = current.creationRank }
@@ -90,11 +88,9 @@ extension WindowController {
                 }
             }
             ranked.forEach { window in
-                let prior = source.windows.updateValue(window, forKey: window.id)
-                switch prior?.creationRank {
-                case window.creationRank: ()
-                default: (source.managed[window.id], source.stash[id: window.id]) = (nil, nil)
-                }
+                let isHeld = source.windows.updateValue(window, forKey: window.id)?.creationRank == window.creationRank
+                source.managed[window.id] = isHeld ? source.managed[window.id] : nil
+                source.edgeHidden[id: window.id] = isHeld ? source.edgeHidden[id: window.id] : nil
             }
         }
     }
@@ -103,7 +99,7 @@ extension WindowController {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension WindowController {
-    // --- [TURNS]
+    // --- [TRANSACTIONS]
 
     @discardableResult func apply(_ event: DesktopEvent, reconciling workspaces: OrderedSet<LogicalWorkspaceKey> = []) async throws(WindowControlError) -> Delivery {
         let gesture = event[case: \.input]?[case: \.trackpadGesture]
@@ -116,13 +112,13 @@ extension WindowController {
         case let gesture? where !isCurrent():
             await withdraw(gesture)
             return Delivery()
-        default:
-            var turn = Turn(event, from: state, whileCurrent: isCurrent)
-            do throws(WindowControlError) { try await deliver(&turn, reconciling: workspaces) } catch where isCurrent() { throw error } catch {
+        case .some, nil:
+            var transaction = Transaction(event, from: state, whileCurrent: isCurrent)
+            do throws(WindowControlError) { try await deliver(&transaction, reconciling: workspaces) } catch where isCurrent() { throw error } catch {
                 await withdraw(gesture)
                 throw error
             }
-            return turn.delivery
+            return transaction.delivery
         }
     }
 
@@ -131,41 +127,35 @@ extension WindowController {
         await apply(observations: isHeld ? [.interactionCancelled] : [])
     }
 
-    private func deliver(_ turn: inout Turn, reconciling workspaces: OrderedSet<LogicalWorkspaceKey>) async throws(WindowControlError) {
-        let reduced = try await reduce(&turn)
-        inputs.tap?.resolveRadial(turn.event[case: \.input]?[case: \.radial], in: turn.next)
-        let planned = reduced + workspaces.flatMap { key in turn.next.reconcile(key) }
-        switch turn.next.activeGesture {
-        case let gesture? where gesture.phase == .began && turn.event == .input(.trackpadGesture(gesture)): inputs.tap?.recordAppGesture(gesture)
-        case .some, nil: ()
-        }
-        let actions = await changeSpaces(planned, in: &turn)
-        turn.withdrawFocus(awaiting: actions)
+    private func deliver(_ transaction: inout Transaction, reconciling workspaces: OrderedSet<LogicalWorkspaceKey>) async throws(WindowControlError) {
+        let reduced = try await reduce(&transaction)
+        inputs.tap?.resolveRadial(transaction.event[case: \.input]?[case: \.radial], in: transaction.next)
+        let planned = reduced + workspaces.flatMap { key in transaction.next.reconcile(key) }
+        inputs.tap?.recordAppGesture(transaction.next.activeGesture.flatMap { gesture in gesture.phase == .began && transaction.event == .input(.trackpadGesture(gesture)) ? gesture : nil })
+        let actions = await changeSpaces(planned, in: &transaction)
+        transaction.withdrawFocus(awaiting: actions)
         let (remaining, required) = actions.partitioned(by: \.isPrerequisite)
-        do throws(WindowControlError) { try await prepare(required, in: &turn) } catch { throw abandon(turn, after: error) }
+        do throws(WindowControlError) { try await prepare(required, in: &transaction) } catch { throw abandon(transaction, after: error) }
         let (writing, selected) = Self.selectingFrameWrites(in: remaining)
-        turn.observeSources(of: writing)
-        let settled = turn.arrivals.filter { window in writing[window.id.rawValue] == nil }
-        turn.failures += confirm(settled, in: &turn.next)
+        transaction.observeSources(of: writing)
+        let settled = transaction.arrivals.filter { window in writing[window.id.rawValue] == nil }
+        transaction.failures += confirm(settled, in: &transaction.next)
         let interim = await WindowControlError.failure { () async throws(WindowControlError) in
-            try turn.requireCurrent()
-            try await show(turn.next.interactionOverlays(retaining: shown), in: turn.next)
+            try transaction.requireCurrent()
+            try await show(transaction.next.interactionOverlays(retaining: shown), in: transaction.next)
         }
-        turn.failures += [interim].compactMap(\.self)
-        let placements = turn.next.pendingWorkspacePlacement?.writes ?? [:]
-        await selected.async.forEach { effect in await deliver(effect, in: &turn, placing: placements) }
-        let isWritten = turn.isCurrent() && supplied == nil && turn.failures.isEmpty && !turn.delivery.frames.isEmpty
-        switch turn.next.command(boundTo: turn.event) {
-        case let command? where isWritten: await hud.announce(String(localized: command.title))
-        case .some, nil: ()
-        }
-        try await turn.isCurrent() ? commit(&turn) : withdrawSubmitted(turn)
-        try WindowControlError(turn.failures)?.raise()
+        transaction.failures += [interim].compactMap(\.self)
+        let placements = transaction.next.pendingWorkspacePlacement?.writes ?? [:]
+        await selected.async.forEach { effect in await deliver(effect, in: &transaction, placing: placements) }
+        let isWritten = transaction.isCurrent() && supplied == nil && transaction.failures.isEmpty && !transaction.delivery.frames.isEmpty
+        await hud.announce(isWritten ? transaction.next.command(boundTo: transaction.event).map { command in String(localized: command.descriptor.title) } : nil)
+        try await transaction.isCurrent() ? commit(&transaction) : withdrawSubmitted(transaction)
+        try WindowControlError(transaction.failures)?.raise()
     }
 
-    private func reduce(_ turn: inout Turn) async throws(WindowControlError) -> [DesktopEffect] {
+    private func reduce(_ transaction: inout Transaction) async throws(WindowControlError) -> [DesktopEffect] {
         var started: WorkspacePlacementPlan?
-        let effects = turn.next.reduce(turn.event) { plan in
+        let effects = transaction.next.reduce(transaction.event) { plan in
             started = plan
             return nil
         }
@@ -174,132 +164,125 @@ extension WindowController {
             case let plan?: await layoutPersistence?.located(plan.layout) ?? plan.layout
             case nil: nil
             }
-        try turn.requireCurrent()
+        try transaction.requireCurrent()
         let placement = try located.map { layout throws(WindowControlError) in
             try WindowControlError.checkCancellation()
-            try WindowControlError.require(!stop.isResolved && turn.next.pendingWorkspacePlacement?.revision == started?.revision && layout.id == started?.layout.id, .cancelled)
-            return turn.next.placeWorkspaceLayout(layout)
+            try WindowControlError.require(!stop.isResolved && transaction.next.pendingWorkspacePlacement?.revision == started?.revision && layout.id == started?.layout.id, .cancelled)
+            return transaction.next.placeWorkspaceLayout(layout)
         }
-        turn.next.radialExtents = turn.event.changesMenuExtent && supplied == nil ? await hud.menuExtents(in: turn.next) : turn.next.radialExtents
+        transaction.next.radialExtents = transaction.event.changesMenuExtent && supplied == nil ? await hud.menuExtents(in: transaction.next) : transaction.next.radialExtents
         return placement.map { placement in effects + placement } ?? effects
     }
 
-    private func commit(_ turn: inout Turn) async throws(WindowControlError) {
-        let previous = exchange(&state, with: turn.next)
-        turn.delivery.placement = previous.workspacePlacementRevision == turn.next.workspacePlacementRevision ? nil : turn.next.pendingWorkspacePlacement?.progress
+    private func commit(_ transaction: inout Transaction) async throws(WindowControlError) {
+        let previous = exchange(&state, with: transaction.next)
+        transaction.delivery.placement = previous.workspacePlacementRevision == transaction.next.workspacePlacementRevision ? nil : transaction.next.pendingWorkspacePlacement?.progress
         defer { schedule() }
-        previous.windows.keys.filter { id in turn.next.windows[id] == nil }.forEach { id in inputs.tap?.update { context in context.replace(id.rawValue, with: nil) } }
+        let departed = previous.windows.keys.filter { id in transaction.next.windows[id] == nil }
+        inputs.tap?.update { context in departed.forEach { id in context.replace(id.rawValue, with: nil) } }
         followWindows()
         let unshown = await WindowControlError.failure { () async throws(WindowControlError) in try await show(state.overlays, in: state) }
-        let unsaved = WindowControlError.failure { () throws(WindowControlError) in try saveZones(of: turn)?.raise() }
-        let departures = turn.departures
-        turn.failures += [unshown, unsaved].compactMap(\.self)
-        turn.failures += departures.isEmpty ? [] : await withTaskCancellationShield { await apply(observations: departures) }
+        let unsaved = WindowControlError.failure { () throws(WindowControlError) in try saveZones(of: transaction)?.raise() }
+        let departures = transaction.departures
+        transaction.failures += [unshown, unsaved].compactMap(\.self)
+        transaction.failures += departures.isEmpty ? [] : await withTaskCancellationShield { await apply(observations: departures) }
         do throws(WindowControlError) {
-            switch session {
-            case let session? where !turn.unconfirmed.isEmpty: try await reconcileFocus(turn.unconfirmed, restoring: turn.restored, in: session)
-            case .some, nil: ()
-            }
-            try await turn.next.workspacePlacementFeedback(since: previous).async.forEach { effect async throws(WindowControlError) in try await perform(effect, in: turn.next) }
+            try await reconcileFocus(transaction.unconfirmed, restoring: transaction.restored)
+            try await transaction.next.workspacePlacementFeedback(since: previous).async.forEach { effect async throws(WindowControlError) in try await perform(effect, in: transaction.next) }
         } catch { logger.error("\(error)") }
-        switch (previous.interactionMode, turn.event[case: \.input]?[case: \.switcher]?.choosesCandidate, turn.failures.first) {
-        case (.switcher(let panel), true?, let failure?): await session?.presentSwitcherActivationFailure(failure, from: panel, in: turn.next)
-        default: ()
-        }
+        let chose = transaction.event[case: \.input]?[case: \.switcher]?.choosesCandidate == true
+        await session?.presentSwitcherActivationFailure(chose ? transaction.failures.first : nil, from: previous.interactionMode[case: \.switcher], in: transaction.next)
     }
 
     // --- [WITHDRAWAL]
 
-    private func abandon(_ turn: Turn, after error: WindowControlError) -> WindowControlError {
-        let disagreements = confirm(turn.arrivals, in: &state)
-        state.activeSpaceByDisplay = turn.delivery.spaceSwitch == nil ? state.activeSpaceByDisplay : turn.next.activeSpaceByDisplay
-        return WindowControlError(turn.failures + [error] + disagreements) ?? error
+    private func abandon(_ transaction: Transaction, after error: WindowControlError) -> WindowControlError {
+        let disagreements = confirm(transaction.arrivals, in: &state)
+        state.activeSpaceByDisplay = transaction.delivery.spaceSwitch == nil ? state.activeSpaceByDisplay : transaction.next.activeSpaceByDisplay
+        return WindowControlError(transaction.failures + [error] + disagreements) ?? error
     }
 
-    private func withdrawSubmitted(_ turn: Turn) async throws(WindowControlError) {
-        let failure = abandon(turn, after: .cancelled)
+    private func withdrawSubmitted(_ transaction: Transaction) async throws(WindowControlError) {
+        let failure = abandon(transaction, after: .cancelled)
         observer.reread()
-        _ = await withTaskCancellationShield { await apply(observations: turn.departures) }
+        _ = await withTaskCancellationShield { await apply(observations: transaction.departures) }
         try await show(state.overlays, in: state)
         throw failure
     }
 
     // --- [SPACES]
 
-    private func changeSpaces(_ planned: [DesktopEffect], in turn: inout Turn) async -> [DesktopEffect] {
+    private func changeSpaces(_ planned: [DesktopEffect], in transaction: inout Transaction) async -> [DesktopEffect] {
         var actions: [DesktopEffect] = []
         await planned.async.forEach { effect in
             do throws(WindowControlError) {
                 switch effect {
-                case _ where !turn.isCurrent(): ()
-                case .switchNativeSpace(let target): actions += try await switchSpace(to: target, effect, in: &turn)
-                case .moveToSpace(let window, _, _):
-                    switch try await move(effect, in: turn) {
+                case _ where !transaction.isCurrent(): return
+                case .switchNativeSpace(let target): actions += try await switchSpace(to: target, effect, in: &transaction)
+                case .moveToSpace(let window, let display, let target):
+                    let moved = try await move(window, as: effect, on: display, in: transaction) { operations, origin throws(WindowServerError) in
+                        let (layout, displays) = try await operations.topology()
+                        let uuid = display.configuration.registeredUUID ?? displays.first { managed in managed.displayUUID == display.uuid }?.displayUUID
+                        return try layout.display(for: target, on: uuid, in: displays).spaceID(for: target, from: origin)
+                    }
+                    switch moved {
                     case .success(let record):
-                        turn.delivery.movedToSpace = record.spaceIDs?.first
-                        turn.arrivals.append(window.with { window in window.spaceID = record.spaceIDs?.first ?? window.spaceID })
+                        transaction.delivery.movedToSpace = record.spaceIDs?.first
+                        transaction.arrivals.append(window.with { window in window.spaceID = record.spaceIDs?.first ?? window.spaceID })
                     case .failure(let refusal):
-                        turn.next.windows[window.id]?.nativeMembershipConfirmed = false
+                        transaction.next.windows[window.id]?.nativeMembershipConfirmed = false
                         throw refuse(refusal)
                     }
-                case .moveWindowToSpace(let window, _, let destination):
-                    let moved = try await move(effect, in: turn)
-                    actions += turn.next.moveWorkspaceWindow(window, to: destination, after: moved)
+                case .moveWindowToSpace(let window, let source, let destination):
+                    let moved = try await move(window, as: effect, from: source, in: transaction) { _, _ throws(WindowServerError) in destination.surface.spaceID }
+                    actions += transaction.next.moveWorkspaceWindow(window, to: destination, after: moved)
                     switch moved {
                     case .success:
-                        turn.delivery.movedToSpace = destination.surface.spaceID
-                        turn.arrivals.append(turn.next.windows[window.id] ?? window)
-                    case .failure(.windowServer(let status)) where status.code == .notImplemented: ()
+                        transaction.delivery.movedToSpace = destination.surface.spaceID
+                        transaction.arrivals.append(transaction.next.windows[window.id] ?? window)
+                    case .failure(.windowServer(let status)) where status.code == .notImplemented: return
                     case .failure(let refusal):
-                        turn.arrivals += refusal == .cancelled ? [] : [window]
+                        transaction.arrivals += refusal == .cancelled ? [] : [window]
                         throw refuse(refusal)
                     }
-                default: actions.append(effect)
+                case .writeFrames, .focusWindow, .activateApplication, .hideApplication, .quitApplication, .warpCursor, .setWindowAlpha, .performSystemCommand, .hideWindow, .restoreWindow,
+                    .showNotice, .launchTarget, .persistWorkspaceLayout, .deleteWorkspaceLayout, .reconcileHotKeys:
+                    actions.append(effect)
                 }
-            } catch { turn.failures.append(error) }
+            } catch { transaction.failures.append(error) }
         }
         return actions
     }
 
     private func refuse(_ refusal: WindowServerError) -> WindowControlError {
-        observer.reread(when: refusal != .cancelled)
+        observer.reread()
         return .windowServer(refusal)
     }
 
-    private func switchSpace(to target: NativeSpaceTarget, _ effect: DesktopEffect, in turn: inout Turn) async throws(WindowControlError) -> [DesktopEffect] {
+    private func switchSpace(to target: NativeSpaceTarget, _ effect: DesktopEffect, in transaction: inout Transaction) async throws(WindowControlError) -> [DesktopEffect] {
         do throws(WindowControlError) {
-            let display = turn.next.pendingActivation?.destination.surface.displayUUID ?? turn.next.activeDisplay?.uuid
-            let (operations, timeout) = (try await operations(), turn.next.policy.spaceSwitchTimeout)
-            try await submitting(effect, whileCurrent: turn.isCurrent)
+            let display = transaction.next.pendingActivation?.destination.surface.displayUUID ?? transaction.next.activeDisplay?.uuid
+            let (operations, timeout) = (try await operations(), transaction.next.policy.spaceSwitchTimeout)
+            try await submitting(effect, whileCurrent: transaction.isCurrent)
             let (switched, layout) = try await WindowControlError.catching { try await operations.activate(target, display, timeout) }
-            turn.delivery.spaceSwitch = switched
-            return turn.next.settle(switched, layout: layout)
+            transaction.delivery.spaceSwitch = switched
+            return transaction.next.settle(switched, layout: layout)
         } catch {
-            turn.next.pendingActivation = nil
+            transaction.next.pendingActivation = nil
             throw error
         }
     }
 
-    private func move(_ effect: DesktopEffect, in turn: Turn) async throws(WindowControlError) -> Result<WindowRecord, WindowServerError> {
+    private func move(
+        _ window: WindowSnapshot, as effect: DesktopEffect, from source: SpaceRecord.ID? = nil, on display: Display? = nil, in transaction: Transaction,
+        to destination: (Operations, SpaceRecord.ID) async throws(WindowServerError) -> SpaceRecord.ID?
+    ) async throws(WindowControlError) -> Result<WindowRecord, WindowServerError> {
         let operations = try await operations()
         let isOneShot = ready == nil
-        let isAttached = { (display: Display?) in display.map { display in operations.isCurrent(display.configuration) || isOneShot && !display.configuration.hasAttachment } ?? true }
+        func isAttached() -> Bool { display.map { display in operations.isCurrent(display.configuration) || isOneShot && !display.configuration.hasAttachment } ?? true }
         do throws(WindowServerError) {
-            let window: WindowSnapshot
-            let (source, display): (SpaceRecord.ID?, Display?)
-            let destination: (SpaceRecord.ID) -> SpaceRecord.ID?
-            switch effect {
-            case .moveWindowToSpace(let selected, let origin, let workspace): (window, source, display, destination) = (selected, origin, nil, { _ in workspace.surface.spaceID })
-            case .moveToSpace(let selected, let screen, let target):
-                try WindowServerError.require(isAttached(screen), .refused)
-                let (layout, displays) = try await operations.topology()
-                let uuid = screen.configuration.registeredUUID ?? displays.first { display in display.displayUUID == screen.uuid }?.displayUUID
-                let managed = try layout.display(for: target, on: uuid, in: displays)
-                (window, source, display, destination) = (selected, nil, screen, { origin in managed.spaceID(for: target, from: origin) })
-            default: throw .refused
-            }
             func read() throws(WindowServerError) -> WindowRecord {
-                try WindowServerError.require(isAttached(display), .refused)
+                try WindowServerError.require(isAttached(), .refused)
                 try WindowServerError.require(state.current(window) != nil, .noSuchProcess)
                 let record = try operations.read(window, [.spaces])
                 try WindowServerError.require(window.matches(record), .noSuchProcess)
@@ -308,9 +291,10 @@ extension WindowController {
             let record = try read()
             let observed = try WindowServerSession.source(of: record)
             let origin = source ?? observed
-            let target = try WindowServerError.require(destination(origin).flatMap { target in origin != 0 && target != 0 && [target, origin].contains(observed) ? target : nil }, or: .refused)
-            do throws(WindowControlError) { try await submitting(effect, whileCurrent: turn.isCurrent) } catch { throw .cancelled }
-            let membership = try await operations.move(record, origin, target, turn.next.policy.spaceSwitchTimeout)
+            let target = try await WindowServerError.require(
+                destination(operations, origin).flatMap { target in origin != 0 && target != 0 && [target, origin].contains(observed) ? target : nil }, or: .refused)
+            do throws(WindowControlError) { try await submitting(effect, whileCurrent: transaction.isCurrent) } catch { throw .cancelled }
+            let membership = try await operations.move(record, origin, target, transaction.next.policy.spaceSwitchTimeout)
             let current = try Result(catching: read).mapError { error in WindowServerError.unansweredMayHaveRun.adding([error]) }.get()
             try WindowServerError.require(membership[record.id] == [target] && current.spaceIDs == [target], .unansweredMayHaveRun)
             return .success(current)
@@ -319,31 +303,27 @@ extension WindowController {
 
     // --- [PREPARATION]
 
-    private func saveZones(of turn: Turn) throws(WindowControlError) -> WindowControlError? {
-        let file = turn.savedZones == turn.next.zones ? nil : settingsFile
-        return try file?.save(turn.next.settings, excludingDisplays: temporaryDisplays).diagnostic
+    private func saveZones(of transaction: Transaction) throws(WindowControlError) -> WindowControlError? {
+        try settingsFile?.save(transaction.next.settings, over: transaction.saved, excludingDisplays: temporaryDisplays)
     }
 
-    private func prepare(_ required: [DesktopEffect], in turn: inout Turn) async throws(WindowControlError) {
+    private func prepare(_ required: [DesktopEffect], in transaction: inout Transaction) async throws(WindowControlError) {
         var inverses: [DesktopEffect?] = []
         do throws(WindowControlError) {
             try await required.async.forEach { effect async throws(WindowControlError) in
-                try turn.requireCurrent()
-                do throws(WindowControlError) { try await perform(effect, in: turn.next, whileCurrent: turn.isCurrent) } catch {
-                    switch (effect, error) {
-                    case (.unparkWindow(let window, _), .windowServer(.absent)): state.forgetParking([window.id])
-                    case (.unparkWindow(let window, _), _), (.parkWindow(let window, _, _), _): state.windows[window.id]?.nativeMembershipConfirmed = false
-                    default: break
-                    }
-                    let refused = effect.parkedWindow?.id
-                    inverses.removeAll { refused != nil && $0?.parkedWindow?.id == refused }
+                try transaction.requireCurrent()
+                do throws(WindowControlError) { try await perform(effect, in: transaction.next, whileCurrent: transaction.isCurrent) } catch {
+                    let refused = [effect.affectedWindow?.id].compactMap(\.self)
+                    refused.forEach { id in state.windows[id]?.nativeMembershipConfirmed = false }
+                    state.forgetHiddenWindows(effect.is(\.restoreWindow) && error == .windowServer(.absent) ? refused : [])
+                    inverses.removeAll { inverse in (inverse?.affectedWindow?.id).map(refused.contains) == true }
                     throw error
                 }
-                inverses.append(inverse(of: effect, updating: &turn.next))
+                inverses.append(inverse(of: effect, updating: &transaction.next))
             }
-            try turn.requireCurrent()
-            turn.failures += try [saveZones(of: turn)].compactMap(\.self)
-            turn.savedZones = turn.next.zones
+            try transaction.requireCurrent()
+            transaction.failures += try [saveZones(of: transaction)].compactMap(\.self)
+            transaction.saved = transaction.next.settings
         } catch {
             let undo = inverses.reversed().compactMap(\.self)
             let failures = await withTaskCancellationShield { await Array(undo.async.compactMap { effect in await self.undo(effect) }) }
@@ -353,17 +333,16 @@ extension WindowController {
 
     private func inverse(of effect: DesktopEffect, updating next: inout DesktopState) -> DesktopEffect? {
         switch effect {
-        case .parkWindow(let window, _, _), .unparkWindow(let window, _):
-            let requested = effect.is(\.parkWindow)
-            let parked = exchange(&next.managed[window.id, default: ManagedWindow()].isParked, with: requested)
-            return switch (parked, requested) {
-            case (false, true): .unparkWindow(window: window, targetSpaceID: state.windows[window.id]?.spaceID)
-            case (true, false): (state.windows[window.id] ?? next.windows[window.id]).map(state.parking)
-            default: nil
-            }
+        case .hideWindow(let window, _, _), .restoreWindow(let window, _):
+            let requested = effect.is(\.hideWindow)
+            let wasHidden = exchange(&next.managed[window.id, default: ManagedWindow()].isHiddenByWorkspace, with: requested)
+            let restoring = DesktopEffect.restoreWindow(window: window, targetSpaceID: state.windows[window.id]?.spaceID)
+            return wasHidden == requested ? nil : requested ? restoring : (state.windows[window.id] ?? next.windows[window.id]).map(state.hideForWorkspace)
         case .persistWorkspaceLayout(let layout): return state.workspaceLayouts[layout.id].map(DesktopEffect.persistWorkspaceLayout) ?? .deleteWorkspaceLayout(id: layout.id)
         case .deleteWorkspaceLayout(let id): return state.workspaceLayouts[id].map(DesktopEffect.persistWorkspaceLayout)
-        default: return nil
+        case .writeFrames, .focusWindow, .activateApplication, .hideApplication, .quitApplication, .warpCursor, .setWindowAlpha, .performSystemCommand, .moveWindowToSpace, .moveToSpace,
+            .switchNativeSpace, .showNotice, .launchTarget, .reconcileHotKeys:
+            return nil
         }
     }
 
@@ -372,12 +351,12 @@ extension WindowController {
             try await perform(effect, in: state)
             return nil
         } catch {
-            let observed = effect.parkedWindow.flatMap { window -> WindowSnapshot? in
+            let observed = effect.affectedWindow.flatMap { window -> WindowSnapshot? in
                 state.windows[window.id]?.nativeMembershipConfirmed = false
                 let record = try? session?.connection.window(id: window.id.rawValue)
                 return record.flatMap { session?.snapshot(of: $0, in: state) }
             }
-            observed.flatMap { feedback.enqueue([.windowObserved($0)]) }?()
+            feedback.enqueue(observed.map { window in [.windowsObserved([window])] } ?? [])?()
             return error
         }
     }
@@ -399,15 +378,16 @@ extension WindowController {
         case .deleteWorkspaceLayout(let id):
             try await submitting(effect, whileCurrent: isCurrent)
             try await layoutPersistence?.delete(id)
-        default:
+        case .writeFrames, .focusWindow, .activateApplication, .hideApplication, .quitApplication, .warpCursor, .setWindowAlpha, .performSystemCommand, .hideWindow, .restoreWindow, .moveWindowToSpace,
+            .moveToSpace, .switchNativeSpace, .showNotice, .launchTarget, .reconcileHotKeys:
             let operations = try await operations()
             try await submitting(effect, whileCurrent: isCurrent)
             try await operations.perform(effect, desktop, isCurrent)
         }
     }
 
-    private func perform(_ command: SystemWindowCommand, on window: WindowSnapshot, in turn: inout Turn) async throws(WindowControlError) {
-        let instance = try WindowControlError.require(turn.next.current(window)?.instance, or: .windowNotFound)
+    private func perform(_ command: SystemWindowCommand, on window: WindowSnapshot, in transaction: inout Transaction) async throws(WindowControlError) {
+        let instance = try WindowControlError.require(transaction.next.current(window)?.instance, or: .windowNotFound)
         let effect = DesktopEffect.performSystemCommand(window: window, command: command)
         switch command {
         case .minimize, .unminimize:
@@ -419,17 +399,17 @@ extension WindowController {
             }
             let (original, requested) = (try read(), command == .minimize)
             switch original.isMinimized {
-            case requested?: turn.delivery.minimizationChanged[instance] = false
+            case requested?: transaction.delivery.minimizationChanged[instance] = false
             case let prior:
-                try await submitting(effect, whileCurrent: turn.isCurrent)
+                try await submitting(effect, whileCurrent: transaction.isCurrent)
                 try await WindowControlError.catching { try await operations.submit(command, original) }
                 let changed = try read().isMinimized == requested && prior != nil
-                turn.delivery.submitted[window.id] = command
-                turn.delivery.minimizationChanged[instance] = changed ? true : turn.delivery.minimizationChanged[instance]
+                transaction.delivery.submitted[window.id] = command
+                transaction.delivery.minimizationChanged[instance] = changed ? true : transaction.delivery.minimizationChanged[instance]
             }
-        default:
-            try await perform(effect, in: turn.next, whileCurrent: turn.isCurrent)
-            turn.delivery.submitted[window.id] = command
+        case .close, .minimizeOthers, .fullscreen, .hide, .quit, .tile:
+            try await perform(effect, in: transaction.next, whileCurrent: transaction.isCurrent)
+            transaction.delivery.submitted[window.id] = command
         }
     }
 
@@ -439,54 +419,55 @@ extension WindowController {
         try WindowControlError.require(isCurrent(), .cancelled)
     }
 
-    private func deliver(_ effect: DesktopEffect, in turn: inout Turn, placing placements: [CGWindowID: WorkspacePlacementPlan.Write]) async {
+    private func deliver(_ effect: DesktopEffect, in transaction: inout Transaction, placing placements: [CGWindowID: WorkspacePlacementPlan.Write]) async {
         do throws(WindowControlError) {
             switch effect {
-            case _ where !turn.isCurrent(), .warpCursor where !turn.isFocusAccepted, .flashToast where !turn.failures.isEmpty: ()
-            case .writeFrames(let requests) where requests.isEmpty: ()
+            case _ where !transaction.isCurrent(), .warpCursor where !transaction.isFocusAccepted, .showNotice where !transaction.failures.isEmpty: return
             case .writeFrames(let requests):
-                let (motion, policy) = turn.writing
+                let (motion, policy) = transaction.writing
                 var departures: [DesktopEvent] = []
-                defer { turn.departures += departures }
-                let changes = try await write(requests, motion: motion, policy: policy, from: turn.source, into: &turn.next, placing: placements, whileCurrent: turn.isCurrent) { id in
-                    departures.append(.windowServer(.window(id, .destroyed)))
+                defer { transaction.departures += departures }
+                let changes = try await write(requests, motion: motion, policy: policy, from: transaction.source, into: &transaction.next, placing: placements, whileCurrent: transaction.isCurrent) {
+                    id in departures.append(.windowServer(.window(id, .destroyed)))
                 }
-                turn.delivery.frames += changes
+                transaction.delivery.frames += changes
             case .reconcileHotKeys:
                 inputs.tap?.cancelSwitcher()
-                do throws(WindowControlError) { turn.next.bindings = try await configureHotKeys(turn.next.settings) ?? turn.next.bindings } catch {
-                    turn.next.bindings = await inputs.registrar?.retainPhysicalBindings(turn.next.bindings, declared: turn.next.settings.bindings) ?? turn.next.bindings
+                do throws(WindowControlError) { transaction.next.bindings = try await configureHotKeys(transaction.next.settings) ?? transaction.next.bindings } catch {
+                    transaction.next.bindings = await inputs.registrar?.retainPhysicalBindings(transaction.next.bindings, declared: transaction.next.settings.bindings) ?? transaction.next.bindings
                     inputs.registrations = await inputs.registrar?.registrationAvailability ?? [:]
                     throw error
                 }
             case .launchTarget(let target, let bundleID):
                 do throws(WindowControlError) {
                     let operations = try await operations()
-                    try await submitting(effect, whileCurrent: turn.isCurrent)
+                    try await submitting(effect, whileCurrent: transaction.isCurrent)
                     let owner = try await WindowControlError.catching { try await operations.launch(target, bundleID) }
-                    turn.next.acceptWorkspaceLaunch(target, bundleID: bundleID, owner: owner)
+                    transaction.next.acceptWorkspaceLaunch(target, bundleID: bundleID, owner: owner)
                 } catch {
-                    turn.next.refuseWorkspaceLaunch(target, bundleID: bundleID)
+                    transaction.next.refuseWorkspaceLaunch(target, bundleID: bundleID)
                     throw error
                 }
-            case .performSystemCommand(let window, let command): try await perform(command, on: window, in: &turn)
+            case .performSystemCommand(let window, let command): try await perform(command, on: window, in: &transaction)
             case .focusWindow(let window, _, _):
-                turn.isFocusAccepted = false
+                transaction.isFocusAccepted = false
                 do throws(WindowControlError) {
-                    let isEligible = turn.next.current(window)?.nativeMembershipConfirmed == true && !turn.next.isParked(window.id)
+                    let isEligible = transaction.next.current(window)?.nativeMembershipConfirmed == true && !transaction.next.isHiddenByWorkspace(window.id)
                     try WindowControlError.require(isEligible, .windowNotFound)
-                    try await perform(effect, in: turn.next, whileCurrent: turn.isCurrent)
-                    turn.next.acceptFocus(of: window, by: application(owning: window))
-                    turn.isFocusAccepted = true
+                    try await perform(effect, in: transaction.next, whileCurrent: transaction.isCurrent)
+                    transaction.next.acceptFocus(of: window, by: application(owning: window))
+                    transaction.isFocusAccepted = true
                 } catch {
-                    turn.unconfirmed.append(window.id.rawValue)
-                    turn.restored.formUnion([turn.next.rejectFocus(window.id, restoring: state)].compactMap(\.self))
+                    transaction.unconfirmed.append(window.id.rawValue)
+                    transaction.restored.formUnion([transaction.next.rejectFocus(window.id, restoring: state)].compactMap(\.self))
                     throw error
                 }
-            default: try await perform(effect, in: turn.next, whileCurrent: turn.isCurrent)
+            case .activateApplication, .hideApplication, .quitApplication, .warpCursor, .setWindowAlpha, .hideWindow, .restoreWindow, .moveWindowToSpace, .moveToSpace, .switchNativeSpace, .showNotice,
+                .persistWorkspaceLayout, .deleteWorkspaceLayout:
+                try await perform(effect, in: transaction.next, whileCurrent: transaction.isCurrent)
             }
         } catch {
-            turn.failures.append(error)
+            transaction.failures.append(error)
             logger.error("\(error)")
         }
     }
@@ -499,13 +480,11 @@ extension WindowController {
         let effects =
             writing.isEmpty
             ? remaining
-            : remaining.enumerated().map { index, effect -> DesktopEffect in
-                switch effect {
-                case .writeFrames(let batch):
-                    let selected = OrderedDictionary(batch.lazy.filter { writing[$0.windowID] == index }.map { ($0.windowID, $0) }) { _, last in last }
-                    return .writeFrames(selected.values.elements)
-                default: return effect
-                }
+            : remaining.enumerated().map { index, effect in
+                effect[case: \.writeFrames].map { batch in
+                    let selected = batch.lazy.filter { request in writing[request.windowID] == index }.map { request in (request.windowID, request) }
+                    return DesktopEffect.writeFrames(OrderedDictionary(selected) { _, last in last }.values.elements)
+                } ?? effect
             }
         return (writing, effects)
     }
@@ -514,16 +493,16 @@ extension WindowController {
         _ requests: [FrameWriteRequest], motion: WindowMotion, policy: FrameWritePolicy, from previous: DesktopState, into next: inout DesktopState,
         placing placements: [CGWindowID: WorkspacePlacementPlan.Write] = [:], whileCurrent isCurrent: () -> Bool = { true }, onDeparture: (CGWindowID) -> Void = { _ in }
     ) async throws(WindowControlError) -> [WindowFrameChange] {
-        let (active, parked) = requests.partitioned { request in next.isParked(.init(rawValue: request.windowID)) }
-        parked.forEach { request in next.settleWorkspacePlacement(placements[request.windowID], accepted: false) }
-        let receipt: (report: FrameWriteReport, failures: [WindowServerError])
+        let (active, hidden) = requests.partitioned { request in next.isHiddenByWorkspace(.init(rawValue: request.windowID)) }
+        hidden.forEach { request in next.settleWorkspacePlacement(placements[request.windowID], accepted: false) }
+        let writeResult: (report: FrameWriteReport, failures: [WindowServerError])
         do throws(WindowControlError) {
             switch active.first {
             case nil: return []
             case .some:
                 let operations = try await operations()
                 try await submitting(.writeFrames(active), whileCurrent: isCurrent)
-                receipt = await operations.write(active, next, motion, policy)
+                writeResult = await operations.write(active, next, motion, policy)
             }
         } catch {
             active.forEach { request in _ = next.settle(request, with: nil, from: previous, placing: placements) }
@@ -532,12 +511,12 @@ extension WindowController {
         let transfers = active.compactMap { request in
             let id = WindowSnapshot.ID(rawValue: request.windowID)
             let source = previous.managed[id]?.home?.surface ?? previous.windows[id].flatMap(previous.workspaceSurface(for:))
-            return next.windows[id].flatMap { target in next.stash[id: id] == nil && source != nil && next.workspaceSurface(for: target) != source ? target : nil }
+            return next.windows[id].flatMap { target in next.edgeHidden[id: id] == nil && source != nil && next.workspaceSurface(for: target) != source ? target : nil }
         }
         let arrivals = observeTransfers(transfers)
-        let settlements = active.map { request -> (change: WindowFrameChange?, failures: [WindowServerError], isUnread: Bool, departed: CGWindowID?) in
+        let settlements: [(change: WindowFrameChange?, failures: [WindowServerError], isUnread: Bool, departed: CGWindowID?)] = active.map { request in
             let id = WindowSnapshot.ID(rawValue: request.windowID)
-            let (result, arrival) = (receipt.report.outcomes[request.windowID], arrivals[request.windowID])
+            let (result, arrival) = (writeResult.report.outcomes[request.windowID], arrivals[request.windowID])
             let refused = next.settle(request, with: result, from: previous, confirmingArrival: arrival, placing: placements)
             let (change, writing): (WindowFrameChange?, WindowServerError?) =
                 switch result {
@@ -555,9 +534,10 @@ extension WindowController {
             return (change, failures, isMissing || writing == .absent || refused == .unansweredMayHaveRun, failures.contains(.noSuchProcess) ? request.windowID : nil)
         }
         settlements.lazy.compactMap(\.departed).forEach(onDeparture)
-        observer.reread(when: settlements.contains(where: \.isUnread))
-        let restorations = receipt.report.restorationFailures.sorted { lhs, rhs in lhs.key < rhs.key }.map(\.value)
-        try WindowServerError(settlements.flatMap(\.failures) + receipt.failures + restorations).map(WindowControlError.windowServer)?.raise()
+        settlements.lazy.filter(\.isUnread).forEach { _ in observer.reread() }
+        let restorations = writeResult.report.restorationFailures.sorted { lhs, rhs in lhs.key < rhs.key }.map(\.value)
+        let failures = settlements.flatMap(\.failures) + writeResult.failures + restorations
+        try WindowServerError(failures).map(WindowControlError.windowServer)?.raise()
         return settlements.compactMap(\.change)
     }
 
@@ -574,7 +554,7 @@ extension WindowController {
     private func confirm(_ targets: [WindowSnapshot], in desktop: inout DesktopState) -> [WindowControlError] {
         let observed = observeTransfers(targets)
         let failures = targets.compactMap { target in observed[target.id.rawValue].flatMap { record in desktop.confirmTransfer(of: target, observed: record) } }
-        observer.reread(when: failures.contains(where: \.needsReading))
+        failures.lazy.filter(\.needsReading).forEach { _ in observer.reread() }
         return failures.map(WindowControlError.windowServer)
     }
 }
@@ -582,28 +562,16 @@ extension WindowController {
 extension DesktopEffect {
     fileprivate var isPrerequisite: Bool {
         switch self {
-        case .parkWindow, .unparkWindow, .persistWorkspaceLayout, .deleteWorkspaceLayout: true
-        default: false
+        case .hideWindow, .restoreWindow, .persistWorkspaceLayout, .deleteWorkspaceLayout: true
+        case .writeFrames, .focusWindow, .activateApplication, .hideApplication, .quitApplication, .warpCursor, .setWindowAlpha, .performSystemCommand, .moveWindowToSpace, .moveToSpace,
+            .switchNativeSpace, .showNotice, .launchTarget, .reconcileHotKeys:
+            false
         }
     }
 
-    fileprivate var parkedWindow: WindowSnapshot? { self[case: \.parkWindow]?.window ?? self[case: \.unparkWindow]?.window }
+    fileprivate var affectedWindow: WindowSnapshot? { self[case: \.hideWindow]?.window ?? self[case: \.restoreWindow]?.window }
 }
 
-extension DesktopEvent {
-    fileprivate var changesMenuExtent: Bool {
-        switch self {
-        case .displaysChanged, .settingsChanged: true
-        default: false
-        }
-    }
-}
+extension DesktopEvent { fileprivate var changesMenuExtent: Bool { self.is(\.displaysChanged) || self.is(\.settingsChanged) } }
 
-extension WindowServerError {
-    fileprivate var needsReading: Bool {
-        switch self {
-        case .noSuchProcess, .absent, .unanswered, .unansweredMayHaveRun: true
-        default: false
-        }
-    }
-}
+extension WindowServerError { fileprivate var needsReading: Bool { [.noSuchProcess, .absent, .unanswered, .unansweredMayHaveRun].contains(self) } }

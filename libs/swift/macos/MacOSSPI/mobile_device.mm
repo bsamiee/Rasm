@@ -7,6 +7,7 @@
 #include <CoreFoundation/CFBase.h>
 #include <CoreFoundation/CFDictionary.h>
 #include <CoreFoundation/CFPropertyList.h>
+#include <CoreFoundation/CFString.h>
 #include <mach/kern_return.h>
 #include <os/log.h>
 
@@ -21,7 +22,7 @@ extern "C" {
     std::uint32_t reserved,
     std::uint32_t connection_type,
     void* _Nullable context,
-    am_device_subscription* _Nullable* _Nonnull subscription,
+    am_device_subscription* _Nullable* _Nonnull CF_NOESCAPE subscription,
     CFDictionaryRef _Nullable options);
 [[clang::weak_import]] std::int32_t AMDeviceNotificationUnsubscribe(am_device_subscription* subscription);
 [[clang::weak_import]] am_device_ref _Nullable AMDeviceCreateCopy(am_device_ref device) CF_RETURNS_RETAINED;
@@ -29,16 +30,17 @@ extern "C" {
 [[clang::weak_import]] am_device_interface AMDeviceGetInterfaceType(am_device_ref device);
 [[clang::weak_import]] am_device_ref _Nullable AMDeviceCopyPairedCompanion(am_device_ref device) CF_RETURNS_RETAINED;
 [[clang::weak_import]] am_device_ref _Nullable AMDeviceCopyPairedWatch(am_device_ref device) CF_RETURNS_RETAINED;
-[[clang::weak_import]] std::int32_t AMDeviceConnect(am_device_ref device);
-[[clang::weak_import]] std::int32_t AMDeviceValidatePairing(am_device_ref device);
-[[clang::weak_import]] std::int32_t AMDeviceStartSession(am_device_ref device);
-[[clang::weak_import]] std::int32_t AMDeviceStopSession(am_device_ref device);
-[[clang::weak_import]] std::int32_t AMDeviceDisconnect(am_device_ref device);
-[[clang::weak_import]] CFTypeRef _Nullable AMDeviceCopyValueWithError(am_device_ref device, CFStringRef _Nullable domain, CFStringRef _Nullable key, std::int32_t* status) CF_RETURNS_RETAINED;
-[[clang::weak_import]] std::int32_t AMDeviceSecureStartService(am_device_ref device, CFStringRef name, CFDictionaryRef _Nullable options, amd_service_connection_ref _Nullable* _Nonnull service);
+#define AM_DEVICE_IMPORT(name, operation, ...) [[clang::weak_import]] std::int32_t AMDevice##operation(am_device_ref device);
+AM_DEVICE_SESSIONS(AM_DEVICE_IMPORT)
+#undef AM_DEVICE_IMPORT
+[[clang::weak_import]] CFTypeRef _Nullable AMDeviceCopyValueWithError(
+    am_device_ref device, CFStringRef _Nullable domain, CFStringRef _Nullable key, std::int32_t* CF_NOESCAPE status) CF_RETURNS_RETAINED;
+[[clang::weak_import]] std::int32_t AMDeviceSecureStartService(
+    am_device_ref device, CFStringRef name, CFDictionaryRef _Nullable options, amd_service_connection_ref _Nullable CF_RETURNS_RETAINED* _Nonnull CF_NOESCAPE service);
 [[clang::weak_import]] std::int32_t AMDServiceConnectionGetSocket(amd_service_connection_ref service);
 [[clang::weak_import]] std::int32_t AMDServiceConnectionSendMessage(amd_service_connection_ref service, CFPropertyListRef message, CFPropertyListFormat format);
-[[clang::weak_import]] std::int32_t AMDServiceConnectionReceiveMessage(amd_service_connection_ref service, CFPropertyListRef _Nullable* _Nonnull message, CFPropertyListFormat* _Nullable format);
+[[clang::weak_import]] std::int32_t AMDServiceConnectionReceiveMessage(
+    amd_service_connection_ref service, CFPropertyListRef _Nullable CF_RETURNS_RETAINED* _Nonnull CF_NOESCAPE message, CFPropertyListFormat* _Nullable CF_NOESCAPE format);
 [[clang::weak_import]] void AMDServiceConnectionInvalidate(amd_service_connection_ref service);
 }
 
@@ -69,7 +71,7 @@ auto acquire(std::int32_t& status, const auto operation, const Cleanup cleanup, 
 
 }
 
-// --- [OBSERVATION] ---------------------------------------------------------------------
+// --- [OBSERVATION]
 
 extern "C" bool am_device_is_available() noexcept {
     return available(&AMDeviceNotificationSubscribeWithOptions,
@@ -77,28 +79,30 @@ extern "C" bool am_device_is_available() noexcept {
         &AMDeviceCreateCopy,
         &AMDeviceCopyDeviceIdentifier,
         &AMDeviceGetInterfaceType,
-        &AMDeviceConnect,
-        &AMDeviceValidatePairing,
-        &AMDeviceStartSession,
-        &AMDeviceCopyValueWithError,
-        &AMDeviceStopSession,
-        &AMDeviceDisconnect);
+#define AM_DEVICE_REQUIRED(name, operation, ...) &AMDevice##operation,
+        AM_DEVICE_SESSIONS(AM_DEVICE_REQUIRED)
+#undef AM_DEVICE_REQUIRED
+            & AMDeviceCopyValueWithError);
 }
 
-extern "C" am_device_subscription* _Nullable am_device_subscribe(
-    const am_device_notification_callback callback, void* const _Nullable context, const CFDictionaryRef _Nullable options, std::int32_t* const CF_NOESCAPE status) noexcept {
+extern "C" am_device_subscription* _Nullable am_device_subscribe(const am_device_notification_callback callback,
+    const std::uint32_t reserved,
+    const std::uint32_t connection_type,
+    void* const _Nullable context,
+    const CFDictionaryRef _Nullable options,
+    std::int32_t* const CF_NOESCAPE status) noexcept {
     const auto cancel = [](am_device_subscription* const subscription) static noexcept {
         const auto code = am_device_unsubscribe(subscription);
         os_log_with_type(OS_LOG_DEFAULT, code == KERN_SUCCESS ? OS_LOG_TYPE_DEBUG : OS_LOG_TYPE_ERROR, "MobileDevice subscription cleanup returned %{public}d", code);
     };
     return acquire<am_device_subscription*>(*status, opening(&AMDeviceNotificationSubscribeWithOptions, &AMDeviceNotificationUnsubscribe), cancel, [&](const auto subscribe, const auto& result) {
-        return subscribe(callback, {}, {}, context, result, options);
+        return subscribe(callback, reserved, connection_type, context, result, options);
     });
 }
 
 extern "C" std::int32_t am_device_unsubscribe(am_device_subscription* const subscription) noexcept { return perform(&AMDeviceNotificationUnsubscribe, subscription); }
 
-// --- [DEVICES] -------------------------------------------------------------------------
+// --- [DEVICES]
 
 extern "C" am_device_ref _Nullable am_device_copy(const am_device_ref device) noexcept { return copy_device(&AMDeviceCreateCopy, device); }
 
@@ -110,17 +114,13 @@ extern "C" am_device_ref _Nullable am_device_copy_paired_companion(const am_devi
 
 extern "C" am_device_ref _Nullable am_device_copy_paired_watch(const am_device_ref device) noexcept { return copy_device(&AMDeviceCopyPairedWatch, device); }
 
-// --- [SESSIONS] ------------------------------------------------------------------------
+// --- [SESSIONS]
 
-extern "C" std::int32_t am_device_connect(const am_device_ref device) noexcept { return perform(opening(&AMDeviceConnect, &AMDeviceDisconnect), device); }
-
-extern "C" std::int32_t am_device_validate_pairing(const am_device_ref device) noexcept { return perform(&AMDeviceValidatePairing, device); }
-
-extern "C" std::int32_t am_device_start_session(const am_device_ref device) noexcept { return perform(opening(&AMDeviceStartSession, &AMDeviceStopSession), device); }
-
-extern "C" std::int32_t am_device_stop_session(const am_device_ref device) noexcept { return perform(&AMDeviceStopSession, device); }
-
-extern "C" std::int32_t am_device_disconnect(const am_device_ref device) noexcept { return perform(&AMDeviceDisconnect, device); }
+#define AM_DEVICE_SESSION(name, operation, peer, ...) \
+    extern "C" std::int32_t am_device_##name(const am_device_ref device) noexcept { return perform(opening(&AMDevice##operation, &AMDevice##peer), device); }
+AM_DEVICE_SESSIONS(AM_DEVICE_SESSION)
+#undef AM_DEVICE_SESSION
+#undef AM_DEVICE_SESSIONS
 
 extern "C" CFTypeRef _Nullable am_device_copy_value(const am_device_ref device, const CFStringRef _Nullable domain, const CFStringRef _Nullable key, std::int32_t* const CF_NOESCAPE status) noexcept {
     return acquire<CFTypeRef>(*status, &AMDeviceCopyValueWithError, release, [&](const auto copy, CFTypeRef _Nullable* const _Nonnull result) {
@@ -130,7 +130,7 @@ extern "C" CFTypeRef _Nullable am_device_copy_value(const am_device_ref device, 
     });
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [SERVICES]
 
 extern "C" bool amd_service_connection_is_available() noexcept {
     return available(&AMDeviceSecureStartService, &AMDServiceConnectionGetSocket, &AMDServiceConnectionSendMessage, &AMDServiceConnectionReceiveMessage, &AMDServiceConnectionInvalidate);

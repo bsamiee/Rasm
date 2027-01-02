@@ -26,14 +26,19 @@ public enum PanelPlacement: Equatable, Sendable {
     case frame(CGRect)
 
     public static let defaultAnchorMargin: CGFloat = 6
+
+    var edge: UnitPoint {
+        switch self {
+        case .screen(let point, _, _): point
+        case .anchored(_, .top, _, _, _), .beside(_, .top, _, _, _): .bottom
+        case .anchored, .beside, .cursor, .notch, .frame: .top
+        }
+    }
 }
 
 extension PanelPlacement.StatusAnchor {
-    @MainActor fileprivate init?(at point: CGPoint, on screen: NSScreen) {
-        switch screen.cgDirectDisplayID {
-        case let id?: self.init(displayID: id, centerFromRight: screen.frame.maxX - point.x, bottomFromTop: screen.frame.maxY - point.y)
-        case nil: return nil
-        }
+    @MainActor fileprivate static func under(_ point: CGPoint, on screen: NSScreen) -> Self? {
+        screen.cgDirectDisplayID.map { Self(displayID: $0, centerFromRight: screen.frame.maxX - point.x, bottomFromTop: screen.frame.maxY - point.y) }
     }
 }
 
@@ -145,9 +150,9 @@ public struct NotchGeometry: Equatable, Sendable {
         let pressed = press.flatMap { press in
             let mirrored = button.map { button in (center: press.screen.frame.maxX - (button.screen.frame.maxX - button.bounds.midX), reach: button.bounds.width * 0.5) }
             let center = mirrored.flatMap { abs($0.center - press.point.x) <= $0.reach ? $0.center : nil } ?? press.point.x
-            return PanelPlacement.StatusAnchor(at: CGPoint(x: center, y: statusBand(of: press.screen).minY), on: press.screen)
+            return PanelPlacement.StatusAnchor.under(CGPoint(x: center, y: statusBand(of: press.screen).minY), on: press.screen)
         }
-        anchor = matching.flatMap { PanelPlacement.StatusAnchor(at: CGPoint(x: $0.bounds.midX, y: $0.bounds.minY), on: $0.screen) } ?? pressed ?? (saved == nil ? nil : anchor)
+        anchor = matching.flatMap { PanelPlacement.StatusAnchor.under(CGPoint(x: $0.bounds.midX, y: $0.bounds.minY), on: $0.screen) } ?? pressed ?? (saved == nil ? nil : anchor)
         return (expected ?? matching?.screen ?? NSScreen.main ?? screens.first).map { [anchor] display in
             let band = statusBand(of: display)
             let hang = anchor.flatMap { $0.displayID == display.cgDirectDisplayID ? $0.point(in: display.frame, within: band) : nil }
@@ -171,13 +176,8 @@ public struct NotchGeometry: Equatable, Sendable {
                 let bounds = window.convertToScreen(button.convert(button.bounds, to: nil))
                 let screen = window.screen.flatMap { screen in screen.frame.intersects(bounds) ? screen : nil } ?? targetScreen(for: bounds, in: screens, fallback: nil)
                 return screen.flatMap { screen in
-                    switch bounds {
-                    case let rect
-                    where rect.isFiniteNonEmpty && min(rect.width, rect.height) * screen.backingScaleFactor > 1 && screen.frame.intersects(rect)
-                        && statusBand(of: screen).includes(CGPoint(x: rect.midX, y: rect.minY)):
-                        (screen, rect)
-                    default: nil
-                    }
+                    bounds.isFiniteNonEmpty && min(bounds.width, bounds.height) * screen.backingScaleFactor > 1 && screen.frame.intersects(bounds)
+                        && statusBand(of: screen).includes(CGPoint(x: bounds.midX, y: bounds.minY)) ? (screen, bounds) : nil
                 }
             }
         }
@@ -235,7 +235,7 @@ public struct NotchGeometry: Equatable, Sendable {
     static func resolveAnchored(
         anchorRect: CGRect, size: CGSize, edge: Edge, alignment: UnitPoint = .center, margin: CGFloat, flipIfOverflow: Bool, visibleBounds: CGRect, constrained: Bool = true
     ) -> CGRect {
-        let length = edge.isHorizontal ? size.width : size.height
+        let length = edge.oriented(size.width, size.height).0
         let room = edge.space(beyond: anchorRect, margin: margin, within: visibleBounds)
         let flip = flipIfOverflow && length > room && edge.opposite.space(beyond: anchorRect, margin: margin, within: visibleBounds) > room
         let frame = (flip ? edge.opposite : edge).candidateFrame(anchorRect: anchorRect, size: size, alignment: alignment, margin: margin)
@@ -252,11 +252,13 @@ public struct NotchGeometry: Equatable, Sendable {
     }
 
     private static func insetBounds(_ bounds: CGRect, from point: CGPoint, alignedAt alignment: CGPoint) -> CGRect {
-        let minX = alignment.x == 0 ? max(bounds.minX, point.x) : bounds.minX
-        let maxX = alignment.x == 1 ? min(bounds.maxX, point.x) : bounds.maxX
-        let minY = alignment.y == 0 ? max(bounds.minY, point.y) : bounds.minY
-        let maxY = alignment.y == 1 ? min(bounds.maxY, point.y) : bounds.maxY
-        return maxX > minX && maxY > minY ? CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY) : bounds
+        func span(_ low: CGFloat, _ high: CGFloat, from origin: CGFloat, alignedAt side: CGFloat) -> (origin: CGFloat, length: CGFloat) {
+            let start = side == 0 ? max(low, origin) : low
+            return (start, (side == 1 ? min(high, origin) : high) - start)
+        }
+        let x = span(bounds.minX, bounds.maxX, from: point.x, alignedAt: alignment.x)
+        let y = span(bounds.minY, bounds.maxY, from: point.y, alignedAt: alignment.y)
+        return min(x.length, y.length) > 0 ? CGRect(x: x.origin, y: y.origin, width: x.length, height: y.length) : bounds
     }
 
     private static func fitting(in bounds: CGRect?, scale: CGFloat, room: CGSize? = nil, offset: CGSize = .zero, candidate: @escaping (CGSize) -> CGRect) -> Fitting {
@@ -305,19 +307,12 @@ public struct NotchGeometry: Equatable, Sendable {
 extension NSScreen { @MainActor var menuBarHeight: CGFloat { max(safeAreaInsets.top, frame.maxY - visibleFrame.maxY, NSStatusBar.system.thickness) } }
 
 extension Edge {
-    private func reach(of frame: CGRect) -> CGFloat {
-        switch self {
-        case .bottom: -frame.minY
-        case .top: frame.maxY
-        case .leading: -frame.minX
-        case .trailing: frame.maxX
-        }
-    }
+    private func reach(of frame: CGRect) -> CGFloat { outward(CGVector(dx: frame.midX, dy: -frame.midY)) + oriented(frame.width, frame.height).0 / 2 }
 
     fileprivate func candidateFrame(anchorRect: CGRect, size: CGSize, alignment: UnitPoint, margin: CGFloat) -> CGRect {
         let over = CGRect(
             x: anchorRect.minX + (anchorRect.width - size.width) * alignment.x, y: anchorRect.minY + (anchorRect.height - size.height) * (1 - alignment.y), width: size.width, height: size.height)
-        let travel = reach(of: anchorRect) + margin + (isHorizontal ? size.width : size.height) - reach(of: over)
+        let travel = reach(of: anchorRect) + margin + oriented(size.width, size.height).0 - reach(of: over)
         return over.offsetBy(dx: outwardNormal.dx * travel, dy: -outwardNormal.dy * travel)
     }
 
@@ -333,15 +328,19 @@ struct FittedSize: Equatable, Sendable {
 
     mutating func rest() { (direction, turns) = (.zero, []) }
 
-    mutating func follow(_ measured: CGSize, within room: CGSize?, at time: Duration, sizing: PanelSizing = .fitted, currentHeight: CGFloat? = nil) {
+    mutating func follow(_ measured: CGSize?, within room: CGSize?, at time: Duration, sizing: PanelSizing = .fitted, currentHeight: CGFloat? = nil) {
+        self = measured.map { following($0, within: room, at: time, sizing: sizing, currentHeight: currentHeight) } ?? self
+    }
+
+    private func following(_ measured: CGSize, within room: CGSize?, at time: Duration, sizing: PanelSizing, currentHeight: CGFloat?) -> Self {
         let held = sizing.keepsTallestHeight ? currentHeight ?? value?.height ?? 0 : 0
         let asked = CGSize(width: measured.width, height: max(held, measured.height)).capped(to: room)
         let last = value?.capped(to: room) ?? asked
         let step = SIMD2(asked.width - last.width, asked.height - last.height)
         let limit = max(0, sizing.allowedReversals)
-        turns.removeAll { time - $0 >= sizing.reversalInterval }
-        turns = sizing.reversalInterval > .zero && any(step * direction .< 0) ? Array(turns.suffix(limit)) + [time] : turns
-        direction.replace(with: step, where: step .!= 0)
-        value = turns.count > limit ? CGSize(width: max(asked.width, last.width), height: max(asked.height, last.height)) : asked
+        let recent = turns.filter { time - $0 < sizing.reversalInterval }
+        let turned = sizing.reversalInterval > .zero && any(step * direction .< 0) ? Array(recent.suffix(limit)) + [time] : recent
+        let settled = turned.count > limit ? CGSize(width: max(asked.width, last.width), height: max(asked.height, last.height)) : asked
+        return Self(value: settled, direction: direction.replacing(with: step, where: step .!= 0), turns: turned)
     }
 }

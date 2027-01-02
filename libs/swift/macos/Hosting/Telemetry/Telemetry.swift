@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import AsyncAlgorithms
 internal import Concurrency
 internal import Configuration
@@ -7,7 +8,7 @@ internal import Encoding
 internal import Files
 internal import Foundation
 internal import Host
-internal import Instrumentation
+public import Instrumentation
 internal import Logging
 internal import OTel
 internal import OTelSemanticConventions
@@ -22,6 +23,18 @@ internal import struct os.OSSignposter
 public enum ProcessMetricsDetail: Equatable, Sendable {
     case basic
     case detailed
+}
+
+public struct EnvironmentCarrier: Extractor, Injector {
+    public init() {}
+
+    public func extract(key: String, from carrier: [String: String]) -> String? { carrier[variable(key)] }
+    public func inject(_ value: String, forKey key: String, into carrier: inout [String: String]) { carrier[variable(key)] = value }
+
+    private func variable(_ key: String) -> String {
+        let name = String(key.map { character in character.isASCII && (character.isLetter || character.isNumber) ? character : "_" }).uppercased()
+        return name.first?.isNumber ?? true ? "_\(name)" : name
+    }
 }
 
 private enum LogTarget: String, CaseIterable {
@@ -61,11 +74,12 @@ struct Telemetry: Sendable {
             var configuration = effective.configuration(
                 serviceName: identity.identifier,
                 resource: [
-                    OTelAttribute.service.version: { identity.version }, OTelAttribute.service.instance.id: { UUID().uuidString }, OTelAttribute.process.pid: { String(process.processIdentifier) },
-                    OTelAttribute.process.executable.name: { process.processName }, OTelAttribute.process.runtime.name: { "swift" }, OTelAttribute.host.name: { try? process.nodeName },
-                    OTelAttribute.host.id: { try? process.hardwareUUID(waiting: .nanoseconds(1)).uuidString }, OTelAttribute.host.type: { try? process.modelIdentifier },
-                    OTelAttribute.host.arch: { try? process.architecture }, OTelAttribute.os.type: { "darwin" }, OTelAttribute.os.description: { process.operatingSystemVersionString },
-                    OTelAttribute.os.buildId: { try? process.operatingSystemBuild }, OTelAttribute.os.version: { try? process.operatingSystemProductVersion }
+                    OTelAttribute.service.version: { identity.version }, "service.build": { identity.build }, OTelAttribute.service.instance.id: { UUID().uuidString },
+                    OTelAttribute.process.pid: { String(process.processIdentifier) }, OTelAttribute.process.executable.name: { process.processName }, OTelAttribute.process.runtime.name: { "swift" },
+                    OTelAttribute.host.name: { try? process.nodeName }, OTelAttribute.host.id: { try? process.hardwareUUID(waiting: logging.hostIdentityTimeout).uuidString },
+                    OTelAttribute.host.type: { try? process.modelIdentifier }, OTelAttribute.host.arch: { try? process.architecture }, OTelAttribute.os.type: { "darwin" },
+                    OTelAttribute.os.description: { process.operatingSystemVersionString }, OTelAttribute.os.buildId: { try? process.operatingSystemBuild },
+                    OTelAttribute.os.version: { try? process.operatingSystemProductVersion }
                 ])
             configuration.diagnosticLogger = .custom(diagnostics)
             configuration.diagnosticLogLevel = logging.diagnosticLogLevel.severity.diagnostic
@@ -96,13 +110,11 @@ struct Telemetry: Sendable {
         InstrumentationSystem.bootstrap(
             SignpostTracer(signposter: OSSignposter(subsystem: identity.identifier, category: .pointsOfInterest), tracer: tracer ?? NoOpTracer(), capacity: logging.signpostCacheCapacity))
         identity.unrecognized.log(to: logger)
-        let preferenceFile = URL.libraryDirectory.appending(components: "Preferences", "\(identity.identifier).plist")
-        let reloader = reloadSettings(
-            watching: preferenceFile, changes: identity.changes.stream(bufferingPolicy: .bufferingNewest(1)), filter: filter, reporting: logger, didReload: { identity.unrecognized.log(to: logger) },
-            {
-                identity.syncPreferences()
-                return readRules()
-            })
+        let updates = NotificationCenter.default.signals(of: UserDefaults.self, for: .didChange).map { _ in
+            identity.syncPreferences()
+            return readRules()
+        }
+        let reloader = reloadSettings(from: updates, filter: filter) { identity.unrecognized.log(to: logger) }
         let services: [(any Service)?] = [backends.logs?.service, backends.metrics?.service, backends.traces?.service, usage]
         return Self(services: services.compactMap(\.self), reloader: reloader)
     }
@@ -112,8 +124,8 @@ struct Telemetry: Sendable {
     ) -> (factory: @Sendable (String, (any LogHandler)?, Logging.Logger.MetadataProvider?) -> JSONLogHandler, provider: Logging.Logger.MetadataProvider) {
         let file = makeLogFile(identity: identity, policy: logging.file)
         let resource: Logging.Logger.Metadata = [
-            OTelAttribute.service.name: "\(identity.identifier, privacy: .public)", OTelAttribute.service.version: identity.version.map { version in "\(version, privacy: .public)" },
-            OTelAttribute.process.pid: .stringConvertible(ProcessInfo.processInfo.processIdentifier)
+            OTelAttribute.service.name: "\(identity.identifier, privacy: .public)", "service.build": identity.build.map { build in "\(build, privacy: .public)" },
+            OTelAttribute.service.version: identity.version.map { version in "\(version, privacy: .public)" }, OTelAttribute.process.pid: .stringConvertible(ProcessInfo.processInfo.processIdentifier)
         ].compactMapValues(\.self)
         let keys = OTel.Configuration.LoggingMetadataProviderConfiguration.default
         let span = OTel.makeLoggingMetadataProvider(configuration: keys)
@@ -167,40 +179,40 @@ struct Telemetry: Sendable {
 
     private static let levels = Dictionary(Logging.Logger.Level.allCases.flatMap { level in [(level.rawValue, level), (level.severity.text.lowercased(), level)] }) { first, _ in first }
 
+    private struct Rule: ExpressibleByConfigString {
+        let scope: String
+        let level: Logging.Logger.Level
+        var description: String { "\(scope)=\(level.rawValue)" }
+
+        init?(configString: String) {
+            let fields = configString.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map { $0.trimming(while: \.isWhitespace) }
+            switch (fields.first, fields.dropFirst().first.flatMap { Telemetry.levels[$0.lowercased()] }) {
+            case (let name?, let level?) where !name.isEmpty: (scope, self.level) = (String(name), level)
+            case (_, _): return nil
+            }
+        }
+    }
+
     static func rules(from settings: ConfigReader, reportUnrecognized: (ConfigKey, [String], [String]) -> Void) -> LogFilter.Rules {
         let snapshot = settings.snapshot()
         let (levelKey, filterKey): (ConfigKey, ConfigKey) = ("log.level", "log.filter")
         let accepted = levels.keys.sorted()
-        func level(_ text: some StringProtocol) -> Logging.Logger.Level? { levels[text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()] }
+        func level(_ text: some StringProtocol) -> Logging.Logger.Level? { levels[text.trimming(while: \.isWhitespace).lowercased()] }
 
         let stated = snapshot.string(forKey: levelKey)
         let base = stated.flatMap(level)
         reportUnrecognized(levelKey, base == nil ? stated.map { [$0] } ?? [] : [], accepted)
-        let scopes = snapshot.stringArray(forKey: filterKey, default: []).filter { !$0.isEmpty }.map { entry -> (entry: String, rule: (String, Logging.Logger.Level)?) in
-            let name = entry.prefix { $0 != "=" }
-            let scope = name.trimmingCharacters(in: .whitespacesAndNewlines)
-            let severity = level(entry[name.endIndex...].dropFirst())
-            return (entry, scope.isEmpty ? nil : severity.map { (scope, $0) })
-        }
+        let scopes = snapshot.stringArray(forKey: filterKey, default: []).filter { !$0.isEmpty }.map { text in (entry: text, rule: Rule(configString: text)) }
         reportUnrecognized(filterKey, scopes.compactMap { $0.rule == nil ? $0.entry : nil }, accepted)
-        return LogFilter.Rules(level: base ?? LogFilter.Rules().level, scopes: Dictionary(scopes.compactMap(\.rule)) { _, last in last })
+        return LogFilter.Rules(level: base ?? LogFilter.Rules().level, scopes: Dictionary(scopes.compactMap(\.rule).map { ($0.scope, $0.level) }) { _, last in last })
     }
 
     // --- [SERVICES]
 
-    static func reloadSettings(
-        watching file: URL, changes: AsyncStream<Void> = AsyncStream { $0.finish() }, filter: LogFilter, reporting logger: Logging.Logger, didReload: @escaping @Sendable () -> Void,
-        _ refresh: @escaping @Sendable () -> LogFilter.Rules
-    ) -> ClosureService {
+    static func reloadSettings(from rules: some AsyncSequence<LogFilter.Rules, Never> & Sendable, filter: LogFilter, didReload: @escaping @Sendable () -> Void) -> ClosureService {
         ClosureService {
-            let files = FileEvent.events(of: [file]).results().map { change in
-                switch change {
-                case .failure(let failure): logger.warning("Settings watch failed", error: failure)
-                case .success: break
-                }
-            }
-            await merge(files, changes).cancelOnGracefulShutdown().forEach { _ in
-                filter.rules = refresh()
+            await rules.cancelOnGracefulShutdown().forEach { updated in
+                filter.rules = updated
                 didReload()
             }
             try await gracefulShutdown()
@@ -240,13 +252,11 @@ struct Telemetry: Sendable {
                 )
             func record(_ spent: ResourceUsage.Interval, from previous: (times: [Duration], counts: [Int64])) -> (times: [Duration], counts: [Int64]) {
                 let lifetime = spent.end.lifetime
-                let nextTimes = zip(modes, previous.times).map { mode, prior in
-                    let peak = max(prior, lifetime.measure(mode.ticks))
-                    let added = peak - prior
-                    mode.time.increment(by: added / .seconds(1))
-                    (spent.duration > .zero && processors > 0 ? mode.utilization : nil)?.record(added / spent.duration / Double(processors))
-                    return peak
-                }
+                let nextTimes = zip(modes, previous.times).map { mode, prior in max(prior, lifetime.measure(mode.ticks)) }
+                let elapsed = zip(nextTimes, previous.times).map { peak, prior in peak - prior }
+                zip(modes, elapsed).forEach { mode, added in mode.time.increment(by: added / .seconds(1)) }
+                let utilization = spent.duration > .zero && processors > 0 ? elapsed.map { $0 / spent.duration / Double(processors) } : []
+                zip(modes, utilization).forEach { mode, fraction in mode.utilization?.record(fraction) }
                 let nextCounts = zip(counts, previous.counts).map { row, prior in
                     let peak = max(prior, row.total(lifetime))
                     row.counter.increment(by: peak - prior)

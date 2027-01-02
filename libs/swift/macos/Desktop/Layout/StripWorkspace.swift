@@ -16,7 +16,7 @@ public import OrderedCollections
 
 @DefaultedCodable @MemberwiseInit(.public) public struct StripLayoutPolicy: Hashable, Sendable {
     public var axis: LayoutAxis? = nil
-    public var gap: Double? = nil
+    public var gap: CGSize? = nil
     public var columnGap: Double? = nil
     public var minimumColumnWidth: Double = 100
     public var minimumMemberHeight: Double = 60
@@ -84,6 +84,14 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
         case leading
         case center
         case onOverflow
+
+        fileprivate func offset(of track: (start: Double, length: Double), from current: Double, in length: Double) -> Double {
+            switch self {
+            case .leading: track.start
+            case .center: max(0, track.start - max(0, (length - track.length) / 2))
+            case .onOverflow: min(track.start, max(current, track.start + track.length - length))
+            }
+        }
     }
 
     public struct Geometry: Equatable, Sendable {
@@ -164,7 +172,7 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
         return Self(columns: next, viewport: StripViewport(activeColumnIndex: active, offset: viewport.offset, velocity: viewport.velocity), extent: extent)
     }
 
-    // --- [LAYOUT] ----------------------------------------------------------------------
+    // --- [LAYOUT]
 
     public var tracks: [(start: Double, length: Double)] { extent.length > 0 ? columns.map { extent.width(for: $0.width) }.stacked(gap: extent.columnGap) : [] }
 
@@ -181,7 +189,7 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
     public func geometry(reusing solved: Geometry? = nil) -> Geometry { matching(solved) ?? Geometry(self) }
     public func frames(from origin: CGPoint = .zero) -> [WindowID: CGRect] { geometry().frames(from: origin, at: viewport.offset) }
 
-    // --- [VIEWPORT] --------------------------------------------------------------------
+    // --- [VIEWPORT]
 
     public func fitted(to size: CGSize, policy: StripLayoutPolicy? = nil) -> Self {
         let fitted = StripExtent(size: size, policy: policy ?? extent.policy)
@@ -193,24 +201,16 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
 
     public func focusingColumn(_ index: Int? = nil, alignment: Alignment = .onOverflow) -> Self {
         let index = index ?? viewport.activeColumnIndex
-        return track(at: index).map { track in
-            let offset: Double =
-                switch alignment {
-                case .leading: track.start
-                case .center: max(0, track.start - max(0, (extent.length - track.length) / 2))
-                case .onOverflow: min(track.start, max(viewport.offset, track.start + track.length - extent.length))
-                }
-            return scrolling(to: StripViewport(activeColumnIndex: index, offset: offset))
-        } ?? self
+        return track(at: index).map { track in scrolling(to: StripViewport(activeColumnIndex: index, offset: alignment.offset(of: track, from: viewport.offset, in: extent.length))) } ?? self
     }
 
-    public func settling(velocity: Double, dynamics: StripDynamicsPolicy = StripDynamicsPolicy(), reusing solved: Geometry? = nil) -> Self {
-        let velocity = velocity.isFinite ? velocity : 0
-        let resting = viewport.offset + dynamics.deceleration.restingDisplacement(velocity)
+    public func settling(at resting: Double, velocity: Double, alignment: Alignment = .leading, reusing solved: Geometry? = nil) -> Self {
         let tracks = matching(solved)?.tracks ?? self.tracks
         let next = tracks.partitioningIndex { $0.start >= resting }
         let nearest = next > 0 && (next == tracks.endIndex || resting - tracks[next - 1].start <= tracks[next].start - resting) ? next - 1 : next
-        return tracks.element(at: nearest).map { track in scrolling(to: StripViewport(activeColumnIndex: nearest, offset: track.start, velocity: velocity)) } ?? self
+        return tracks.element(at: nearest).map { track in
+            scrolling(to: StripViewport(activeColumnIndex: nearest, offset: alignment.offset(of: track, from: resting, in: extent.length), velocity: velocity))
+        } ?? self
     }
 
     private func aligning(_ index: Int, with other: Self) -> Self {
@@ -218,7 +218,7 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
         return scrolling(to: StripViewport(activeColumnIndex: index, offset: other.viewport.offset + shift, velocity: other.viewport.velocity))
     }
 
-    // --- [FOCUS] -----------------------------------------------------------------------
+    // --- [FOCUS]
 
     public func focusing(_ member: WindowID) -> Self {
         switch location(of: member) {
@@ -235,7 +235,7 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
         }
     }
 
-    // --- [COLUMNS] ---------------------------------------------------------------------
+    // --- [COLUMNS]
 
     public func cyclingColumnWidth(presets: [ProportionalSize]) -> Self {
         activeColumn.flatMap { column in presets.firstIndex(of: column.width).map { index in presets[(index + 1) % presets.count] } ?? presets.first }.map(resizingActiveColumn(to:)) ?? self
@@ -257,7 +257,7 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
         return source == destination ? self : rearranging { columns in columns.insert(columns.remove(at: source), at: destination) }
     }
 
-    // --- [MEMBERS] ---------------------------------------------------------------------
+    // --- [MEMBERS]
 
     public func retaining(_ includes: (WindowID) -> Bool) -> Self { filteringColumns { $0.retaining(includes) } }
 
@@ -320,25 +320,20 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
                 }
             case .centerStack: return self
             case .split(let edge):
-                let destination = shortened
-                let offset = max(0, edge.sign)
-                return switch edge.axis {
-                case axis where destination.columns[id: newColumnID] == nil:
-                    destination.insertingColumn(
-                        StripColumn(members: [source], heights: [source: height], id: newColumnID, width: columns[from.column].width), at: destination.viewport.activeColumnIndex + offset)
-                case axis: self
-                default:
-                    destination.editingActiveColumn { column in
+                let (destination, offset) = (shortened, max(0, edge.sign))
+                let column = StripColumn(members: [source], heights: [source: height], id: newColumnID, width: columns[from.column].width)
+                return edge.axis == axis
+                    ? destination.columns[id: newColumnID] == nil ? destination.insertingColumn(column, at: destination.viewport.activeColumnIndex + offset) : self
+                    : destination.editingActiveColumn { column in
                         column.style = .normal
                         column.activate(source, height: height, at: column.activeMemberIndex + offset)
                     }
-                }
             }
         case (_, _): return self
         }
     }
 
-    public func consuming(_ member: WindowID) -> Self {
+    public func addingToActiveColumn(_ member: WindowID) -> Self {
         switch (activeColumn, location(of: member)) {
         case (let receiver?, let source?) where receiver.heights[member] == nil:
             let height = columns[source.column].heights.values[source.member]
@@ -348,7 +343,7 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
         }
     }
 
-    public func expellingActiveMember(columnID: UUID = UUID()) -> Self {
+    public func movingActiveMemberToNewColumn(columnID: UUID = UUID()) -> Self {
         switch (activeColumn, activeMember) {
         case (let column?, let member?) where column.heights.count > 1 && columns[id: columnID] == nil:
             retaining { candidate in candidate != member }.insertingColumn(
@@ -371,8 +366,11 @@ private struct StripExtent: Hashable, Sendable {
         (length, breadth) = (size[keyPath: axis.length], size[keyPath: axis.opposite.length])
     }
 
-    var gap: Double { policy.gap.map { $0.isFinite ? max(0, $0) : 0 } ?? 0 }
-    var columnGap: Double { policy.columnGap.map { $0.isFinite ? max(0, $0) : gap } ?? gap }
+    var gap: Double { policy.gap?.nonnegative[keyPath: axis.opposite.length] ?? 0 }
+    var columnGap: Double {
+        let spacing = policy.gap?.nonnegative[keyPath: axis.length] ?? 0
+        return policy.columnGap.map { $0.isFinite ? max(0, $0) : spacing } ?? spacing
+    }
 
     func width(for size: ProportionalSize) -> Double {
         let width = size.resolved(in: max(0, length - columnGap), ratios: policy.columnWidthRatios) ?? length

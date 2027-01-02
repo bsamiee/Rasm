@@ -9,18 +9,22 @@ internal import Testing
 
 private enum Field: Hashable, Sendable { case name, age }
 
+@MainActor private final class Person {
+    var name = ""
+    var age = 12
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
-@MainActor final class FormControllerTests {
-    private var name = ""
-    private var age = 12
+@MainActor struct FormControllerTests {
+    private let person = Person()
     private let form = FormController<Field>()
-    private var registrations: [Field: FormRegistration] = [:]
+    private var registrations: [Field: FormRegistration]
 
     init() {
         registrations = [
-            .name: form.register(.name) { [weak self] in FieldRule<String>.nonEmpty().evaluate(self?.name ?? "") },
-            .age: form.register(.age) { [weak self] in FieldRule<Int>.range(18...120).evaluate(self?.age ?? 0) }
+            .name: form.register(.name) { [person] in FieldRule<String>.nonEmpty().evaluate(person.name) },
+            .age: form.register(.age) { [person] in FieldRule<Int>.range(18...120).evaluate(person.age) }
         ]
     }
 
@@ -65,7 +69,7 @@ private enum Field: Hashable, Sendable { case name, age }
     @Test func onlyAValidFormSubmitsAndNeverTwiceAtOnce() async {
         var orders = 0
         let refused = await form.submit { orders += 1 }
-        (name, age) = ("Ada", 36)
+        (person.name, person.age) = ("Ada", 36)
         let accepted = await form.submit {
             orders += 1
             let overlapping = await form.submit { orders += 1 }
@@ -77,7 +81,7 @@ private enum Field: Hashable, Sendable { case name, age }
     }
 
     @Test func anAnswerFromAServerStandsUntilTheFieldChanges() {
-        name = "Ada"
+        person.name = "Ada"
         form.setValidation(.invalid(Text(verbatim: "Taken")), for: .name)
         form.record(.blur, for: .name)
         #expect(form.visibleValidation(for: .name).isInvalid)
@@ -89,7 +93,7 @@ private enum Field: Hashable, Sendable { case name, age }
         expectNoDifference(form.invalidFields, [.age])
     }
 
-    @Test func aFieldLeavesTheFormWithItsRegistration() {
+    @Test mutating func aFieldLeavesTheFormWithItsRegistration() {
         registrations[.age] = nil
         expectNoDifference(form.invalidFields, [.name])
         expectNoDifference(Array(form.fields.keys), [.name])

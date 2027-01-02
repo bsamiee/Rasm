@@ -75,7 +75,7 @@ extension WarpMap {
             AuthoredRecord(effect_plane(width: size.x, height: size.y, source: source, level: Float(level.value)), level.members(at: \.level))
         }
         func cells(_ side: CGFloat) -> SIMD2<UInt32>? {
-            let step = simd_max(SIMD2(repeating: Float(side)), frame.pixelSize.extent)
+            let step = pointwiseMax(SIMD2(repeating: Float(side)), frame.pixelSize.extent)
             let size = (frame.bounds.size.extent / step).rounded(.up)
             return switch (UInt32(exactly: size.x), UInt32(exactly: size.y)) {
             case (let x?, let y?) where side.isFinite && x > 0 && y > 0: SIMD2(x, y)

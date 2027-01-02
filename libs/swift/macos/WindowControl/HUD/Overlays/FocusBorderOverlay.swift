@@ -3,10 +3,13 @@ public import Color
 internal import Containers
 public import CoreGraphics
 public import Desktop
+internal import Dispatch
 public import Effects
 internal import EffectsLayout
-internal import Encoding
+public import Encoding
+internal import Foundation
 internal import Interface
+internal import MacOSSPI
 internal import MemberwiseInit
 internal import ParametersLayout
 internal import QuartzCore
@@ -71,8 +74,7 @@ public enum FocusBorderAlignment: String, CaseIterable, Codable, Sendable {
     public var sheenWidth: Float = 0.2
     public var animationSpeed: Float = 1
     public var cyclesPerSecond: Float? = nil
-    @Init(.public) private var framesPerSecond: Float = 30
-    @Init(.public) private var minimumFramesPerSecond: Float = 15
+    public var frameRate: ClosedRange<Float> = 15...30
     public var phaseInTurns: Float? = nil
     public var colorRamp: ColorGradient? = nil
     public var dashPattern: DashPattern? = nil
@@ -81,41 +83,25 @@ public enum FocusBorderAlignment: String, CaseIterable, Codable, Sendable {
     public var softRimThicknessMultiplier: CGFloat = 0.5
     public var softRim = false
 
-    @Init(.public) private var tabbedRail = false
-    @Init(.public) private var stackedRail = false
-    @Init(.public) private var railWidth: Float = 3
-    @Init(.public) private var railOffset: Float = 0
-    @Init(.public) private var railSpan: Float = 0
+    public enum Rail: Codable, Equatable, Sendable {
+        case tabs
+        case segment(ClosedRange<Float>)
+    }
 
-    public var fadeDuration: CFTimeInterval = 0.14
+    public var rails: [Direction: Rail] = [:]
+    public var railWidth: Float = 3
+
+    @Init @Seconds public var fadeDuration: Duration = .milliseconds(140)
     public var prefersLayer = true
     public var ignoresScreenCapture = true
 
-    public var frameRate: ClosedRange<Float> {
-        get {
-            let (minimum, maximum) = normalizedRates
-            return min(minimum, maximum)...maximum
-        }
-        set { (minimumFramesPerSecond, framesPerSecond) = (newValue.lowerBound, newValue.upperBound) }
-    }
-
-    public var rails: (tabbed: Bool, stacked: Bool, width: Float, offset: Float, span: Float) {
-        get { (tabbedRail, stackedRail, railWidth, railOffset, railSpan) }
-        set { (tabbedRail, stackedRail, railWidth, railOffset, railSpan) = newValue }
-    }
-
-    private var normalizedRates: (minimum: Float, maximum: Float) {
-        let limits = Float(1) ... .greatestFiniteMagnitude
-        return (minimumFramesPerSecond.clamped(to: limits, fallback: Self().minimumFramesPerSecond), framesPerSecond.clamped(to: limits, fallback: Self().framesPerSecond))
-    }
-
     mutating func clamp() {
-        (thickness, haloThicknessMultiplier, haloExtentMultiplier, softRimThicknessMultiplier, hdrBoost, animationSpeed, railWidth, railSpan, fadeDuration) = clampedHUDMetrics(
-            thickness, haloThicknessMultiplier, haloExtentMultiplier, softRimThicknessMultiplier, hdrBoost, animationSpeed, railWidth, railSpan, fadeDuration)
-        (minimumFramesPerSecond, framesPerSecond) = normalizedRates
+        (thickness, haloThicknessMultiplier, haloExtentMultiplier, softRimThicknessMultiplier, hdrBoost, animationSpeed, railWidth) = clampedHUDMetrics(
+            thickness, haloThicknessMultiplier, haloExtentMultiplier, softRimThicknessMultiplier, hdrBoost, animationSpeed, railWidth)
+        fadeDuration = max(.zero, fadeDuration)
+        frameRate = frameRate.clamped(to: 1 ... .greatestFiniteMagnitude)
         glowRadius = glowRadius.finiteLength
         sheenWidth = sheenWidth.clamped(to: 0...1, fallback: Self().sheenWidth)
-        railOffset = railOffset.isFinite ? railOffset : 0
     }
 }
 
@@ -188,20 +174,27 @@ extension FocusBorderConfiguration {
     }
 
     private func railStyles(around window: WindowSnapshot) -> [LayerStyle] {
-        let rail = rails
-        let start = Double(rail.offset.clamped(to: 0...1, fallback: 0))
-        let isGrouped = rail.tabbed && window.tabGroupID != nil && rail.span == 0
-        let end: Double = isGrouped ? 1 : min(Double(rail.offset + rail.span), 1)
         let outline = OverlayOutline(size: window.frame.size, radii: cornerRadii ?? window.cornerRadii)
-        let isShown = end > start && rail.width > 0
-        let top: (SwiftUI.Edge, Double)? = isShown && rail.tabbed ? (.top, Double(window.frame.width)) : nil
-        let leading: (SwiftUI.Edge, Double)? = isShown && rail.stacked && !isGrouped ? (.leading, Double(window.frame.height)) : nil
         let color = (secondaryColor ?? primaryColor).map { EffectColor($0) } ?? .theme(.accent)
-        return [top, leading].compactMap(\.self).map { edge, length -> LayerStyle in
+        return Direction.allCases.compactMap { direction -> LayerStyle? in
+            let range: ClosedRange<Float> =
+                switch rails[direction] {
+                case .tabs? where window.tabGroupID != nil: 0...1
+                case .segment(let span)?: span.clamped(to: 0...1)
+                case .tabs?, nil: 0...0
+                }
+            let edge: SwiftUI.Edge =
+                switch direction {
+                case .up: .top
+                case .down: .bottom
+                case .left: .leading
+                case .right: .trailing
+                }
+            let length = Double(window.frame.size[keyPath: direction.axis.opposite.length])
             var line = effect_layer_line.solid
-            (line.part, line.place) = (outline.part(of: edge, over: (start * length)...(end * length)), alignment.side * Float(thickness) / 2)
+            (line.part, line.place) = (outline.part(of: edge, over: (Double(range.lowerBound) * length)...(Double(range.upperBound) * length)), alignment.side * Float(thickness) / 2)
             line.light *= 1 + hdrBoost
-            return .stroke(RegionLine(line, thickness: CGFloat(rail.width), side: -1), color: color)
+            return railWidth > 0 && range.lowerBound < range.upperBound ? .stroke(RegionLine(line, thickness: CGFloat(railWidth), side: -1), color: color) : nil
         }
     }
 }
@@ -217,6 +210,13 @@ extension FocusBorderConfiguration {
             case .panels(_, let windows, let canvas): windows.first.flatMap { id, window in window.windowNumber == Int(id) ? canvas : nil }
             }
         }
+
+        var host: OverlaySurface? {
+            switch self {
+            case .layer(let host, _): host
+            case .panels: nil
+            }
+        }
     }
 
     @MainActor private struct Target {
@@ -226,23 +226,24 @@ extension FocusBorderConfiguration {
         let displays: [Display]
         let accent: PerceptualColor?
         let ignoresScreenCapture: Bool
-        var presentation: Presentation?
+        var presentation: Presentation
 
         func record() throws(WindowServerError) -> WindowRecord { try WindowServerSession.confirm(window, in: connection.window(id: window.id.rawValue, reading: [])) }
     }
 
-    private let logger = Logger(subsystem: "WindowControl", category: "FocusBorder")
+    private let logger = Logger(subsystem: String(reflecting: WindowController.self), category: "FocusBorder")
     private var configuration: FocusBorderConfiguration
     private let appearance: OverlayAppearance
-    private let capabilities: Set<OverlayCapability>
+    private let capabilities: Set<CACapability>
     private let panels: OverlayPanels<FocusBorderSurface>
     private let lost: @MainActor () -> Void
     private var target: Target?
     private var movement: FramePacer?
+    private let frames = DispatchSource.makeUserDataAddSource(queue: .main)
     private var appearanceObservers: [NotificationCenter.ObservationToken] = []
 
     init(
-        configuration: FocusBorderConfiguration = FocusBorderConfiguration(), appearance: OverlayAppearance = .standard, capabilities: Set<OverlayCapability> = OverlaySurface.capabilities,
+        configuration: FocusBorderConfiguration = FocusBorderConfiguration(), appearance: OverlayAppearance = .standard, capabilities: Set<CACapability> = OverlaySurface.capabilities,
         host: PanelHost = .live, lost: @escaping @MainActor () -> Void = {}
     ) {
         self.lost = lost
@@ -251,6 +252,8 @@ extension FocusBorderConfiguration {
         self.appearance = appearance
         self.capabilities = capabilities
         panels = OverlayPanels { SurfacePanel(profile: .hudOverlay(), theme: appearance.theme ?? .system, host: host) }
+        frames.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.follow() } }
+        frames.activate()
         let workspace = NSWorkspace.shared
         appearanceObservers = [
             workspace.notificationCenter.addObserver(of: workspace, for: .accessibilityDisplayOptionsDidChange) { [weak self] _ in self?.refreshAppearance() },
@@ -271,13 +274,12 @@ extension FocusBorderConfiguration {
     }
 
     func show(_ window: WindowSnapshot, on connection: ServerConnection, displays: [Display], accent: PerceptualColor? = nil) throws(WindowServerError) {
-        let attached = displays.filter(\.canPresent)
+        let attached = displays.filter(\.configuration.canPresent)
         switch attached[id: window.displayID] {
         case nil: invalidate()
         case let display?:
-            var next = Target(window: window, connection: connection, display: display, displays: attached, accent: accent, ignoresScreenCapture: configuration.ignoresScreenCapture)
-            let scales = attached.lazy.filter { $0.bounds.intersects(window.frame) }.map(\.drawingScale)
-            var environment = appearance.environment(scale: scales.max() ?? display.drawingScale)
+            let scales = attached.lazy.filter { $0.bounds.intersects(window.frame) }.map(\.effectiveScale)
+            var environment = appearance.environment(scale: scales.max() ?? display.effectiveScale)
             environment.themeAccent = accent.map(AdaptiveColor.init(uniform:))
             environment.renderActivity = environment.renderActivityPolicy.activity(under: PowerMonitor.shared.load())
             let colored = configuration.colored(accent: accent, in: environment)
@@ -285,18 +287,21 @@ extension FocusBorderConfiguration {
             switch (target, drawing) {
             case (_, nil): hide(animated: false)
             case (let prior?, _) where prior.connection !== connection || !prior.window.matches(window) || prior.display != display || !display.configuration.isCurrentAttachment: hide(animated: false)
-            default: break
+            case (.some, .some), (nil, .some): break
             }
             do throws(WindowServerError) {
-                next.presentation = try drawing.map { drawing throws(WindowServerError) in
-                    let level = try next.record().level
+                target = try drawing.map { drawing throws(WindowServerError) in
+                    let level = try WindowServerSession.confirm(window, in: connection.window(id: window.id.rawValue, reading: [])).level
                     try WindowServerError.require(!display.isRetired, .cancelled)
-                    return switch layered(drawing, around: window, level: level, in: environment) {
-                    case let layer?: layer
-                    case nil: try present(drawing, for: next, level: level)
-                    }
+                    let presentation =
+                        switch layered(drawing, around: window, level: level, in: environment) {
+                        case let layer?: layer
+                        case nil: try present(drawing, of: window, on: display, among: attached, over: connection, level: level)
+                        }
+                    return Target(
+                        window: window, connection: connection, display: display, displays: attached, accent: accent, ignoresScreenCapture: configuration.ignoresScreenCapture,
+                        presentation: presentation)
                 }
-                target = next
             } catch {
                 invalidate()
                 throw error
@@ -306,23 +311,22 @@ extension FocusBorderConfiguration {
 
     func hide(animated: Bool = true) {
         movement = nil
-        switch target.take()?.presentation {
-        case .layer(let host, _) where animated: host.fade(to: 0, lasting: fadeDuration)
-        case .layer, .panels, nil: ()
-        }
+        target.take()?.presentation.host?.fade(to: 0, lasting: animated ? fadeDuration : .zero)
         panels.dismiss(animated: animated)
     }
+
+    func remove(_ departed: Set<CGWindowID>) { departed.lazy.filter { [id = target?.window.id.rawValue] in $0 == id }.forEach { _ in invalidate() } }
 
     private func redraw() throws(WindowServerError) {
         switch target {
         case let current? where current.display.configuration.isCurrentAttachment: try show(current.window, on: current.connection, displays: current.displays, accent: current.accent)
         case .some: invalidate()
-        case nil: ()
+        case nil: return
         }
     }
 
-    private var fadeDuration: CFTimeInterval {
-        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? min(configuration.fadeDuration, (appearance.theme ?? .system).motion.reducedDuration) : configuration.fadeDuration
+    private var fadeDuration: Duration {
+        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? min(configuration.fadeDuration, .seconds((appearance.theme ?? .system).motion.reducedDuration)) : configuration.fadeDuration
     }
 
     private func invalidate() {
@@ -337,11 +341,11 @@ extension FocusBorderConfiguration {
     @discardableResult func follows(_ window: WindowSnapshot) -> Bool {
         movement =
             switch target {
-            case let current? where current.presentation != nil && current.window.matches(window) && current.display.id == window.displayID && current.display.configuration.isCurrentAttachment:
+            case let current? where current.window.matches(window) && current.display.id == window.displayID && current.display.configuration.isCurrentAttachment:
                 movement
                     ?? current.display.id.screen.map { screen in
-                        let pacer = FramePacer { [weak self] _ in self?.follow() }
-                        pacer.attach(to: screen)
+                        let pacer = FramePacer { [frames] _ in frames.add(data: 1) }
+                        pacer.attach(to: .screen(screen))
                         return pacer
                     }
             case .some, nil: nil
@@ -349,11 +353,19 @@ extension FocusBorderConfiguration {
         return movement != nil
     }
 
+    func follow(_ id: CGWindowID) {
+        switch target {
+        case let held? where held.window.id.rawValue == id: follows(held.window)
+        case .some: return
+        case nil: movement = nil
+        }
+    }
+
     func place(_ frame: CGRect, alongside operations: [WindowTransactionOperation], on connection: ServerConnection) throws(WindowServerError) {
         do throws(WindowServerError) {
-            switch (target, target?.presentation) {
-            case (let current?, let presentation?) where current.connection === connection && (current.window.frame != frame || current.display.isRetired):
-                let (previous, display) = (current.window.frame, current.display)
+            switch target {
+            case let current? where current.connection === connection && (current.window.frame != frame || current.display.isRetired):
+                let (previous, display, presentation) = (current.window.frame, current.display, current.presentation)
                 let moved = presentation.canvas.flatMap { canvas -> CGRect? in
                     let shifted = canvas.offsetBy(dx: frame.minX - previous.minX, dy: frame.minY - previous.minY)
                     return previous.size == frame.size && display.configuration.isCurrentAttachment && display.bounds.contains(canvas) && display.bounds.contains(shifted) ? shifted : nil
@@ -369,14 +381,11 @@ extension FocusBorderConfiguration {
                     case let destination? where display.configuration.isCurrentAttachment && destination.configuration.isCurrentAttachment:
                         let window = current.window.with { ($0.frame, $0.displayID) = (frame, destination.id) }
                         try show(window, on: connection, displays: current.displays, accent: current.accent)
-                        return
-                    default:
-                        invalidate()
-                        return
+                    case .some, nil: invalidate()
                     }
                 }
                 target?.window.frame = frame
-            default: try connection.performTransaction(operations)
+            case .some, nil: try connection.performTransaction(operations)
             }
         } catch where target?.connection === connection {
             invalidate()
@@ -387,51 +396,52 @@ extension FocusBorderConfiguration {
     private func follow() {
         do throws(WindowServerError) {
             switch target {
+            case _ where movement == nil: return
             case let current? where current.display.configuration.isCurrentAttachment:
                 switch try current.record().bounds {
                 case current.window.frame: movement = nil
-                case let frame where frame.isFiniteNonEmpty: try place(frame, alongside: [], on: current.connection)
-                default: invalidate()
+                case let frame: try frame.isFiniteNonEmpty ? place(frame, alongside: [], on: current.connection) : invalidate()
                 }
             case .some: invalidate()
             case nil: movement = nil
             }
         } catch {
             logger.debug("Focus border movement unavailable: \(String(describing: error), privacy: .public)")
-            switch target {
-            case .some: invalidate()
-            case nil: break
-            }
+            invalidate()
         }
     }
 
     // --- [PANELS] ----------------------------------------------------------------------
 
-    private func present(_ drawing: FocusBorderDrawing, for next: Target, level: Int32) throws(WindowServerError) -> Presentation {
-        let parts = next.displays.compactMap { display -> (display: Display, frame: CGRect)? in
-            let margin = appearance.overscan(pixelLength: max(0, 1 / display.drawingScale - 1 / drawing.scale))
+    private func present(
+        _ drawing: FocusBorderDrawing, of window: WindowSnapshot, on display: Display, among displays: [Display], over connection: ServerConnection, level: Int32
+    ) throws(WindowServerError) -> Presentation {
+        let parts = displays.compactMap { display -> (display: Display, frame: CGRect)? in
+            let margin = appearance.overscan(pixelLength: max(0, 1 / CGFloat(display.effectiveScale) - 1 / drawing.scale))
             let frame = drawing.canvas.insetBy(dx: -margin, dy: -margin).intersection(display.bounds)
             return frame.isFiniteNonEmpty ? (display, frame) : nil
         }
         var profile = PanelProfile.hudOverlay(level: NSWindow.Level(rawValue: Int(level)))
-        profile.transition = SurfaceTransitionConfiguration(openDuration: configuration.fadeDuration, closeDuration: configuration.fadeDuration, closedScale: 1, curve: .easeInOut)
+        let fade = configuration.fadeDuration / .seconds(1)
+        profile.transition = SurfaceTransitionConfiguration(openDuration: fade, closeDuration: fade, closedScale: 1, curve: .easeInOut)
         let shown = panels.show(parts, as: profile) { part in FocusBorderSurface(drawing: drawing, part: part) }
         try WindowServerError.require(!shown.isEmpty && shown.count == parts.count, .noBackingStore)
-        let samePolicy = target?.ignoresScreenCapture == next.ignoresScreenCapture
+        let ignored = configuration.ignoresScreenCapture
+        let samePolicy = target?.ignoresScreenCapture == ignored
         let windows = try shown.map { panel throws(WindowServerError) -> (CGWindowID, SurfacePanelWindow) in
-            let window = try WindowServerError.require(panel.panelWindow, or: .noBackingStore)
-            let id = CGWindowID(exactly: window.windowNumber) ?? kCGNullWindowID
+            let host = try WindowServerError.require(panel.panelWindow, or: .noBackingStore)
+            let id = CGWindowID(exactly: host.windowNumber) ?? kCGNullWindowID
             try WindowServerError.require(id != kCGNullWindowID, .noBackingStore)
             switch target?.presentation {
-            case .panels(level, let ordered, _) where samePolicy && ordered[id] === window && target?.window.stackingOrder == next.window.stackingOrder: return (id, window)
-            case .panels(_, let ordered, _) where samePolicy && ordered[id] === window: break
-            default: try next.connection.setWindowCaptureIgnored(next.ignoresScreenCapture, for: id)
+            case .panels(level, let ordered, _) where samePolicy && ordered[id] === host && target?.window.stackingOrder == window.stackingOrder: return (id, host)
+            case .panels(_, let ordered, _) where samePolicy && ordered[id] === host: break
+            case .layer, .panels, nil: try connection.setWindowCaptureIgnored(ignored, for: id)
             }
-            window.order(.above, relativeTo: Int(next.window.id.rawValue))
-            return (id, window)
+            host.order(.above, relativeTo: Int(window.id.rawValue))
+            return (id, host)
         }
-        let whole = parts.count == 1 && parts.first?.display == next.display && parts.first?.frame == drawing.canvas
-        let canvas = whole && capabilities.contains(.windowMove) ? next.display.placement(of: drawing.canvas)?.quartz : nil
+        let whole = parts.count == 1 && parts.first?.display == display && parts.first?.frame == drawing.canvas
+        let canvas = whole && capabilities.contains(.windowMove) ? display.placement(of: drawing.canvas)?.quartz : nil
         return .panels(level: level, windows: Dictionary(windows, uniquingKeysWith: { _, last in last }), canvas: canvas)
     }
 
@@ -458,10 +468,7 @@ extension FocusBorderConfiguration {
                 let ignoringCapture = configuration.ignoresScreenCapture
                 switch target?.presentation {
                 case .layer(let host, let line):
-                    switch target {
-                    case let current? where current.ignoresScreenCapture != ignoringCapture: try host.setIgnoreForScreenCapture(ignoringCapture)
-                    case .some, nil: ()
-                    }
+                    try host.setIgnoreForScreenCapture(ignoringCapture)
                     try host.updateFrame(drawing.canvas, backingScale: drawing.scale, alongside: ordering(host.windowID))
                     return draw(line, on: host)
                 case .panels, nil:
@@ -513,18 +520,19 @@ struct FocusBorderSurface: View {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension OverlaySurface {
-    fileprivate func fade(to opacity: Float, lasting duration: CFTimeInterval, from initial: Float? = nil) {
+    fileprivate func fade(to opacity: Float, lasting duration: Duration, from initial: Float? = nil) {
         let key = #keyPath(CALayer.opacity)
         let start = initial ?? layer.presentation()?.opacity ?? layer.opacity
         CATransaction.withoutActions {
             layer.opacity = opacity
-            switch duration {
-            case let duration where duration > 0 && start != opacity:
+            switch start {
+            case _ where duration > .zero && start != opacity:
                 let animation = CABasicAnimation(keyPath: key)
-                (animation.fromValue, animation.toValue, animation.duration, animation.timingFunction) = (start, opacity, duration, CAMediaTimingFunction(name: .easeInEaseOut))
+                (animation.fromValue, animation.toValue, animation.duration) = (start, opacity, duration / .seconds(1))
+                animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
                 CATransaction.setCompletionBlock(opacity == 0 ? { withExtendedLifetime(self) {} } : nil)
                 layer.add(animation, forKey: key)
-            default: layer.removeAnimation(forKey: key)
+            case _: layer.removeAnimation(forKey: key)
             }
         }
     }

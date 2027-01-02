@@ -39,6 +39,13 @@ struct HexTests {
 }
 
 struct RawSpanTests {
+    @Test func wordsAndIdentifiersKeepTheirWireByteOrder() {
+        let expected = UUID(uuidString: "00010203-0405-0607-0809-0A0B0C0D0E0F")
+        expectNoDifference(UUID(high: 0x0001_0203_0405_0607, low: 0x0809_0A0B_0C0D_0E0F), expected)
+        expectNoDifference(UInt16(0x0123).bytes(.bigEndian), [1, 35])
+        expectNoDifference(UInt32(0x0123_4567).bytes(.littleEndian), [103, 69, 35, 1])
+    }
+
     @Test(arguments: [(0, 0x0000_0201), (1, 0x0000_0002), (2, nil), (-1, nil), (Int.min, nil), (Int.max, nil), (nil, nil)] as [(Int?, UInt32?)]) func loadsAValueInsideItsBytes(
         offset: Int?, expected: UInt32?
     ) {

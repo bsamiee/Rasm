@@ -3,6 +3,7 @@ internal import Carbon.HIToolbox
 internal import Concurrency
 @unsafe @preconcurrency internal import CoreFoundation
 public import CoreGraphics
+internal import Encoding
 public import Foundation
 internal import Host
 internal import OrderedCollections
@@ -26,7 +27,7 @@ public struct KeyboardLayout: Equatable, Sendable {
         }
     }
 
-    public struct InputSource: Equatable, Sendable {
+    public struct InputSource: Codable, Hashable, Sendable {
         public let id: String
         public let modeID: String?
         public let localizedName: String?
@@ -34,6 +35,8 @@ public struct KeyboardLayout: Equatable, Sendable {
 
         @MainActor public static var current: Self? { unsafe TISCopyCurrentKeyboardInputSource()?.takeRetainedValue().identity }
         @MainActor public static var selectable: [Self] { enabled().compactMap { $0.identity } }
+
+        @MainActor public static func source(id: String) -> Self? { enabled(id: id).first?.identity }
 
         @MainActor private static func enabled(id: String? = nil) -> [TISInputSource] {
             var filter: [String: Any] = [kTISPropertyInputSourceCategory as String: kTISCategoryKeyboardInputSource as String, kTISPropertyInputSourceIsSelectCapable as String: true]
@@ -45,10 +48,8 @@ public struct KeyboardLayout: Equatable, Sendable {
 
         @MainActor public func select() throws(KeyboardError) {
             let enabled = Self.enabled(id: id).first { input in input[property: kTISPropertyInputModeID] as? String == modeID }
-            switch enabled.map({ input in TISSelectInputSource(input) }) ?? OSStatus(paramErr) {
-            case noErr: ()
-            case let status: throw .inputSource(id: id, status)
-            }
+            let status = enabled.map { TISSelectInputSource($0) } ?? OSStatus(paramErr)
+            try KeyboardError.require(status == noErr, .inputSource(id: id, status))
         }
     }
 
@@ -205,10 +206,7 @@ public struct KeyboardLayout: Equatable, Sendable {
         private var cursor: Int?
 
         mutating func direct(_ character: Character, in layout: KeyboardLayout, layer: UInt32, foldingCase: Bool) -> Stroke? {
-            switch cursor {
-            case nil: expand(nil, in: layout, layer: layer)
-            case .some: break
-            }
+            populate(in: layout, layer: layer)
             func stroke(_ text: String) -> Stroke? { entries[Translation(text: text, deadKey: nil)].flatMap { entry in entry.parent == nil ? entry.stroke : nil } }
             let text = String(character)
             let lower = foldingCase ? character.lowercased() : text
@@ -216,20 +214,23 @@ public struct KeyboardLayout: Equatable, Sendable {
         }
 
         mutating func typing(_ character: Character, in layout: KeyboardLayout) -> [Stroke]? {
-            switch direct(character, in: layout, layer: 0, foldingCase: false) {
-            case let stroke?: return [stroke]
-            case nil: break
-            }
+            populate(in: layout, layer: 0)
             let target = Translation(text: String(character), deadKey: nil)
-            while entries[target] == nil, let start = cursor, start < entries.count {
-                switch entries.keys[start...].firstIndex(where: { $0.deadKey != nil }) {
-                case let next?: expand(next, in: layout, layer: 0)
-                case nil: cursor = entries.count
-                }
-            }
-            return entries.index(forKey: target).map { last in
-                let steps = entries.values
+            var paths = self
+            defer { self = paths }
+            let steps = sequence(state: ()) { _ -> Int? in paths.cursor.flatMap { start in paths.entries.keys[start...].firstIndex { $0.deadKey != nil } } }
+            steps.lazy.prefix { _ in paths.entries[target] == nil }.forEach { paths.expand($0, in: layout, layer: 0) }
+            paths.cursor = paths.entries[target] == nil ? paths.entries.count : paths.cursor
+            return paths.entries.index(forKey: target).map { last in
+                let steps = paths.entries.values
                 return sequence(first: last, next: { steps[$0].parent }).lazy.map { steps[$0].stroke }.reversed()
+            }
+        }
+
+        private mutating func populate(in layout: KeyboardLayout, layer: UInt32) {
+            switch cursor {
+            case nil: expand(nil, in: layout, layer: layer)
+            case .some: return
             }
         }
 

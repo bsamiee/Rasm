@@ -1,3 +1,4 @@
+internal import AppKit
 internal import Carbon.OpenScripting
 internal import Concurrency
 public import CoreServices.AE
@@ -228,7 +229,7 @@ extension Permission.Status {
             switch self {
             case .granted: nil
             case .denied, .restricted: .notPermitted(AppleEventStatus(OSStatus(errAEEventNotPermitted)))
-            case .notDetermined: .notPermitted(AppleEventStatus(OSStatus(errAEEventWouldRequireUserConsent)))
+            case .notDetermined, .awaitingApproval, .indeterminate, .limited: .notPermitted(AppleEventStatus(OSStatus(errAEEventWouldRequireUserConsent)))
             case .unavailable: .system(.notSupported)
             }
         try refusal?.raise()
@@ -236,6 +237,14 @@ extension Permission.Status {
 }
 
 extension RunningApplication {
+    public var automation: Permission {
+        .appleEvents(
+            to: application.bundleIdentifier ?? displayName, reading: .awaited { await Result { () async throws(ApplicationError) in try await automationStatus() }.success ?? .unavailable },
+            request: { () async throws(PrivacyError) in
+                do throws(ApplicationError) { _ = try await automationStatus(prompting: true) } catch .cancelled { throw .cancelled } catch { throw .request(error as NSError) }
+            })
+    }
+
     public func automationStatus(
         eventClass: AEEventClass = AEEventClass(typeWildCard), eventID: AEEventID = AEEventID(typeWildCard), prompting: Bool = false, by deadline: ContinuousClock.Instant? = nil
     ) async throws(ApplicationError) -> Permission.Status {
@@ -248,7 +257,7 @@ extension RunningApplication {
                 }
                 let access = try Permission.Status(automation: status)
                 try requireLive()
-                return Permission.appleEvents.restricting(access)
+                return access
             })
     }
 }

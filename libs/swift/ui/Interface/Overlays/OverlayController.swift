@@ -1,6 +1,7 @@
 internal import Accessibility
 internal import Algorithms
-internal import AppKit
+public import AppKit
+internal import CasePathsCore
 internal import Clocks
 internal import Concurrency
 internal import ConcurrencyExtras
@@ -8,6 +9,7 @@ internal import DequeModule
 public import Foundation
 internal import IdentifiedCollections
 internal import Observation
+internal import Pointer
 public import SwiftUI
 internal import Tagged
 
@@ -17,10 +19,10 @@ internal import Tagged
     struct Card: Identifiable, Equatable {
         let id: Overlay.Presentation.ID
         let slot: Tagged<OverlaySchedule.Slot, UUID>
-        let lane: Overlay.Lane
+        let queue: Overlay.Queue
         let placement: UnitPoint
         let isBlocked: Bool
-        let handoff: Overlay.Handoff?
+        let replacementTransition: Overlay.ReplacementTransition?
         let isLeaving: Bool
         let panel: Overlay.Presentation.ID?
     }
@@ -31,14 +33,14 @@ internal import Tagged
         let takesClicks: Bool
     }
 
-    @Observable fileprivate final class LaneContents { var presentations: [Overlay.Presentation] = [] }
+    @Observable fileprivate final class QueueContents { var presentations: [Overlay.Presentation] = [] }
 
     private(set) var host = OverlaySchedule.Host()
     private(set) var cards: [Card] = []
     private(set) var modal: Overlay.Presentation.ID?
     private(set) var backdrop: Backdrop?
     private(set) var consumesEscape = false
-    private(set) var heldBack: [Overlay.Lane.ID: Int] = [:]
+    private(set) var heldBack: [Overlay.Queue.ID: Int] = [:]
 
     @ObservationIgnored let scope = WindowScope()
     @ObservationIgnored let canvas = ScreenAnchor()
@@ -50,13 +52,14 @@ internal import Tagged
     @ObservationIgnored private var questions: [UUID: (root: UUID?, cancel: @MainActor () -> Void)] = [:]
     @ObservationIgnored private var schedule = OverlaySchedule()
     @ObservationIgnored private var presentations: [Overlay.Presentation.ID: Overlay.Presentation] = [:]
-    @ObservationIgnored private var lanes: [Overlay.Lane.ID: LaneContents] = [:]
+    @ObservationIgnored private var queues: [Overlay.Queue.ID: QueueContents] = [:]
     @ObservationIgnored private let panels: OverlayPanels
     @ObservationIgnored private var mounted: [Overlay.Presentation.ID: Bool] = [:]
     @ObservationIgnored private(set) var cardFrames: [Overlay.Presentation.ID: CGRect] = [:]
     @ObservationIgnored var onCardsMoved: (@MainActor () -> Void)?
     @ObservationIgnored var onUnhandledEscape: (@MainActor () -> Bool)?
     @ObservationIgnored weak var presentingController: OverlayController?
+    @ObservationIgnored private let currentEvent: @MainActor () -> NSEvent?
     @ObservationIgnored private let inputsPerTurn: Int
     @ObservationIgnored private var inbox: Deque<OverlaySchedule.Input>?
     @ObservationIgnored private var wake: (deadline: Duration, task: Task<Void, any Error>)?
@@ -65,12 +68,22 @@ internal import Tagged
     @ObservationIgnored private let epoch: AnyClock<Duration>.Instant
     @ObservationIgnored let panelHost: PanelHost
 
-    public init(clock: any Clock<Duration> = ContinuousClock(), host panelHost: PanelHost = .live, inputsPerTurn: Int = 256) {
+    public init(
+        clock: any Clock<Duration> = ContinuousClock(), host panelHost: PanelHost = .live, inputsPerTurn: Int = 256, panelTheme: Theme? = nil,
+        currentEvent: @escaping @MainActor () -> NSEvent? = { NSApp.currentEvent }
+    ) {
+        self.currentEvent = currentEvent
         self.inputsPerTurn = max(1, inputsPerTurn)
         self.clock = clock.timeline
         epoch = self.clock.now
         self.panelHost = panelHost
-        panels = OverlayPanels { [clock = self.clock] in OverlayController(clock: clock, host: panelHost, inputsPerTurn: inputsPerTurn) }
+        panels = OverlayPanels { [clock = self.clock] in OverlayController(clock: clock, host: panelHost, inputsPerTurn: inputsPerTurn, currentEvent: currentEvent) }
+        root = panelTheme.map { theme in
+            let source = UUID()
+            scope.capture(theme, at: \.theme, by: source)
+            enter { ($0.isAttached, $0.exposure) = (true, .visible(acceptsInput: true, activity: .active)) }
+            return source
+        }
     }
 
     isolated deinit {
@@ -82,7 +95,7 @@ internal import Tagged
         Task { @MainActor [presentations, broadcast] in
             presentations.values.forEach { presentation in
                 let reason = presentation.phase.endReason ?? .ownerReleased
-                broadcast.yield(.finished(presentation.id, in: presentation.overlay.lane, reason))
+                broadcast.yield(.finished(presentation.id, in: presentation.overlay.queue, reason))
                 presentation.enter(.finished(reason))
             }
             broadcast.finish()
@@ -99,22 +112,22 @@ internal import Tagged
     }
 
     var pressOrigin: CGPoint? {
-        let press = NSApp.currentEvent.flatMap { event in event.window === canvas.window ? event.press(at: panelHost.uptime()) : nil }
+        let press = currentEvent().flatMap { event in event.window === canvas.window ? event.press(at: panelHost.uptime()) : nil }
         return canvas.frame.flatMap { frame in press.map { point in CGPoint(x: point.x - frame.minX, y: frame.maxY - point.y) } }
     }
 
-    public subscript(lane: Overlay.Lane) -> Overlay.Lane {
-        get { schedule.configured(lane) }
+    public subscript(queue: Overlay.Queue) -> Overlay.Queue {
+        get { schedule.configured(queue) }
         set { send(.configure(newValue)) }
     }
 
-    public func presentations(in lane: Overlay.Lane) -> [Overlay.Presentation] {
-        switch lanes[lane.id] {
+    public func presentations(in queue: Overlay.Queue) -> [Overlay.Presentation] {
+        switch queues[queue.id] {
         case let contents?: return contents.presentations
         case nil:
-            let contents = LaneContents()
-            contents.presentations = requests.compactMap { $0.overlay.lane.id == lane.id ? presentations[$0.id] : nil }
-            lanes[lane.id] = contents
+            let contents = QueueContents()
+            contents.presentations = requests.compactMap { $0.overlay.queue.id == queue.id ? presentations[$0.id] : nil }
+            queues[queue.id] = contents
             return contents.presentations
         }
     }
@@ -153,20 +166,24 @@ internal import Tagged
         return await Overlay.Reply<Output>(presentation: presentation).value()
     }
 
-    public func reserve(_ lane: Overlay.Lane, priority: Int = 0) -> Overlay.Hold {
-        let reservation = Overlay.Reservation(lane: lane, priority: priority)
+    public func reserve(_ queue: Overlay.Queue, priority: Int = 0) -> Overlay.Hold {
+        let reservation = Overlay.Reservation(queue: queue, priority: priority)
         send(.reserve(reservation))
         return Overlay.Hold(reservation) { [weak self] id in self?.send(.release(id)) }
     }
 
     private func submit(_ presentation: Overlay.Presentation, replacing previous: Overlay.Presentation?, from origin: Overlay.Presentation?, animated: Bool = true) {
-        presentations[presentation.id] = presentation
-        send(.submit(.init(id: presentation.id, presentation.overlay, replaces: previous?.id, parent: parent(origin), animated: animated, announces: presentation.announces)))
+        switch presentation.overlay.placement {
+        case .window where root != nil && hostWindow == nil && !schedule.isInvalidated: presentation.enter(.finished(.placementUnavailable))
+        case .window, .panel, .inline:
+            presentations[presentation.id] = presentation
+            send(.submit(.init(id: presentation.id, presentation.overlay, replaces: previous?.id, parent: parent(origin), animated: animated, announces: presentation.announces)))
+        }
     }
 
     // --- [DISMISSING]
 
-    public func dismiss(_ reach: Overlay.Reach = .everything, in lane: Overlay.Lane? = nil, animated: Bool = true) { send(.dismissAll(reach, in: lane?.id, animated: animated)) }
+    public func dismiss(_ reach: Overlay.Reach = .everything, in queue: Overlay.Queue? = nil, animated: Bool = true) { send(.dismissAll(reach, in: queue?.id, animated: animated)) }
     public func invalidate() { send(.invalidate) }
 
     // --- [ROOT]
@@ -183,18 +200,12 @@ internal import Tagged
             (root, hostWindow) = (nil, nil)
             enter { ($0.isAttached, $0.exposure) = (false, exposure) }
             questions.keys.filter { questions[$0]?.root == source }.forEach { questions.removeValue(forKey: $0)?.cancel() }
-        default: ()
+        case nil, .some: return
         }
     }
 
     func enter(_ change: (inout OverlaySchedule.Host) -> Void) {
-        var next =
-            inbox?.reversed().firstNonNil { input -> OverlaySchedule.Host? in
-                switch input {
-                case .host(let host): host
-                default: nil
-                }
-            } ?? schedule.host
+        var next = inbox?.reversed().firstNonNil { $0.host } ?? schedule.host
         change(&next)
         send(.host(next))
     }
@@ -245,9 +256,9 @@ internal import Tagged
     // --- [INPUT]
 
     func escape(_ id: Overlay.Presentation.ID) {
-        switch NSApp.currentEvent {
-        case let event? where event.type == .keyDown && event.isARepeat: ()
-        default: send(.escape(id))
+        switch currentEvent() {
+        case let event? where event.type == .keyDown && event.isARepeat: return
+        case nil, .some: send(.escape(id))
         }
     }
     func disarmEscape() {
@@ -260,7 +271,7 @@ internal import Tagged
         case let entry? where mounted[id] == true && cardFrames[id] != frame:
             cardFrames[id] = frame
             reportCards(in: entry.sharedPanel)
-        default: ()
+        case .some, nil: return
         }
     }
 
@@ -283,18 +294,13 @@ internal import Tagged
 
     func owns(_ target: NSWindow, from host: NSWindow) -> Bool { hostWindow === host && panels.owns(target) }
 
-    private func reportCards(in panel: Overlay.Presentation.ID?) {
-        switch panel {
-        case let panel?: panels.panel(panel)?.overlays.onCardsMoved?()
-        case nil: onCardsMoved?()
-        }
-    }
+    private func reportCards(in panel: Overlay.Presentation.ID?) { (panel.flatMap { panels.panel($0)?.overlays } ?? self).onCardsMoved?() }
 
     // --- [RECEIVING]
 
     func send(_ inputs: some Collection<OverlaySchedule.Input>) {
         switch inbox {
-        case nil where inputs.isEmpty: ()
+        case nil where inputs.isEmpty: return
         case .some: inbox?.append(contentsOf: inputs)
         case nil:
             inbox = Deque(inputs)
@@ -309,60 +315,42 @@ internal import Tagged
         switch inbox {
         case let rest? where rest.isEmpty: inbox = nil
         case .some: Task { [weak self] in self?.drain() }
-        case nil: ()
+        case nil: return
         }
     }
 
     private func receive(_ input: OverlaySchedule.Input) {
         let now = epoch.duration(to: clock.now)
         let prior = schedule.entries.ids
-        let reply: Overlay.Presentation.ID? =
-            switch input {
-            case .reply(let id), .answer(let id, .programmatic, true): id
-            default: nil
-            }
-        let effects: [OverlaySchedule.Effect] =
-            switch input {
-            case .presented(let id) where schedule.entries[id: id].map(isMounted) != true: []
-            case .reply(let id) where presentations[id]?.answer == nil: []
-            default: schedule.receive(input, at: now)
-            }
+        let reply = input.replyID
+        let mounted = input.presented.map { schedule.entries[id: $0].map(isMounted) == true } ?? true
+        let answered = input.reply.map { presentations[$0]?.answer != nil } ?? true
+        let effects = mounted && answered ? schedule.receive(input, at: now) : []
         let entries = schedule.entries
+        let moved = entries.filter { entry in cardFrames[entry.id] != nil && presentations[entry.id]?.exposure != entry.exposure }
         entries.forEach { entry in
             let presentation = presentations[entry.id]
             presentation?.enter(entry.phase, replying: entry.id == reply)
             presentation?.isEscapeArmed = entry.isEscapeArmed
-            let changed = presentation?.exposure != entry.exposure
             presentation?.exposure = entry.exposure
-            switch cardFrames[entry.id] {
-            case .some where changed: reportCards(in: entry.sharedPanel)
-            default: ()
-            }
         }
+        moved.map(\.sharedPanel).forEach(reportCards(in:))
         consumesEscape = schedule.topInteractive != nil
-        switch input {
-        case .submit where entries.ids == prior: updateQueue()
-        case .presented, .exposed, .hovered, .unfolded, .readingHeld, .automaticTimeoutHeld, .renewed, .disarm:
-            switch wake?.deadline {
-            case let deadline? where deadline <= now: draw(entries.elements)
-            default: ()
-            }
-        default: draw(entries.elements)
-        }
+        input.refresh(entriesChanged: entries.ids != prior, wakeDue: wake.map { $0.deadline <= now } ?? false)?.perform(on: self, entries: entries.elements)
         effects.forEach { perform($0, reply: reply) }
         schedule(wakeAt: schedule.deadline)
     }
 
     private func isMounted(_ entry: OverlaySchedule.Entry) -> Bool { schedule.host.isAttached && entry.isLive && (entry.request.isInWindow || panels.panel(entry.panel) != nil) }
 
-    private func updateQueue() {
+    fileprivate func updateQueue() {
         heldBack = schedule.heldBack
-        let observed = lanes.isEmpty ? [:] : Dictionary(grouping: requests.lazy.compactMap { self.presentations[$0.id] }, by: \.overlay.lane.id)
-        lanes.forEach { id, lane in lane.presentations = observed[id] ?? [] }
+        let observed = queues.isEmpty ? [:] : Dictionary(grouping: requests.lazy.compactMap { self.presentations[$0.id] }, by: \.overlay.queue.id)
+        queues.forEach { id, queue in queue.presentations = observed[id] ?? [] }
     }
 
-    private func draw(_ ordered: [OverlaySchedule.Entry]) {
-        Dictionary(grouping: ordered.lazy.filter(\.isLive), by: \.overlay.lane.id).values.forEach { peers in
+    fileprivate func draw(_ ordered: [OverlaySchedule.Entry]) {
+        Dictionary(grouping: ordered.lazy.filter(\.isLive), by: \.overlay.queue.id).values.forEach { peers in
             peers.reversed().enumerated().forEach { depth, entry in presentations[entry.id]?.depth = depth }
         }
         let next = schedule.modal?.id
@@ -375,7 +363,7 @@ internal import Tagged
         let transitions = Dictionary(uniqueKeysWithValues: changed.map { entry in (entry.id, entry.isAnimated ? scope.animation(entry.overlay.animation) : nil) })
         let animation = changed.firstNonNil { transitions[$0.id] ?? nil }
         let owner = schedule.backdropOwner
-        let incoming = owner.flatMap { entry in entry.overlay.interaction.backdrop.map { Backdrop(id: entry.id, style: $0, takesClicks: entry.isLive && entry.overlay.interaction.isModal) } }
+        let incoming = owner.flatMap { entry in entry.overlay.interaction.backdrop.map { Backdrop(id: entry.id, style: $0, takesClicks: entry.isLive && entry.overlay.interaction.is(\.modal)) } }
         let timing = incoming?.style.animation ?? backdrop?.style.animation
         let backdropMotion = owner?.isAnimated ?? backdrop.flatMap { transitions[$0.id].map { $0 != nil } } ?? true
         var transaction = Transaction()
@@ -384,13 +372,9 @@ internal import Tagged
         scope.theme.motion.apply(.custom(animation), to: &transaction, policy: scope.motionPolicy)
         transaction.overlayAnimations = transitions
         let (instant, animated) = changed.partitioned { (transitions[$0.id] ?? nil) != nil }
-        switch animation {
-        case .some:
-            transaction.addAnimationCompletion(criteria: .removed) { [weak self, root, completions = animated.map({ ($0.id, $0.slot, $0.isLive) })] in
-                let finished = completions.filter { id, slot, arriving in self?.root == root && self?.schedule.entries[id: id].map { $0.slot == slot && $0.isLive == arriving } == true }
-                self?.send(finished.map { id, _, arriving in arriving ? .presented(id) : .removed(id) })
-            }
-        case nil: ()
+        transaction.addAnimationCompletion(criteria: .removed) { [weak self, root, completions = animated.map({ ($0.id, $0.slot, $0.isLive) })] in
+            let finished = completions.filter { id, slot, arriving in self?.root == root && self?.schedule.entries[id: id].map { $0.slot == slot && $0.isLive == arriving } == true }
+            self?.send(finished.map { id, _, arriving in arriving ? .presented(id) : .removed(id) })
         }
         withTransaction(transaction) {
             (cards, modal, host) = (following[nil] ?? [], next, schedule.host)
@@ -405,14 +389,14 @@ internal import Tagged
         let isInPanel = !entry.request.isInWindow
         let placement: UnitPoint? =
             switch (entry.isLive, isInPanel) {
-            case (false, _) where entry.handoff?.keepsLeavingCard != true: nil
+            case (false, _) where entry.replacementTransition?.descriptor.keepsLeavingCard != true: nil
             case (_, true): .center
-            case (_, false): entry.overlay.placement.point
+            case (_, false): entry.overlay.placement.window
             }
         return placement.map { point in
             Card(
-                id: entry.id, slot: entry.slot, lane: schedule.lane(entry.overlay.lane), placement: point, isBlocked: schedule.isBlocked(entry.id, by: modal), handoff: entry.handoff,
-                isLeaving: !entry.isLive, panel: isInPanel ? entry.panel : nil)
+                id: entry.id, slot: entry.slot, queue: schedule.queue(entry.overlay.queue), placement: point, isBlocked: schedule.isBlocked(entry.id, by: modal),
+                replacementTransition: entry.replacementTransition, isLeaving: !entry.isLive, panel: isInPanel ? entry.panel : nil)
         }
     }
 
@@ -431,14 +415,14 @@ internal import Tagged
                 exchange(&questions, with: [:]).values.forEach { $0.cancel() }
                 broadcast.finish()
                 nextRoot.take()?.resolve(nil)
-            case .attached, .detached, .answered, .reserved, .released: ()
+            case .attached, .detached, .answered, .reserved, .released: return
             }
         }
     }
 
     private func schedule(wakeAt deadline: Duration?) {
         switch deadline {
-        case wake?.deadline: ()
+        case wake?.deadline: return
         case let next:
             let following = next.map { next in
                 (
@@ -459,18 +443,19 @@ internal import Tagged
 extension Overlay {
     @MainActor public struct Hold: ~Copyable {
         public let reservation: Reservation
-        private var release: (@MainActor @Sendable (Reservation.ID) -> Void)?
+        private struct Release: Sendable {
+            let perform: @MainActor @Sendable (Reservation.ID) -> Void
 
-        fileprivate init(_ reservation: Reservation, release: @escaping @MainActor @Sendable (Reservation.ID) -> Void) { (self.reservation, self.release) = (reservation, release) }
-
-        deinit {
-            switch release {
-            case let release?: Task { @MainActor [id = reservation.id] in release(id) }
-            case nil: ()
-            }
+            func enqueue(_ id: Reservation.ID) { Task { @MainActor in perform(id) } }
         }
 
-        public consuming func end() { release.take()?(reservation.id) }
+        private var release: Release?
+
+        fileprivate init(_ reservation: Reservation, release: @escaping @MainActor @Sendable (Reservation.ID) -> Void) { (self.reservation, self.release) = (reservation, Release(perform: release)) }
+
+        deinit { release?.enqueue(reservation.id) }
+
+        public consuming func end() { release.take()?.perform(reservation.id) }
     }
 }
 
@@ -491,10 +476,16 @@ extension NSWindow { fileprivate var owners: [NSWindow] { Array(sequence(first: 
 
 extension NSEvent {
     @MainActor fileprivate func press(at now: TimeInterval) -> CGPoint? {
-        switch type {
-        case .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp:
-            (0...NSEvent.doubleClickInterval).contains(now - timestamp) ? window?.convertPoint(toScreen: locationInWindow) : nil
-        default: nil
+        MouseButton.Change(self)?.button.flatMap { _, phase in phase != .dragged && (0...NSEvent.doubleClickInterval).contains(now - timestamp) ? window?.convertPoint(toScreen: locationInWindow) : nil
+        }
+    }
+}
+
+extension OverlaySchedule.Input.Refresh {
+    @MainActor fileprivate func perform(on controller: OverlayController, entries: [OverlaySchedule.Entry]) {
+        switch self {
+        case .queue: controller.updateQueue()
+        case .cards: controller.draw(entries)
         }
     }
 }

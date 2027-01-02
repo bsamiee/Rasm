@@ -652,7 +652,7 @@ struct MaterialFailure: View {
                 description.textSelection(.enabled)
             } icon: {
                 Image(systemName: "exclamationmark.triangle").accessibilityHidden(true)
-            }.accessibilityElement(children: .combine).padding(theme.spacing.sm).background(.regularMaterial, in: .rect(cornerRadius: theme.radii.control))
+            }.accessibilityElement(children: .combine).padding(theme.spacing.sm).glassEffect(.regular, in: .rect(cornerRadius: theme.radii.control))
         } else {
             ContentUnavailableView(title, systemImage: "exclamationmark.triangle", description: description)
         }

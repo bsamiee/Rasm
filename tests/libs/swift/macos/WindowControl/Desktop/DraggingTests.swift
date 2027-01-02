@@ -70,10 +70,10 @@ struct DraggingTests {
         policy.makeDraggedWindowTransparent = true
         policy.dragOpacity = 0.6
         var state = DesktopState([], policy: policy)
-        _ = state.reduce(.windowObserved(WindowSnapshot(15, opacity: 0.85)))
+        _ = state.reduce(.windowsObserved([WindowSnapshot(15, opacity: 0.85)]))
         let live = try #require(state.windows[15])
-        let grip = DragGrip(window: live.record(), origin: CGPoint(x: 200, y: 110), creationRank: live.creationRank, target: live)
-        let effects = [.began, ending].flatMap { phase in state.reduce(.input(.dragHover(DragHoverEvent(grip: grip, cursor: grip.origin, phase: phase)))) }
+        let source = DragSource(window: live.record(), origin: CGPoint(x: 200, y: 110), creationRank: live.creationRank, target: live)
+        let effects = [.began, ending].flatMap { phase in state.reduce(.input(.dragHover(DragHoverEvent(source: source, cursor: source.origin, phase: phase)))) }
         let expected = [policy.dragOpacity, live.opacity].map { alpha in DesktopEffect.setWindowAlpha(window: live, alpha: alpha) }
         expectNoDifference(effects, expected)
     }
@@ -92,7 +92,7 @@ struct DraggingTests {
 
     @Test(arguments: [([0, 1], CGRect(x: 0, y: 40, width: 1_280, height: 1_040)), ([2], CGRect(x: 1_280, y: 40, width: 640, height: 1_040)), ([2], nil)] as [([Int], CGRect?)])
     func aDropTakesTheZonesItsPreviewShowed(indices: [Int], preview: CGRect?) throws {
-        let thirds = ZoneLayout(name: "Thirds", kind: .columns(count: 3), spacing: 0)
+        let thirds = ZoneLayout(name: "Thirds", kind: .columns(count: 3))
         let resolved = thirds.resolved(in: usableScreen)
         let selection = ZonePreview.Selection(display: primaryDisplay, surface: primarySurface, zones: resolved, indices: indices)
         let zone = ZonePreview(selections: [selection], frame: try #require(resolved.combinedZonesRect(indices)))

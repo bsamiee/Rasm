@@ -9,11 +9,11 @@ public struct SpanConstraint: Hashable, Sendable {
     public let max: Double
     public let weight: Double
 
-    public init(preferred: Double? = nil, min: Double = 100, max: Double = .infinity, weight: Double = 1) {
+    public init(preferred: Double? = nil, min: Double = 0, max: Double = .infinity, weight: Double = 1) {
         self.preferred = preferred.flatMap { value in value.isFinite ? value : nil }
         self.min = min.isFinite ? Swift.max(0, min) : 0
         self.max = max.isNaN ? .infinity : Swift.max(self.min, max)
-        self.weight = weight.isFinite ? (weight > 0 ? weight : .leastNormalMagnitude) : 1
+        self.weight = weight.isFinite ? Swift.max(.leastNormalMagnitude, weight) : 1
     }
 
     fileprivate func clamped(_ length: Double) -> Double { Swift.min(Swift.max(length, min), max) }

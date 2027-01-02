@@ -3,12 +3,13 @@ internal import CoreGraphics
 internal import Desktop
 internal import Foundation
 internal import Keyboard
+internal import MacOSSPI
 internal import Pointer
 internal import Processes
 internal import Tagged
-internal import Trackpad
 internal import WindowServer
 
+@testable internal import Trackpad
 @testable internal import WindowControl
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -38,13 +39,18 @@ extension DesktopEvent {
         _ transition: TouchRecognizer.Transition, _ action: GestureBinding.Action = .stripViewport(fallback: nil), over target: WindowSnapshot? = nil, at x: CGFloat = 0.5, time: Duration = .zero,
         session id: UUID = primaryDisplay.uuid
     ) -> DesktopEvent {
-        let (direction, fingers) = (Direction.left, 3)
         let origin = TrackpadGestureEvent.Origin(location: .zero, modifiers: [], target: target, display: primaryDisplay, surface: primarySurface, region: .anywhere)
-        let session = TrackpadGestureEvent.Session(id: id, registrationID: secondaryDisplay.uuid, decision: .binding(.swipe(direction: direction, fingerCount: fingers), action, origin))
-        return .input(
-            .trackpadGesture(
-                TrackpadGestureEvent(deviceID: 1, kind: .swipe(direction: direction, fingerCount: fingers), transition: transition, session: session, centroid: CGPoint(x: x, y: 0.5), timestamp: time))
-        )
+        let session = TrackpadGestureEvent.Session(id: id, registrationID: secondaryDisplay.uuid, decision: .binding(GestureBinding(.left, fingerCount: 3), action, origin))
+        return .input(.trackpadGesture(TrackpadGestureEvent(transition, in: session, at: x, time: time)))
+    }
+}
+
+extension TrackpadGestureEvent {
+    init(_ transition: TouchRecognizer.Transition, in session: Session, at x: CGFloat = 0.5, time: Duration = .zero, receivedAt: Duration = .zero) {
+        let recognized = TouchRecognizer.Event(
+            deviceID: 1, number: 0, startedAt: .zero, timestamp: time, fingerCount: 3, gesture: .swipe, transition: transition, centroid: CGPoint(x: x, y: 0.5), translation: CGVector(dx: -0.1, dy: 0),
+            axis: .horizontal, scale: 1, rotation: nil, velocity: nil)
+        self.init(recognized: recognized, session: session, receivedAt: receivedAt)
     }
 }
 
@@ -58,7 +64,7 @@ extension DesktopState {
 
     static func zoned(_ windows: [WindowSnapshot] = [], columns: Int = 2) -> Self {
         var state = Self(windows)
-        state.run(.zones(.assign(layout: ZoneLayout(name: "Columns", kind: .columns(count: columns), spacing: 0, quickHotkey: 3), surface: primarySurface)))
+        state.run(.zones(.assign(layout: ZoneLayout(name: "Columns", kind: .columns(count: columns), quickHotkey: 3), surface: primarySurface)))
         return state
     }
 
@@ -77,7 +83,7 @@ extension DesktopEffect { var writes: [FrameWriteRequest] { self[case: \.writeFr
 extension [DesktopEffect] {
     var written: [WindowSnapshot.ID: CGRect] { Dictionary(flatMap(\.writes).map { request in (WindowSnapshot.ID(rawValue: request.windowID), request.targetFrame) }) { _, last in last } }
     var focused: [WindowSnapshot.ID] { compactMap { effect in effect[case: \.focusWindow]?.window.id } }
-    var toasts: [String] { compactMap { effect in effect[case: \.flashToast]?.title } }
+    var notices: [String] { compactMap { effect in effect[case: \.showNotice]?.title } }
 }
 
 extension WindowSnapshot {
@@ -98,13 +104,13 @@ extension WindowSnapshot {
     }
 
     func hover(at cursor: CGPoint, phase: GesturePhase, kind: DragKind = .move, isModifierDrag: Bool = false, zonePreview: ZonePreview? = nil, dropTarget: DragDropTarget? = nil) -> DesktopEvent {
-        let grip = DragGrip(window: record(), origin: cursor, kind: kind, isModifierDrag: isModifierDrag)
-        return .input(.dragHover(DragHoverEvent(grip: grip, cursor: cursor, phase: phase, zonePreview: zonePreview, dropTarget: dropTarget)))
+        let source = DragSource(window: record(), origin: cursor, kind: kind, isModifierDrag: isModifierDrag)
+        return .input(.dragHover(DragHoverEvent(source: source, cursor: cursor, phase: phase, zonePreview: zonePreview, dropTarget: dropTarget)))
     }
 }
 
 extension WindowController.Operations {
-    static var obliging: Self {
+    static var accepting: Self {
         Self(
             write: { requests, _, _, _ in (FrameWriteReport(outcomes: Dictionary(uniqueKeysWithValues: requests.map { request in (request.windowID, .applied(request.targetFrame)) })), []) },
             launch: { _, _ in ProcessInstance(pid: 900, started: 100) }, perform: { _, _, _ in }, isCurrent: { _ in true }, read: { window, _ in window.record() })

@@ -94,13 +94,13 @@ struct OverlayScheduleTests {
         #expect(stage.phases(shown, update) == [.dismissing(.dismissed(.programmatic)), late])
     }
 
-    @Test(arguments: [(Overlay.Handoff.crossfade, true, true), (.cut, true, false), (.ownTransitions, false, false)]) func replacementStatesHowBothCardsChangeOver(
-        _ handoff: Overlay.Handoff, animated: Bool, expected: Bool
+    @Test(arguments: [(Overlay.ReplacementTransition.crossfade, true, true), (.cut, true, false), (.ownTransitions, false, false)]) func replacementStatesHowBothCardsChangeOver(
+        _ replacementTransition: Overlay.ReplacementTransition, animated: Bool, expected: Bool
     ) {
         let shown = stage.show(.toast)
-        let next = stage.show(Overlay(.toast) { $0.handoff = handoff }, replacing: shown, animated: animated)
+        let next = stage.show(Overlay(.toast) { $0.replacementTransition = replacementTransition }, replacing: shown, animated: animated)
         let entries = [shown, next].map { stage.schedule.entries[id: $0] }
-        #expect(entries.map { $0?.handoff } == [handoff, handoff])
+        #expect(entries.map { $0?.replacementTransition } == [replacementTransition, replacementTransition])
         #expect(entries.map { $0?.isAnimated } == [expected, expected])
     }
 
@@ -113,29 +113,29 @@ struct OverlayScheduleTests {
     }
 
     @Test func newestFloatingPanelTakesTheFreePlace() {
-        let lane = Overlay.Lane(id: "stack", capacity: 2, order: .lifo)
-        let ids = (0..<4).map { _ in stage.show(Overlay(lane: lane)) }
+        let queue = Overlay.Queue(id: "stack", capacity: 2, order: .lifo)
+        let ids = (0..<4).map { _ in stage.show(Overlay(queue: queue)) }
         stage.send(.dismiss(ids[0], .programmatic, animated: true))
         let remaining = ids.dropFirst().map(stage.phase)
         let expected: [Overlay.Phase?] = [.presented, .queued, .presenting]
         #expect(remaining == expected)
     }
 
-    @Test(arguments: [(Overlay.Lane.Arrival.waits, Overlay.Phase.presented, Overlay.Phase.queued), (.replacesWeaker, .finished(.replaced), .presenting), (.postponesWeaker, .queued, .presenting)])
-    func strongerRequestTakesAFullLane(_ arrival: Overlay.Lane.Arrival, weak: Overlay.Phase, strong: Overlay.Phase) {
-        let lane = Overlay.Lane(id: "claims", arrival: arrival)
-        let low = stage.show(Overlay(lane: lane, priority: 1))
+    @Test(arguments: [(Overlay.Queue.Arrival.waits, Overlay.Phase.presented, Overlay.Phase.queued), (.replacesWeaker, .finished(.replaced), .presenting), (.postponesWeaker, .queued, .presenting)])
+    func strongerRequestTakesAFullQueue(_ arrival: Overlay.Queue.Arrival, weak: Overlay.Phase, strong: Overlay.Phase) {
+        let queue = Overlay.Queue(id: "claims", arrival: arrival)
+        let low = stage.show(Overlay(queue: queue, priority: 1))
         let high = Overlay.Presentation.ID()
-        stage.send(.submit(.init(id: high, Overlay(lane: lane, priority: 2))))
+        stage.send(.submit(.init(id: high, Overlay(queue: queue, priority: 2))))
         stage.send(.removed(low))
         #expect(stage.phases(low, high) == [weak, strong])
     }
 
     @Test func postponedNoticeReturnsWithTheTimeItHadLeft() {
-        let lane = Overlay.Lane(id: "claims", arrival: .postponesWeaker)
-        let low = stage.show(Overlay(lane: lane, priority: 1, timeout: .seconds(4)))
+        let queue = Overlay.Queue(id: "claims", arrival: .postponesWeaker)
+        let low = stage.show(Overlay(queue: queue, priority: 1, timeout: .seconds(4)))
         stage.advance(by: .seconds(3))
-        let high = stage.show(Overlay(lane: lane, priority: 2))
+        let high = stage.show(Overlay(queue: queue, priority: 2))
         stage.send(.removed(low))
         stage.advance(by: .seconds(10))
         stage.send(.dismiss(high, .programmatic, animated: true))
@@ -147,8 +147,8 @@ struct OverlayScheduleTests {
     }
 
     @Test func noticeWaitsForItsReaderWhereItsTimeIsAutomaticAlone() {
-        let automatic = stage.show(Overlay(lane: .init(id: "automatic"), timeout: .seconds(4), pausesTimeoutFor: [.voiceOver, .switchControl]))
-        let stated = stage.show(Overlay(lane: .init(id: "stated"), timeout: .seconds(4)))
+        let automatic = stage.show(Overlay(queue: .init(id: "automatic"), timeout: .seconds(4), pausesTimeoutFor: [.voiceOver, .switchControl]))
+        let stated = stage.show(Overlay(queue: .init(id: "stated"), timeout: .seconds(4)))
         stage.send(.automaticTimeoutHeld(automatic, false))
         stage.advance(by: .seconds(1))
         stage.send(.automaticTimeoutHeld(automatic, true))
@@ -165,7 +165,7 @@ struct OverlayScheduleTests {
     }
 
     @Test func renewedMessageStaysItsWholeTimeFromThen() {
-        let volume = stage.show(Overlay(lane: .hud, timeout: .seconds(3)))
+        let volume = stage.show(Overlay(queue: .hud, timeout: .seconds(3)))
         stage.advance(by: .seconds(2))
         stage.send(.renewed(volume))
         stage.advance(by: .seconds(2))
@@ -175,10 +175,10 @@ struct OverlayScheduleTests {
     }
 
     @Test(arguments: [false, true]) func messageRenewedBehindAStrongerOneReturnsWithItsWholeTime(leftTheScreen: Bool) {
-        let lane = Overlay.Lane(id: "levels", arrival: .postponesWeaker)
-        let volume = stage.show(Overlay(lane: lane, timeout: .seconds(3)))
+        let queue = Overlay.Queue(id: "levels", arrival: .postponesWeaker)
+        let volume = stage.show(Overlay(queue: queue, timeout: .seconds(3)))
         stage.advance(by: .seconds(2))
-        let urgent = stage.show(Overlay(lane: lane, priority: 1))
+        let urgent = stage.show(Overlay(queue: queue, priority: 1))
         let steps = [OverlaySchedule.Input.removed(volume), .renewed(volume)]
         (leftTheScreen ? steps : steps.reversed()).forEach { stage.send($0) }
         stage.send(.dismiss(urgent, .programmatic, animated: true))
@@ -191,19 +191,19 @@ struct OverlayScheduleTests {
     }
 
     @Test func postponedReplacementReturnsAfterItsTargetIsGone() {
-        let lane = Overlay.Lane(id: "claims", arrival: .postponesWeaker)
-        let first = stage.show(Overlay(lane: lane))
-        let update = stage.show(Overlay(lane: lane), replacing: first)
+        let queue = Overlay.Queue(id: "claims", arrival: .postponesWeaker)
+        let first = stage.show(Overlay(queue: queue))
+        let update = stage.show(Overlay(queue: queue), replacing: first)
         stage.send(.removed(first))
-        let urgent = stage.show(Overlay(lane: lane, priority: 1))
+        let urgent = stage.show(Overlay(queue: queue, priority: 1))
         stage.send(.removed(update))
         stage.send(.dismiss(urgent, .programmatic, animated: true))
         #expect(stage.phase(update) == .presenting)
     }
 
-    @Test func reservationClearsItsLaneAndHoldsItUntilReleased() {
+    @Test func reservationClearsItsQueueAndHoldsItUntilReleased() {
         let shown = stage.show(.toast)
-        let reservation = Overlay.Reservation(lane: .toast, priority: 1)
+        let reservation = Overlay.Reservation(queue: .toast, priority: 1)
         stage.send(.reserve(reservation))
         let (waiting, equal, other) = (stage.show(.toast), stage.show(Overlay(.toast) { $0.priority = 1 }), stage.show(.banner))
         #expect(stage.phases(shown, waiting, equal, other) == [.dismissing(.replaced), .queued, .presented, .presented])
@@ -212,8 +212,8 @@ struct OverlayScheduleTests {
     }
 
     @Test func freedPlaceStaysEmptyForTheRefillDelay() {
-        let lane = Overlay.Lane(id: "paced", refillDelay: .milliseconds(250))
-        let (first, second) = (stage.show(Overlay(lane: lane)), stage.show(Overlay(lane: lane)))
+        let queue = Overlay.Queue(id: "paced", refillDelay: .milliseconds(250))
+        let (first, second) = (stage.show(Overlay(queue: queue)), stage.show(Overlay(queue: queue)))
         stage.send(.dismiss(first, .programmatic, animated: true))
         stage.advance(by: .milliseconds(249))
         #expect(stage.phase(second) == .queued)
@@ -221,10 +221,10 @@ struct OverlayScheduleTests {
         #expect(stage.phase(second) == .presenting)
     }
 
-    @Test func cardsOfAPacedLaneComeOneByOneWhileSomebodyCanSeeThem() {
+    @Test func cardsOfAPacedQueueComeOneByOneWhileSomebodyCanSeeThem() {
         stage.send(.host(.init()))
-        let lane = Overlay.Lane(id: "paced", capacity: 2, refillDelay: .milliseconds(250))
-        let ids = (0..<2).map { _ in stage.show(Overlay(lane: lane)) }
+        let queue = Overlay.Queue(id: "paced", capacity: 2, refillDelay: .milliseconds(250))
+        let ids = (0..<2).map { _ in stage.show(Overlay(queue: queue)) }
         stage.send(.host(visible))
         stage.advance(by: .milliseconds(100))
         stage.send(.host(.init(isAttached: true, exposure: visible.exposure, isSuspended: true)))
@@ -252,27 +252,27 @@ struct OverlayScheduleTests {
 
     @Test func fullWaitingListDropsWhatWouldComeLast() {
         stage.send(.host(.init()))
-        let lane = Overlay.Lane(id: "short", waitingLimit: 2)
-        let ids = [1, 3, 2].map { stage.show(Overlay(lane: lane, priority: $0)) }
+        let queue = Overlay.Queue(id: "short", waitingLimit: 2)
+        let ids = [1, 3, 2].map { stage.show(Overlay(queue: queue, priority: $0)) }
         #expect(ids.map(stage.phase) == [.finished(.overflowed), .queued, .queued])
     }
 
-    @Test func laneOfNoCapacityHoldsItsRequestsUntilItIsRaised() {
+    @Test func queueOfNoCapacityHoldsItsRequestsUntilItIsRaised() {
         let shown = stage.show(.toast)
-        stage.send(.configure(Overlay.Lane(id: Overlay.Lane.toast.id, capacity: 0)))
+        stage.send(.configure(Overlay.Queue(id: Overlay.Queue.toast.id, capacity: 0)))
         let held = stage.show(.toast)
         #expect(stage.phase(shown) == .presented)
         stage.send(.dismiss(shown, .programmatic, animated: true))
         #expect(stage.phase(held) == .queued)
-        stage.send(.configure(Overlay.Lane(id: Overlay.Lane.toast.id, capacity: 2)))
+        stage.send(.configure(Overlay.Queue(id: Overlay.Queue.toast.id, capacity: 2)))
         #expect(stage.phase(held) == .presenting)
     }
 
-    @Test func laneThatShowsItsBacklogGoesBackToItsCapacity() {
+    @Test func queueThatShowsItsBacklogGoesBackToItsCapacity() {
         let ids = (0..<5).map { _ in stage.show(.toast) }
         let delayed = stage.show(Overlay(.toast) { $0.delay = .seconds(1) })
-        #expect(stage.schedule.heldBack == [Overlay.Lane.toast.id: 2])
-        stage.send(.expand(Overlay.Lane.toast.id))
+        #expect(stage.schedule.heldBack == [Overlay.Queue.toast.id: 2])
+        stage.send(.expand(Overlay.Queue.toast.id))
         #expect(ids.map(stage.phase) == [.presented, .presented, .presented, .presenting, .presenting])
         #expect(stage.schedule.heldBack.isEmpty)
         ids.prefix(2).forEach { stage.send(.dismiss($0, .programmatic, animated: true)) }
@@ -280,24 +280,25 @@ struct OverlayScheduleTests {
         #expect(stage.phase(delayed) == .queued)
     }
 
-    @Test(arguments: [Overlay.Lane.Arrival.replacesWeaker, .postponesWeaker, .replacesOldest], [0, 1]) func loweredLaneTakesNobodyInAboveItsCapacity(_ arrival: Overlay.Lane.Arrival, capacity: Int) {
-        var lane = Overlay.Lane(id: "lowered", capacity: 2, arrival: arrival)
-        let shown = (0..<2).map { _ in stage.show(Overlay(lane: lane)) }
-        lane.capacity = capacity
-        stage.send(.configure(lane))
-        let urgent = stage.show(Overlay(lane: lane, priority: 5))
+    @Test(arguments: [Overlay.Queue.Arrival.replacesWeaker, .postponesWeaker, .replacesOldest], [0, 1]) func loweredQueueTakesNobodyInAboveItsCapacity(_ arrival: Overlay.Queue.Arrival, capacity: Int)
+    {
+        var queue = Overlay.Queue(id: "lowered", capacity: 2, arrival: arrival)
+        let shown = (0..<2).map { _ in stage.show(Overlay(queue: queue)) }
+        queue.capacity = capacity
+        stage.send(.configure(queue))
+        let urgent = stage.show(Overlay(queue: queue, priority: 5))
         #expect((shown + [urgent]).map(stage.phase) == [.presented, .presented, .queued])
     }
 
-    @Test func newestLaneLeavesAStrongerNoticeStanding() {
-        let (strong, weak) = (stage.show(Overlay(lane: .hud, priority: 1)), stage.show(.hud))
+    @Test func newestQueueLeavesAStrongerNoticeStanding() {
+        let (strong, weak) = (stage.show(Overlay(queue: .hud, priority: 1)), stage.show(.hud))
         #expect(stage.phases(strong, weak) == [.presented, .queued])
     }
 
-    @Test func laneOfTheNewestSkipsItsBacklog() {
+    @Test func queueOfTheNewestSkipsItsBacklog() {
         stage.send(.host(.init()))
-        let lane = Overlay.Lane(id: "latest", arrival: .replacesOldest)
-        let ids = (0..<4).map { _ in stage.show(Overlay(lane: lane)) }
+        let queue = Overlay.Queue(id: "latest", arrival: .replacesOldest)
+        let ids = (0..<4).map { _ in stage.show(Overlay(queue: queue)) }
         #expect(stage.schedule.entries.isEmpty)
         stage.send(.host(visible))
         #expect(ids.map(stage.phase) == [.finished(.replaced), .finished(.replaced), .finished(.replaced), .presenting])
@@ -309,15 +310,15 @@ struct OverlayScheduleTests {
         (.presented, [.dismissing(.dismissed(.programmatic)), .dismissing(.dismissed(.programmatic)), .presenting]),
         (.everything, [.dismissing(.dismissed(.programmatic)), .dismissing(.dismissed(.programmatic)), .finished(.dismissed(.programmatic))])
     ]) func dismissalReachesWhatItNamesAlone(_ reach: Overlay.Reach, phases: [Overlay.Phase]) {
-        let lane = Overlay.Lane(id: "pair", capacity: 2)
-        let ids = (0..<3).map { _ in stage.show(Overlay(lane: lane)) }
-        stage.send(.dismissAll(reach, in: lane.id, animated: true))
+        let queue = Overlay.Queue(id: "pair", capacity: 2)
+        let ids = (0..<3).map { _ in stage.show(Overlay(queue: queue)) }
+        stage.send(.dismissAll(reach, in: queue.id, animated: true))
         #expect(ids.map(stage.phase) == phases)
     }
 
-    @Test func dismissalOfOneLaneLeavesTheOthers() {
+    @Test func dismissalOfOneQueueLeavesTheOthers() {
         let (toast, dialog) = (stage.show(.toast), stage.show(.dialog))
-        stage.send(.dismissAll(.everything, in: Overlay.Lane.toast.id, animated: true))
+        stage.send(.dismissAll(.everything, in: Overlay.Queue.toast.id, animated: true))
         #expect(stage.phases(toast, dialog) == [.dismissing(.dismissed(.programmatic)), .presented])
     }
 
@@ -328,15 +329,15 @@ struct OverlayScheduleTests {
 
     // --- [READING]
 
-    @Test func higherBandLiesAboveWhateverCameFirst() {
-        let ids = [Overlay.Lane.notch, .toast, .dialog, .floating].map { stage.show(Overlay(lane: $0)) }
+    @Test func higherLevelLiesAboveWhateverCameFirst() {
+        let ids = [Overlay.Queue.notch, .toast, .dialog, .floating].map { stage.show(Overlay(queue: $0)) }
         #expect(stage.schedule.entries.map(\.id) == ids.reversed())
     }
 
     @Test func modalCoversStrangersAndNothingItOpened() {
         let (stranger, dialog) = (stage.show(.toast), stage.show(.dialog))
-        let child = stage.show(Overlay(lane: .floating), parent: dialog)
-        let grandchild = stage.show(Overlay(lane: .floating), parent: child)
+        let child = stage.show(Overlay(queue: .floating), parent: dialog)
+        let grandchild = stage.show(Overlay(queue: .floating), parent: child)
         #expect([stranger, dialog, child, grandchild].map { stage.schedule.isBlocked($0, by: stage.schedule.modal?.id) } == [true, false, false, false])
         stage.send(.dismiss(stranger, .gesture, animated: true))
         #expect(stage.phase(stranger) == .presented)
@@ -388,7 +389,7 @@ struct OverlayScheduleTests {
         #expect(stage.phase(id) == .dismissing(.timedOut))
     }
 
-    @Test(arguments: [(false, 4), (true, 2)]) func aCoveredCardSpendsTimeOnlyWhileItsDeckIsOpen(unfolds: Bool, remaining: Int) {
+    @Test(arguments: [(false, 4), (true, 2)]) func aCoveredCardSpendsTimeOnlyWhileItsCollapsedStackIsOpen(unfolds: Bool, remaining: Int) {
         let timed = Overlay(.toast) { $0.timeout = .seconds(4) }
         let (behind, front) = (stage.show(timed), stage.show(timed))
         stage.advance(by: .seconds(1))
@@ -404,7 +405,7 @@ struct OverlayScheduleTests {
         #expect(stage.phase(behind) == .dismissing(.timedOut))
     }
 
-    @Test(arguments: [false, true]) func foldingADeckDropsHoverButKeepsAnExplicitReadingHold(reading: Bool) {
+    @Test(arguments: [false, true]) func foldingACollapsedStackDropsHoverButKeepsAnExplicitReadingHold(reading: Bool) {
         let timed = Overlay(.toast) { $0.timeout = .seconds(4) }
         let (behind, front) = (stage.show(timed), stage.show(timed))
         stage.send(.unfolded(front, true))
@@ -456,8 +457,8 @@ struct OverlayScheduleTests {
     }
 
     @Test func postponedNoticeIsReadOutOnce() {
-        let notice = OverlaySchedule.Request(Overlay(.hud) { ($0.lane.arrival, $0.announcement) = (.postponesWeaker, "Saved") })
-        let urgent = OverlaySchedule.Request(Overlay(.hud) { ($0.lane.arrival, $0.priority) = (.postponesWeaker, 1) })
+        let notice = OverlaySchedule.Request(Overlay(.hud) { ($0.queue.arrival, $0.announcement) = (.postponesWeaker, "Saved") })
+        let urgent = OverlaySchedule.Request(Overlay(.hud) { ($0.queue.arrival, $0.priority) = (.postponesWeaker, 1) })
         func announcements(_ inputs: [OverlaySchedule.Input]) -> [Overlay.Presentation.ID] {
             inputs.flatMap(stage.send).compactMap { effect in
                 switch effect {
@@ -486,7 +487,7 @@ struct OverlayScheduleTests {
     // --- [DISMISSAL]
 
     @Test func onlyConsecutiveEscapesAtTheSameFrontCardDismissIt() {
-        let id = stage.show(Overlay(lane: .dialog, escapeHint: .init()))
+        let id = stage.show(Overlay(queue: .dialog, escapeHint: .init()))
         let front = OverlaySchedule.Request(.toast)
         let interruptions: [[OverlaySchedule.Input]] = [
             [.disarm(id)], [.host(.init(isAttached: true, exposure: .hidden)), .host(visible)], [.exposed(id, .hidden), .exposed(id, visible.exposure)],
@@ -513,7 +514,7 @@ struct OverlayScheduleTests {
     }
 
     @Test func openQuestionIsAskedOnceAndAnsweredForItsOwnReason() {
-        let id = stage.show(Overlay(lane: .dialog, escapeHint: .init(), shouldClose: { _ in false }))
+        let id = stage.show(Overlay(queue: .dialog, escapeHint: .init(), shouldClose: { _ in false }))
         let inputs: [OverlaySchedule.Input] = [
             .escape(nil), .escape(nil), .reply(id), .dismiss(id, .programmatic, animated: true), .answer(id, .programmatic, closes: true), .answer(id, .escape, closes: false), .escape(nil)
         ]
@@ -549,17 +550,17 @@ struct OverlayScheduleTests {
         stage.send(.invalidate)
         let late = stage.show(.toast)
         #expect(stage.phases(shown, late) == [.finished(.invalidated), .finished(.invalidated)])
-        #expect(stage.send(.reserve(.init(lane: .toast, priority: 1))).isEmpty)
+        #expect(stage.send(.reserve(.init(queue: .toast, priority: 1))).isEmpty)
     }
 
     // --- [MODEL]
 
-    @Test static func everyRequestEndsOnceAndNoLaneOverflows() async {
+    @Test static func everyRequestEndsOnceAndNoQueueOverflows() async {
         enum Action: Sendable { case submit, present, remove, dismiss, reply, hover, unfold, attach }
         let actions: [Action] = [.submit, .submit, .submit, .submit, .submit, .present, .present, .remove, .remove, .dismiss, .reply, .hover, .unfold, .attach]
-        let lanes = [Overlay.Lane.dialog, .toast, .hud, .floating, Overlay.Lane(id: "paced", capacity: 2, refillDelay: .milliseconds(200))]
-        let offer = zip(Gen.int(in: lanes.indices), Gen.int(in: 0...3), Gen.bool, Gen.bool).map { lane, priority, timed, required in
-            Overlay(lane: lanes[lane], priority: priority, timeout: timed ? .milliseconds(300) : nil, requiresReplaced: required)
+        let queues = [Overlay.Queue.dialog, .toast, .hud, .floating, Overlay.Queue(id: "paced", capacity: 2, refillDelay: .milliseconds(200))]
+        let offer = zip(Gen.int(in: queues.indices), Gen.int(in: 0...3), Gen.bool, Gen.bool).map { queue, priority, timed, required in
+            Overlay(queue: queues[queue], priority: priority, timeout: timed ? .milliseconds(300) : nil, requiresReplaced: required)
         }
         let step = zip(Gen.int(in: actions.indices).map { actions[$0] }, Gen.int(in: 0...7), offer, Gen.bool, Gen.int(in: 0...150))
         await propertyCheck(
@@ -588,8 +589,8 @@ struct OverlayScheduleTests {
                         default: []
                         }
                     ids += submitted
-                    let live = Dictionary(grouping: stage.schedule.entries.filter(\.isLive), by: \.overlay.lane)
-                    #expect(live.allSatisfy { lane, entries in entries.count <= lane.capacity }, "step \(index)")
+                    let live = Dictionary(grouping: stage.schedule.entries.filter(\.isLive), by: \.overlay.queue)
+                    #expect(live.allSatisfy { queue, entries in entries.count <= queue.capacity }, "step \(index)")
                     #expect(stage.schedule.deadline.map { $0 > stage.time } != false, "step \(index) wakes without moving on")
                     stage.advance(by: .milliseconds(delay))
                 }

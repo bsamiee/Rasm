@@ -1,100 +1,137 @@
 public import AppIntents
 private import Encoding
-private import Files
+public import Files
 public import Foundation
+public import HIDDevices
+public import Host
 private import MemberwiseInit
-private import Security
-private import WidgetKit
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @MemberwiseInit(.public) public struct Snapshot: Codable, Equatable, Sendable {
+    public static let appSymbol = "computermouse"
+
     public enum Kind: String, Sendable {
         case batteries
         case device
         case nowPlaying
+        case panelControl
     }
 
     @MemberwiseInit(.public) public struct Device: Codable, Equatable, Identifiable, Sendable {
-        public enum Connection: String, Codable, Sendable {
-            case connected
-            case nearby
-            case away
-            case unavailable
-
-            public var title: LocalizedStringResource {
-                switch self {
-                case .connected: "Connected"
-                case .nearby: "Nearby"
-                case .away: "Out of range"
-                case .unavailable: "Last seen"
-                }
-            }
-        }
-
         @MemberwiseInit(.public) public struct Battery: Codable, Equatable, Identifiable, Sendable {
-            public enum Part: String, Codable, Sendable {
-                case unit, right, left, enclosure
-
-                public var label: (title: LocalizedStringResource, symbol: String)? {
-                    switch self {
-                    case .unit: nil
-                    case .left: ("Left", "airpods.pro.left")
-                    case .right: ("Right", "airpods.pro.right")
-                    case .enclosure: ("Case", "airpods.pro.chargingcase.wireless.fill")
-                    }
-                }
-            }
             public enum Tone: String, Codable, Sendable { case low, warning, normal }
 
-            public let id: Part
+            public let id: BatteryLevel.Part
             public let level: Double
             public let tone: Tone
-            public let charging: Bool?
-            public let stale: Bool
+            public let isCharging: Bool?
+            public let isStale: Bool
         }
 
         @MemberwiseInit(.public) public struct Control: Codable, Equatable, Identifiable, Sendable {
-            public enum Kind: String, Codable, AppEnum, Sendable {
+            public enum Kind: String, Codable, Sendable {
                 case listening
                 case computer
                 case memory
                 case profile
 
-                public static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "Device Control")
-                public static let caseDisplayRepresentations: [Self: DisplayRepresentation] = [.listening: "Listening", .computer: "Computer", .memory: "Profile Mode", .profile: "Onboard Profile"]
+                public var title: LocalizedStringResource {
+                    switch self {
+                    case .listening: .init("Listening", bundle: .module)
+                    case .computer: .init("Computer", bundle: .module)
+                    case .memory: .init("Profile Mode", bundle: .module)
+                    case .profile: .init("Onboard Profile", bundle: .module)
+                    }
+                }
+            }
+
+            public enum Selection: Codable, Hashable, Sendable {
+                case listening(AudioDevice.ListeningMode)
+                case computer(UInt8)
+                case memory(HIDPP.Onboard.Mode)
+                case profile(UInt8)
+
+                public var kind: Kind {
+                    switch self {
+                    case .listening: .listening
+                    case .computer: .computer
+                    case .memory: .memory
+                    case .profile: .profile
+                    }
+                }
             }
 
             @MemberwiseInit(.public) public struct Choice: Codable, Equatable, Identifiable, Sendable {
-                public let id: Int
+                public let id: Selection
+                public let identifier: UUID
                 public let name: String
             }
 
             public let id: Kind
-            public let selected: Int?
+            public let selected: Selection?
             public let choices: [Choice]
         }
 
         public let id: UUID
         public let name: String
         public let symbol: String
-        public let connection: Connection
-        public let canToggleConnection: Bool
-        public let summary: Battery.Part?
+        public let connection: Accessory.Connection
+        public let isAvailable: Bool
+        public let connectionTarget: Bool?
+        public let summary: BatteryLevel.Part?
         public let batteries: [Battery]
         public let controls: [Control]
 
         public var battery: Battery? { batteries.first { $0.id == summary } }
-        public var connected: Bool { connection == .connected }
+        public var isConnected: Bool { isAvailable && connection == .connected }
+        public var status: LocalizedStringResource {
+            switch connection {
+            case _ where !isAvailable: .init("Last seen", bundle: .module)
+            case .connected: .init("Connected", bundle: .module)
+            case .nearby: .init("Nearby", bundle: .module)
+            case .away: .init("Out of range", bundle: .module)
+            }
+        }
+
+        public var compactParts: [Battery] { [battery, batteries.first { $0.id == .chargingCase && $0.id != summary }].compactMap(\.self) }
+
+        fileprivate func unavailable(showing batteries: [Battery]) -> Self {
+            Self(id: id, name: name, symbol: symbol, connection: connection, isAvailable: false, connectionTarget: nil, summary: summary, batteries: batteries, controls: [])
+        }
     }
 
     @MemberwiseInit(.public) public struct Track: Codable, Equatable, Sendable {
+        public enum Skip: Int, CaseIterable, Codable, Sendable {
+            case fifteen = 15
+            case thirty = 30
+
+            public var symbols: (back: String, forward: String) {
+                switch self {
+                case .fifteen: ("15.arrow.trianglehead.counterclockwise", "15.arrow.trianglehead.clockwise")
+                case .thirty: ("30.arrow.trianglehead.counterclockwise", "30.arrow.trianglehead.clockwise")
+                }
+            }
+        }
+
         public enum Position: Codable, Equatable, Sendable {
             case started(Date)
             case elapsed(TimeInterval)
         }
 
-        public static let coverSize: CGFloat = 300
+        @discardableResult public static func coverSize(observing size: CGSize? = nil) throws(FileError) -> CGFloat? {
+            let group = try URL.applicationGroupIdentifier()
+            let defaults = try FileError.require(UserDefaults(suiteName: group), or: .applicationGroupUnavailable(group))
+            let key = "widgetArtworkSize"
+            let previous = CGFloat(defaults.double(forKey: key))
+            let side = size.map { min($0.width, $0.height) } ?? .zero
+            switch side {
+            case ...previous: return previous > 0 ? previous : nil
+            case let larger:
+                defaults.set(larger, forKey: key)
+                return larger
+            }
+        }
 
         public let application: String
         public let identifier: String?
@@ -102,51 +139,54 @@ private import WidgetKit
         public let artist: String?
         public var artwork: Data?
         public let output: String?
+        public let outputSymbol: String?
         public let duration: TimeInterval?
         public let position: Position?
-        public let playing: Bool
-        public let skip: Int
-    }
-
-    private enum StorageError: LocalizedError {
-        case group
-        case container(String)
-
-        var errorDescription: String? {
-            switch self {
-            case .group: "Hamvar and its widgets need the same signed application group."
-            case .container(let group): "The shared container for \(group) is unavailable."
-            }
-        }
+        public let isPlaying: Bool
+        public let skip: Skip
     }
 
     public let devices: [Device]
     public var track: Track?
+    public var validity: DateInterval? = nil
 
-    private static let file = Result { () throws(StorageError) -> JSONFile<Self> in
-        let groups = SecTaskCreateFromSelf(nil).flatMap { task in SecTaskCopyValueForEntitlement(task, "com.apple.security.application-groups" as CFString, nil) } as? [String]
-        let group = try StorageError.require(groups?.first, or: .group)
-        let container = try StorageError.require(FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group), or: .container(group))
-        return JSONFile(container.appending(component: "snapshot.json"))
+    public func current(at date: Date) -> Self {
+        switch validity {
+        case let interval? where interval.start <= date && date < interval.end: self
+        case nil, .some: retired
+        }
     }
 
-    public static func read() throws(any Error) -> Self? { try file.get().read() }
+    private var batteryReadings: [Device] { devices.filter { $0.summary != nil }.map { device in device.unavailable(showing: device.batteries) } }
 
-    public func publish(replacing previous: Self?) throws(any Error) {
-        try Self.file.get().write(self)
-        let matches = previous?.devices.lazy.filter { $0.summary != nil }.elementsEqual(devices.lazy.filter { $0.summary != nil }) { left, right in
-            left.id == right.id && left.name == right.name && left.symbol == right.symbol && left.summary == right.summary && left.batteries == right.batteries
-        }
-        let changes: [Kind?] = [matches != true ? .batteries : nil, previous?.devices != devices ? .device : nil, previous == nil || previous?.track != track ? .nowPlaying : nil]
-        changes.compactMap { $0?.rawValue }.forEach(WidgetCenter.shared.reloadTimelines(ofKind:))
+    public var retired: Self {
+        let retained = devices.map { device in device.unavailable(showing: device.batteries.map { Device.Battery(id: $0.id, level: $0.level, tone: $0.tone, isCharging: nil, isStale: true) }) }
+        return Self(devices: retained, track: nil)
     }
 
-    public func retire() throws(any Error) {
-        let retained = devices.map { device in
-            let batteries = device.batteries.map { Device.Battery(id: $0.id, level: $0.level, tone: $0.tone, charging: nil, stale: true) }
-            return Device(id: device.id, name: device.name, symbol: device.symbol, connection: .unavailable, canToggleConnection: false, summary: device.summary, batteries: batteries, controls: [])
+    public func changes(since previous: Self) -> [Kind] {
+        let unchanged: [(kind: Kind, holds: Bool)] = [(.batteries, previous.batteryReadings == batteryReadings), (.device, previous.devices == devices), (.nowPlaying, previous.track == track)]
+        let resumed = (previous.validity?.end ?? .distantPast) <= (validity?.start ?? .distantPast)
+        return unchanged.filter { !$0.holds || resumed && validity != nil }.map(\.kind)
+    }
+
+    // --- [STORAGE]
+
+    public static func location() throws(FileError) -> URL { try URL.applicationGroup().appending(component: "snapshot.json") }
+    public static func read(at date: Date = .now) throws(FileError) -> Self? { try CodableFile<Self>(location()).read()?.current(at: date) }
+}
+
+extension BatteryLevel.Part {
+    public var label: (title: LocalizedStringResource, symbol: String)? {
+        switch self {
+        case .single, .combined: nil
+        case .left: (.init("Left", bundle: .module), "airpods.left")
+        case .right: (.init("Right", bundle: .module), "airpods.right")
+        case .chargingCase: (.init("Case", bundle: .module), "airpods.chargingcase")
+        case .accessory(let name): (.init("\(name)", bundle: .module), "battery.100percent")
+        case .position(let number), .service(.presentation(_, _, let number)): (.init("Battery \(number)", bundle: .module), "battery.100percent")
+        case .service(.service): (.init("Battery", bundle: .module), "battery.100percent")
         }
-        try Self(devices: retained, track: nil).publish(replacing: self)
     }
 }
 
@@ -167,24 +207,24 @@ public struct DeviceEntity: AppEntity {
         public func entities(matching text: String) throws(any Error) -> [DeviceEntity] { try allEntities().filter { $0.name.localizedStandardContains(text) } }
     }
 
-    public static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "Device")
+    public static let typeDisplayRepresentation = TypeDisplayRepresentation(name: .init("Device", bundle: .module))
     public static let defaultQuery = Query()
 
     public let id: UUID
-    @Property(title: "Name") public var name: String
-    @Property(title: "Connected") public var connected: Bool?
-    @Property(title: "Battery Level") public var level: Double?
-    private let status: Snapshot.Device.Connection
+    @Property(title: .init("Name", bundle: .module)) public var name: String
+    @Property(title: .init("Connected", bundle: .module)) public var isConnected: Bool?
+    @Property(title: .init("Battery Level", bundle: .module)) public var level: Double?
+    private let status: LocalizedStringResource
     private let symbol: String
 
     public init(_ device: Snapshot.Device) {
         id = device.id
-        status = device.connection
+        status = device.status
         symbol = device.symbol
         name = device.name
-        connected = device.connection == .unavailable ? nil : device.connected
-        level = device.battery.flatMap { $0.stale ? nil : $0.level }
+        isConnected = device.isAvailable ? device.isConnected : nil
+        level = device.battery.flatMap { $0.isStale ? nil : $0.level }
     }
 
-    public var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "\(name)", subtitle: status.title, image: .init(systemName: symbol)) }
+    public var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: .init("\(name)", bundle: .module), subtitle: status, image: .init(systemName: symbol)) }
 }

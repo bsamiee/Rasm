@@ -4,7 +4,7 @@ public import AppKit
 internal import CasePathsCore
 @unsafe @preconcurrency internal import CoreFoundation
 internal import Encoding
-internal import Foundation
+public import Foundation
 internal import MemberwiseInit
 internal import OrderedCollections
 
@@ -20,7 +20,7 @@ internal import OrderedCollections
 @MemberwiseInit(.public) public struct TextRun<Reference: Hashable & Sendable>: Hashable, Sendable {
     public let range: Range<Int>
     public let text: String
-    public let attributes: [String: AttributeValue<Reference>]
+    public let attributes: [NSAttributedString.Key: AttributeValue<Reference>]
     public let frame: CGRect?
 
     public func map<Other: Hashable & Sendable, Failure: Error>(_ transform: (Reference) throws(Failure) -> Other) throws(Failure) -> TextRun<Other> {
@@ -39,7 +39,7 @@ extension TextRun: Encodable where Reference: Encodable {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(TextRange(range), forKey: .range)
         try container.encode(text, forKey: .text)
-        try container.encode(attributes, forKey: .attributes)
+        try container.encode(attributes.stringKeys, forKey: .attributes)
         try container.encodeIfPresent(frame, forKey: .frame)
     }
 }
@@ -55,16 +55,18 @@ private struct TextSlice {
         (styled, self.window, markers) = (content, window, range.map { ($0, span ?? window) })
     }
 
-    func pieces(startingLinesAt starts: [Int]) -> some Sequence<(range: Range<Int>, attributes: [String: AttributeValue<AXElementHandle>])> {
+    func pieces(startingLinesAt starts: [Int], splittingBy selected: Set<NSAttributedString.Key>?) -> [(range: Range<Int>, attributes: [NSAttributedString.Key: AttributeValue<AXElementHandle>])] {
         let origin = window.lowerBound
-        let key = NSAttributedString.Key.accessibilityAnnotationTextAttribute.rawValue
-        return styled.runs.lazy.flatMap { run in
+        let key = NSAttributedString.Key.accessibilityAnnotationTextAttribute
+        let runs = styled.runs.map { run in (range: run.range, fields: run.attributes.filter { selected?.contains($0.key) != false }) }
+        return runs.chunked { first, next in first.range.upperBound == next.range.lowerBound && first.fields == next.fields }.flatMap { chunk in
+            let run = (range: chunk[chunk.startIndex].range.lowerBound..<chunk[chunk.index(before: chunk.endIndex)].range.upperBound, attributes: chunk[chunk.startIndex].fields)
             let span = (origin + run.range.lowerBound)..<(origin + run.range.upperBound)
             let first = starts.partitioningIndex { $0 > span.lowerBound }
             let last = starts.partitioningIndex { $0 >= span.upperBound }
             let annotations = (run.attributes[key]?.list ?? []).map { annotation in (value: annotation, position: annotation.record?[NSAccessibility.AnnotationAttributeKey.location.rawValue]?.integer)
             }
-            func attributes(for piece: Range<Int>) -> [String: AttributeValue<AXElementHandle>] {
+            func attributes(for piece: Range<Int>) -> [NSAttributedString.Key: AttributeValue<AXElementHandle>] {
                 let kept = annotations.filter { annotation in
                     switch annotation.position {
                     case NSAccessibilityAnnotationPosition.start.rawValue?: piece.lowerBound == span.lowerBound
@@ -90,10 +92,10 @@ private struct TextSlice {
 
 extension Element {
     public func textRuns(
-        in range: Range<Int>? = nil, includesBounds: Bool = true, priority: AccessibilityClient.Priority = .medium, timeout: Duration? = nil, file: StaticString = #fileID, line: UInt = #line
+        in range: TextRangeAnchor? = nil, splittingBy attributes: Set<NSAttributedString.Key>? = nil, includesBounds: Bool = true
     ) async throws(AccessibilityError) -> [TextRun<Element>] {
-        try await reading(priority: priority, timeout: timeout, file: file, line: line) { target throws(AccessibilityError) in
-            let runs = try target.textRuns(in: range, includesBounds: includesBounds)
+        try await access { target throws(AccessibilityError) in
+            let runs = try target.textRuns(in: range?.offsets(on: self), splittingBy: attributes, includesBounds: includesBounds)
             let references = OrderedSet(runs.lazy.flatMap { $0.attributes.values }.flatMap(\.references))
             let captured = bindings(for: references)
             return try runs.map { run throws(AccessibilityError) in try run.map { reference throws(AccessibilityError) in try captured[reference].required(or: .notOpen).get() } }
@@ -102,15 +104,19 @@ extension Element {
 }
 
 extension AXUIElement {
-    package func textRuns(in requested: Range<Int>? = nil, includesBounds: Bool = true) throws(AccessibilityError) -> [TextRun<AXElementHandle>] {
+    fileprivate func textRuns(in requested: Range<Int>?, splittingBy attributes: Set<NSAttributedString.Key>?, includesBounds: Bool) throws(AccessibilityError) -> [TextRun<AXElementHandle>] {
         try AccessibilityError.require(requested.map { AttributeValue<AXElementHandle>.characterRange($0) != .malformed } ?? true, .init(.illegalArgument))
-        return try unprotected { () throws(AccessibilityError) in requested?.isEmpty == true ? [] : try runs(in: requested, includingBounds: includesBounds) } ?? []
+        return try unprotected { () throws(AccessibilityError) in requested?.isEmpty == true ? [] : try runs(in: requested, splittingBy: attributes, includingBounds: includesBounds) } ?? []
     }
 
-    private func runs(in requested: Range<Int>?, includingBounds: Bool) throws(AccessibilityError) -> [TextRun<AXElementHandle>] {
+    private func runs(in requested: Range<Int>?, splittingBy attributes: Set<NSAttributedString.Key>?, includingBounds: Bool) throws(AccessibilityError) -> [TextRun<AXElementHandle>] {
         let offered = try parameterizedAttributes()
         func offers(_ names: NSAccessibility.ParameterizedAttribute...) -> Bool { offered.isSuperset(of: names) }
-        let metadata = requested == nil ? try attributes([.visibleCharacterRange, .numberOfCharacters]).answered() : nil
+        let metadata: Attributes? =
+            switch requested {
+            case .some: nil
+            case nil: try self.attributes([.visibleCharacterRange, .numberOfCharacters]).answered()
+            }
         let hint = try metadata?.value(.visibleCharacterRange)?.characterRange.required()
         lazy var count = Result { () throws(AccessibilityError) -> Int? in
             switch metadata {
@@ -135,17 +141,36 @@ extension AXUIElement {
             default: try value(.value)?.string?.isEmpty == false
             }
         }
-        let understated = hint?.isEmpty == true && offers(.textMarkerRangeForUIElement, .attributedStringForTextMarkerRange) ? try hasText() : false
+        let readsMarkers = offers(.textMarkerRangeForUIElement, .attributedStringForTextMarkerRange)
+        let understated: Bool =
+            switch hint {
+            case let hint? where hint.isEmpty && readsMarkers: try hasText()
+            default: false
+            }
         let slice = understated ? nil : hint ?? requested
-        let window = try slice == nil ? count.get().flatMap { $0 > 0 || !understated ? 0..<$0 : nil } : slice
+        func opening(_ length: Int) -> Range<Int>? { length > 0 || !understated ? 0..<length : nil }
+        let window: Range<Int>? =
+            switch slice {
+            case let slice?: slice
+            case nil: try count.get().flatMap(opening)
+            }
         let indexed = try window.flatMap { range throws(AccessibilityError) -> AttributedText<AXElementHandle>? in
             range.isEmpty || !offers(.attributedStringForRange)
                 ? nil : try projectedValue(.attributedStringForRange, passing: AttributeValue<AXElementHandle>.characterRange(range).encoded(), projecting: \.attributedText)
         }
         func marked(_ range: AXTextMarkerRange) throws(AccessibilityError) -> TextSlice? {
-            let document = slice == nil ? nil : try extent.get()
-            try AccessibilityError.require(requested.map { bounds in document.map { bounds.upperBound <= $0.count } ?? true } ?? true, .init(.illegalArgument))
-            let span = document.flatMap { slice?.clamped(to: 0..<$0.count) } ?? slice
+            let document: Range<Int>? = try slice.flatMap { _ throws(AccessibilityError) in try extent.get() }
+            let isInside =
+                switch (requested, document) {
+                case (let bounds?, let document?): bounds.upperBound <= document.count
+                case (nil, _), (_, nil): true
+                }
+            try AccessibilityError.require(isInside, .init(.illegalArgument))
+            let span: Range<Int>? =
+                switch (slice, document) {
+                case (let slice?, let document?): slice.clamped(to: 0..<document.count)
+                case (let slice, _): slice
+                }
             let selection: AXTextMarkerRange? =
                 switch span {
                 case nil: range
@@ -184,7 +209,7 @@ extension AXUIElement {
                     let document = try markerExtent()
                     let range = document == nil ? nil : try whole.get()
                     do throws(AccessibilityError) { return try range.flatMap { whole throws(AccessibilityError) in try markers(for: piece, in: whole, at: document) } } catch
-                        where error.cause == .init(.notEnoughPrecision)
+                        where error == .init(.notEnoughPrecision)
                     { return nil }
                 }
             }
@@ -194,9 +219,10 @@ extension AXUIElement {
                 let indexed = frame == nil && offers(.boundsForRange) ? try usesIndices() : false
                 return indexed ? try bounds(.boundsForRange, passing: AttributeValue<AXElementHandle>.characterRange(piece).encoded()) : frame
             }
-            let text = read.styled.text as NSString
-            return try read.pieces(startingLinesAt: starts ?? []).map { piece throws(AccessibilityError) in
-                let content = text.substring(with: NSRange(location: piece.range.lowerBound - window.lowerBound, length: piece.range.count))
+            let text = read.styled.text.utf16
+            return try read.pieces(startingLinesAt: starts ?? [], splittingBy: attributes).map { piece throws(AccessibilityError) in
+                let start = text.index(text.startIndex, offsetBy: piece.range.lowerBound - window.lowerBound)
+                let content = String(decoding: text[start..<text.index(start, offsetBy: piece.range.count)], as: UTF16.self)
                 return TextRun(range: piece.range, text: content, attributes: piece.attributes, frame: includingBounds ? try frame(of: piece.range) : nil)
             }
         } ?? []

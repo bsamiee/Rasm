@@ -25,7 +25,7 @@ public struct ChartExport: Sendable {
         _ name: String, summary: String? = nil, locale: Locale = .current, style: ChartStyle.Export = ChartStyle.Export(), table: @escaping @Sendable () -> [[String]],
         picture: @escaping @MainActor () -> some View
     ) {
-        self.name = name.replacingOccurrences(of: "/", with: "-", options: .literal)
+        self.name = name.replacing("/", with: "-")
         self.table = table
         makePicture = { () throws(CocoaError) in
             try CocoaError.require(style.isRenderable, CocoaError(.fileWriteUnknown))
@@ -50,7 +50,7 @@ public struct ChartExport: Sendable {
 
     @MainActor public func data(as type: UTType) throws(CocoaError) -> Data {
         switch type {
-        case .commaSeparatedText: csv
+        case .commaSeparatedText, .utf8PlainText: csv
         case .png: try Self.encoded(makePicture().image())
         case .pdf: try makePicture().page()
         default: throw CocoaError(.featureUnsupported)
@@ -70,7 +70,7 @@ public struct ChartExport: Sendable {
         try CocoaError.require(pasteboard.writeObjects([item]), CocoaError(.fileWriteUnknown))
     }
 
-    private static func field(_ text: String) -> String { text.utf8.contains(where: ",\"\r\n".utf8.contains) ? "\"\(text.replacingOccurrences(of: "\"", with: "\"\"", options: .literal))\"" : text }
+    private static func field(_ text: String) -> String { text.utf8.contains(where: ",\"\r\n".utf8.contains) ? "\"\(text.replacing("\"", with: "\"\""))\"" : text }
 
     private static func encoded(_ image: CGImage) throws(CocoaError) -> Data {
         do { return try image.encoded() } catch { throw CocoaError(.fileWriteUnknown, userInfo: [NSUnderlyingErrorKey: error]) }
@@ -80,6 +80,7 @@ public struct ChartExport: Sendable {
 extension ChartExport: Transferable {
     public static var transferRepresentation: some TransferRepresentation {
         representation(.commaSeparatedText) { $0.csv }
+        representation(.utf8PlainText) { $0.csv }
         representation(.pdf) { export in try await MainActor.run { try export.makePicture().page() } }
         representation(.png) { export in
             let image = try await MainActor.run { try export.makePicture().image() }
@@ -127,6 +128,7 @@ struct PaperContent<Content: View>: NSViewRepresentable {
 }
 
 private struct ChartExporting<Picture: View>: ViewModifier {
+    @Environment(\.theme.symbols) private var symbols
     @Environment(\.self) private var environment
 
     @State private var chosen: ChartExport?
@@ -149,11 +151,11 @@ private struct ChartExporting<Picture: View>: ViewModifier {
             let summary = environment.chartDescription?.summary?.resolved(in: locale)
             let export = ChartExport(title.resolved(in: locale), summary: summary, locale: locale, style: style, table: table) { [environment, picture] in picture().environment(\.self, environment) }
             let copy: @MainActor () -> Void = { do { try export.copy() } catch { _ = NSApplication.shared.presentError(error) } }
-            let offered = content.onCommand(#selector(NSText.copy(_:))) { copy() }.draggable(export)
+            let offered = content.copyable([export]).draggable(export)
             if style.showsMenu {
                 offered.contextMenu {
-                    Button(LocalizedStringResource("Copy Chart", bundle: .module), systemImage: "doc.on.doc", action: copy)
-                    Button(LocalizedStringResource("Export Chart…", bundle: .module), systemImage: "square.and.arrow.up") { chosen = export }.disabled(chosen != nil)
+                    Button(LocalizedStringResource("Copy Chart", bundle: .module), systemImage: symbols.copy.name, action: copy)
+                    Button(LocalizedStringResource("Export Chart…", bundle: .module), systemImage: symbols.share.name) { chosen = export }.disabled(chosen != nil)
                 }
             } else {
                 offered

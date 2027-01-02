@@ -14,7 +14,6 @@ private import IOKit
     case closed
     case excluded
     case openFailed
-    case closePending(@Sendable () async throws(DeviceError) -> Void)
     case accessChanged(HIDConnection.Event)
     case inputLost
     case staleTarget
@@ -45,29 +44,37 @@ private import IOKit
             }
     }
 
-    var stage: Self {
+    private enum Disposition {
+        case cancelled, revoked, interrupted, retry, unresolved, absent, rejected
+
+        var losesAccess: Bool { self == .revoked || self == .interrupted }
+        var uncertain: Bool { losesAccess || self == .cancelled || self == .unresolved }
+        var retryable: Bool { self == .interrupted || self == .retry || self == .unresolved }
+        var expected: Bool { self == .cancelled || self == .revoked }
+    }
+
+    private var disposition: Disposition {
         switch self {
-        case .transaction(_, let cause): cause
-        default: self
+        case .cancelled: .cancelled
+        case .closed, .excluded: .revoked
+        case .accessChanged: .interrupted
+        case .openFailed, .busy: .retry
+        case .missingFeature, .unsupportedRoute: .absent
+        case .ioKit(kIOReturnTimeout), .ioKit(kIOReturnAborted), .ioKit(kIOReturnNotResponding), .ioKit(kIOReturnNoDevice), .ioKit(kIOReturnOffline), .ioKit(kIOReturnIOError),
+            .ioKit(kIOReturnDeviceError), .coreHID(.ioError), .coreHID(.deviceError), .coreHID(.timeout), .coreHID(.aborted), .coreHID(.notResponding), .deadline, .unanswered, .staleTarget,
+            .inputLost:
+            .unresolved
+        case .coreHID(.unknown(let status)): Self.ioKit(status).disposition
+        case .unsupportedReport, .malformed, .unexpectedReply, .refused, .ambiguousReply, .conflict, .profile, .ioKit, .coreHID, .underlying, .transaction, .cleanup, .aggregate: .rejected
         }
     }
 
-    var revokesAccess: Bool {
-        switch self {
-        case .closed, .excluded, .accessChanged: true
-        default: false
-        }
-    }
-
-    var isUnresolved: Bool {
-        switch self {
-        case .ioKit(kIOReturnTimeout), .ioKit(kIOReturnAborted), .ioKit(kIOReturnNotResponding), .ioKit(kIOReturnNoDevice), .ioKit(kIOReturnOffline): true
-        case .ioKit(kIOReturnIOError), .ioKit(kIOReturnDeviceError), .coreHID(.ioError), .coreHID(.deviceError): true
-        case .coreHID(.unknown(let status)): Self.ioKit(status).isUnresolved
-        case .coreHID(.timeout), .coreHID(.aborted), .coreHID(.notResponding), .cancelled, .deadline, .unanswered, .staleTarget, .inputLost: true
-        default: revokesAccess
-        }
-    }
+    public var isMissingFeature: Bool { errors.allSatisfy { $0.stage.disposition == .absent } }
+    var stage: Self { self[case: \.transaction]?.cause ?? self }
+    var unexpected: Self? { Self(errors.map { $0.stage.disposition.expected ? nil : $0 }) }
+    var isTransient: Bool { errors.allSatisfy { $0.stage.disposition.retryable } }
+    var revokesAccess: Bool { disposition.losesAccess }
+    var isUnresolved: Bool { disposition.uncertain }
 
     public static func == (left: Self, right: Self) -> Bool { left.reason == right.reason }
 }

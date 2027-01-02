@@ -1,507 +1,466 @@
 internal import Algorithms
-public import Foundation
+internal import CoreGraphics
+internal import Foundation
 internal import OrderedCollections
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct Matcher<Action: Codable & Hashable & Sendable>: Sendable {
+struct Matcher<Action: Codable & Hashable & Sendable>: Sendable {
+    struct Step: Sendable {
+        let decision: InputRouter<Action>.Decision
+        let isInput: Bool
+    }
+
     private struct Control: Hashable, Sendable {
         let device: UUID?
-        let trigger: InputTrigger
+        let trigger: Trigger
         let sender: UInt64?
         let candidate: RuleSnapshot<Action>.Index.Candidate
 
-        init(_ press: InputPress<Action>) {
-            (device, trigger, candidate) = (press.event.device, press.event.trigger, press.candidate)
+        init(_ press: Press<Action>) {
+            (device, trigger, candidate) = (press.event.device, press.binding.trigger == .anyWheel ? .anyWheel : press.event.trigger, press.candidate)
             sender = press.event.edge == .down ? nil : press.event.instance
         }
     }
 
     private struct Pending: Sendable {
-        let event: NormalizedInput
-        var fallback: InputPress<Action>?
-        var interrupted: Duration?
+        let event: PhysicalEvent
+        var fallback: Press<Action>?
+        var release: PhysicalEvent?
+        var interrupted: (time: Duration, cause: Press<Action>.Interruption)?
     }
 
-    private struct Active: Sendable {
-        var press: InputPress<Action>
-        var members: [InputSource]?
-
-        var ended: Bool { members?.isEmpty == true }
-        var retained: Self? { ended && press.deadline == nil ? nil : self }
-
-        func owns(_ source: InputSource, on edge: InputEdge) -> Bool {
-            let opening = InputSource(press.event)
-            let held = members?.contains(source) ?? (opening == source)
-            return switch edge {
-            case .down: held && opening == source
-            case .change where !held && source.trigger == .movement && !ended && press.directsMotion: members?.contains(where: source.follows) ?? source.follows(opening)
-            default: held
-            }
-        }
-
-        mutating func release(_ event: NormalizedInput) -> InputDecision<Action> {
-            switch members {
-            case let remaining? where event.edge == .up:
-                let options = press.candidate.row.chordOptions ?? ChordOptions()
-                let source = InputSource(event)
-                let expected: InputSource? =
-                    switch options.releaseOrder {
-                    case .any: nil
-                    case .forward: remaining.first
-                    case .reverse: remaining.last
-                    }
-                members?.removeAll { $0 == source }
-                switch expected {
-                case let required? where required != source:
-                    var cancel = event
-                    cancel.edge = .cancel
-                    members = []
-                    return press.end(cancel)
-                default:
-                    switch options.endsOn {
-                    case .last where !ended: return press.result(event, [], routing: press.row.disposition == .pass ? .pass : .consume, isTerminal: false)
-                    case .first, .last: break
-                    }
-                }
-            default: break
-            }
-            members = []
-            return press.end(event)
-        }
-
-        mutating func advance(to time: Duration) -> [InputDecision<Action>] {
-            var current = press
-            let values = Array(sequence(state: ()) { _ in current.advance(to: time) })
-            press = current
-            return values
-        }
-    }
-
-    public var index: RuleSnapshot<Action>.Index {
+    var index: RuleSnapshot<Action>.Index {
         didSet {
             combinations.discardPrefixes()
             expires = nil
             released.removeAll(keepingCapacity: true)
             steps.removeAll(keepingCapacity: true)
-            let resolved = settle()
-            pending.append(contentsOf: resolved.prior)
+            pending.append(contentsOf: settle().prior)
         }
     }
 
-    private let substitution: @Sendable (Action) -> InputTrigger?
+    private var context = RuleContext()
     private var combinations = Combinations<Action>()
-    private var physical: OrderedDictionary<InputSource, (event: NormalizedInput, route: InputRouteDecision)> = [:]
-    private var waiting: OrderedDictionary<InputSource, Pending> = [:]
-    private var active: OrderedDictionary<UInt64, Active> = [:]
+    private var physical: OrderedDictionary<PhysicalEvent.Source, (event: PhysicalEvent, route: PhysicalEvent.Route)> = [:]
+    private var waiting: OrderedDictionary<PhysicalEvent.Source, Pending> = [:]
+    private var active: OrderedDictionary<UInt64, Press<Action>> = [:]
     private var ordinal: UInt64 = 0
     private var steps: [Control: (step: DirectionalStep, until: Duration)] = [:]
     private var released: [Control: (time: Duration, until: Duration)] = [:]
     private var expires: Duration?
-    private var pending: [InputDecision<Action>] = []
+    private var pending: [Step] = []
 
-    public init(snapshot: RuleSnapshot<Action>, substitution: @escaping @Sendable (Action) -> InputTrigger? = { _ in nil }) {
-        self.init(index: RuleSnapshot.Index(snapshot), substitution: substitution)
+    init(index: RuleSnapshot<Action>.Index) { self.index = index }
+
+    var tracksMovement: Bool { index.tracksMovement || active.values.contains { !$0.hasEnded && $0.directsMotion } || waiting.values.contains { $0.fallback?.directsMotion == true } }
+    var nextDeadline: Duration? { combinations.deadlines.min().earliest(active.values.lazy.compactMap(\.deadline).min()) }
+    var hasPending: Bool { !pending.isEmpty }
+    var isIdle: Bool { physical.isEmpty && active.isEmpty && waiting.isEmpty }
+    var unposted: CGEventFlags { active.values.reduce(into: CGEventFlags()) { $0.formUnion($1.unposted) } }
+
+    func fallback(for source: PhysicalEvent.Source) -> TriggerBinding<Action>? { waiting[source]?.fallback?.binding }
+
+    private func owner(of source: PhysicalEvent.Source, on edge: PhysicalEvent.Edge) -> UInt64? { active.elements.last { $0.value.owns(source, on: edge) }?.key }
+
+    private func unmatched(_ event: PhysicalEvent, _ route: PhysicalEvent.Route, start: PhysicalEvent? = nil, isTerminal: Bool? = nil, interruptsPress: Bool? = nil) -> InputRouter<Action>.Decision {
+        InputRouter<Action>.Decision(event: event, target: .focused, route: route, emissions: [], start: start, isTerminal: isTerminal, interruptsPress: interruptsPress)
     }
 
-    public init(index: RuleSnapshot<Action>.Index, substitution: @escaping @Sendable (Action) -> InputTrigger? = { _ in nil }) {
-        self.index = index
-        self.substitution = substitution
+    // --- [INPUT]
+
+    mutating func process(_ event: PhysicalEvent, in ambient: inout RuleContext) -> [Step] {
+        context = ambient
+        let (decision, following) = input(event)
+        ambient.variables = context.variables
+        return exchange(&pending, with: []) + [Step(decision: decision, isInput: true)] + following
     }
 
-    public var snapshot: RuleSnapshot<Action> {
-        get { index.snapshot }
-        set { index = RuleSnapshot.Index(newValue) }
-    }
-
-    public var tracksMovement: Bool { index.tracksMovement || active.values.contains { !$0.ended && $0.press.directsMotion } || waiting.values.contains { $0.fallback?.directsMotion == true } }
-
-    public var nextDeadline: Duration? { chain([pending.first?.event.timestamp, combinations.deadlines.min()], active.values.lazy.map(\.press.deadline)).compacted().min() }
-
-    public func binding(for event: NormalizedInput, in context: InputContext) -> InputBinding<Action>? {
-        let source = InputSource(event)
-        switch event.edge {
-        case .up, .cancel:
-            var preview = combinations
-            preview.expire(at: event.timestamp)
-            preview.release(source, cancelled: event.edge == .cancel)
-            let ready = preview.resolve().first { $0.members.contains(source) }
-            let held = active.values.first { $0.owns(source, on: event.edge) }
-            return held?.press.row ?? ready?.press.row ?? (event.edge == .up ? waiting[source]?.fallback?.row : nil)
-        case .down where physical[source] != nil: return owner(of: source, on: event.edge)?.value.press.row ?? waiting[source]?.fallback?.row
-        case .change:
-            switch owner(of: source, on: event.edge) {
-            case let owner?: return owner.value.press.row
-            case nil where physical[source] != nil: return waiting[source]?.fallback?.row
-            case nil where !event.hasMotion: return nil
-            case nil: break
-            }
-        case .down, .pulse: break
-        }
-        let (choice, fallback, immediate) = selection(for: event, in: context)
-        switch fallback {
-        case let press? where event.edge == .down && followsRelease(press, within: \.debounce): return nil
-        case _ where choice.combines:
-            var preview = combinations
-            preview.expire(at: event.timestamp)
-            preview.receive(choice, immediate: immediate)
-            let selected = preview.resolve().first { $0.members.contains(source) }?.press ?? fallback
-            return selected.flatMap { event.edge == .down && followsRelease($0, within: \.debounce) ? nil : $0.row }
-        default: return fallback?.row
-        }
-    }
-
-    private func owner(of source: InputSource, on edge: InputEdge) -> (key: UInt64, value: Active)? { active.elements.last { $0.value.owns(source, on: edge) } }
-
-    private func selection(for event: NormalizedInput, in context: InputContext) -> (Combinations<Action>.Selection, InputPress<Action>?, Bool) {
-        let choice = Combinations<Action>.Selection(event, in: context, index: index, substitution: substitution)
-        let fallback = choice.candidate.map(choice.press)
-        let immediate = fallback.map { press in event.edge == .down && (isDouble(press) || press.outputs.contains { $0.phase == .pressed && !$0.lazy }) } ?? false
-        return (choice, fallback, immediate)
-    }
-
-    // --- [INPUT] -----------------------------------------------------------------------
-
-    public mutating func process(_ event: NormalizedInput, in context: InputContext) -> (prior: [InputDecision<Action>], decision: InputDecision<Action>) {
-        let decision = input(event, in: context)
-        return (exchange(&pending, with: []), decision)
-    }
-
-    public mutating func input(_ event: NormalizedInput, in context: InputContext) -> InputDecision<Action> {
-        let source = InputSource(event)
+    private mutating func input(_ event: PhysicalEvent) -> (InputRouter<Action>.Decision, [Step]) {
+        let source = PhysicalEvent.Source(event)
         switch event.edge {
         case .cancel:
             let decision = finish(event, source: source)
             update(through: event.timestamp)
-            return decision
+            return (decision, [])
         case .up:
             update(through: event.timestamp, releasing: source)
-            return finish(event, source: source)
-        case .down, .change, .pulse: update(through: event.timestamp)
+            return (finish(event, source: source), [])
+        case .down, .change, .pulse: update(through: event.timestamp, includesChordDeadline: false)
         }
         switch (event.edge, physical[source]) {
         case (.down, let original?):
-            return owner(of: source, on: event.edge).flatMap { active[$0.key]?.press.repeatInput(event) }
-                ?? InputDecision(event: event, target: .focused, route: original.route, emissions: [], opening: original.event, interruptsPress: false)
+            let repeated = owner(of: source, on: event.edge).flatMap { active[$0]?.repeatInput(event, in: &context) }
+            return (repeated ?? unmatched(event, original.route, start: original.event, interruptsPress: false), [])
         case (.change, _):
             switch move(event, source: source) {
-            case (let owner, let decision)? where decision.interruptsPress:
-                interrupt(at: event.timestamp, excluding: owner)
-                return decision
-            case (_, let decision)?: return decision
-            case nil where !event.hasMotion || event.trigger == .movement && !index.tracksMovement: return InputDecision(event: event, target: .focused, route: .pass, emissions: [])
-            case nil: break
+            case (let owner, let decision)?:
+                interrupt(by: decision.interruptsPress ? .activity : nil, at: event.timestamp, excluding: owner)
+                return (decision, [])
+            case nil where !event.hasMotion || event.trigger == .movement && !index.tracksMovement: return (unmatched(event, .pass), [])
+            case nil: return select(event, from: source)
             }
-        default: break
+        case (.down, nil), (.pulse, _), (.up, _), (.cancel, _): return select(event, from: source)
         }
+    }
 
-        let (choice, fallback, immediate) = selection(for: event, in: context)
-        switch fallback {
-        case let press? where event.edge == .down && followsRelease(press, within: \.debounce):
-            physical[source] = (event, .consume)
-            return InputDecision(event: event, target: press.row.target, route: .consume, emissions: [], isTerminal: true)
-        default: break
-        }
-        let combines = choice.combines
-        let match = combines ? receive(choice, immediate: immediate) : nil
-
+    private mutating func select(_ event: PhysicalEvent, from source: PhysicalEvent.Source) -> (InputRouter<Action>.Decision, [Step]) {
+        let isPress = event.interruptsPress && event.edge != .change
+        stopTimers(at: isPress ? event.timestamp : nil)
+        let choice = Combinations<Action>.Selection(event, in: context, index: index)
+        let fallback = choice.candidate.map(choice.press)
+        let (match, following) = choice.combines ? receive(choice) : (nil, [])
         let selected = match?.press ?? fallback
+        func cause(isEffective: Bool) -> Press<Action>.Interruption? { isPress ? .press(event, winner: selected?.candidate, isEffective: isEffective) : isEffective ? .activity : nil }
         switch selected {
-        case let press? where match != nil && event.edge == .down && followsRelease(press, within: \.debounce):
+        case let press? where event.edge == .down && followsRelease(press, within: \.debounce):
             physical[source] = (event, .consume)
             combinations.release(source, cancelled: true)
             let resolved = settle()
             pending.append(contentsOf: resolved.prior)
-            return InputDecision(event: event, target: press.row.target, route: .consume, emissions: [], isTerminal: true)
-        case _ where event.interruptsPress && selected?.row.disposition != .consume:
-            switch event.edge {
-            case .change where !combines: interrupt(at: event.timestamp, excluding: nil)
-            default: interruptActive(at: event.timestamp, current: source)
-            }
-        default: break
+            return (InputRouter<Action>.Decision(event: event, target: press.binding.target, route: .consume, emissions: [], isTerminal: true), resolved.following + following)
+        case .some, nil:
+            interrupt(by: cause(isEffective: event.interruptsPress && selected?.binding.disposition != .consume), at: event.timestamp, endingAlone: false)
+            let count = ordinal
+            let decision = commit(event, source: source, selection: choice, match: match, fallback: fallback)
+            let own = ordinal == count ? nil : ordinal
+            interrupt(by: event.interruptsPress ? nil : decision.interruptsPress ? .activity : nil, at: event.timestamp, excluding: own)
+            mark(cause(isEffective: decision.interruptsPress), at: event.timestamp, from: source, excluding: own)
+            return (decision, following)
         }
+    }
 
-        let decision: InputDecision<Action>
+    private mutating func commit(
+        _ event: PhysicalEvent, source: PhysicalEvent.Source, selection choice: Combinations<Action>.Selection, match: Combinations<Action>.Match?, fallback: Press<Action>?
+    ) -> InputRouter<Action>.Decision {
+        let selected = match.map { $0.press.joined(by: $0.members) } ?? fallback
+        let decision: InputRouter<Action>.Decision
         switch event.edge {
-        case .down where match == nil && combinations.contains(source) && !immediate:
+        case .down where match == nil && !combinations.isIdle:
             waiting[source] = Pending(event: event, fallback: fallback)
-            decision = InputDecision(event: event, target: .focused, route: .deferInput, emissions: [], interruptsPress: choice.interrupts)
-        default: decision = selected.map { begin($0, members: match?.members) } ?? InputDecision(event: event, target: .focused, route: .pass, emissions: [])
+            decision = unmatched(event, .deferInput, interruptsPress: choice.interrupts)
+        case .down, .up, .change, .pulse, .cancel: decision = selected.map { begin($0, at: event) } ?? unmatched(event, .pass)
         }
-        switch event.edge {
-        case .down: physical[source] = (event, decision.route)
-        case .change where !event.interruptsPress && decision.interruptsPress:
-            let owner = active[ordinal]?.press.event == event ? ordinal : nil
-            interruptActive(at: event.timestamp, current: source, excluding: owner)
-        default: break
-        }
+        physical[source] = event.edge == .down ? (event, decision.route) : physical[source]
         return decision
     }
 
-    private mutating func move(_ event: NormalizedInput, source: InputSource) -> (UInt64?, InputDecision<Action>)? {
+    // --- [MOTION]
+
+    private mutating func move(_ event: PhysicalEvent, source: PhysicalEvent.Source) -> (UInt64?, InputRouter<Action>.Decision)? {
         let deferred = waiting.elements.last { key, item in item.fallback?.directsMotion == true && (source == key || event.trigger == .movement && source.follows(key)) }
         switch deferred {
-        case let item? where !event.hasMotion || waiting[item.key]?.fallback?.accumulate(event) == false:
-            return (nil, InputDecision(event: event, target: .focused, route: .deferInput, emissions: [], opening: item.value.event))
+        case let item? where !event.hasMotion || waiting[item.key]?.fallback?.accumulate(event) == false: return (nil, unmatched(event, .deferInput, start: item.value.event))
         case let item?:
             combinations.release(item.key, cancelled: false)
-            let resolved = settle()
-            pending.append(contentsOf: resolved.prior)
+            pending.append(contentsOf: settle().prior)
             fire(through: event.timestamp)
-        case nil: break
+        case nil: return steer(event, source: source)
         }
+        return steer(event, source: source)
+    }
+
+    private mutating func steer(_ event: PhysicalEvent, source: PhysicalEvent.Source) -> (UInt64?, InputRouter<Action>.Decision)? {
         switch owner(of: source, on: event.edge) {
-        case let item?: return (active[item.key]?.press.move(event)).map { (item.key, $0) }
-        case nil:
-            return physical[source].map { original in
-                let decision = InputDecision<Action>(event: event, target: .focused, route: original.route, emissions: [], opening: original.event)
-                return (nil, decision)
-            }
+        case let key?: (active[key]?.move(event, in: &context)).map { decision in (key, decision) }
+        case nil: physical[source].map { original in (nil, unmatched(event, original.route, start: original.event)) }
         }
     }
 
-    private func followsRelease(_ press: InputPress<Action>, within interval: KeyPath<InputTiming, Duration>) -> Bool {
+    // --- [PRESSES]
+
+    private func followsRelease(_ press: Press<Action>, within interval: KeyPath<BindingTiming, Duration>) -> Bool {
         released[Control(press)].map { release in (release.time..<release.time.deadline(after: press.timing[keyPath: interval])).contains(press.event.timestamp) } == true
     }
 
-    private func isDouble(_ press: InputPress<Action>) -> Bool { press.outputs.contains { $0.phase == .doublePress } && followsRelease(press, within: \.doublePress) }
+    private func isDouble(_ press: Press<Action>) -> Bool { press.outputs.contains { $0.phase == .doublePress } && followsRelease(press, within: \.doublePress) }
 
-    private mutating func begin(_ initial: InputPress<Action>, members: [InputSource]? = nil) -> InputDecision<Action> {
+    private mutating func begin(_ initial: Press<Action>, at event: PhysicalEvent? = nil) -> InputRouter<Action>.Decision {
         var press = initial
-        let result: InputDecision<Action>
+        let decision: InputRouter<Action>.Decision
         switch press.event.edge {
         case .down:
             let double = isDouble(press)
             released[Control(press)] = nil
-            result = press.begin(double: double)
+            decision = press.begin(double: double, at: event, in: &context)
         case .pulse where press.directsMotion, .change where press.directsMotion:
             let control = Control(press)
             press.step = steps[control]?.step ?? DirectionalStep()
-            result = press.move(press.event)
+            decision = press.move(press.event, in: &context)
             let time = press.event.timestamp
             let until = time.deadline(after: press.timing.stepPause)
-            steps[control] = until > time ? (press.step, until) : nil
-            expires = until > time ? min(expires ?? until, until) : expires
-        default: result = press.begin(double: false)
+            let isKept = until > time && press.step.deadline == nil
+            steps[control] = isKept ? (press.step, until) : nil
+            expires = isKept ? min(expires ?? until, until) : expires
+        case .pulse, .change, .up, .cancel: decision = press.begin(double: false, in: &context)
         }
-        switch Active(press: press, members: press.event.edge == .down ? members : []).retained {
-        case let current?:
-            ordinal &+= 1
-            active[ordinal] = current
-        case nil: break
-        }
-        return result
+        ordinal &+= 1
+        active[ordinal] = press.retainedPress
+        return decision
     }
 
-    // --- [COMBINATIONS] ----------------------------------------------------------------
-
-    private mutating func receive(_ selection: Combinations<Action>.Selection, immediate: Bool) -> Combinations<Action>.Match? {
-        combinations.receive(selection, immediate: immediate)
-        let resolved = settle(current: InputSource(selection.event))
-        pending.append(contentsOf: resolved.prior)
-        return resolved.winner
+    private mutating func advance(_ key: UInt64, to time: Duration) -> [Step] {
+        var decisions: [Step] = []
+        while let decision = active[key]?.advance(to: time, in: &context) { decisions.append(Step(decision: decision, isInput: false)) }
+        active[key] = active[key]?.retainedPress
+        return decisions
     }
 
-    private mutating func resume(_ press: InputPress<Action>, members: [InputSource]? = nil, interrupted: Duration?) -> [InputDecision<Action>] {
-        let result = begin(press, members: members)
-        let route: InputRouteDecision = result.route == .pass ? .replay : result.route
-        let opening = press.result(press.event, result.emissions, routing: route, isTerminal: result.isTerminal)
+    private mutating func disturb(_ key: UInt64, by cause: Press<Action>.Interruption, at time: Duration) -> [Step] {
+        let interrupted = active[key]?.interrupt(by: cause, at: time, in: &context)
+        active[key] = active[key]?.retainedPress
+        return [interrupted].compactMap(\.self).map { Step(decision: $0, isInput: false) }
+    }
+
+    private mutating func resume(_ press: Press<Action>, interrupted: (time: Duration, cause: Press<Action>.Interruption)?) -> [Step] {
+        let result = begin(press)
+        let opening = Step(decision: press.result(press.event, result.emissions, routing: result.route == .pass ? .replay : result.route, isTerminal: result.isTerminal), isInput: true)
         switch interrupted {
-        case let time?:
+        case (let time, let cause)?:
             let key = ordinal
-            let due = active[key]?.advance(to: time) ?? []
-            let interruption = active[key]?.press.interrupt(at: time)
-            return [opening] + due + (interruption.map { [$0] } ?? [])
+            let due = advance(key, to: time)
+            let stopped = cause.stopsTimers ? active[key]?.stopTimers(at: time, in: &context) : nil
+            let disturbed = disturb(key, by: cause, at: time)
+            active[key]?.endAlone(by: cause, at: time)
+            return [opening] + due + [stopped].compactMap(\.self).map { Step(decision: $0, isInput: false) } + disturbed
         case nil: return [opening]
         }
     }
 
-    private mutating func settle(current: InputSource? = nil, releasing: InputSource? = nil) -> (winner: Combinations<Action>.Match?, prior: [InputDecision<Action>]) {
-        let ready = combinations.resolve()
-        let winner = current.flatMap { source in ready.first { $0.members.contains(source) } }
-        let deferred = waiting.keys.filter { source in !combinations.contains(source) && (source != releasing || ready.contains { $0.members.contains(source) }) }
-        let settlements = deferred.flatMap { source -> [InputDecision<Action>] in
-            switch waiting.removeValue(forKey: source) {
-            case let item?:
-                let match = ready.first { $0.members.contains(source) }
-                let pass = (match?.press.route ?? item.fallback?.route ?? .pass) == .pass
-                physical[source]?.route = pass ? .pass : .consume
-                switch (match, item.fallback) {
-                case (nil, let fallback?):
-                    let decisions = resume(fallback, interrupted: item.interrupted)
-                    physical[source]?.route = pass ? .pass : decisions.last?.route ?? .consume
-                    return decisions
-                case (let winner?, _) where InputSource(winner.press.event) == source: return []
-                default: return [InputDecision(event: item.event, target: .focused, route: pass ? .replay : .consume, emissions: [], isTerminal: true, interruptsPress: false)]
-                }
-            case nil: return []
-            }
+    private mutating func release(_ event: PhysicalEvent, source: PhysicalEvent.Source) -> [InputRouter<Action>.Decision] {
+        let owners = active.elements.reversed().compactMap { $0.value.owns(source, on: event.edge) ? $0.key : nil }
+        return owners.compactMap { key -> InputRouter<Action>.Decision? in
+            let result = active[key]?.end(event, in: &context)
+            remember(event.edge == .up && active[key]?.hasEnded == true ? active[key] : nil, releasedAt: event.timestamp)
+            active[key] = active[key]?.retainedPress
+            return result
         }
-        let openings = ready.flatMap { match -> [InputDecision<Action>] in
-            switch current {
-            case let source? where match.members.contains(source): return []
-            default: return resume(match.press, members: match.members, interrupted: match.interrupted)
-            }
-        }
-        return (winner, settlements + openings)
     }
 
-    private mutating func finish(_ event: NormalizedInput, source: InputSource) -> InputDecision<Action> {
-        combinations.release(source, cancelled: event.edge == .cancel)
-        let resolution = settle(releasing: source)
-        pending.append(contentsOf: resolution.prior)
-        let original = physical.removeValue(forKey: source)
-        let deferred = waiting.removeValue(forKey: source)
-        switch (event.edge, deferred?.fallback) {
-        case (.up, let press?) where press.route != .pass:
-            let decisions = resume(press, interrupted: deferred?.interrupted)
-            pending.append(contentsOf: decisions)
-            fire(through: event.timestamp)
-        case (.up, _) where !resolution.prior.isEmpty: fire(through: event.timestamp)
-        default: break
+    private mutating func remember(_ press: Press<Action>?, releasedAt time: Duration) {
+        switch press {
+        case let press?:
+            let double = press.outputs.contains { $0.phase == .doublePress } ? press.timing.doublePress : .zero
+            let until = time.deadline(after: max(press.timing.debounce, double))
+            released[Control(press)] = until > time ? (time, until) : nil
+            expires = until > time ? min(expires ?? until, until) : expires
+        case nil: return
         }
+    }
 
-        let owners = active.elements.reversed().compactMap { $0.value.owns(source, on: event.edge) ? $0.key : nil }
-        let decisions = owners.compactMap { key -> InputDecision<Action>? in
-            active[key].map { item in
-                var current = item
-                let result = current.release(event)
-                active[key] = current.retained
-                switch result.event.edge {
-                case .up where current.ended: remember(current.press, releasedAt: event.timestamp)
-                default: break
-                }
-                return result
+    // --- [COMBINATIONS]
+
+    private var blocked: Int { waiting.keys.firstIndex { combinations.contains($0) } ?? waiting.count }
+
+    private mutating func receive(_ selection: Combinations<Action>.Selection) -> (Combinations<Action>.Match?, [Step]) {
+        combinations.receive(selection)
+        let resolved = settle(current: PhysicalEvent.Source(selection.event))
+        pending.append(contentsOf: resolved.prior)
+        return (resolved.winner, resolved.following)
+    }
+
+    private mutating func settle(current: PhysicalEvent.Source? = nil, releasing: PhysicalEvent.Source? = nil) -> (winner: Combinations<Action>.Match?, prior: [Step], following: [Step]) {
+        let ready = combinations.resolve()
+        let winner = current.flatMap { source in ready.first { $0.members.contains(source) } }
+        let limit = blocked
+        let settled = waiting.keys.enumerated().filter { index, source in ready.contains { $0.members.contains(source) } || index < limit && source != releasing }.map(\.element)
+        let releases = settled.compactMap { waiting[$0]?.release }.sorted { $0.timestamp < $1.timestamp }
+        let start = winner.map { PhysicalEvent.Source($0.press.event) }
+        let answers = settled.map { source in answer(source, among: ready, excluding: start) }
+        let split = start.flatMap(settled.firstIndex(of:)) ?? settled.endIndex
+        let unsettled = ready.filter { match in current.map(match.members.contains) != true && !settled.contains(PhysicalEvent.Source(match.press.event)) }
+        let openings = unsettled.flatMap { resume($0.press.joined(by: $0.members), interrupted: $0.interrupted) }
+        let endings = releases.flatMap { event -> [Step] in
+            let source = PhysicalEvent.Source(event)
+            let original = physical.removeValue(forKey: source)
+            let decisions = release(event, source: source)
+            return (decisions.isEmpty ? [unmatched(event, original?.route ?? .consume, start: original?.event)] : decisions).map { Step(decision: $0, isInput: true) }
+        }
+        let (before, after) = (answers[..<split].flatMap(\.self), answers[split...].flatMap(\.self))
+        return winner == nil ? (nil, before + openings + endings, []) : (winner, before + openings, after + endings)
+    }
+
+    private mutating func answer(_ source: PhysicalEvent.Source, among ready: [Combinations<Action>.Match], excluding start: PhysicalEvent.Source?) -> [Step] {
+        let match = ready.first { $0.members.contains(source) }
+        switch (waiting.removeValue(forKey: source), match) {
+        case (nil, _): return []
+        case (let item?, nil):
+            let passes = (item.fallback?.route ?? .pass) == .pass
+            let decisions = item.fallback.map { resume($0, interrupted: item.interrupted) } ?? [Step(decision: unmatched(item.event, .replay, isTerminal: true, interruptsPress: false), isInput: true)]
+            physical[source]?.route = passes ? .pass : decisions.last?.decision.route ?? .consume
+            return decisions
+        case (let item?, let match?):
+            let passes = match.press.route == .pass
+            physical[source]?.route = passes ? .pass : .consume
+            switch PhysicalEvent.Source(match.press.event) {
+            case source where source == start: return []
+            case source: return resume(match.press.joined(by: match.members), interrupted: match.interrupted)
+            default: return [Step(decision: unmatched(item.event, passes ? .replay : .consume, isTerminal: true, interruptsPress: false), isInput: true)]
             }
         }
-        pending.append(contentsOf: decisions.dropLast())
+    }
+
+    private mutating func finish(_ event: PhysicalEvent, source: PhysicalEvent.Source) -> InputRouter<Action>.Decision {
+        combinations.release(source, cancelled: event.edge == .cancel)
+        pending.append(contentsOf: settle(releasing: source).prior)
+        switch waiting[source] {
+        case let held? where event.edge == .up && waiting.index(forKey: source).map { $0 >= blocked } == true:
+            waiting[source]?.release = event
+            return unmatched(event, .deferInput, start: held.event)
+        case .some, nil: return close(event, source: source)
+        }
+    }
+
+    private mutating func close(_ event: PhysicalEvent, source: PhysicalEvent.Source) -> InputRouter<Action>.Decision {
+        let original = physical.removeValue(forKey: source)
+        let deferred = waiting.removeValue(forKey: source)
+        let resumed: [Step] =
+            switch (event.edge, deferred?.fallback) {
+            case (.up, let press?) where press.route != .pass: resume(press, interrupted: deferred?.interrupted)
+            case (.up, _), (.down, _), (.change, _), (.pulse, _), (.cancel, _): []
+            }
+        pending.append(contentsOf: resumed)
+        fire(through: event.timestamp)
+        let decisions = release(event, source: source)
+        pending.append(contentsOf: decisions.dropLast().map { Step(decision: $0, isInput: false) })
         switch (decisions.last, deferred?.fallback) {
         case (let result?, _): return result
         case (nil, let press?) where event.edge == .up:
             remember(press, releasedAt: event.timestamp)
             return press.result(event, [], routing: .replay, isTerminal: true)
         default:
-            let route: InputRouteDecision =
-                switch (deferred, event.edge) {
-                case (.some, .up): .replay
-                case (.some, .cancel): .consume
-                default: original?.route ?? .pass
-                }
-            return InputDecision(event: event, target: .focused, route: route, emissions: [], opening: original?.event)
+            let route: PhysicalEvent.Route = deferred == nil ? original?.route ?? .pass : event.edge == .up ? .replay : .consume
+            return unmatched(event, route, start: original?.event)
         }
     }
 
-    private mutating func remember(_ press: InputPress<Action>, releasedAt time: Duration) {
-        let double = press.outputs.contains { $0.phase == .doublePress } ? press.timing.doublePress : .zero
-        let until = time.deadline(after: max(press.timing.debounce, double))
-        released[Control(press)] = until > time ? (time, until) : nil
-        expires = until > time ? min(expires ?? until, until) : expires
-    }
+    // --- [INTERRUPTION]
 
-    // --- [TIME_AND_RELEASE] ------------------------------------------------------------
-
-    public mutating func interrupt(at time: Duration) {
+    mutating func interrupt(at time: Duration, in ambient: inout RuleContext) -> [Step] {
+        context = ambient
         update(through: time)
-        interrupt(at: time, excluding: nil)
-    }
-
-    private mutating func interrupt(at time: Duration, excluding owner: UInt64?) {
         combinations.interrupt(at: time)
-        let resolution = settle()
-        pending.append(contentsOf: resolution.prior)
-        interruptActive(at: time, excluding: owner)
-    }
-
-    private mutating func interruptActive(at time: Duration, current: InputSource? = nil, excluding owner: UInt64? = nil) {
-        fire(through: time)
-        combinations.markInterruption(at: time, excluding: current)
-        waiting = waiting.mapValues { item in
-            var next = item
-            next.interrupted = item.interrupted ?? (time >= item.event.timestamp ? time : nil)
-            return next
-        }
-        let keys = active.elements.compactMap { key, item in item.press.interrupted || key == owner ? nil : key }
-        let results = keys.compactMap { key -> InputDecision<Action>? in
-            let result = active[key]?.press.interrupt(at: time)
-            active[key] = active[key]?.retained
-            return result
-        }
-        pending.append(contentsOf: results)
-    }
-
-    public mutating func advance(to time: Duration) -> [InputDecision<Action>] {
-        update(through: time)
+        pending.append(contentsOf: settle().prior)
+        interrupt(by: .activity, at: time)
+        mark(.activity, at: time)
+        ambient.variables = context.variables
         return exchange(&pending, with: [])
     }
 
-    private mutating func update(through time: Duration, releasing: InputSource? = nil) {
+    private mutating func stopTimers(at time: Duration?) {
+        switch time {
+        case nil: return
+        case let time?:
+            fire(through: time)
+            let stopped = active.keys.compactMap { key in active[key]?.stopTimers(at: time, in: &context) }
+            active = active.compactMapValues(\.retainedPress)
+            pending.append(contentsOf: stopped.map { Step(decision: $0, isInput: false) })
+        }
+    }
+
+    private mutating func interrupt(by cause: Press<Action>.Interruption?, at time: Duration, endingAlone: Bool = true, excluding owner: UInt64? = nil) {
+        switch cause {
+        case nil: return
+        case let cause?:
+            fire(through: time)
+            let disturbed = active.keys.filter { $0 != owner }.flatMap { disturb($0, by: cause, at: time) }
+            active.keys.filter { endingAlone && $0 != owner }.forEach { active[$0]?.endAlone(by: cause, at: time) }
+            pending.append(contentsOf: disturbed)
+        }
+    }
+
+    private mutating func mark(_ cause: Press<Action>.Interruption?, at time: Duration, from source: PhysicalEvent.Source? = nil, excluding owner: UInt64? = nil) {
+        switch cause {
+        case nil: return
+        case let cause?:
+            combinations.markInterruption(cause, at: time, excluding: source)
+            waiting = waiting.mapKeyedValues { key, item in
+                var next = item
+                next.interrupted = item.interrupted ?? (key != source && time >= item.event.timestamp ? (time, cause) : nil)
+                return next
+            }
+            active.keys.filter { $0 != owner }.forEach { active[$0]?.endAlone(by: cause, at: time) }
+        }
+    }
+
+    // --- [TIME]
+
+    mutating func advance(to time: Duration, in ambient: inout RuleContext) -> [Step] {
+        context = ambient
+        update(through: time)
+        ambient.variables = context.variables
+        return exchange(&pending, with: [])
+    }
+
+    private mutating func update(through time: Duration, releasing: PhysicalEvent.Source? = nil, includesChordDeadline: Bool = true) {
+        expireHistory(at: time)
+        let expirations = combinations.deadlines.filter { $0 < time || includesChordDeadline && $0 == time }.uniqued().sorted().flatMap { deadline in
+            combinations.expire(at: deadline)
+            return settle(releasing: releasing).prior.map { (time: deadline, step: $0) }
+        }
+        fire(through: time, resolutions: expirations)
+    }
+
+    private mutating func expireHistory(at time: Duration) {
         switch expires {
         case let earliest? where earliest <= time:
             released = released.filter { $0.value.until > time }
             steps = steps.filter { $0.value.until > time }
             expires = chain(released.values.lazy.map(\.until), steps.values.lazy.map(\.until)).min()
-        default: break
+        default: return
         }
-        let expirations = combinations.deadlines.lazy.filter { $0 <= time }.uniqued().sorted().flatMap { deadline in
-            combinations.expire(at: deadline)
-            return settle(releasing: releasing).prior.map { (deadline, $0) }
-        }
-        fire(through: time, resolutions: expirations)
     }
 
-    private mutating func fire(through time: Duration, resolutions: [(Duration, InputDecision<Action>)] = []) {
-        let due = active.elements.compactMap { key, value in value.press.deadline.flatMap { $0 <= time ? key : nil } }
-        switch due.first {
-        case nil:
-            pending.append(contentsOf: resolutions.lazy.map(\.1))
-            return
-        case .some: break
+    private mutating func fire(through time: Duration, resolutions: [(time: Duration, step: Step)] = []) {
+        let due = active.elements.compactMap { key, press in press.deadline.flatMap { $0 <= time ? key : nil } }
+        let timed = due.flatMap { advance($0, to: time) }.map { step in
+            let ready = resolutions.first { $0.step.decision.bindingID == step.decision.bindingID && $0.step.decision.start == step.decision.start }
+            return (time: max(ready?.time ?? .zero, step.decision.event.timestamp), step: step)
         }
-        let results = due.flatMap { key -> [InputDecision<Action>] in
-            let decisions = active[key]?.advance(to: time) ?? []
-            active[key] = active[key]?.retained
-            return decisions
+        func arrival(_ step: Step) -> (Duration, Int) {
+            let event = step.decision.start
+            return (event.timestamp, physical.index(forKey: PhysicalEvent.Source(event)) ?? .max)
         }
-        let timed = results.lazy.map { decision in
-            let ready = resolutions.first { _, opening in opening.row == decision.row && opening.opening == decision.opening }
-            return (max(ready?.0 ?? decision.event.timestamp, decision.event.timestamp), decision)
-        }
-        func arrival(_ decision: InputDecision<Action>) -> (Duration, Int) {
-            let event = decision.opening
-            return (event.timestamp, physical.index(forKey: InputSource(event)) ?? .max)
-        }
-        let ordered = chain(resolutions, timed).sorted { first, second in first.0 == second.0 ? arrival(first.1) < arrival(second.1) : first.0 < second.0 }
-        pending.append(contentsOf: ordered.lazy.map(\.1))
+        let ordered = chain(resolutions, timed).sorted { first, second in first.time == second.time ? arrival(first.step) < arrival(second.step) : first.time < second.time }
+        pending.append(contentsOf: ordered.lazy.map(\.step))
     }
 
-    public mutating func cancel(device: UUID? = nil) -> [InputDecision<Action>] {
-        func applies(_ source: InputSource) -> Bool { device == nil || source.device == device }
+    mutating func cancel(device: UUID?, in ambient: inout RuleContext) -> [Step] {
+        func applies(_ source: PhysicalEvent.Source) -> Bool { device == nil || source.device == device }
+        context = ambient
         combinations.cancel(device: device)
         steps = steps.filter { device != nil && $0.key.device != device }
         released = released.filter { device != nil && $0.key.device != device }
-        let owners = active.elements.reversed().compactMap { key, item -> (UInt64, NormalizedInput)? in
-            let event = item.press.event
-            let member = item.members?.first(where: applies)
-            return applies(InputSource(event)) || member != nil ? (key, member.flatMap { physical[$0]?.event } ?? event) : nil
+        let owners = active.elements.reversed().compactMap { key, press -> (UInt64, PhysicalEvent)? in
+            let member = press.members.first(where: applies)
+            return applies(PhysicalEvent.Source(press.event)) || member != nil ? (key, member.flatMap { physical[$0]?.event } ?? press.event) : nil
         }
-        let cancelled = owners.compactMap { key, opening -> InputDecision<Action>? in
+        let cancelled = owners.compactMap { key, start -> Step? in
             active.removeValue(forKey: key).flatMap { item in
-                var press = item.press
-                var event = opening
+                var (press, event) = (item, start)
                 event.edge = .cancel
-                return item.ended ? nil : press.end(event)
+                return item.hasEnded ? nil : Step(decision: press.end(event, in: &context), isInput: physical[PhysicalEvent.Source(start)] != nil)
             }
         }
-        let ended = Set(cancelled.lazy.map { InputSource($0.event) })
-        let affected = physical.keys.reversed().filter(applies)
-        let remaining = affected.compactMap { source -> InputDecision<Action>? in
+        let ended = Set(cancelled.lazy.map { PhysicalEvent.Source($0.decision.event) })
+        let remaining = physical.keys.reversed().filter(applies).compactMap { source -> Step? in
             waiting[source] = nil
             return physical.removeValue(forKey: source).flatMap { item in
                 var event = item.event
                 event.edge = .cancel
-                return ended.contains(source) ? nil : InputDecision(event: event, target: .focused, route: .consume, emissions: [], opening: item.event)
+                return ended.contains(source) ? nil : Step(decision: unmatched(event, item.route == .pass ? .pass : .consume, start: item.event), isInput: true)
             }
         }
-        return exchange(&pending, with: []) + cancelled + remaining + settle().prior
+        let resolved = exchange(&pending, with: []) + cancelled + remaining + settle().prior
+        ambient.variables = context.variables
+        return resolved
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension OrderedDictionary {
+    fileprivate func mapKeyedValues<Mapped>(_ transform: (Key, Value) -> Mapped) -> OrderedDictionary<Key, Mapped> {
+        OrderedDictionary<Key, Mapped>(uniqueKeysWithValues: elements.map { ($0.key, transform($0.key, $0.value)) })
     }
 }

@@ -30,6 +30,7 @@ public struct Pagination: View {
     private let neighbors: Int
 
     @Environment(\.theme.spacing) private var spacing
+    @Environment(\.theme.symbols) private var symbols
 
     public init(_ page: Binding<Page>, itemCount: Int, sizes: [Int] = [25, 50, 100], neighbors: Int = 1) {
         _page = page
@@ -61,17 +62,17 @@ public struct Pagination: View {
         let inner = (lower - 1 > 2 ? lower : 2)..<(last - upper > 2 ? upper + 1 : last)
         let shown = (inner.lowerBound - 1...inner.upperBound).lazy.map { index in index < inner.lowerBound ? 1 : index == inner.upperBound ? last : index }
         return FlowLayout(spacing: spacing.xs) {
-            NavigationDirection.back.button(.previousPage) { page.number = current - 1 }.labelStyle(.iconOnly).disabled(current == 1)
+            NavigationDirection.back.button(.previousPage, symbols: symbols) { page.number = current - 1 }.labelStyle(.iconOnly).disabled(current == 1)
             ForEach(shown, id: \.self) { number in
                 let gap = number == inner.lowerBound && inner.lowerBound > 2 || number == last && inner.upperBound < last
-                gap ? Text(verbatim: "…").accessibilityHidden(true) : nil
+                gap ? Text("…", bundle: .module).accessibilityHidden(true) : nil
                 Button {
                     page.number = number
                 } label: {
                     Text(number, format: .number).fontWeight(number == current ? .bold : .regular).accessibilityLabel(Text("Page \(number)", bundle: .module))
                 }.accessibilityAddTraits(number == current ? .isSelected : [])
             }
-            NavigationDirection.forward.button(.nextPage) { page.number = min(current, last - 1) + 1 }.labelStyle(.iconOnly).disabled(current == last)
+            NavigationDirection.forward.button(.nextPage, symbols: symbols) { page.number = min(current, last - 1) + 1 }.labelStyle(.iconOnly).disabled(current == last)
         }.accessibilityElement(children: .contain)
     }
 }
@@ -100,6 +101,8 @@ public struct PageIndicator<Mark: View>: View {
     private let count: Int
     private let axis: Axis
     private let maximumVisible: Int?
+    private let showsTitle: Bool
+    private let sizingTitles: [Text]
     private let boundary: RovingBoundary
     private let showsArrows: Bool
     private let title: ((Int) -> Text)?
@@ -111,15 +114,18 @@ public struct PageIndicator<Mark: View>: View {
 
     @State private var slots: [Int: CGRect] = [:]
     @State private var movement = Movement()
-    @State private var heading = 0
+    @State private var direction = 0
+    @State private var advances = true
 
     @Namespace private var strip
 
     public init(
-        page: Binding<Int>, count: Int, axis: Axis = .horizontal, maximumVisible: Int? = nil, boundary: RovingBoundary = .clamp, showsArrows: Bool = false, title: ((Int) -> Text)? = nil,
+        page: Binding<Int>, count: Int, axis: Axis = .horizontal, maximumVisible: Int? = nil, boundary: RovingBoundary = .clamp, showsArrows: Bool = false, showsTitle: Bool = false,
+        sizingTitles: [Text] = [], title: ((Int) -> Text)? = nil,
         @ContentBuilder mark: @escaping (_ number: Int, _ isSelected: Bool, _ isClipped: Bool) -> Mark = { _, isSelected, isClipped in PageDot(isSelected: isSelected, isClipped: isClipped) }
     ) {
         _page = page
+        (self.showsTitle, self.sizingTitles) = (showsTitle, sizingTitles)
         (self.count, self.axis, self.maximumVisible) = (max(1, count), axis, maximumVisible)
         (self.boundary, self.showsArrows, self.title, self.mark) = (boundary, showsArrows, title, mark)
     }
@@ -130,19 +136,31 @@ public struct PageIndicator<Mark: View>: View {
         let shown = visible(around: current)
         let gap = theme.spacing.xxs
         let hasArrows = showsArrows && count > 1
+        let heading = showsTitle ? title.map { titles($0, among: shown) } : nil
         AnyLayout(along: axis, spacing: gap) {
             hasArrows ? arrow(.back) : nil
+            heading
+            hasArrows && heading != nil ? arrow(.forward) : nil
             AnyLayout(along: axis, spacing: gap) { ForEach(shown, id: \.self) { index in button(index + 1, in: shown) } }.coordinateSpace(.named(strip)).overlay(alignment: .topLeading) {
                 (shown.isEmpty ? nil : slots[current - 1 - shown.lowerBound]).map { slot in light(in: slot, among: shown) }
             }
-            hasArrows ? arrow(.forward) : nil
+            hasArrows && heading == nil ? arrow(.forward) : nil
         }.onPageMove(along: axis, count: count, step: step(by:)) { turn(to: $0) }.onChange(of: current) { previous, next in
             let mirror: CGFloat = axis == .horizontal && layoutDirection == .rightToLeft ? -1 : 1
             let extent = (0..<shown.count).lazy.compactMap { slots[$0] }.reduce(CGRect.null) { extent, slot in extent.union(slot) }.size
-            let lap = CGFloat(heading) * mirror * ((axis == .horizontal ? extent.width : extent.height) + gap)
-            let places = [previous, next].compactMap { number in slots[number - 1 - visible(around: number).lowerBound].map { slot in axis == .horizontal ? slot.midX : slot.midY } }
-            (movement, heading) = (Movement(id: movement.id + 1, distance: places.count == 2 ? places[0] - places[1] - lap : 0, lap: lap), 0)
+            let lap = CGFloat(direction) * mirror * (axis.oriented(extent.width, extent.height).0 + gap)
+            let places = [previous, next].compactMap { number in slots[number - 1 - visible(around: number).lowerBound].map { slot in axis.oriented(slot.midX, slot.midY).0 } }
+            (movement, direction) = (Movement(id: movement.id + 1, distance: places.count == 2 ? places[0] - places[1] - lap : 0, lap: lap), 0)
         }.accessibilityElement(children: .contain)
+    }
+
+    private func titles(_ title: (Int) -> Text, among shown: Range<Int>) -> some View {
+        let labels = sizingTitles.isEmpty ? shown.map { title($0 + 1) } : sizingTitles
+        let (start, end) = axis.edges
+        return ZStack(alignment: .leading) {
+            ForEach(labels.enumerated(), id: \.offset) { _, label in label.hidden().accessibilityHidden(true) }
+            title(current).id(current).transition(.push(from: advances ? end : start)).accessibilityAddTraits(.isHeader)
+        }.fixedSize().clipped().motionAnimation(.snappy, value: current, fallback: .cut)
     }
 
     // --- [MARKS]
@@ -190,38 +208,39 @@ public struct PageIndicator<Mark: View>: View {
     }
 
     private func arrow(_ direction: NavigationDirection) -> some View {
-        let back = direction == .back
-        return direction.button(back ? .previousPage : .nextPage, along: axis) { step(by: back ? -1 : 1) }.labelStyle(.iconOnly).buttonStyle(.borderless).disabled(
-            boundary == .clamp && current == (back ? 1 : count))
+        let label = direction == .back ? LocalizedStringResource.previousPage : .nextPage
+        let target = destination(direction.step)
+        let hint = target.flatMap { title?($0) } ?? Text(label)
+        return direction.button(label, along: axis, symbols: theme.symbols) { step(by: direction.step) }.labelStyle(.iconOnly).buttonStyle(.borderless).disabled(target == nil || target == current)
+            .accessibilityValue(hint).help(hint)
     }
 
     // --- [PAGING]
 
+    private func destination(_ offset: Int) -> Int? { RovingFocus.step(in: 1...count, current: current, offset: offset, boundary: boundary) }
+
     @discardableResult private func step(by offset: Int) -> Bool {
-        let next = RovingFocus.step(in: 1...count, current: current, offset: offset, boundary: boundary) ?? current
-        return turn(to: next, heading: (next - current).signum() == -offset.signum() ? offset.signum() : 0)
+        let next = destination(offset) ?? current
+        return turn(to: next, wrapping: (next - current).signum() == -offset.signum() ? offset.signum() : 0)
     }
 
-    @discardableResult private func turn(to number: Int, heading: Int = 0) -> Bool {
+    @discardableResult private func turn(to number: Int, wrapping wrapped: Int = 0) -> Bool {
         let previous = current
         $page.commit(number)
         let accepted = current
-        self.heading = accepted == number && accepted != previous ? heading : 0
+        direction = accepted == number && accepted != previous ? wrapped : 0
+        advances = direction == 0 ? accepted > previous : direction > 0
         return accepted != previous
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension NavigationDirection {
-    @MainActor func button(_ title: LocalizedStringResource, along axis: Axis = .horizontal, action: @escaping @MainActor () -> Void) -> some View {
-        Button(title, systemImage: self == .back ? axis.paging.previous : axis.paging.next, action: action).help(Text(title))
-    }
-}
+extension Axis { var edges: (start: Edge, end: Edge) { self == .horizontal ? (.leading, .trailing) : (.top, .bottom) } }
 
 extension View {
     func onPageMove(along axis: Axis, count: Int, step: @escaping @MainActor (Int) -> Bool, turn: @escaping @MainActor (Int) -> Bool) -> some View {
-        onRovingMoveCommand(axes: axis.paging.axes) { delta in
+        onRovingMoveCommand(axes: axis.dimensions.axes) { delta in
             switch delta {
             case .left, .up: step(-1)
             case .right, .down: step(1)
@@ -229,15 +248,6 @@ extension View {
             case .end: turn(count)
             case .pageUp, .pageDown: false
             }
-        }
-    }
-}
-
-extension Axis {
-    var paging: (axes: Axis.Set, cross: Axis, margins: Edge.Set, previous: String, next: String) {
-        switch self {
-        case .horizontal: (.horizontal, .vertical, .horizontal, "chevron.backward", "chevron.forward")
-        case .vertical: (.vertical, .horizontal, .vertical, "chevron.up", "chevron.down")
         }
     }
 }

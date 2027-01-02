@@ -14,16 +14,10 @@ public struct CrashReport: Encodable, Hashable, Sendable {
     public enum Kind: String, Encodable, Sendable {
         case crash
         case hang
-        case diag
+        case diagnostic = "diag"
         case spin
 
-        fileprivate init?(file: URL) {
-            switch file.pathExtension {
-            case "ips": self = .crash
-            case Self.crash.rawValue: return nil
-            case let suffix: self.init(rawValue: suffix)
-            }
-        }
+        fileprivate static let extensions: [String: Self] = ["ips": .crash, Self.diagnostic.rawValue: .diagnostic, Self.hang.rawValue: .hang, Self.spin.rawValue: .spin]
     }
 
     public struct Exception: Codable, Hashable, Sendable {
@@ -122,7 +116,7 @@ extension CrashReport {
     }
 
     private static func decoded(from file: URL, matching revision: Stat.Revision? = nil) throws(FileError) -> Self? {
-        try Kind(file: file).flatMap { kind throws(FileError) in
+        try Kind.extensions[file.pathExtension].flatMap { kind throws(FileError) in
             try FileError.ifPresent(file) { () throws(any Error) -> Self? in
                 let input = try FileDescriptor.open(file.localPath, .readOnly, options: [.nonBlocking, .noFollow, .closeOnExec])
                 return try input.closeAfter {
@@ -166,7 +160,7 @@ extension CrashReport {
             return start < data.endIndex ? data[start..<(end ?? data.endIndex)] : nil
         }
         switch kind {
-        case .diag where data.first(where: { !Unicode.Scalar($0).properties.isWhitespace }) == UInt8(ascii: "{"), .crash:
+        case .diagnostic where data.first(where: { !Unicode.Scalar($0).properties.isWhitespace }) == UInt8(ascii: "{"), .crash:
             switch try Self.decoder.decode(AnalyticsReport.Header.self, from: nextLine() ?? Data()) {
             case .other: return nil
             case .crash(let bundle, let incident, let name):
@@ -174,10 +168,10 @@ extension CrashReport {
                 let body = try Self.decoder.decode(AnalyticsReport.self, from: data[start...])
                 try self.init(body, from: file, bundleID: bundle, incidentID: incident, name: name)
             }
-        case .diag, .hang, .spin:
+        case .diagnostic, .hang, .spin:
             var fields: [TextField: String] = [:]
             header: while let bytes = try nextLine() {
-                let line = String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+                let line = String(decoding: bytes, as: UTF8.self).trimming(while: \.isWhitespace)
                 let parts: [Substring] = line.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
                 switch (parts.first.flatMap { TextField(rawValue: String($0)) }, parts.dropFirst().first) {
                 case (let key?, let value?) where fields[key] == nil: fields[key] = String(value.drop(while: \.isWhitespace))
@@ -191,7 +185,10 @@ extension CrashReport {
 
     // --- [MATCHING] --------------------------------------------------------------------
 
-    public func isWritten(by process: ProcessInstance) -> Bool { pid == process.pid && (launchRange?.contains(.microseconds(process.started)) ?? (kind != .crash && process.startDate <= date)) }
+    public func isWritten(by process: ProcessInstance, runningAt observed: Date? = nil) -> Bool {
+        let isWithinLifetime = kind != .crash && process.startDate <= date && observed.map { observed in date <= observed } == true
+        return pid == process.pid && (launchRange?.contains(.microseconds(process.started)) ?? isWithinLifetime)
+    }
 
     public func isWritten(by bundle: Bundle) -> Bool { isWritten(by: bundle.executableURL, identifier: bundle.bundleIdentifier) }
 
@@ -218,7 +215,7 @@ extension CrashReport {
     public static func reports(
         since earliest: Date = .distantPast, before latest: Date = .distantFuture, limit: Int = .max, in directories: [URL] = directories, where matches: (Self) -> Bool = { _ in true }
     ) -> (reports: [Self], failures: [FileError]) {
-        let listed = directories.uniqued().flatMap { directory in directory.entries { file in Kind(file: file) != nil } }
+        let listed = directories.uniqued().flatMap { directory in directory.entries { file in Kind.extensions[file.pathExtension] != nil } }
         let count = min(max(0, limit), listed.count)
         return listed.chunks(ofCount: max(1, count)).reduce(into: (reports: [Self](), failures: [FileError]())) { held, batch in
             let reads = batch.compactMap { file, status in read(file, status, since: earliest, before: latest) }
@@ -239,8 +236,6 @@ extension CrashReport {
 
     // --- [STREAM] ----------------------------------------------------------------------
 
-    public static func written(since earliest: Date, in directory: URL) -> some AsyncSequence<Result<Self, FileError>, FileError> & Sendable { written(since: earliest, in: [directory]) }
-
     public static func written(since earliest: Date, in directories: [URL] = directories) -> some AsyncSequence<Result<Self, FileError>, FileError> & Sendable {
         observations(since: earliest, in: directories).map { observation in observation.result }
     }
@@ -260,13 +255,10 @@ extension CrashReport {
                         : Array(
                             batch.events.lazy.filter { event in event.path.removingLastComponent() == folder && event.path.lastComponent?.string.first != "." && !event.flags.contains(.historyDone) }
                                 .map(\.path.url).uniqued())
-                    let entries = directory.entries(among: changed) { file in Kind(file: file) != nil }
-                    switch changed {
-                    case nil where entries.allSatisfy({ _, status in status.failure == nil }):
-                        let present = Set(entries.map(\.url))
-                        seen.withLock { seen in seen = seen.filter { url, _ in FilePath(url)?.removingLastComponent() != folder || present.contains(url) } }
-                    default: break
-                    }
+                    let entries = directory.entries(among: changed) { file in Kind.extensions[file.pathExtension] != nil }
+                    let complete = changed == nil && entries.allSatisfy { _, status in status.failure == nil }
+                    let present = complete ? Set(entries.map(\.url)) : nil
+                    seen.withLock { known in known = present.map { files in known.filter { url, _ in FilePath(url)?.removingLastComponent() != folder || files.contains(url) } } ?? known }
                     return entries
                 }
                 _ = listed.partition { entry in entry.status.failure != nil && folders.contains(entry.url) }
@@ -280,10 +272,7 @@ extension CrashReport {
                 case .success(let stat?):
                     let previous = seen.withLock { seen in seen[file] }
                     let report = previous == stat.revision ? nil : read(file, status, since: earliest)
-                    switch report {
-                    case .success?: seen.withLock { seen in seen[file] = stat.revision }
-                    default: break
-                    }
+                    seen.withLock { known in known[file] = report?.success.map { _ in stat.revision } ?? previous }
                     return report.map { result in (result, false) }
                 }
             }
@@ -315,8 +304,12 @@ private struct AnalyticsReport: Decodable {
     }
 
     struct BundleInfo: Decodable {
-        enum CodingKeys: String, CodingKey { case identifier = "CFBundleIdentifier" }
         let identifier: String?
+
+        init(from decoder: any Decoder) throws(any Error) {
+            let fields = try decoder.container(keyedBy: StringCodingKey.self)
+            identifier = try fields.decodeIfPresent(String.self, forKey: StringCodingKey(stringValue: kCFBundleIdentifierKey as String))
+        }
     }
 
     struct Timestamp: Decodable {
@@ -426,13 +419,7 @@ private enum TextField: String, CodingKey {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ProcessInstance {
-    public func crashReport(within limit: Duration = .seconds(60), in directory: URL, clock: some Clock<Duration> = SuspendingClock()) async throws(ProcessError) -> CrashReport {
-        try await crashReport(within: limit, in: [directory], clock: clock)
-    }
-
-    public func crashReport(
-        within limit: Duration = .seconds(60), in directories: [URL] = CrashReport.directories, clock: some Clock<Duration> = SuspendingClock()
-    ) async throws(ProcessError) -> CrashReport {
+    public func crashReport(within limit: Duration? = nil, in directories: [URL] = CrashReport.directories, clock: some Clock<Duration> = SuspendingClock()) async throws(ProcessError) -> CrashReport {
         try await ProcessError.withDeadline(in: limit, clock: clock) { () async throws(ProcessError) in
             let found = try await ProcessError.catching {
                 try await CrashReport.observations(since: startDate, in: directories).compactMap { result, isDirectory -> CrashReport? in try isDirectory ? result.get() : result.success }.first {

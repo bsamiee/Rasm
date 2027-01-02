@@ -1,63 +1,74 @@
+private import Algorithms
 private import AppIntents
+private import Color
 private import Foundation
 internal import HamvarIntents
+private import Host
 internal import SwiftUI
 private import WidgetKit
 private import _AppIntents_SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-private struct Level: View {
+struct Level: View {
     enum Layout {
-        case icon
-        case percent
-        case labeled
-        case row
+        case icon, percent, labeled, row
+
+        var showsAmount: Bool { self != .icon }
+        var showsName: Bool { self == .labeled || self == .row }
     }
 
     let device: Snapshot.Device
     let battery: Snapshot.Device.Battery
     let layout: Layout
-    var combined = false
+    let part: (title: LocalizedStringResource, symbol: String)?
+    @Environment(\.colorScheme) private var scheme
 
-    private var tint: Color {
-        switch battery.tone {
-        case .low: .red
-        case .warning: .yellow
-        case .normal: .green
-        }
+    private var tint: SwiftUI.Color {
+        let role: SolvedColorScheme.Role =
+            switch battery.tone {
+            case .low: .destructive
+            case .warning: .warning
+            case .normal: .success
+            }
+        return SwiftUI.Color(cgColor: SolvedColorScheme.default[scheme == .dark ? .dark : .light][role].cgColor)
     }
 
     var body: some View {
-        let part = combined && battery.id != .enclosure ? nil : battery.id.label
-        let name = part.map { String(localized: $0.title) } ?? device.name
-        let percentage = battery.level.formatted(.percent.scale(1).precision(.fractionLength(0)))
-        let isCharging = battery.charging == true && !battery.stale
-        let status = battery.stale ? Text("Last seen at \(percentage)") : isCharging ? Text("\(percentage), charging") : Text(percentage)
+        let name = part.map { Text($0.title) } ?? Text(device.name)
+        let spoken = part.map { Text("\(device.name) \(Text($0.title))", bundle: .module) } ?? name
+        let percent = FloatingPointFormatStyle<Double>.Percent.percent.scale(1).precision(.fractionLength(0))
+        let amount = Text(battery.level, format: percent).font(.callout.weight(.medium))
+        let state: (description: Text, charging: String?, color: SwiftUI.Color) =
+            switch (battery.isStale, battery.isCharging) {
+            case (true, _): (Text("Last seen at \(battery.level, format: percent)", bundle: .module), nil, .secondary)
+            case (false, true): (Text("\(battery.level, format: percent), charging", bundle: .module), "bolt.fill", tint)
+            case (false, false), (false, nil): (amount, nil, tint)
+            }
         let symbol = Image(systemName: part?.symbol ?? device.symbol).symbolRenderingMode(.hierarchical).accessibilityHidden(true)
-        let bolt = Image(systemName: "bolt.fill").foregroundStyle(tint).accessibilityHidden(true)
+        let bolt = state.charging.map { Image(systemName: $0).foregroundStyle(state.color).accessibilityHidden(true) }
         Group {
             switch layout {
             case .row:
                 HStack {
-                    symbol.frame(width: 24)
-                    Text(name).lineLimit(1)
+                    symbol
+                    name.lineLimit(1)
                     Spacer()
-                    if isCharging { bolt }
-                    Text(percentage).font(.callout.weight(.medium))
-                    Gauge(value: battery.level, in: 0...100) { Text(name) }.gaugeStyle(.accessoryLinearCapacity).labelsHidden().frame(width: 52).tint(tint).widgetAccentable()
+                    bolt
+                    amount
+                    Gauge(value: battery.level, in: BatteryLevel.percentage) { name }.gaugeStyle(.accessoryLinearCapacity).labelsHidden()
                 }.frame(maxHeight: .infinity)
             case .icon, .percent, .labeled:
-                VStack(spacing: 3) {
-                    Gauge(value: battery.level, in: 0...100) { symbol }.gaugeStyle(.accessoryCircularCapacity).tint(tint).widgetAccentable().overlay(alignment: .bottomTrailing) {
-                        if isCharging { bolt.font(.caption2.bold()).padding(2).background(.background, in: .circle) }
+                VStack {
+                    Gauge(value: battery.level, in: BatteryLevel.percentage) { symbol }.gaugeStyle(.accessoryCircularCapacity).overlay(alignment: .bottomTrailing) {
+                        bolt?.font(.caption2.bold()).background(.background, in: .circle)
                     }
-                    if layout != .icon { Text(percentage).font(.callout.weight(.medium)) }
-                    if layout == .labeled { Text(name).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                    layout.showsAmount ? amount : nil
+                    layout.showsName ? name.font(.caption).foregroundStyle(.secondary).lineLimit(1) : nil
                 }.frame(maxWidth: .infinity)
             }
-        }.monospacedDigit().opacity(battery.stale ? 0.55 : 1).accessibilityElement(children: .ignore).accessibilityLabel(part == nil ? Text(device.name) : Text("\(device.name) \(name)"))
-            .accessibilityValue(status)
+        }.monospacedDigit().widgetAccentable().tint(state.color).foregroundStyle(battery.isStale ? .secondary : .primary).accessibilityElement(children: .ignore).accessibilityLabel(spoken)
+            .accessibilityValue(state.description)
     }
 }
 
@@ -66,26 +77,22 @@ struct BatteriesView: View {
     let devices: [Snapshot.Device]
 
     var body: some View {
-        switch family {
-        case .systemSmall, .systemMedium:
-            let small = family == .systemSmall
-            let columns = small ? 2 : 4
-            let shown = devices.prefix(4)
-            let rows = (shown.count + columns - 1) / columns
+        let layout = family.presentation
+        switch layout.columns {
+        case let columns?:
             Grid {
-                ForEach(0..<rows, id: \.self) { row in
-                    GridRow {
-                        ForEach(shown.dropFirst(row * columns).prefix(columns)) { device in
-                            if let battery = device.battery { Level(device: device, battery: battery, layout: small ? .icon : .percent, combined: true) }
-                        }
-                    }
+                ForEach(devices.prefix(layout.capacity).chunks(ofCount: columns), id: \.first?.id) { row in
+                    GridRow { ForEach(row) { device in device.battery.map { Level(device: device, battery: $0, layout: layout.gauge, part: nil) } } }
                 }
             }
-        default:
-            let list = family != .systemExtraLarge
-            let layout = list ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout())
-            let readings = devices.lazy.flatMap { device in device.parts.lazy.map { (device, $0) } }.prefix(6)
-            layout { ForEach(Array(readings.enumerated()), id: \.offset) { _, item in Level(device: item.0, battery: item.1, layout: list ? .row : .labeled) } }
+        case nil:
+            let stack = layout.stack
+            let levels = devices.lazy.flatMap { device in Battery.parts(in: device.batteries, isStale: \.isStale).lazy.map { (device: device, battery: $0) } }.prefix(layout.capacity)
+            stack {
+                ForEach(Array(levels).chunked(on: \.device.id), id: \.0) { _, readings in
+                    ForEach(Array(readings), id: \.battery.id) { item in Level(device: item.device, battery: item.battery, layout: layout.gauge, part: item.battery.id.label) }
+                }
+            }
         }
     }
 }
@@ -96,71 +103,50 @@ struct DeviceView: View {
 
     private var header: some View {
         HStack {
-            let symbol = Label(device.connection.title, systemImage: device.symbol).foregroundStyle(device.connected ? Color.accentColor : .secondary)
-            if device.canToggleConnection {
-                Button(intent: SetConnectionIntent(device)) { symbol.invalidatableContent() }.accessibilityLabel(device.connected ? "Disconnect" : "Connect").accessibilityValue(
-                    device.connection.title)
-            } else {
-                symbol
+            let symbol = Label(device.status, systemImage: device.symbol).foregroundStyle(device.isConnected ? Color.accentColor : .secondary)
+            switch device.connectionTarget {
+            case let connect?:
+                Button(intent: SetConnectionIntent(device, connect: connect)) { symbol.invalidatableContent() }.accessibilityLabel(
+                    connect ? Text("Connect", bundle: .module) : Text("Disconnect", bundle: .module)
+                ).accessibilityValue(Text(device.status))
+            case nil: symbol
             }
-            Text(device.name).font(.headline).lineLimit(1).minimumScaleFactor(0.75)
+            Text(device.name).font(.headline).lineLimit(1)
             Spacer(minLength: 0)
-            if device.connection == .unavailable { Button(intent: ShowPanelIntent()) { Label("Open Hamvar", systemImage: "arrow.up.forward.app") } }
+            device.isAvailable ? nil : Button(intent: ShowPanelIntent()) { Label(LocalizedStringResource("Show Panel", bundle: .module), systemImage: "arrow.up.forward.app") }
         }.buttonStyle(.plain).labelStyle(.iconOnly)
     }
 
     private func choices(_ control: Snapshot.Device.Control, named: Bool) -> some View {
         VStack(alignment: .leading) {
-            if named { Text(control.id.localizedStringResource).font(.caption).foregroundStyle(.secondary) }
-            HStack(spacing: 2) {
+            named ? Text(control.id.title).font(.caption).foregroundStyle(.secondary) : nil
+            HStack {
                 ForEach(control.choices) { choice in
                     let selected = choice.id == control.selected
-                    Button(intent: SetDeviceControlIntent(device, control: control, choice: choice)) {
-                        Text(choice.name).font(.caption).lineLimit(1).minimumScaleFactor(0.75).frame(maxWidth: .infinity).invalidatableContent()
-                    }.buttonStyle(.bordered).tint(selected ? Color.accentColor : .secondary).disabled(selected).accessibilityAddTraits(selected ? .isSelected : []).help(choice.name)
+                    let style: (color: Color, traits: AccessibilityTraits) = selected ? (.accentColor, .isSelected) : (.secondary, [])
+                    Button(intent: SetDeviceControlIntent(device, choice: choice)) { Text(choice.name).font(.caption).lineLimit(1).frame(maxWidth: .infinity).invalidatableContent() }.buttonStyle(
+                        .bordered
+                    ).tint(style.color).disabled(selected).accessibilityAddTraits(style.traits).help(choice.name)
                 }
             }.controlSize(.small)
-        }.accessibilityElement(children: .contain).accessibilityLabel(Text(control.id.localizedStringResource))
+        }.accessibilityElement(children: .contain).accessibilityLabel(Text(control.id.title))
     }
 
     var body: some View {
-        let compact = family == .systemSmall
-        let expanded = !compact && family != .systemMedium
-        let named = family == .systemExtraLarge || family == .systemExtraLargePortrait
-        let levels = compact ? device.compactParts : device.parts
-        VStack(spacing: compact ? 4 : 8) {
+        let layout = family.presentation
+        let levels = layout.compact ? device.compactParts : Battery.parts(in: device.batteries, isStale: \.isStale)
+        let controls = device.controls.prefix(layout.controls(levels.count))
+        VStack {
             header
-            if levels.isEmpty {
-                Text(device.connection.title).font(.subheadline).foregroundStyle(.secondary).frame(maxHeight: .infinity)
-            } else {
-                HStack { ForEach(levels) { battery in Level(device: device, battery: battery, layout: named && battery.id != .unit ? .labeled : .percent, combined: compact) } }.frame(
-                    maxHeight: .infinity)
-            }
-            if expanded {
-                ForEach(device.controls) { control in choices(control, named: named || device.controls.count > 1) }
-            } else if !compact, levels.count <= 1, let control = device.controls.first {
-                choices(control, named: false)
-            }
+            HStack {
+                levels.isEmpty ? Text(device.status).font(.subheadline).foregroundStyle(.secondary) : nil
+                ForEach(levels) { battery in
+                    Level(
+                        device: device, battery: battery, layout: layout.named && battery.id.label != nil ? .labeled : .percent,
+                        part: layout.compact && battery.id != .chargingCase ? nil : battery.id.label)
+                }
+            }.frame(maxHeight: .infinity)
+            ForEach(controls) { control in choices(control, named: layout.named || controls.count > 1) }
         }
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension Snapshot.Device {
-    fileprivate var parts: [Battery] {
-        let separate = batteries.contains { ($0.id == .left || $0.id == .right) && !$0.stale }
-        return batteries.filter { reading in
-            switch reading.id {
-            case .unit: !separate
-            case .left, .right: separate || summary != .unit
-            case .enclosure: true
-            }
-        }
-    }
-
-    fileprivate var compactParts: [Battery] {
-        let enclosure = batteries.first { $0.id == .enclosure && $0.id != summary }
-        return [battery, enclosure].compactMap(\.self)
     }
 }

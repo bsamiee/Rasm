@@ -12,8 +12,6 @@ public import SchedulingLayout
 internal import ShadingLayout
 internal import Synchronization
 
-private import struct os.OSAllocatedUnfairLock
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 protocol LibraryRecord {
@@ -88,10 +86,12 @@ protocol LibraryRecord {
         public let parameters: OrderedDictionary<String, Parameter>
         private let storage: Storage
         private let index: Int
-        private let catalog: OSAllocatedUnfairLock<OrderedDictionary<String, Preset>?>?
+        private final class Catalog: Sendable { let presets = Mutex<OrderedDictionary<String, Preset>?>(nil) }
+
+        private let catalog: Catalog?
 
         public var presets: OrderedDictionary<String, Preset> {
-            catalog?.withLock { [storage, index, name] held in
+            catalog?.presets.withLock { [storage, index, name] held in
                 held.cached {
                     unsafe storage.readingPresets(at: index) { records in
                         unsafe OrderedDictionary(records.enumerated().lazy.map { offset, record in unsafe (String(cString: record.name), Preset(record, at: (index, offset), of: name, in: storage)) })
@@ -393,7 +393,7 @@ extension MaterialLibrary.Stage {
         synonyms = unsafe texts(record.synonyms, record.synonym_count)
         (size, role, surfaces, lanes, width) = unsafe (record.size, record.role, Int(record.surfaces), Int(record.lanes), record.width)
         (parameters, index, self.storage) = (declaration.parameters, declaration.index, storage)
-        catalog = unsafe record.preset_count == 0 ? nil : OSAllocatedUnfairLock(initialState: nil)
+        catalog = unsafe record.preset_count == 0 ? nil : Catalog()
     }
 }
 

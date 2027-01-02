@@ -55,9 +55,9 @@ struct VirtualKeyboardLayout: Sendable {
         neutral = inputs.map { id, group in HIDReport(type: .input, id: id, payload: Data(count: (group.keys.count + UInt8.bitWidth - 1) / UInt8.bitWidth)) }
 
         let (others, keyboard) = inputs.partitioned { $0.1.isKeyboard }
-        let keys = keyboard.flatMap { id, group in Self.fields(group.keys, on: group.page, id: id, main: 0x81) }
-        let output = Self.fields(Array(Self.leds), on: HIDUsage.LEDUsage.page, id: ledID, main: 0x91)
-        let primary = Self.collection(page: HIDUsage.GenericDesktopUsage.page, usage: HIDUsage.GenericDesktopUsage.keyboard.rawValue, fields: keys + output)
+        let keys = keyboard.flatMap { id, group in Self.fields(group.keys, on: group.page, id: id, main: .input) }
+        let output = Self.fields(Array(Self.leds), on: HIDUsage.LEDUsage.page, id: ledID, main: .output)
+        let primary = HIDConnection.Descriptor.Tag.group(.genericDesktop(.keyboard), as: .application, keys + output)
         let secondary = others.flatMap { id, group in
             let usage: UInt16 =
                 switch group.page {
@@ -65,7 +65,7 @@ struct VirtualKeyboardLayout: Sendable {
                 case HIDUsage.ConsumerUsage.page: HIDUsage.ConsumerUsage.consumerControl.rawValue
                 default: 1
                 }
-            return Self.collection(page: group.page, usage: usage, fields: Self.fields(group.keys, on: group.page, id: id, main: 0x81))
+            return HIDConnection.Descriptor.Tag.group(HIDUsage(page: group.page, usage: usage), as: .application, Self.fields(group.keys, on: group.page, id: id, main: .input))
         }
         descriptor = Data(chain(primary, secondary))
     }
@@ -82,24 +82,22 @@ struct VirtualKeyboardLayout: Sendable {
 
     // --- [DESCRIPTOR]
 
-    private static func item(_ tag: UInt8, _ value: UInt16) -> [UInt8] {
-        let low = UInt8(truncatingIfNeeded: value)
-        return value <= UInt8.max ? [tag | 1, low] : [tag | 2, low, UInt8(value >> UInt8.bitWidth)]
-    }
-
-    private static func fields(_ keys: [UInt16], on page: UInt16, id: HIDReportID, main: UInt8) -> [UInt8] {
-        let runs = keys.lazy.chunked { previous, next in previous &+ 1 == next }
-        let usages: [UInt8] = runs.flatMap { run -> [UInt8] in
-            let first = run[run.startIndex]
-            return run.count == 1 ? item(0x08, first) : item(0x18, first) + item(0x28, run[run.endIndex - 1])
+    private static func fields(_ keys: [UInt16], on page: UInt16, id: HIDReportID, main: HIDConnection.Descriptor.Tag) -> [[UInt8]] {
+        let runs = keys.chunked { previous, next in previous &+ 1 == next }
+        let usages = runs.flatMap { run -> [[UInt8]] in
+            let first = Int(run[run.startIndex])
+            return run.count == 1
+                ? [HIDConnection.Descriptor.Tag.usage.encoded(first)]
+                : [HIDConnection.Descriptor.Tag.usageMinimum.encoded(first), HIDConnection.Descriptor.Tag.usageMaximum.encoded(Int(run[run.endIndex - 1]))]
         }
-        let padding = UInt8(-keys.count & (UInt8.bitWidth - 1))
-        let items: [[UInt8]] = [[0x85, id.rawValue], item(0x04, page), [0x15, 0, 0x25, 1, 0x75, 1], item(0x94, UInt16(keys.count)), usages, [main, 2], padding == 0 ? [] : [0x95, padding, main, 3]]
-        return items.flatMap(\.self)
-    }
-
-    private static func collection(page: UInt16, usage: UInt16, fields: [UInt8]) -> [UInt8] {
-        let items: [[UInt8]] = [item(0x04, page), item(0x08, usage), [0xA1, 1], fields, [0xC0]]
-        return items.flatMap(\.self)
+        let padding = -keys.count & (UInt8.bitWidth - 1)
+        let flags = HIDConnection.Descriptor.Field.Flags.variable
+        let size = HIDConnection.Descriptor.Tag.reportCount
+        let fields = [
+            HIDConnection.Descriptor.Tag.reportID.encoded(Int(id.rawValue)), HIDConnection.Descriptor.Tag.usagePage.encoded(Int(page)), HIDConnection.Descriptor.Tag.logicalMinimum.encoded(0),
+            HIDConnection.Descriptor.Tag.logicalMaximum.encoded(1), HIDConnection.Descriptor.Tag.reportSize.encoded(1), size.encoded(keys.count)
+        ]
+        let fill = padding == 0 ? [] : [size.encoded(padding), main.encoded(Int(flags.union(.constant).rawValue))]
+        return fields + usages + [main.encoded(Int(flags.rawValue))] + fill
     }
 }

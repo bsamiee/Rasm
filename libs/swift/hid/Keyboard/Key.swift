@@ -1,13 +1,14 @@
 internal import Algorithms
 public import AppKit
 internal import Carbon.HIToolbox
+public import CasePaths
 public import CoreGraphics
 internal import Encoding
 internal import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum Key: Codable, Hashable, Sendable {
+@CasePathable public enum Key: Codable, Hashable, Sendable {
     public enum Special: String, CaseIterable, Codable, Hashable, Sendable {
         case `return`
         case enter

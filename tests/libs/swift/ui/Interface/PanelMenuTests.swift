@@ -22,11 +22,11 @@ internal import Testing
         #expect(menu.highlighted == nil)
     }
 
-    @Test(arguments: [(Int?.none, RovingDelta.down, 0), (nil, .up, 2), (0, .down, 1), (2, .down, 2), (1, .home, 0), (1, .end, 2)]) func theKeysGoOnFromTheRowUnderThePointer(
-        pointed: Int?, key: RovingDelta, expected: Int
+    @Test(arguments: [([Int](), RovingDelta.down, 0), ([], .up, 2), ([0], .down, 1), ([2], .down, 2), ([1], .home, 0), ([1], .end, 2)]) func theKeysGoOnFromTheRowUnderThePointer(
+        pointed: [Int], key: RovingDelta, expected: Int
     ) {
         menu.show(rows)
-        pointed.map { menu.point(at: rows[$0], isInside: true) }
+        pointed.forEach { menu.point(at: rows[$0], isInside: true) }
         #expect(menu.step(key))
         #expect(menu.highlighted == rows[expected])
     }
@@ -71,7 +71,7 @@ internal import Testing
                 }
                 label("wide").rowInsets(.horizontal, 0)
             }
-        }.formStyle(.menu).buttonStyle(.menuRow())
+        }.formStyle(.menu()).buttonStyle(.menuRow())
         let metrics = MenuMetrics(rowInsets: EdgeInsets(top: 2, leading: 14, bottom: 2, trailing: 14), rowHeight: 22, highlightInset: 6, edgeSpacing: 6)
         let host = Offscreen().host(menu.theme { $0.menu = metrics }.frame(width: 240).coordinateSpace(.named("menu")))
         withExtendedLifetime(host) {

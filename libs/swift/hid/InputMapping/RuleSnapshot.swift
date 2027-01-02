@@ -1,60 +1,125 @@
 internal import Algorithms
+internal import CasePaths
 internal import CoreGraphics
+public import Encoding
+public import Foundation
 internal import Keyboard
 internal import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @MemberwiseInit(.public) public struct RuleSnapshot<Action: Codable & Hashable & Sendable>: Codable, Hashable, Sendable {
-    public var rules: [InputRule<Action>]
-    public var timing: InputTiming
+    @Init @KeepingUnknown public var rules: [MappingRule<Action>]
+    @Init @JSONDocument public var timing: BindingTiming
 
-    public func map<Other>(_ transform: (InputOutput<Action>) -> Other) -> RuleSnapshot<Other> {
-        let groups = rules.map { group in
-            let rows = group.rows.map { row in
-                let outputs = row.outputs.map { $0.replacingAction(with: transform($0)) }
-                return InputBinding(
-                    id: row.id, trigger: row.trigger, enabled: row.enabled, stage: row.stage, required: row.required, allowed: row.allowed, condition: row.condition, disposition: row.disposition,
-                    target: row.target, timing: row.timing, outputs: outputs, chordOptions: row.chordOptions)
-            }
-            return InputRule(id: group.id, name: group.name, enabled: group.enabled, condition: group.condition, rows: rows)
+    public var bindings: some Sequence<TriggerBinding<Action>> { rules.lazy.flatMap(\.bindings) }
+
+    public func activeBindings(in context: RuleContext? = nil) -> [(condition: RuleCondition, binding: TriggerBinding<Action>)] {
+        func accepts(_ condition: RuleCondition) -> Bool { context.map(condition.matches) ?? true }
+        return rules.filter { $0.enabled && accepts($0.condition) }.flatMap { rule in rule.bindings.lazy.filter { $0.enabled && accepts($0.condition) }.map { (rule.condition, $0) } }
+    }
+
+    public subscript(rule id: UUID) -> MappingRule<Action>? {
+        get { rules.first { $0.id == id } }
+        set {
+            let index = rules.firstIndex { $0.id == id } ?? rules.endIndex
+            rules.replaceSubrange(index..<min(index + 1, rules.endIndex), with: newValue.map { [$0] } ?? [])
         }
+    }
+
+    public subscript(binding id: UUID) -> TriggerBinding<Action>? {
+        get { bindings.first { $0.id == id } }
+        set { rules = rules.map { rule in rule.withBindings(rule.bindings.flatMap { binding in binding.id == id ? newValue.map { [$0] } ?? [] : [binding] }) } }
+    }
+
+    public mutating func insert(_ binding: TriggerBinding<Action>, into rule: UUID? = nil) throws(InputMappingError) {
+        switch (rule, rule.flatMap { id in rules.firstIndex { $0.id == id } }) {
+        case (_, let index?): rules[index].bindings.append(binding)
+        case (nil, nil): rules.append(MappingRule(bindings: [binding]))
+        case (let id?, nil): throw .missingRule(id)
+        }
+    }
+
+    public mutating func insert(_ binding: TriggerBinding<Action>, under condition: RuleCondition, named name: String = "") {
+        let index = rules.firstIndex { $0.enabled && $0.condition == condition } ?? rules.endIndex
+        let rule = rules[index...].first ?? MappingRule(name: name, condition: condition)
+        rules.replaceSubrange(index..<min(index + 1, rules.endIndex), with: [rule.withBindings(rule.bindings + [binding])])
+    }
+
+    public mutating func move(_ binding: UUID, before other: UUID?, in rule: UUID) {
+        let moved = self[rule: rule].flatMap { _ in self[binding: binding] }
+        rules =
+            moved.map { moving in
+                rules.map { group in
+                    let rest = group.bindings.filter { $0.id != binding }
+                    let position = other.flatMap { id in rest.firstIndex { $0.id == id } } ?? rest.endIndex
+                    return group.withBindings(group.id == rule ? Array(rest[..<position] + [moving] + rest[position...]) : rest)
+                }
+            } ?? rules
+    }
+
+    public func map<Other>(_ transform: (TriggerBinding<Action>.Output) -> Other) -> RuleSnapshot<Other> {
+        let groups = rules.map { rule in rule.replacingBindings(rule.bindings.map { binding in binding.replacingOutputs(binding.outputs.map { $0.replacingAction(with: transform($0)) }) }) }
         return RuleSnapshot<Other>(rules: groups, timing: timing)
     }
 
-    public struct Index: Sendable {
+    public mutating func replaceDevice(_ prior: UUID, with id: UUID, action: (Action) -> Action) {
+        rules = rules.map { rule in
+            var next = rule
+            next.condition = rule.condition.replacingDevice(prior, with: id)
+            next.bindings = rule.bindings.map { binding in
+                var row = binding
+                row.condition = binding.condition.replacingDevice(prior, with: id)
+                row.outputs = binding.outputs.map { output in
+                    var step = output
+                    (step.condition, step.action) = (output.condition.replacingDevice(prior, with: id), action(output.action))
+                    return step
+                }
+                return row
+            }
+            return next
+        }
+    }
+
+    struct Program: Sendable {
+        let snapshot: RuleSnapshot<Action>
+        let stages: [Index]
+
+        init(_ snapshot: RuleSnapshot<Action>, projection: @escaping @Sendable (Action) -> ActionProjection) {
+            self.snapshot = snapshot
+            let entries = snapshot.activeBindings()
+            stages = MappingStage.allCases.map { stage in
+                Index(
+                    entries.filter { $0.binding.stage == stage }.enumerated().compactMap { index, entry in
+                        Index.Candidate(index: index, condition: entry.condition, binding: entry.binding, timing: entry.binding[timing: snapshot.timing], projection: projection)
+                    })
+            }
+        }
+    }
+
+    struct Index: Sendable {
         final class Candidate: Hashable, Sendable {
-            let row: InputBinding<Action>
-            let timing: InputTiming
-            private let outputs: [InputOutput<Action>]
-            private let priority: (stage: Int, modifiers: Int, index: Int)
-            private let condition: InputCondition
-            private let templates: [Int: Stroke]
-            private let unconditional: Bool
+            let binding: TriggerBinding<Action>
+            let timing: BindingTiming
+            let outputs: [TriggerBinding<Action>.Output]
+            let projection: @Sendable (Action) -> ActionProjection
+            let pattern: EventPattern
+            private let order: (scope: Int, index: Int)
+            private let condition: RuleCondition
+            private let templates: [Int: PointerPath]
 
             var tracksStrokes: Bool { !templates.isEmpty }
+            var hasLazyOutputs: Bool { outputs.contains { $0.lazy && $0.phase == .pressed } }
 
-            init?(index: Int, condition: InputCondition, row: InputBinding<Action>, timing: InputTiming) {
-                let members = row.trigger.members ?? [row.trigger]
-                let paths = members.indexed().compactMap { offset, step -> (Int, [SIMD2<Double>])? in
-                    switch step {
-                    case .stroke(let path): (offset, path)
-                    default: nil
-                    }
-                }
-                let templates = Dictionary(uniqueKeysWithValues: paths).compactMapValues(Stroke.init)
-                let required = row.required
-                let outputs = row.disposition == .run ? row.outputs : []
-                switch (InputStage.allCases.firstIndex(of: row.stage), required.match(required: required, allowing: nil)) {
-                case (let stage?, let match?) where templates.count == paths.count && (row.disposition != .run || !outputs.isEmpty):
-                    priority = (stage, -match.requiredCount, index)
-                    self.condition = condition
-                    self.row = row
-                    self.timing = row.timing ?? timing
-                    self.templates = templates
-                    let unconditional = outputs.allSatisfy { $0.condition == .all([]) }
-                    self.unconditional = unconditional
-                    self.outputs = unconditional ? Self.phaseLists(outputs) : outputs
+            init?(index: Int, condition: RuleCondition, binding: TriggerBinding<Action>, timing: BindingTiming, projection: @escaping @Sendable (Action) -> ActionProjection) {
+                let members = binding.trigger.members ?? [binding.trigger]
+                let paths = members.indexed().compactMap { offset, step in step[case: \.stroke].map { path in (offset, path) } }
+                let outputs = binding.disposition == .run ? binding.outputs : []
+                let scoped = binding.stage != .complexModifications && [condition, binding.condition].contains { scope in scope.leaves.contains { $0.is(\.device) || $0.is(\.deviceMatching) } }
+                switch Dictionary(uniqueKeysWithValues: paths).compactMapValues(PointerPath.init) {
+                case let templates where templates.count == paths.count && (binding.disposition != .run || !outputs.isEmpty):
+                    (self.condition, self.binding, self.timing, self.projection) = (condition, binding, timing, projection)
+                    (self.templates, self.outputs, order, pattern) = (templates, outputs, (scoped ? 0 : 1, index), binding.pattern)
                 default: return nil
                 }
             }
@@ -63,138 +128,97 @@ internal import MemberwiseInit
 
             func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
 
-            func precedes(_ other: Candidate) -> Bool { priority < other.priority }
+            func precedes(_ other: Candidate) -> Bool { order < other.order }
 
-            func accepts(_ sample: InputTrigger.Sample, completing: Bool = true) -> Bool {
+            func accepts(_ sample: Trigger.Sample, completing: Bool = true) -> Bool {
                 let context = sample.context
-                return sample.flags.match(required: row.required, allowing: row.allowed) != nil && condition.matches(context) && row.condition.matches(context)
+                return (binding.integerValue ?? sample.integerValue) == sample.integerValue && pattern.match(sample.flags) != nil && condition.matches(context) && binding.condition.matches(context)
                     && hasOutcome(for: sample, completing: completing)
             }
 
-            private func hasOutcome(for sample: InputTrigger.Sample, completing: Bool) -> Bool {
-                switch row.disposition {
-                case .pass, .consume: true
-                case .run where completing && sample.edge != .down:
-                    outputs(in: sample.context).contains { output in
-                        switch output.phase {
-                        case .pressed: !output.lazy
-                        case .delayed: true
-                        default: sample.hasMotion && output.phase.directsMotion
-                        }
+            private func hasOutcome(for sample: Trigger.Sample, completing: Bool) -> Bool {
+                binding.disposition != .run || !completing || sample.edge == .down
+                    || outputs.contains { output in
+                        let answers =
+                            switch output.phase {
+                            case .pressed: !output.lazy
+                            case .delayed: true
+                            case .released, .alone, .held, .doublePress, .cancelled, .followedBy, .otherKey, .allReleased, .left, .right, .up, .down, .changed:
+                                sample.hasMotion && output.phase.directsMotion
+                            }
+                        return answers && output.condition.matches(sample.context)
                     }
-                case .run: unconditional || outputs.contains { $0.condition.matches(sample.context) }
-                }
             }
 
-            func outputs(in context: InputContext) -> [InputOutput<Action>] { unconditional ? outputs : Self.phaseLists(outputs.filter { $0.condition.matches(context) }) }
-
-            private static func phaseLists(_ eligible: [InputOutput<Action>]) -> [InputOutput<Action>] {
-                let halts = eligible.enumerated().lazy.filter { $0.element.halt }.map { ($0.element.phase, $0.offset) }
-                let last = Dictionary(halts, uniquingKeysWith: { first, _ in first })
-                return last.isEmpty ? eligible : eligible.enumerated().compactMap { index, output in index <= (last[output.phase] ?? index) ? output : nil }
-            }
-
-            func matches(_ sample: InputTrigger.Sample, at offset: Int) -> Bool {
-                switch (sample.trigger, row.trigger) {
-                case (.stroke, _):
-                    switch (templates[offset], sample.stroke) {
-                    case (let recorded?, let path?): recorded.matches(path, tolerance: timing.strokeTolerance ?? timing.dragDistance)
-                    default: false
-                    }
-                case (_, .chord(let members)), (_, .sequence(let members)): members[offset].matches(sample.trigger)
-                default: row.trigger.matches(sample.trigger)
-                }
+            func matches(_ sample: Trigger.Sample, at offset: Int) -> Bool {
+                sample.trigger.isStroke
+                    ? sample.stroke.flatMap { path in templates[offset]?.matches(path, tolerance: timing.strokeTolerance ?? timing.dragDistance) } == true
+                    : (binding.trigger.members?[offset] ?? binding.trigger).matches(sample.trigger)
             }
         }
 
         private struct Lookup: Sendable {
-            private let buckets: [InputTrigger: [Candidate]]
+            private let buckets: [Trigger: [Candidate]]
             private let strokes: [Candidate]
 
             var isEmpty: Bool { buckets.isEmpty && strokes.isEmpty }
 
-            init(_ candidates: [Candidate], keys: (InputTrigger) -> [InputTrigger]) {
-                let pairs = candidates.flatMap { candidate in keys(candidate.row.trigger).map { ($0, candidate) } }
-                let (inputs, paths) = pairs.partitioned { trigger, _ in
-                    switch trigger {
-                    case .stroke: true
-                    default: false
-                    }
-                }
+            init(_ candidates: [Candidate], keys: (Trigger) -> [Trigger]) {
+                let pairs = candidates.flatMap { candidate in keys(candidate.binding.trigger).map { ($0, candidate) } }
+                let (inputs, paths) = pairs.partitioned(by: \.0.isStroke)
                 strokes = Array(paths.lazy.map(\.1).uniqued())
                 buckets = Dictionary(grouping: inputs, by: \.0).mapValues { $0.map(\.1) }
             }
 
-            func first(_ sample: InputTrigger.Sample) -> Candidate? {
-                switch sample.trigger {
-                case .stroke: return strokes.first { $0.accepts(sample) && $0.matches(sample, at: 0) }
-                default:
-                    let exact = buckets[sample.trigger]?.first { $0.accepts(sample) }
-                    let broad = sample.trigger.wildcard.flatMap { buckets[$0] }
-                    return broad?.lazy.prefix { candidate in exact.map(candidate.precedes) ?? true }.first { $0.accepts(sample) } ?? exact
-                }
-            }
-
-            subscript(trigger: InputTrigger) -> [Candidate] {
-                switch trigger {
-                case .stroke: return strokes
-                default:
-                    let exact = buckets[trigger]
-                    let broad = trigger.wildcard.flatMap { buckets[$0] }
-                    switch (exact, broad) {
-                    case (let specific?, let general?): return Array(chain(specific, general).uniqued())
-                    default: return exact ?? broad ?? []
+            func first(_ sample: Trigger.Sample) -> Candidate? {
+                func accepted(under key: Trigger?) -> Candidate? { key.flatMap { trigger in buckets[trigger]?.first { candidate in candidate.accepts(sample) } } }
+                func earlier(_ first: Candidate?, _ second: Candidate?) -> Candidate? {
+                    switch (first, second) {
+                    case (let first?, let second?): second.precedes(first) ? second : first
+                    case (let only?, nil), (nil, let only?): only
+                    case (nil, nil): nil
                     }
                 }
+                let trigger = sample.trigger
+                return trigger.isStroke
+                    ? strokes.first { candidate in candidate.accepts(sample) && candidate.matches(sample, at: 0) }
+                    : earlier(earlier(accepted(under: trigger), accepted(under: trigger.pageWildcard)), accepted(under: trigger.wildcard))
             }
+
+            subscript(trigger: Trigger) -> [Candidate] { trigger.isStroke ? strokes : Array([trigger, trigger.pageWildcard, trigger.wildcard].compacted().flatMap { buckets[$0] ?? [] }.uniqued()) }
         }
 
-        public let snapshot: RuleSnapshot<Action>
-        public let tracksStrokes: Bool
+        let tracksStrokes: Bool
         let tracksMovement: Bool
-        let changes: Set<InputTrigger>
-        private let byStage: [InputStage: Lookup]
+        let changes: Set<Trigger>
+        private let entries: Lookup
         private let members: Lookup
         private let starts: Lookup
 
-        public init(_ snapshot: RuleSnapshot<Action>) {
-            self.snapshot = snapshot
-            let entries = snapshot.rules.lazy.filter(\.enabled).flatMap { group in group.rows.lazy.filter(\.enabled).map { (group.condition, $0) } }
-            let enabled: [Candidate] = entries.enumerated().compactMap { index, entry -> Candidate? in Candidate(index: index, condition: entry.0, row: entry.1, timing: snapshot.timing) }
+        init(_ enabled: [Candidate] = []) {
             let candidates = enabled.sorted { first, second in first.precedes(second) }
             tracksStrokes = candidates.contains(where: \.tracksStrokes)
-            let participants = candidates.lazy.compactMap(\.row.trigger.members).joined()
-            changes = Set(
-                participants.filter { trigger in
-                    switch trigger {
-                    case .movement, .axis, .gesture, .wheel, .control: true
-                    default: false
-                    }
-                })
-            tracksMovement = changes.contains(.movement) || candidates.contains { $0.row.trigger == .movement }
-            byStage = Dictionary(grouping: candidates, by: \.row.stage).mapValues { rows in Lookup(rows) { [$0] } }
-            members = Lookup(candidates) { trigger in
-                switch trigger {
-                case .chord(let keys) where keys.count > 1: Array(keys.uniqued())
-                default: []
-                }
-            }
-            starts = Lookup(candidates) { trigger in
-                switch trigger {
-                case .sequence(let steps) where steps.count > 1: Array(steps.prefix(1))
-                default: []
-                }
-            }
+            let participants = candidates.lazy.compactMap(\.binding.trigger.members).joined()
+            changes = Set(participants.filter(\.reportsChanges))
+            tracksMovement = changes.contains(.movement) || candidates.contains { $0.binding.trigger == .movement }
+            entries = Lookup(candidates) { [$0] }
+            members = Lookup(candidates) { trigger in trigger[case: \.chord].map { $0.count > 1 ? Array($0.uniqued()) : [] } ?? [] }
+            starts = Lookup(candidates) { trigger in trigger[case: \.sequence].map { $0.count > 1 ? Array($0.prefix(1)) : [] } ?? [] }
         }
 
         var hasCombinations: Bool { !members.isEmpty || !starts.isEmpty }
 
-        func match(_ sample: InputTrigger.Sample, stage: InputStage) -> Candidate? { byStage[stage]?.first(sample) }
+        func match(_ sample: Trigger.Sample) -> Candidate? { entries.first(sample) }
 
-        func resolve(_ sample: InputTrigger.Sample) -> Candidate? { match(sample, stage: .rule) ?? match(sample, stage: .function) }
+        func chords(containing trigger: Trigger) -> [Candidate] { members[trigger] }
 
-        func chords(containing trigger: InputTrigger) -> [Candidate] { members[trigger] }
-
-        func sequences(startingWith trigger: InputTrigger) -> [Candidate] { starts[trigger] }
+        func sequences(startingWith trigger: Trigger) -> [Candidate] { starts[trigger] }
     }
+}
+
+@DomainError public enum InputMappingError: Hashable {
+    case missingRule(UUID)
+    case invalidExpression(RuleExpression.Fault)
+    case expressionsUnavailable
+    case invalidPattern(String)
 }

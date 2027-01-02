@@ -4,6 +4,7 @@ internal import CustomDump
 internal import Encoding
 internal import Fixtures
 internal import Foundation
+internal import Privacy
 internal import Synchronization
 internal import TestSupport
 internal import Testing
@@ -20,7 +21,6 @@ private let answers: [(action: String, text: String?, read: NotificationDelivery
 
 private final class Notifications: Sendable {
     enum Operation: Equatable, Sendable {
-        case ask(UNAuthorizationOptions = [.alert, .sound, .badge, .provisional])
         case add(String, String, after: TimeInterval? = nil)
         case cancel([String])
         case remove([String])
@@ -28,23 +28,19 @@ private final class Notifications: Sendable {
 
     struct State: Sendable {
         var status = UNAuthorizationStatus.authorized
-        var answer: Result<Bool, Refusal> = .success(true)
         var refused: Set<String> = []
-        var pending: [String] = []
-        var delivered: [(identifier: String, date: Date)] = []
+        var pending: [NotificationDelivery.Notice] = []
+        var delivered: [NotificationDelivery.Notice] = []
         var log: [Operation] = []
+        var levels: [UNNotificationInterruptionLevel] = []
     }
 
     let state = Mutex(State())
 
     var center: NotificationDelivery.Center {
         NotificationDelivery.Center(
-            requestAuthorization: { [self] options in
-                try state.withLock { held in
-                    held.log.append(.ask(options))
-                    return held.answer
-                }.get()
-            }, authorizationStatus: { [self] in state.withLock(\.status) }, add: add(_:), pending: { [self] in state.withLock(\.pending) }, delivered: { [self] in state.withLock(\.delivered) },
+            delivery: { [self] in Permission.Delivery(authorization: state.withLock(\.status), alert: .enabled, sound: .enabled, badge: .enabled, center: .enabled) }, add: add(_:),
+            pending: { [self] in state.withLock(\.pending) }, delivered: { [self] in state.withLock(\.delivered) },
             removePending: { [self] identifiers in state.withLock { $0.log.append(.cancel(identifiers)) } },
             removeDelivered: { [self] identifiers in state.withLock { $0.log.append(.remove(identifiers)) } })
     }
@@ -57,12 +53,17 @@ private final class Notifications: Sendable {
 
     private func add(_ request: UNNotificationRequest) throws {
         try state.withLock { held in
+            held.levels.append(request.content.interruptionLevel)
             let trigger = request.trigger as? UNTimeIntervalNotificationTrigger
             held.log.append(.add(request.identifier, request.content.title, after: trigger?.timeInterval))
             try Refusal.require(!held.refused.contains(request.identifier), Refusal(request.identifier))
         }
     }
 }
+
+private func identifier(_ scope: String, _ name: String) -> String { NotificationDelivery.identifier(of: name, in: scope) }
+
+private func notice(_ scope: String, _ name: String, at date: Date = .distantPast) -> NotificationDelivery.Notice { .init(identifier(scope, name), scope: scope, date: date) }
 
 private func notices(_ titles: String..., after delay: TimeInterval? = nil) -> [(name: String, content: UNNotificationContent, trigger: UNNotificationTrigger?)] {
     titles.map { title in
@@ -85,72 +86,85 @@ struct NotificationDeliveryTests {
 
     // --- [SCHEDULING]
 
-    @Test func aRefusedNoticeIsSentAgainAndAShownOneIsNot() async throws {
-        let wanted = notices("A", "B") + notices("C", after: 60)
-        notifications.state.withLock { $0.refused = ["sign-in.b"] }
-        let first = try await notifications.log {
-            let failure = try await #require(throws: HostingError.self) { try await delivery.schedule(wanted, in: "sign-in") }
-            expectNoDifference(failure[case: \.source] as? Refusal, Refusal("sign-in.b"))
-        }
-        expectNoDifference(first, [.ask(), .add("sign-in.a", "A"), .add("sign-in.b", "B"), .add("sign-in.c", "C", after: 60)])
-        notifications.state.withLock { $0.refused = [] }
-        let second = try await notifications.log { try await delivery.schedule(wanted, in: "sign-in") }
-        expectNoDifference(second, [.ask(), .add("sign-in.b", "B"), .add("sign-in.c", "C", after: 60)])
+    @Test(arguments: [(.passive, .passive), (.active, .active), (.timeSensitive, .active), (.critical, .active)] as [(UNNotificationInterruptionLevel, UNNotificationInterruptionLevel)])
+    func onlyDisallowedInterruptionsFallBack(requested: UNNotificationInterruptionLevel, actual: UNNotificationInterruptionLevel) async throws {
+        let content = UNMutableNotificationContent()
+        content.interruptionLevel = requested
+        try await delivery.schedule([("message", content, nil)], in: "messages")
+        expectNoDifference(notifications.state.withLock(\.levels), [actual])
     }
 
-    @Test(arguments: [(Result<Bool, Refusal>.failure(Refusal("ask")), [Notifications.Operation.ask()]), (.success(false), [.ask(), .add("sign-in.a", "A")])])
-    private func onlyADenialForgetsWhatWasShown(answer: Result<Bool, Refusal>, log: [Notifications.Operation]) async throws {
+    @Test func occurrenceNamesCannotCollideAcrossScopes() { #expect(identifier("a\u{1F}b", "c") != identifier("a", "b\u{1F}c")) }
+
+    @Test func aRefusedNoticeIsSentAgainAndAShownOneIsNot() async throws {
+        let wanted = notices("A", "B") + notices("C", after: 60)
+        notifications.state.withLock { $0.refused = [identifier("sign-in", "b")] }
+        let first = try await notifications.log {
+            let failure = try await #require(throws: HostingError.self) { try await delivery.schedule(wanted, in: "sign-in") }
+            expectNoDifference(failure[case: \.source] as? Refusal, Refusal(identifier("sign-in", "b")))
+        }
+        expectNoDifference(first, [.add(identifier("sign-in", "a"), "A"), .add(identifier("sign-in", "b"), "B"), .add(identifier("sign-in", "c"), "C", after: 60)])
+        notifications.state.withLock { $0.refused = [] }
+        let second = try await notifications.log { try await delivery.schedule(wanted, in: "sign-in") }
+        expectNoDifference(second, [.add(identifier("sign-in", "b"), "B"), .add(identifier("sign-in", "c"), "C", after: 60)])
+    }
+
+    @Test func aChangedDeviceReadingReplacesThePreviousValue() async throws {
+        let current = NotificationDelivery(center: notifications.center, .init(replacesChangedContent: true))
+        let content = UNMutableNotificationContent()
+        content.title = "Charging"
+        try await current.schedule([("device", content, nil)], in: "battery")
+        content.title = "Charged"
+        let sent = try await notifications.log { try await current.schedule([("device", content, nil)], in: "battery") }
+        expectNoDifference(sent, [.add(identifier("battery", "device"), "Charged")])
+    }
+
+    @Test func aDenialForgetsWhatWasShown() async throws {
         let wanted = notices("A")
         try await delivery.schedule(wanted, in: "sign-in")
-        notifications.state.withLock { $0.answer = answer }
-        switch answer {
-        case .failure(let refusal):
-            let failure = try await #require(throws: HostingError.self) { try await delivery.schedule(wanted, in: "sign-in") }
-            expectNoDifference(failure[case: \.source] as? Refusal, refusal)
-        case .success(let allowed):
-            let result = try await delivery.schedule(wanted, in: "sign-in")
-            #expect(result == allowed)
-        }
-        notifications.state.withLock { $0.answer = .success(true) }
+        notifications.state.withLock { $0.status = .denied }
+        let isAllowed = try await delivery.schedule(wanted, in: "sign-in")
+        #expect(!isAllowed)
+        notifications.state.withLock { $0.status = .authorized }
         let repeated = try await notifications.log { try await delivery.schedule(wanted, in: "sign-in") }
-        expectNoDifference(repeated, log)
+        expectNoDifference(repeated, [.add(identifier("sign-in", "a"), "A")])
     }
 
     @Test func aTimedNoticeReplacesAShownOneWhichThenShowsAgain() async throws {
         try await delivery.schedule(notices("A"), in: "limit")
-        notifications.state.withLock { $0.refused = ["limit.a"] }
+        notifications.state.withLock { $0.refused = [identifier("limit", "a")] }
         await #expect(throws: HostingError.self) { try await delivery.schedule(notices("A", after: 60), in: "limit") }
         notifications.state.withLock { $0.refused = [] }
         let shown = try await notifications.log { try await delivery.schedule(notices("A"), in: "limit") }
-        expectNoDifference(shown, [.ask(), .add("limit.a", "A")])
+        expectNoDifference(shown, [.add(identifier("limit", "a"), "A")])
     }
 
     @Test func theLastOfTwoNoticesWithOneNameIsSent() async throws {
         let repeated = notices("First", "Peer") + notices("Second").map { notice in (name: "first", content: notice.content, trigger: notice.trigger) }
         let sent = try await notifications.log { try await delivery.schedule(repeated, in: "limit") }
-        expectNoDifference(sent, [.ask(), .add("limit.peer", "Peer"), .add("limit.first", "Second")])
+        expectNoDifference(sent, [.add(identifier("limit", "peer"), "Peer"), .add(identifier("limit", "first"), "Second")])
     }
 
     @Test func aRefusedImmediateReplacementWithdrawsTheOldTrigger() async throws {
         try await delivery.schedule(notices("C", after: 60), in: "limit")
         notifications.state.withLock { state in
-            state.pending = ["limit.c", "other.c"]
-            state.refused = ["limit.c"]
+            state.pending = [notice("limit", "c"), notice("other", "c")]
+            state.refused = [identifier("limit", "c")]
         }
         let failed = await notifications.log { await #expect(throws: HostingError.self) { try await delivery.schedule(notices("C"), in: "limit") } }
-        expectNoDifference(failed, [.ask(), .add("limit.c", "C"), .cancel(["limit.c"])])
+        expectNoDifference(failed, [.add(identifier("limit", "c"), "C"), .cancel([identifier("limit", "c")])])
         notifications.state.withLock { $0.refused = [] }
         let retry = try await notifications.log { try await delivery.schedule(notices("C"), in: "limit") }
-        expectNoDifference(retry, [.ask(), .add("limit.c", "C")])
+        expectNoDifference(retry, [.add(identifier("limit", "c"), "C")])
     }
 
-    @Test func aScopeWithNothingLeftIsClearedWithoutAsking() async throws {
+    @Test func aScopeWithNothingLeftIsCleared() async throws {
         notifications.state.withLock { held in
-            held.pending = ["sign-in.a", "sign-in-help.a", "limit.a"]
-            held.delivered = [("sign-in.b", .distantPast), ("limit.b", .distantPast)]
+            held.pending = [notice("sign-in", "a"), notice("sign-in-help", "a"), notice("limit", "a")]
+            held.delivered = [notice("sign-in", "b"), notice("limit", "b")]
         }
         let cleared = try await notifications.log { try await delivery.schedule([], in: "sign-in") }
-        expectNoDifference(cleared, [.cancel(["sign-in.a"]), .remove(["sign-in.b"])])
+        expectNoDifference(cleared, [.cancel([identifier("sign-in", "a")]), .remove([identifier("sign-in", "b")])])
     }
 
     @Test func scopesThatReadAlikeStayApart() async throws {
@@ -159,67 +173,39 @@ struct NotificationDeliveryTests {
             let allowed = try await scopes.async.allSatisfy { scope in try await delivery.schedule(notices("X"), in: scope) }
             #expect(allowed)
         }
-        expectNoDifference(log, [.ask(), .add("a%2Eb.x", "X"), .ask(), .add("a%252Eb.x", "X"), .ask(), .add("café.x", "X"), .ask()])
+        expectNoDifference(log, [.add(identifier("a.b", "x"), "X"), .add(identifier("a%2Eb", "x"), "X"), .add(identifier("café", "x"), "X")])
     }
 
     @Test(
-        arguments: [
-            (nil, .notDetermined, []), (nil, .denied, []), (nil, .authorized, [.add("limit.a", "A")]), (nil, .provisional, [.add("limit.a", "A")]), ([], .denied, [.ask([]), .add("limit.a", "A")])
-        ] as [(UNAuthorizationOptions?, UNAuthorizationStatus, [Notifications.Operation])]) private func aDeliveryToldNotToAskFollowsTheAnswerAlreadyGiven(
-            asking: UNAuthorizationOptions?, status: UNAuthorizationStatus, log: [Notifications.Operation]
-        ) async throws
+        arguments: [(.notDetermined, []), (.denied, []), (.authorized, [.add(identifier("limit", "a"), "A")]), (.provisional, [.add(identifier("limit", "a"), "A")])]
+            as [(UNAuthorizationStatus, [Notifications.Operation])]) private func aNoticeFollowsTheAnswerAlreadyGiven(status: UNAuthorizationStatus, log: [Notifications.Operation]) async throws
     {
         notifications.state.withLock { $0.status = status }
-        let delivery = NotificationDelivery(center: notifications.center, .init(asking: asking))
         let sent = try await notifications.log { try await delivery.schedule(notices("A"), in: "limit") }
         expectNoDifference(sent, log)
     }
 
+    @Test func aRefusalWithdrawsWhatWasScheduledBeforeIt() async throws {
+        notifications.state.withLock { held in (held.status, held.pending) = (.denied, [notice("limit", "a"), notice("sign-in", "a")]) }
+        let sent = try await notifications.log { try await delivery.schedule(notices("A", after: 60), in: "limit") }
+        expectNoDifference(sent, [.cancel([identifier("limit", "a")])])
+    }
+
     @Test func readNoticesLeaveThroughTheirDate() async throws {
         let read = Date.testEpoch
-        notifications.state.withLock { $0.delivered = [("limit.a", read - 1), ("limit.b", read), ("limit.c", read + 1), ("sign-in.a", read - 1)] }
+        notifications.state.withLock { $0.delivered = [notice("limit", "a", at: read - 1), notice("limit", "b", at: read), notice("limit", "c", at: read + 1), notice("sign-in", "a", at: read - 1)] }
         let removed = try await notifications.log { try await delivery.removeDelivered(in: "limit", through: read) }
-        expectNoDifference(removed, [.remove(["limit.a", "limit.b"])])
+        expectNoDifference(removed, [.remove([identifier("limit", "a"), identifier("limit", "b")])])
     }
 
     // --- [RESPONSES]
 
-    @Test(arguments: answers) func aResponseReachesItsReaderBeforeItsCompletion(action: String, text: String?, read: NotificationDelivery.Response.Action) async {
-        let (responses, received) = AsyncStream<NotificationDelivery.Response>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    @Test(arguments: answers) func aResponsePreservesItsActionAndText(action: String, text: String?, read: NotificationDelivery.Response.Action) {
         let content = UNMutableNotificationContent()
         content.categoryIdentifier = "usage"
         content.userInfo = ["account": "ada", "count": 3]
-        await confirmation { completed in
-            NotificationDelivery.receive(UNNotificationRequest(identifier: "limit.a", content: content, trigger: nil), actionIdentifier: action, text: text, into: received) {
-                completed()
-                received.finish()
-            }
-        }
-        let response = await responses.first { _ in true }
-        expectNoDifference(response, .init(identifier: "limit.a", category: "usage", information: ["account": "ada"], action: read))
-    }
-
-    @Test func waitingResponsesKeepTheNewestSixtyFourByDefault() async {
-        let (responses, received) = AsyncStream<NotificationDelivery.Response>.makeStream(bufferingPolicy: NotificationDelivery.Configuration().bufferingPolicy)
-        let submitted = (0...64).map(String.init)
-        await confirmation(expectedCount: submitted.count) { completed in
-            submitted.forEach { identifier in
-                let request = UNNotificationRequest(identifier: identifier, content: UNMutableNotificationContent(), trigger: nil)
-                NotificationDelivery.receive(request, actionIdentifier: UNNotificationDefaultActionIdentifier, text: nil, into: received) { completed() }
-            }
-            received.finish()
-        }
-        let ids = await Array(responses.map(\.identifier))
-        expectNoDifference(ids, Array(submitted.dropFirst()))
-    }
-
-    @Test func aFinishedResponseStreamStillCompletesDelivery() async {
-        let (responses, received) = AsyncStream<NotificationDelivery.Response>.makeStream()
-        received.finish()
-        let request = UNNotificationRequest(identifier: "limit.a", content: UNMutableNotificationContent(), trigger: nil)
-        await confirmation { completed in NotificationDelivery.receive(request, actionIdentifier: UNNotificationDefaultActionIdentifier, text: nil, into: received) { completed() } }
-        let response = await responses.first { _ in true }
-        #expect(response == nil)
+        let response = NotificationDelivery.response(to: UNNotificationRequest(identifier: "a", content: content, trigger: nil), actionIdentifier: action, text: text)
+        expectNoDifference(response, .init(scope: nil, category: "usage", information: ["account": "ada"], action: read))
     }
 
     @Test(.temporaryFolder) func aProgramOutsideAnApplicationBundleDeliversNothing() throws {

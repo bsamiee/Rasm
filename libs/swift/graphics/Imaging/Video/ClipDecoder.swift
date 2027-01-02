@@ -125,7 +125,7 @@ public actor ClipDecoder {
     nonisolated func made(_ look: Look) -> ImageTexture? { looks[look] }
 
     nonisolated func latest(on channel: ClipEdit.Channel) -> ClipEdit.Shot? { shown.withLock { shown in shown[channel] } }
-    nonisolated func show(_ shot: ClipEdit.Shot, on channel: ClipEdit.Channel) { _ = shown.withLock { shown in shown.updateValue(shot, forKey: channel) } }
+    nonisolated func show(_ shot: ClipEdit.Shot, on channel: ClipEdit.Channel) -> ClipEdit.Shot? { shown.withLock { shown in shown.updateValue(shot, forKey: channel) } }
 
     nonisolated func look(_ look: Look, backward: Bool = false) async throws(RenderingError) -> ImageTexture {
         try await looks.prepare(look) { [self] () async throws(RenderingError) in try await make(look, backward: backward) }
@@ -202,7 +202,10 @@ public actor ClipDecoder {
                 pending.task.cancel()
             }
             try RenderingError.checkCancellation()
-            return try result.get()
+            switch result {
+            case .success(let sample): return sample
+            case .failure: break
+            }
         case .some where !backward: earlier.take()?.task.cancel()
         default: break
         }
@@ -543,17 +546,19 @@ extension CMTaggedDynamicBuffer {
             case .dataSampleBuffer: nil
             @unknown default: nil
             }
-        return try image.map { image throws(RenderingError) in
-            let (stated, layer) = try tags.view
-            let recorded = layer.flatMap { id in layers[id] }
-            try RenderingError.require(layer == nil || layers.isEmpty || recorded != nil, .malformed, stating: "The video layer has no matching eye")
-            try RenderingError.require(stated == nil || recorded == nil || stated == recorded, .malformed, stating: "A frame of this clip names one eye by its view and the other by its layer")
-            return (stated ?? recorded, image)
-        }
+        return try image.map { image throws(RenderingError) in (try tags.eye(in: layers), image) }
     }
 }
 
 extension [CMTag] {
+    func eye(in layers: [Int64: ImageFrame.Eye]) throws(RenderingError) -> ImageFrame.Eye? {
+        let (stated, layer) = try view
+        let recorded = layer.flatMap { id in layers[id] }
+        try RenderingError.require(layers.isEmpty || (layer == nil ? stated : recorded) != nil, .malformed, stating: "The video layer has no matching eye")
+        try RenderingError.require(stated == nil || recorded == nil || stated == recorded, .malformed, stating: "A frame of this clip names one eye by its view and the other by its layer")
+        return stated ?? recorded
+    }
+
     fileprivate var view: (ImageFrame.Eye?, Int64?) {
         get throws(RenderingError) {
             let views = filter(matchingCategory: .stereoView)

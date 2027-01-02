@@ -7,8 +7,10 @@ internal import Color
 internal import Concurrency
 internal import Desktop
 internal import Encoding
+internal import Files
 internal import Foundation
 internal import Imaging
+internal import Interface
 internal import Privacy
 internal import Processes
 internal import System
@@ -23,27 +25,28 @@ struct WindowServerSession: Sendable {
     let connection: ServerConnection
     let controlRoles: Set<NSAccessibility.Role>
     let wallpaper: WallpaperPaletteService
-    let parkRegistry: UnmanagedSpaceRegistry
+    let unmanagedSpaces: UnmanagedSpaceRegistry
     let hud: HUDPresenter
     let clock: AnyClock<Duration>
     let alphas: WindowAlphaJournal
     private let menuBar: MenuBarClearanceMonitor
     private let requestingScreenCapture: Bool
-    let logger = Logger(subsystem: "WindowControl", category: "Session")
+    let logger = Logger(subsystem: String(reflecting: WindowController.self), category: "Session")
 
     init(
         stateDirectory: FilePath?, hud: HUDPresenter, settings: WindowSettings, server: WindowController.ServerPolicy, requestingScreenCapture: Bool, clock: AnyClock<Duration>
     ) async throws(WindowServerError) {
         connection = try ServerConnection(accessibility: server.accessibility, windows: server.windows)
         controlRoles = server.controlRoles
-        parkRegistry = UnmanagedSpaceRegistry(
-            connection: connection, policy: server.parking, framePolicy: settings.policy.frameWrite, settlingWithin: settings.policy.spaceSwitchTimeout, stateDirectory: stateDirectory)
+        unmanagedSpaces = UnmanagedSpaceRegistry(
+            connection: connection, policy: server.hiddenWindows, framePolicy: settings.policy.frameWrite, settlingWithin: settings.policy.spaceSwitchTimeout,
+            journalURL: stateDirectory?.appending("spaces-journal.json").url)
         wallpaper = WallpaperPaletteService(capture: CaptureService(connection: connection))
         menuBar = MenuBarClearanceMonitor(connection: connection, messagingTimeout: server.menuBarMessagingTimeout, maximumStatusItemWidthFraction: server.maximumStatusItemWidthFraction)
         alphas = WindowAlphaJournal(at: stateDirectory?.appending("hidden-windows.json"), on: connection)
         (self.hud, self.clock, self.requestingScreenCapture) = (hud, clock, requestingScreenCapture)
-        let parked = await WindowServerError.failure { () async throws(WindowServerError) in _ = try await parkRegistry.recoverPendingJournal() }
-        let (failures, pending) = [parked, WindowServerError.failure(of: alphas.restore)].compactMap(\.self).partitioned { failure in failure.is(\.recoveryPending) }
+        let recovery = await WindowServerError.failure { () async throws(WindowServerError) in _ = try await unmanagedSpaces.recoverPendingJournal() }
+        let (failures, pending) = [recovery, WindowServerError.failure(of: alphas.restore)].compactMap(\.self).partitioned { failure in failure.is(\.recoveryPending) }
         pending.forEach { failure in logger.warning("Windows remain pending recovery: \(String(describing: failure), privacy: .public)") }
         do throws(WindowServerError) {
             try WindowServerError(failures)?.raise()
@@ -58,18 +61,11 @@ struct WindowServerSession: Sendable {
         }
     }
 
-    func close(after startupFailure: WindowServerError? = nil) async -> WindowServerError? {
-        let parking = await WindowServerError.failure { () async throws(WindowServerError) in try await parkRegistry.shutdown() }
-        let restoration = startupFailure == nil ? WindowServerError.failure(of: alphas.restore) : nil
-        await connection.finish()
-        return WindowServerError([startupFailure, parking, restoration])
-    }
-
     // --- [IDENTITY]
 
     static func isLiving(_ process: ProcessInstance?) throws(WindowServerError) -> Bool {
         let process = try WindowServerError.require(process, or: .unanswered)
-        do throws(Errno) { return try process.presence() == .living } catch { throw .system(error) }
+        do throws(Errno) { return try process.presence() == .running } catch { throw .system(error) }
     }
 
     func current(_ snapshot: WindowSnapshot, reading fields: WindowRecord.Fields = []) throws(WindowServerError) -> WindowRecord {
@@ -104,53 +100,61 @@ struct WindowServerSession: Sendable {
             activate: { target, display, timeout throws(WindowServerError) in
                 let switched = try await connection.switchSpace(to: target, settlingWithin: timeout, on: display, clock: clock)
                 return (switched, await connection.spaceLayout)
-            }, launch: { target, bundleID throws(ApplicationError) in try await target.launch(fallbackBundleID: bundleID) },
-            perform: { effect, desktop, isCurrent throws(WindowControlError) in try await WindowControlError.catching { try await perform(effect, in: desktop, whileCurrent: isCurrent) } },
+            }, launch: { target, bundleID throws(ApplicationError) in try await target.launch(fallbackBundleID: bundleID) }, perform: perform,
             hover: { window, front throws(WindowControlError) in try await WindowControlError.catching { try await connection.isHovering(window, from: front) } },
             hit: { point, desktop throws(WindowControlError) in try await WindowControlError.catching { try await hit(at: point, in: desktop) } }, isCurrent: \.isCurrentAttachment, read: current,
             move: { record, source, destination, timeout throws(WindowServerError) in
-                try await connection.move([record], toManagedSpace: destination, from: source, settlingWithin: timeout, clock: clock)
+                try await connection.changeSpaceMembership(of: [record], by: .managed(destination, from: source), settlingWithin: timeout, clock: clock)
             }, topology: { () throws(WindowServerError) in (await connection.spaceLayout, connection.managedDisplays()) },
-            submit: { command, record throws(WindowServerError) in try await connection.perform(command == .minimize ? .minimize : .unminimize, on: record, clock: clock) })
+            submit: { command, record throws(WindowServerError) in
+                let action = try WindowServerError.require(WindowCommand.system(command).descriptor.nativeAction, or: .refused)
+                try await connection.perform(action, on: record, clock: clock)
+            })
     }
 
     func focus(
         _ window: WindowRecord, raises: Bool, isHandoff: Bool, under policy: DesktopPolicy, within limit: Duration? = nil, whileCurrent isCurrent: @escaping @Sendable () -> Bool
     ) async throws(WindowServerError) {
         try await connection.focus(
-            window, raises: raises, handoffDelay: isHandoff ? policy.focusHandoffDelay : nil, notClicking: policy.unclickedApplications,
+            window, raises: raises, handoffDelay: isHandoff ? policy.focusHandoffDelay : nil, notClicking: policy.clickFocusExclusions,
             verifying: FocusVerification(timeout: limit ?? policy.focusVerificationTimeout, interval: policy.focusVerificationInterval), clock: clock, whileCurrent: isCurrent)
     }
 
-    private func perform(_ effect: DesktopEffect, in desktop: DesktopState, whileCurrent isCurrent: @escaping @Sendable () -> Bool) async throws(any Error) {
-        let (policy, overlays) = (desktop.settings.policy, desktop.settings.overlays)
-        func window(_ selected: WindowSnapshot) throws(WindowServerError) -> WindowRecord {
-            try WindowServerError.require(desktop.current(selected) != nil, .noSuchProcess)
-            return try current(selected)
-        }
-        switch effect {
-        case .focusWindow(let selected, let isHandoff, let raises): try await focus(window(selected), raises: raises, isHandoff: isHandoff, under: policy, whileCurrent: isCurrent)
-        case .activateApplication(let application):
-            try application.requireLive()
-            try await connection.activateApplication(application.process, verifying: policy.focusVerification, clock: clock)
-        case .hideApplication(let application): try await Self.request(.hide, of: application, whileCurrent: isCurrent)
-        case .quitApplication(let application): try await Self.request(.quit, of: application, whileCurrent: isCurrent)
-        case .warpCursor(let point): try DesktopCursor.warp(to: point)
-        case .setWindowAlpha(let selected, let alpha): try connection.setAlpha(alpha, for: window(selected))
-        case .performSystemCommand(let selected, .fullscreen): try await connection.perform(.toggleFullScreen, on: window(selected), clock: clock)
-        case .performSystemCommand(let selected, .close): try await connection.perform(.close, on: window(selected), clock: clock)
-        case .performSystemCommand(let selected, let command):
-            _ = try window(selected)
-            try await Self.request(command, of: RunningApplication(WindowServerError.require(selected.process, or: .unanswered)), whileCurrent: isCurrent)
-        case .parkWindow(let selected, let displayBounds, let requiringSpace):
-            _ = try await parkRegistry.park(windowID: window(selected).id, displayBounds: displayBounds, requiringSpace: requiringSpace)
-        case .unparkWindow(let selected, let spaceID): _ = try await WindowServerError.require(parkRegistry.unpark(windowID: window(selected).id, targetSpaceID: spaceID), or: .absent)
-        case .flashToast(let title, let subtitle, let displayID):
-            let clearances = await clearances(under: overlays)
-            try WindowServerError.require(isCurrent(), .cancelled)
-            await hud.flash(title: title, subtitle: subtitle, on: displayID ?? desktop.activeDisplay?.id, in: desktop, clearances: clearances)
-        case .launchTarget, .moveWindowToSpace, .moveToSpace, .switchNativeSpace, .writeFrames, .persistWorkspaceLayout, .deleteWorkspaceLayout, .reconcileHotKeys: throw WindowServerError.refused
-        }
+    private func perform(_ effect: DesktopEffect, in desktop: DesktopState, whileCurrent isCurrent: @escaping @Sendable () -> Bool) async throws(WindowControlError) {
+        do {
+            let (policy, overlays) = (desktop.settings.policy, desktop.settings.overlays)
+            func window(_ selected: WindowSnapshot) throws(WindowServerError) -> WindowRecord {
+                try WindowServerError.require(desktop.current(selected) != nil, .noSuchProcess)
+                return try current(selected)
+            }
+            switch effect {
+            case .focusWindow(let selected, let isHandoff, let raises): try await focus(window(selected), raises: raises, isHandoff: isHandoff, under: policy, whileCurrent: isCurrent)
+            case .activateApplication(let application):
+                try application.requireLive()
+                try await connection.activateApplication(application.process, verifying: policy.focusVerification, clock: clock)
+            case .hideApplication(let application): try await Self.request(.hide, of: application, whileCurrent: isCurrent)
+            case .quitApplication(let application): try await Self.request(.quit, of: application, whileCurrent: isCurrent)
+            case .warpCursor(let point): try DesktopCursor.warp(to: point)
+            case .setWindowAlpha(let selected, let alpha): try connection.setAlpha(alpha, for: window(selected))
+            case .performSystemCommand(let selected, let command):
+                let target = try window(selected)
+                switch WindowCommand.system(command).descriptor.nativeAction {
+                case .tile(let layout)?:
+                    try await focus(target, raises: true, isHandoff: desktop.frontmostPID != selected.pid, under: policy, whileCurrent: isCurrent)
+                    try await connection.perform(.tile(layout), on: window(selected), verifying: policy.focusVerification, clock: clock)
+                case let action?: try await connection.perform(action, on: target, verifying: policy.focusVerification, clock: clock)
+                case nil: try await Self.request(command, of: RunningApplication(WindowServerError.require(selected.process, or: .unanswered)), whileCurrent: isCurrent)
+                }
+            case .hideWindow(let selected, let displayBounds, let requiringSpace):
+                _ = try await unmanagedSpaces.hide(windowID: window(selected).id, displayBounds: displayBounds, requiringSpace: requiringSpace)
+            case .restoreWindow(let selected, let spaceID): _ = try await WindowServerError.require(unmanagedSpaces.restore(windowID: window(selected).id, targetSpaceID: spaceID), or: .absent)
+            case .showNotice(let title, let subtitle, let displayID):
+                let clearances = await clearances(under: overlays)
+                try WindowServerError.require(isCurrent(), .cancelled)
+                await hud.showNotice(title: title, subtitle: subtitle, on: displayID ?? desktop.activeDisplay?.id, in: desktop, clearances: clearances)
+            case .launchTarget, .moveWindowToSpace, .moveToSpace, .switchNativeSpace, .writeFrames, .persistWorkspaceLayout, .deleteWorkspaceLayout, .reconcileHotKeys: throw WindowServerError.refused
+            }
+        } catch { throw WindowControlError(classifying: error) }
     }
 
     @MainActor private static func request(_ command: SystemWindowCommand, of application: RunningApplication, whileCurrent isCurrent: @Sendable () -> Bool) throws(ApplicationError) {
@@ -158,7 +162,7 @@ struct WindowServerSession: Sendable {
         switch command {
         case .hide: try application.setHidden(true)
         case .quit: try application.requestTermination()
-        case .close, .fullscreen, .minimize, .minimizeOthers, .unminimize: throw .refused
+        case .close, .fullscreen, .minimize, .minimizeOthers, .unminimize, .tile: throw .refused
         }
     }
 
@@ -166,14 +170,16 @@ struct WindowServerSession: Sendable {
         let writer = FrameBatch(requests: requests, desktop: desktop, policy: policy, session: self)
         switch motion {
         case .instant: return (await writer.write(motion: .instant), [])
-        case .frame(let timing): return (await writer.write(motion: .system(.eased(over: timing.duration, every: timing.interval))), [])
+        case .frame(let timing): return (await writer.write(motion: timing.frames), [])
         case .proxy(let timing, let mode, let rendering):
-            let eased = await FrameMotion.system(.eased(over: timing.duration, every: timing.interval))
+            let eased = await timing.frames
             do throws(WindowServerError) {
                 try WindowServerError.checkCancellation()
-                let animates = eased != .instant && timing.duration > .zero && timing.interval.map { $0 > .zero } != false && requests.contains(where: \.animates)
-                let pending = animates ? try alphas.pending() : []
-                let moves = animates ? try writer.moves(excluding: Set(pending.lazy.map(\.id))) : []
+                let hasDuration = timing.duration > .zero && timing.interval.map { $0 > .zero } != false
+                let animates = hasDuration && eased != .instant && requests.contains(where: \.animates)
+                let pending: [HiddenWindowRecord] = animates ? try alphas.pending() : []
+                let unresolved = Set(pending.lazy.map(\.id))
+                let moves = animates ? try writer.moves(excluding: unresolved) : []
                 let pictures = moves.isEmpty ? nil : await hud.proxy(moves, mode: mode, rendering: rendering, on: connection, displays: desktop.displays)
                 return moves.isEmpty ? (await writer.write(motion: .instant), []) : await WindowAnimation(of: moves, showing: pictures, pending: pending, for: writer).run(eased)
             } catch { return (await writer.write(motion: .instant), [error]) }
@@ -186,7 +192,7 @@ struct WindowServerSession: Sendable {
         await hud.show(overlays, in: desktop, on: connection) { display in await accent(desktop.settings.overlays.accent, on: display) }
     }
 
-    func presentSwitcherActivationFailure(_ failure: WindowControlError, from panel: SwitcherState, in desktop: DesktopState) async {
+    func presentSwitcherActivationFailure(_ failure: WindowControlError?, from panel: SwitcherState?, in desktop: DesktopState) async {
         await hud.presentSwitcherActivationFailure(failure, from: panel, in: desktop, clearances: await clearances(under: desktop.settings.overlays))
     }
 
@@ -199,7 +205,7 @@ struct WindowServerSession: Sendable {
         case .system: return nil
         case .fixed(let accent): return accent
         case .wallpaper:
-            let isCurrent = { !Task.isCancelled && display?.isRetired != true }
+            let isCurrent: @Sendable () -> Bool = { !Task.isCancelled && display?.isRetired != true }
             do throws(WindowServerError) {
                 try WindowServerError.require(isCurrent(), .cancelled)
                 let palette = try await palette(on: display, whileCurrent: isCurrent)
@@ -220,6 +226,13 @@ struct WindowServerSession: Sendable {
             return try await wallpaper.palette(on: display)
         }
     }
+
+    func close(after startupFailure: WindowServerError? = nil) async -> WindowServerError? {
+        let release = await WindowServerError.failure { () async throws(WindowServerError) in try await unmanagedSpaces.shutdown() }
+        let restoration = startupFailure == nil ? WindowServerError.failure(of: alphas.restore) : nil
+        await connection.finish()
+        return WindowServerError([startupFailure, release, restoration])
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -231,33 +244,30 @@ extension WorkspaceLaunchTarget {
             configuration.allowsRunningApplicationSubstitution = false
         }
         try ApplicationError.checkCancellation()
-        let (application, documents, arguments): (Installation, [URL], [String])
+        func open(_ application: Installation, _ documents: [URL] = [], passing arguments: [String] = []) async throws(ApplicationError) -> ProcessInstance {
+            try await application.open(documents: documents, stateRestoration: .restore) { configuration in
+                configure(configuration)
+                configuration.arguments = arguments
+            }.process
+        }
         switch self {
         case .appBundle(let bundleID):
             switch try await Installation.read(bundleIdentifier: bundleID) {
-            case let preferred?: application = preferred
-            case nil where bundleID != fallbackBundleID: application = try await ApplicationError.require(Installation.read(bundleIdentifier: fallbackBundleID), or: .absent)
-            case nil: throw .absent
+            case let preferred?: return try await open(preferred)
+            case nil: return try await open(ApplicationError.require(Installation.read(bundleIdentifier: fallbackBundleID), or: .absent))
             }
-            (documents, arguments) = ([], [])
         case .file(let url), .url(let url):
             switch try await Installation.read(bundleIdentifier: fallbackBundleID) {
-            case let selected?: (application, documents, arguments) = (selected, [url], [])
+            case let selected?: return try await open(selected, [url])
             case nil: return try await Installation.open(url, configure: configure).process
             }
-        case .executable(let url, let parameters):
-            let kind = try ApplicationError.catching { try url.resolvingSymlinksInPath().resourceValues(forKeys: [.contentTypeKey]).contentType }
-            switch kind {
-            case let kind? where kind.conforms(to: .applicationBundle): (application, documents, arguments) = (try await Installation.read(at: url), [], parameters)
-            default:
-                let path = try ApplicationError.require(FilePath(url), or: .noExecutable)
-                try ApplicationError.checkCancellation()
-                return try ApplicationError.catching(ProcessInstance.spawn(executable: path, arguments: parameters).process, as: ApplicationError.system)
-            }
+        case .executable(let url, let arguments):
+            let resources = try ApplicationError.catching { try url.resolvingSymlinksInPath().resourceValues(forKeys: [.contentTypeKey]) }
+            let isBundle = resources.contentType?.conforms(to: .applicationBundle) == true
+            let path = try ApplicationError.require(FilePath(url), or: .noExecutable)
+            try ApplicationError.checkCancellation()
+            return try await isBundle
+                ? open(Installation.read(at: url), passing: arguments) : ApplicationError.catching(ProcessInstance.spawn(executable: path, arguments: arguments).process, as: ApplicationError.system)
         }
-        return try await application.open(documents: documents, stateRestoration: .restore) { configuration in
-            configure(configuration)
-            configuration.arguments = arguments
-        }.process
     }
 }

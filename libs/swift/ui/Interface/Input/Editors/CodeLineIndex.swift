@@ -45,12 +45,15 @@ struct CodeLineIndex: Equatable, Sendable {
 
     private static func lengths(of text: NSString, in region: Range<Int>, endsDocument: Bool) -> [Int] {
         let lines = Array(
-            sequence(state: region.lowerBound) { cursor -> (length: Int, isTerminated: Bool)? in
+            sequence(state: region.isEmpty ? nil : region.lowerBound) { cursor -> (length: Int, isTerminated: Bool)? in
                 let start = cursor
-                var (next, contentsEnd) = (start, start)
-                unsafe (start < region.upperBound ? text : nil)?.getLineStart(nil, end: &next, contentsEnd: &contentsEnd, for: NSRange(location: start, length: 0))
-                cursor = min(next, region.upperBound)
-                return cursor > start ? (cursor - start, contentsEnd < cursor) : nil
+                return start.flatMap { start in
+                    var (next, contentsEnd) = (start, start)
+                    unsafe text.getLineStart(nil, end: &next, contentsEnd: &contentsEnd, for: NSRange(location: start, length: 0))
+                    let end = min(next, region.upperBound)
+                    cursor = end > start && end < region.upperBound ? end : nil
+                    return end > start ? (end - start, contentsEnd < end) : nil
+                }
             })
         return lines.map(\.length) + (endsDocument && lines.last?.isTerminated != false ? [0] : [])
     }
@@ -116,9 +119,11 @@ extension CodeLineIndex {
         let lastLine = lineCount - (lineCount > 1 && lineStart(forLine: lineCount - 1) == utf16Length ? 2 : 1)
         let moves = covering(position.ranges).ranges.compactMap { block -> (slots: Range<Int>, order: [Int])? in
             let lines = block.clamped(to: 0..<(lastLine + 1))
-            let isMovable = down ? block.upperBound <= lastLine : lines.lowerBound > 0 && !lines.isEmpty
-            let slots = down ? lines.lowerBound..<(lines.upperBound + 1) : (lines.lowerBound - 1)..<lines.upperBound
-            return isMovable ? (slots, down ? [lines.upperBound] + Array(lines) : Array(lines) + [lines.lowerBound - 1]) : nil
+            let step: (isMovable: Bool, slots: Range<Int>, order: [Int]) =
+                down
+                ? (block.upperBound <= lastLine, lines.lowerBound..<(lines.upperBound + 1), [lines.upperBound] + Array(lines))
+                : (lines.lowerBound > 0 && !lines.isEmpty, (lines.lowerBound - 1)..<lines.upperBound, Array(lines) + [lines.lowerBound - 1])
+            return step.isMovable ? (step.slots, step.order) : nil
         }
         let edit = EditorSourceEdit(
             moves.map { slots, order in

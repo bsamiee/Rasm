@@ -81,10 +81,17 @@ public import SwiftUI
         case ended(location: CGPoint, timestamp: TimeInterval, velocity: CGVector? = nil, modifiers: EventModifiers = [])
         case cancelled
 
-        @MainActor init?(_ event: NSEvent, for button: MouseButton, location: CGPoint?, since timestamp: TimeInterval, mouseNumber: Int64?) {
+        @MainActor init?(_ event: NSEvent, for button: MouseButton, location: CGPoint?, since timestamp: TimeInterval, mouseNumber: Int64?, drag: Drag? = nil, window: NSWindow? = nil) {
             let matches = event.timestamp.isFinite && event.timestamp >= timestamp && event.continues(mouseNumber)
             let modifiers = EventModifiers(appKitFlags: event.modifierFlags)
             switch (MouseButton.Change(event), location) {
+            case _ where event.type == .flagsChanged:
+                switch drag?.latest {
+                case let previous?
+                where drag?.phase == .active && (event.window == nil || event.window === window) && event.timestamp.isFinite && event.timestamp >= previous.timestamp && modifiers != previous.modifiers:
+                    self = .changed(location: previous.location, timestamp: event.timestamp, velocity: .zero, modifiers: modifiers)
+                case .some, nil: return nil
+                }
             case (.button(button, .dragged), let point?) where matches: self = .changed(location: point, timestamp: event.timestamp, modifiers: modifiers)
             case (.button(button, .up), _) where matches: self = location.map { .ended(location: $0, timestamp: event.timestamp, modifiers: modifiers) } ?? .cancelled
             case (.cancelled, _) where event.timestamp >= timestamp: self = .cancelled
@@ -101,7 +108,7 @@ public import SwiftUI
     public let configuration: Configuration
     public let phase: Phase
     private let latest: Sample?
-    private let velocityEstimator: VelocityEstimator
+    private let velocityEstimator: VelocityEstimator<CGPoint.AnimatableData>
 
     public init(configuration: Configuration = .init()) { self.init(configuration: configuration, phase: .idle, latest: nil, velocityEstimator: .init()) }
 
@@ -119,7 +126,12 @@ public import SwiftUI
         return transition
     }
 
-    package mutating func receive(_ contact: Contact?, at location: CGPoint? = nil, ending: Bool) -> (change: Transition?, end: Transition?, click: Bool) {
+    enum Step: Equatable, Sendable {
+        case transition(Transition)
+        case click
+    }
+
+    mutating func receive(_ contact: Contact?, at location: CGPoint? = nil, ending: Bool) -> [Step] {
         func aligned(_ transition: Transition?) -> Transition? {
             var sample = transition?.sample
             sample?.receivedAlignmentInput = contact?.receivedAlignmentInput == true
@@ -133,7 +145,8 @@ public import SwiftUI
         let last = contact.map { Event.ended(location: place, timestamp: $0.timestamp, velocity: $0.velocity, modifiers: $0.modifiers) } ?? .cancelled
         let end = ending || contact == nil ? receive(last) : nil
         self = ending || contact == nil ? Self(configuration: configuration) : self
-        return (aligned(moved ?? began), isClick ? nil : aligned(end), isClick)
+        let finish: Step? = isClick ? .click : aligned(end).map(Step.transition)
+        return [aligned(moved ?? began).map(Step.transition), finish].compactMap { $0 }
     }
 
     public mutating func reset() { self = Self(configuration: configuration) }
@@ -148,13 +161,13 @@ public import SwiftUI
         case (.pending, .changed(let point, let timestamp, let velocity, let modifiers)), (.active, .changed(let point, let timestamp, let velocity, let modifiers)):
             step(to: point, timestamp: timestamp, providedVelocity: velocity, modifiers: modifiers, ending: false)
         case (.active, .ended(let point, let timestamp, let velocity, let modifiers)): step(to: point, timestamp: timestamp, providedVelocity: velocity, modifiers: modifiers, ending: true)
-        default: (nil, self)
+        case (_, .began), (.idle, .changed), (.idle, .ended), (.idle, .cancelled), (.ended, _), (.cancelled, _): (nil, self)
         }
     }
 
     private func begin(at point: CGPoint, timestamp: TimeInterval, modifiers: EventModifiers) -> (Transition, Self) {
         let phase: Phase = configuration.minimumDistance <= 0 ? .active : .pending
-        let estimator = VelocityEstimator(.window()).recording(point, at: .seconds(timestamp))
+        let estimator = VelocityEstimator<CGPoint.AnimatableData>(.window()).recording(point, at: .seconds(timestamp))
         let sample = Sample(
             startLocation: point, location: point, translation: .zero, delta: .zero, velocity: .zero, timestamp: timestamp, lockedAxis: configuration.axisLock.fixedAxis, modifiers: modifiers)
         let next = Self(configuration: configuration, phase: phase, latest: sample, velocityEstimator: estimator)
@@ -169,31 +182,24 @@ public import SwiftUI
             let distance = hypot(movement.dx, movement.dy)
             let isStationary = previous.location == point && modifiers != previous.modifiers && providedVelocity == .zero
             let estimator = ending || isStationary ? velocityEstimator : velocityEstimator.recording(point, at: .seconds(timestamp))
-            let nextPhase: Phase =
-                switch (phase, ending) {
-                case (.pending, _) where distance < configuration.minimumDistance: .pending
-                case (_, true): .ended
-                default: .active
-                }
-            let axis = nextPhase == .pending ? lockedAxis : resolveAxis(movement: movement, distance: distance)
-            let displacement = Self.project(movement, axis: axis)
-            let location = nextPhase == .pending ? start : CGPoint(x: start.x + displacement.dx, y: start.y + displacement.dy)
-            let supplied = providedVelocity.flatMap { provided in provided.dx.isFinite && provided.dy.isFinite ? provided : nil }
-            let rawVelocity = supplied ?? (ending ? velocityEstimator.velocity(releasedAt: point, time: .seconds(timestamp)) ?? .zero : estimator.velocity)
-            let sample = Sample(
-                startLocation: start, location: location, translation: CGSize(width: location.x - start.x, height: location.y - start.y),
-                delta: CGSize(width: location.x - previous.location.x, height: location.y - previous.location.y), velocity: nextPhase == .pending ? .zero : Self.project(rawVelocity, axis: axis),
-                timestamp: timestamp, lockedAxis: axis, modifiers: modifiers)
-            return (nextPhase == .pending ? nil : Transition(phase: nextPhase, sample: sample), Self(configuration: configuration, phase: nextPhase, latest: sample, velocityEstimator: estimator))
-        default: return ending ? evaluating(.cancelled) : (nil, self)
-        }
-    }
-
-    private func modifying(_ modifiers: EventModifiers, at timestamp: TimeInterval) -> Event? {
-        switch (phase, latest) {
-        case (.active, let previous?) where timestamp.isFinite && timestamp >= previous.timestamp && modifiers != previous.modifiers:
-            .changed(location: previous.location, timestamp: timestamp, velocity: .zero, modifiers: modifiers)
-        default: nil
+            switch phase {
+            case .pending where distance < configuration.minimumDistance:
+                let sample = Sample(startLocation: start, location: start, translation: .zero, delta: .zero, velocity: .zero, timestamp: timestamp, lockedAxis: lockedAxis, modifiers: modifiers)
+                return (nil, Self(configuration: configuration, phase: .pending, latest: sample, velocityEstimator: estimator))
+            case .idle, .pending, .active, .ended, .cancelled:
+                let nextPhase: Phase = ending ? .ended : .active
+                let axis = resolveAxis(movement: movement, distance: distance)
+                let displacement = Self.project(movement, axis: axis)
+                let location = CGPoint(x: start.x + displacement.dx, y: start.y + displacement.dy)
+                let supplied = providedVelocity.flatMap { provided in provided.dx.isFinite && provided.dy.isFinite ? provided : nil }
+                let rawVelocity = supplied ?? (ending ? velocityEstimator.velocity(releasedAt: point, time: .seconds(timestamp)) ?? .zero : estimator.velocity)
+                let sample = Sample(
+                    startLocation: start, location: location, translation: CGSize(width: location.x - start.x, height: location.y - start.y),
+                    delta: CGSize(width: location.x - previous.location.x, height: location.y - previous.location.y), velocity: Self.project(rawVelocity, axis: axis), timestamp: timestamp,
+                    lockedAxis: axis, modifiers: modifiers)
+                return (Transition(phase: nextPhase, sample: sample), Self(configuration: configuration, phase: nextPhase, latest: sample, velocityEstimator: estimator))
+            }
+        case .some, nil: return ending ? evaluating(.cancelled) : (nil, self)
         }
     }
 
@@ -249,15 +255,9 @@ extension Drag {
             func input(_ event: NSEvent, for drag: Drag, since timestamp: TimeInterval) -> (event: Event?, cancellation: ReleaseReason) {
                 switch (view, window) {
                 case (let view?, let window?) where (unsafe view.window) === window:
-                    let update: Event? =
-                        switch event.type {
-                        case .flagsChanged where event.window == nil || event.window === window: drag.modifying(EventModifiers(appKitFlags: event.modifierFlags), at: event.timestamp)
-                        case .flagsChanged: nil
-                        default:
-                            Event(
-                                event, for: drag.configuration.button, location: event.window === window ? Session.point(for: event, in: view, mode: coordinateMode) : nil, since: timestamp,
-                                mouseNumber: mouseNumber)
-                        }
+                    let update = Event(
+                        event, for: drag.configuration.button, location: event.window === window ? Session.point(for: event, in: view, mode: coordinateMode) : nil, since: timestamp,
+                        mouseNumber: mouseNumber, drag: drag, window: window)
                     return (update, .cancelled)
                 default: return (.cancelled, .windowInvalidated)
                 }
@@ -298,7 +298,7 @@ extension Drag {
                 let changed =
                     switch (drag.phase, update) {
                     case (.pending, .ended(let location, let time, let velocity, let modifiers)): dispatch(.changed(location: location, timestamp: time, velocity: velocity, modifiers: modifiers))
-                    default: false
+                    case (.pending, .began), (.pending, .changed), (.pending, .cancelled), (.pending, nil), (.active, _), (.idle, _), (.ended, _), (.cancelled, _): false
                     }
                 return capture === active ? update.map { dispatch($0, cancellation: cancellation) } ?? false : changed
             } ?? false
@@ -322,7 +322,7 @@ extension Drag {
                 switch transition?.phase {
                 case .ended: .ended
                 case .cancelled: cancellation
-                default: nil
+                case .idle, .pending, .active, nil: nil
                 }
             let report = capture?.onTransition
             let retired = reason.flatMap { _ in capture.take() }
@@ -356,12 +356,7 @@ private struct PointerDragModifier<Space: CoordinateSpaceProtocol>: ViewModifier
 
     @State private var tracker = PointerDragTracker()
 
-    private var followsOwnMovement: Bool {
-        switch coordinateSpace.coordinateSpace {
-        case .local: !configuration.scrollsAtEdges
-        default: false
-        }
-    }
+    private var followsOwnMovement: Bool { coordinateSpace.coordinateSpace == .local && !configuration.scrollsAtEdges }
 
     func body(content: Content) -> some View {
         var recognized = configuration
@@ -385,24 +380,21 @@ private struct PointerDragModifier<Space: CoordinateSpaceProtocol>: ViewModifier
     private func receive(_ contact: Contact?, isEnding: Bool) {
         let place = followsOwnMovement ? contact.map { CGPoint(x: $0.start.x + $0.translation.width, y: $0.start.y + $0.translation.height) } : nil
         tracker.drag = tracker.drag.phase == .idle ? start() : tracker.drag
-        let (change, end, isClick) = tracker.drag.receive(contact, at: place, ending: isEnding)
+        let steps = tracker.drag.receive(contact, at: place, ending: isEnding)
         let isInside = contact.map { CGRect(origin: .zero, size: tracker.size).contains($0.localLocation) } == true
         let held: SurfaceInteraction.Phase = tracker.drag.phase == .active ? .dragging : .pressed
         let shown = contact.map { SurfaceInteraction(phase: held, normalizedLocation: $0.localLocation.normalized(in: tracker.size), velocity: $0.velocity) }
         tracker.surface.show(isEnding ? nil : shown, on: channel)
-        let click = isClick && isInside ? onClick : nil
         let press = isEnding ? tracker.press.take() : nil
-        let finish = isClick && click == nil ? Drag.Transition(phase: .cancelled, sample: nil) : end
-        switch (change, finish) {
-        case (let initial?, let final?):
-            onTransition(initial)
-            onTransition(final)
-        case (let transition?, nil), (nil, let transition?): onTransition(transition)
-        case (nil, nil): ()
-        }
-        switch (click, press) {
-        case (let click?, let press?): click(press)
-        default: ()
+        steps.forEach { step in
+            switch step {
+            case .transition(let transition): onTransition(transition)
+            case .click:
+                switch (onClick, press) {
+                case (let click?, let press?) where isInside: click(press)
+                case (.some, .some), (nil, _), (_, nil): onTransition(.init(phase: .cancelled, sample: nil))
+                }
+            }
         }
     }
 }

@@ -57,7 +57,7 @@ private func interval(_ category: String, count: Int, _ hitch: Logging.Logger.Me
 private let daily = [signpost("render", count: 2, hitching: 250, ratio: 125), hitches(750, ratio: 250), signpost("grab", count: 3, hitching: 0, ratio: 0)]
 
 private let dailyFields = hitch(750, over: 3000, ratio: 250).merging([
-    "signpost.interval_count": .stringConvertible(2), "signpost.total_count": .stringConvertible(5), "signpost.names": .stringConvertible("render.span, grab.span"),
+    "signpost.interval_count": .stringConvertible(2), "signpost.total_count": .stringConvertible(5),
     "signpost.intervals": .array([interval("render", count: 2, hitch(250, over: 2000, ratio: 125)), interval("grab", count: 3, hitch(0, over: 2000, ratio: 0))])
 ]) { _, last in last }
 

@@ -1,11 +1,12 @@
 public import AppKit
+private import CasePathsCore
 internal import Color
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public enum ControlToggleStyle: ToggleStyle, Hashable, CaseIterable, Sendable {
-    case `switch`, checkbox, pill, card, icon
+    case `switch`, checkbox, capsule, card, icon
 
     public func makeBody(configuration: Configuration) -> some View {
         switch self {
@@ -15,7 +16,8 @@ public enum ControlToggleStyle: ToggleStyle, Hashable, CaseIterable, Sendable {
             ToggleButton(configuration: configuration, tier: .card) { theme, state, shape in
                 let metrics = theme.symbolToggle
                 HStack(spacing: metrics.spacing ?? theme.spacing.sm) {
-                    Image(systemName: metrics.symbol[state]).foregroundStyle(.theme(metrics.ink[state])).accessibilityHidden(true)
+                    let symbol = metrics.symbol?[state] ?? (state.contains(.mixed) ? metrics.mixedSymbol : state.contains(.selected) ? theme.symbols.checked : theme.symbols.unchecked)
+                    symbol.resolved.image.foregroundStyle(.theme(metrics.ink[state])).accessibilityHidden(true)
                     configuration.label
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(theme.spacing.sm).surface(metrics.surface[state], in: shape)
             }
@@ -24,11 +26,11 @@ public enum ControlToggleStyle: ToggleStyle, Hashable, CaseIterable, Sendable {
                 let metrics = theme.symbolToggle
                 configuration.label.labelStyle(.iconOnly).foregroundStyle(.theme(metrics.ink[state])).background { configuration.selection == .unselected ? nil : shape.fill(.theme(metrics.iconFill)) }
             }
-        case .pill:
-            ToggleButton(configuration: configuration, tier: .pill) { theme, state, shape in
+        case .capsule:
+            ToggleButton(configuration: configuration, tier: .capsule) { theme, state, shape in
                 let metrics = theme.symbolToggle
                 HStack(spacing: metrics.spacing ?? theme.spacing.xs) {
-                    state.contains(.mixed) ? Image(systemName: metrics.mixedIndicator).accessibilityHidden(true) : nil
+                    state.contains(.mixed) ? metrics.mixedIndicator.resolved.image.accessibilityHidden(true) : nil
                     configuration.label
                 }.font(theme.typography.callout).foregroundStyle(.theme(configuration.selection == .unselected ? .primary : metrics.ink[state])).padding(.horizontal, theme.spacing.md).padding(
                     .vertical, theme.spacing.xs
@@ -51,7 +53,7 @@ struct ToggleButton<Label: View>: View {
     var body: some View {
         let selection = configuration.selection
         let shape = theme.surfaceShape(tier)
-        let state: ControlState = [InteractionState<Never>(isEnabled: isEnabled, selection: selection).controlState, isFocused ? .focused : []]
+        let state = ControlState(isEnabled: isEnabled, isFocused: isFocused, selection: selection)
         Button {
             configuration.isOn = selection != .selected
         } label: {
@@ -72,23 +74,6 @@ private struct ControlToggleButtonStyle: ButtonStyle {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension SelectionState {
-    public init(controlState: NSControl.StateValue) {
-        self =
-            switch controlState {
-            case .on: .selected
-            case .mixed: .mixed
-            default: .unselected
-            }
-    }
-
-    public var controlState: NSControl.StateValue {
-        switch self {
-        case .selected: .on
-        case .mixed: .mixed
-        case .unselected: .off
-        }
-    }
-
     fileprivate subscript(mixed value: Bool) -> Bool {
         get { self == .mixed ? value : self == .selected }
         set { self = newValue ? .selected : .unselected }
@@ -97,8 +82,21 @@ extension SelectionState {
 
 extension NSControl.StateValue {
     public var selection: SelectionState {
-        get { SelectionState(controlState: self) }
-        set { self = newValue.controlState }
+        get {
+            switch self {
+            case .on: .selected
+            case .mixed: .mixed
+            default: .unselected
+            }
+        }
+        set {
+            self =
+                switch newValue {
+                case .selected: .on
+                case .mixed: .mixed
+                case .unselected: .off
+                }
+        }
     }
 }
 

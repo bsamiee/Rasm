@@ -73,7 +73,7 @@ struct ChartAudioGraph<Position: Plottable & Sendable>: ViewModifier where Posit
         let text = SeriesText(positions: positions, values: values, domain: data.positions, locale: locale, calendar: calendar, supplied: data.supplied)
         let speech = data.speech(
             as: text, style: style, columns: chartStyle.marks.columns(for: data.series.count, across: nil), range: ranges.value, description: description, direction: direction,
-            positionRange: ranges.position, axes: axes.grid(in: chartStyle, along: style.positionAxis))
+            positionRange: ranges.position, axes: axes.grid(in: chartStyle, along: style.layout.position))
         return content.accessibilityChartDescriptor(speech)
     }
 }
@@ -86,7 +86,7 @@ extension ChartData {
         direction: LayoutDirection, positionRange: ClosedRange<Double>? = nil, axes: ChartAxes = ChartAxes()
     ) -> ChartSpeech {
         let locale = text.locale
-        let positions = isBanded(on: style.positionAxis) ? nil : positionRange ?? offsetRange
+        let positions = isBanded(on: style.layout.position) ? nil : positionRange ?? offsetRange
         let interval: ClosedRange<Double>? = positions.flatMap { range in offsetRange.map { range.contains($0.lowerBound) && range.contains($0.upperBound) } == true ? nil : range }
         let (method, normalized): (LocalizedStringResource?, Bool) =
             switch style {
@@ -99,12 +99,12 @@ extension ChartData {
         }
         return ChartSpeech(
             title: (description?.title ?? text.values.title).resolved(in: locale), valueTitle: text.values.title.resolved(in: locale), valueRange: range,
-            valueText: { normalized ? $0.formatted(.percent.locale(locale)) : text.value($0) }, layoutDirection: direction, positionAxis: style.positionAxis, valueScale: axes.value,
+            valueText: { normalized ? $0.formatted(.percent.locale(locale)) : text.value($0) }, layoutDirection: direction, positionAxis: style.layout.position, valueScale: axes.value,
             content: {
                 let (axis, rows) = spoken(as: text, style: style, columns: columns, positionRange: positions, interval: interval, valueRange: range, scale: axes.position)
                 let summary =
                     description?.summary
-                    ?? (style.usesNativeStack ? nil : extremes).flatMap { ends -> LocalizedStringResource? in
+                    ?? (style.layout.usesNativeStack ? nil : extremes).flatMap { ends -> LocalizedStringResource? in
                         let shown = [ends.min, ends.max].allSatisfy { range.contains($0.value) && positions?.contains($0.offset) != false }
                         let low = (text.value(ends.min.value), text.position(ends.min.position))
                         let high = (text.value(ends.max.value), text.position(ends.max.position))
@@ -166,7 +166,7 @@ extension ChartData {
             let (kept, missing) = overview(of: index, columns: columns, projection: scale.transform, in: interval, values: clipping)
             let points = kept.compactMap { point(item.occurrences[$0], at: Reading(series: index, ordinal: $0)) }
             let isContinuous =
-                style.lineOptions != nil
+                style.layout.line != nil
                 && kept.adjacentPairs().allSatisfy { first, last in
                     let (former, next) = (item.occurrences[first], item.occurrences[last])
                     let same = former.run == next.run

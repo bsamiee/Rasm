@@ -7,6 +7,13 @@ public struct MainThread: Sendable {
     public enum Identity: Hashable, Sendable {
         case handle(UInt64)
         case id(UInt64)
+
+        fileprivate func read(in pid: pid_t) throws(Errno) -> proc_threadinfo {
+            switch self {
+            case .handle(let handle): try information(of: pid, PROC_PIDTHREADINFO, argument: handle)
+            case .id(let id): try information(of: pid, PROC_PIDTHREADID64INFO, argument: id)
+            }
+        }
     }
 
     public enum Status: String, Encodable, Sendable {
@@ -39,18 +46,18 @@ public struct MainThread: Sendable {
 extension MainThread {
     public init(of instance: ProcessInstance, threadID: UInt64? = nil) throws(Errno) {
         self = try instance.sample { () throws(Errno) in
-            let (id, flavor) =
+            let identity: Identity =
                 switch threadID {
-                case let explicit?: (explicit, PROC_PIDTHREADID64INFO)
-                case nil: (try information(of: instance.pid, PROC_PIDLISTTHREADS, as: UInt64.self), PROC_PIDTHREADINFO)
+                case let explicit?: .id(explicit)
+                case nil: .handle(try information(of: instance.pid, PROC_PIDLISTTHREADS, as: UInt64.self))
                 }
-            let thread = try information(of: instance.pid, flavor, as: proc_threadinfo.self, argument: id)
+            let thread: proc_threadinfo = try identity.read(in: instance.pid)
             let process = try information(of: instance.pid, PROC_PIDTBSDINFO, as: proc_bsdinfo.self)
-            return (Self(process, thread, at: .now, id: id, flavor: flavor), process)
+            return (Self(process, thread, at: .now, identity: identity), process)
         }
     }
 
-    init(_ process: proc_bsdinfo, _ thread: proc_threadinfo, at instant: SuspendingClock.Instant, id: UInt64 = 0, flavor: Int32 = PROC_PIDTHREADINFO) {
+    init(_ process: proc_bsdinfo, _ thread: proc_threadinfo, at instant: SuspendingClock.Instant, identity: Identity = .handle(0)) {
         let stopped: Status = process.pbi_flags & UInt32(PROC_FLAG_TRACED) != 0 ? .traced : .stopped
         let state: Status =
             switch thread.pth_run_state {
@@ -61,7 +68,7 @@ extension MainThread {
             case TH_STATE_RUNNING: .running
             default: .sleeping
             }
-        self.init(state: state, process: ProcessInstance(process), thread: flavor == PROC_PIDTHREADID64INFO ? .id(id) : .handle(id), at: instant, info: thread)
+        self.init(state: state, process: ProcessInstance(process), thread: identity, at: instant, info: thread)
     }
 
     public func status(since earlier: Self, minimumRunningFraction: Double = 0.5) -> Status {
@@ -71,7 +78,7 @@ extension MainThread {
         return switch state {
         case .running where validSample && ran / interval < min(max(0, minimumRunningFraction), 1): .runnable
         case .sleeping where validSample && ran > .zero: .running
-        default: state
+        case .running, .runnable, .throttled, .uninterruptible, .sleeping, .stopped, .traced: state
         }
     }
 }

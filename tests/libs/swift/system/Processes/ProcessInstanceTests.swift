@@ -76,6 +76,26 @@ private func blocking<Value: Sendable, Failure: Error>(_ work: @escaping @Sendab
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.temporaryFolder, .timeLimit(.minutes(1))) struct ProcessInstanceTests {
+    @Test(arguments: [Errno.permissionDenied, .notPermitted, .ioError]) func exitRegistrationOnlyDropsStatusWhenRefused(failure: Errno) {
+        var attempts: [UInt32] = []
+        let result = Errno.failure { () throws(Errno) in
+            try ProcessExit.registerExit { notes throws(Errno) in
+                attempts.append(notes)
+                try Errno.require(attempts.count > 1, failure)
+            }
+        }
+        let detail = NOTE_EXIT | UInt32(NOTE_EXIT_DETAIL)
+        expectNoDifference(attempts, [detail | UInt32(NOTE_EXITSTATUS)] + (failure == .ioError ? [] : [detail]))
+        expectNoDifference(result, failure == .ioError ? .ioError : nil)
+    }
+
+    @Test func aWithheldStatusDiffersFromExitZeroAndAnEmptyQueue() throws {
+        let detail = NOTE_EXIT | UInt32(NOTE_EXIT_DETAIL)
+        expectNoDifference(try ProcessExit.event(received: 1, flags: 0, notes: detail, data: NOTE_EXIT_MEMORY), .statusWithheld(detail: [.memory]))
+        expectNoDifference(try ProcessExit.event(received: 1, flags: 0, notes: detail | UInt32(NOTE_EXITSTATUS), data: 0), .exited(.exited(0), detail: []))
+        expectNoDifference(try ProcessExit.event(received: 0, flags: 0, notes: detail, data: 0), nil)
+        #expect(throws: Errno.ioError) { try ProcessExit.event(received: 1, flags: UInt16(EV_ERROR), notes: 0, data: Errno.ioError.rawValue) }
+    }
 
     // --- [INSPECTION]
 
@@ -100,6 +120,19 @@ private func blocking<Value: Sendable, Failure: Error>(_ work: @escaping @Sendab
         expectNoDifference(listed, listed.sorted())
     }
 
+    @Test func sendsOneBinaryDatagramToTheNamedUnixSocket() throws {
+        let path = FilePath(_PATH_TMP).appending(UUID().uuidString)
+        let receiver = OwnedFileDescriptor(FileDescriptor(rawValue: try fileCall { socket(AF_UNIX, SOCK_DGRAM, 0) }))
+        defer { extendLifetime(receiver) }
+        try unsafe path.withSocketAddress { address, length throws(Errno) in _ = try fileCall { unsafe Darwin.bind(receiver.descriptor.rawValue, address, length) } }
+        defer { _ = unsafe path.withPlatformString { path in unsafe unlink(path) } }
+        let payload = Data([0, 255, 13, 0, 10])
+        try path.sendDatagram(payload)
+        var bytes = Data(count: payload.count + 1)
+        let count = try fileCall { unsafe bytes.withUnsafeMutableBytes { buffer in unsafe recv(receiver.descriptor.rawValue, buffer.baseAddress, buffer.count, MSG_DONTWAIT) } }
+        expectNoDifference(Data(bytes.prefix(count)), payload)
+    }
+
     @Test func aSocketPairNamesThePeerThatCreatedIt() throws {
         var ends: [CInt] = [-1, -1]
         _ = try fileCall { unsafe socketpair(AF_UNIX, SOCK_STREAM, 0, &ends) }
@@ -107,9 +140,19 @@ private func blocking<Value: Sendable, Failure: Error>(_ work: @escaping @Sendab
         let far = OwnedFileDescriptor(FileDescriptor(rawValue: ends[1]))
         defer { extendLifetime(far) }
         let peer = try SocketPeer(of: near.descriptor)
-        expectNoDifference(peer.effectivePID, getpid())
-        expectNoDifference(peer.effectiveUID, geteuid())
-        expectNoDifference(try ProcessInstance(auditToken: peer.auditToken), try .current())
+        let token: audit_token_t = peer.token
+        expectNoDifference(token, try .current())
+        expectNoDifference(try audit_token_t(peerOf: near.descriptor), token)
+        expectNoDifference(try JSONDecoder().decode(audit_token_t.self, from: JSONEncoder().encode(token)), token)
+        expectNoDifference(peer.token.effectiveUID, geteuid())
+        expectNoDifference(peer.effectiveProcess, try .current())
+        expectNoDifference(peer.effectiveUUID, peer.uuid)
+    }
+
+    @Test func excludingEnvironmentPrefixesKeepsOtherKeysAndEmptyValues() {
+        let environment: [Environment.Key: String] = ["A": "", "A_X": "1", "B_Y": "2", "a_X": "3"]
+        expectNoDifference(environment.excluding(prefixes: ["A_", "B_"]), ["A": "", "a_X": "3"])
+        expectNoDifference(environment.excluding(prefixes: []), environment)
     }
 
     @Test func readsTheArgumentsAndEnvironmentAChildStartedWith() async throws {
@@ -160,8 +203,8 @@ private func blocking<Value: Sendable, Failure: Error>(_ work: @escaping @Sendab
         unsafe (entry.kp_eproc.e_ucred.cr_uid, entry.kp_eproc.e_pcred.p_ruid) = (effective, real)
         let expected = ProcessInstance(pid: 42, started: 2_000_003)
         [ProcessInstance.Record(process), unsafe ProcessInstance.Record(entry)].forEach { record in
-            expectNoDifference(record.living(), expected)
-            expectNoDifference(record.living(as: 501), owned ? expected : nil)
+            expectNoDifference(record.running(), expected)
+            expectNoDifference(record.running(as: 501), owned ? expected : nil)
         }
     }
 
@@ -172,7 +215,7 @@ private func blocking<Value: Sendable, Failure: Error>(_ work: @escaping @Sendab
         (process.pbi_pid, process.pbi_status, process.pbi_flags) = (UInt32(pid), UInt32(status), UInt32(flags))
         var entry = unsafe kinfo_proc()
         unsafe (entry.kp_proc.p_pid, entry.kp_proc.p_stat, entry.kp_proc.p_flag) = (pid, CChar(status), entryFlags)
-        expectNoDifference([ProcessInstance.Record(process), unsafe ProcessInstance.Record(entry)].map { record in record.living() }, [nil, nil])
+        expectNoDifference([ProcessInstance.Record(process), unsafe ProcessInstance.Record(entry)].map { record in record.running() }, [nil, nil])
     }
 
     // --- [TERMINALS]
@@ -189,13 +232,12 @@ private func blocking<Value: Sendable, Failure: Error>(_ work: @escaping @Sendab
             extendLifetime(second)
         }
         let devices = [try device(first), try device(second), (nil, -1)]
-        let wrong = Recorded<String?>()
+        let reads = Recorded<(expected: String?, actual: String?)>()
         DispatchQueue.concurrentPerform(iterations: 200) { turn in
             let (name, device) = devices[turn % devices.count]
-            let read = ProcessInstance.terminalName(of: device)
-            (read == name ? nil : wrong)?.append(read)
+            reads.append((name, ProcessInstance.terminalName(of: device)))
         }
-        expectNoDifference(wrong.elements, [])
+        #expect(reads.elements.allSatisfy { $0.actual == $0.expected })
     }
 
     @Test func aResizedTerminalOutlivesItsSecondary() throws {
@@ -237,15 +279,23 @@ private func blocking<Value: Sendable, Failure: Error>(_ work: @escaping @Sendab
         let isListed = { try scopes.map { scope in try ProcessInstance.all(in: scope).contains(child) } }
         expectNoDifference(try isListed(), [true, true])
         expectNoDifference(try ProcessInstance.all(in: .group(of: child)), [child])
+        expectNoDifference(try ProcessInstance.all(in: .session(of: child)), [child])
+        #expect(try ProcessInstance.all(in: .user(getuid(), matching: .real)).contains(child))
+        #expect(try ProcessInstance.all(in: .user(geteuid(), matching: .effective)).contains(child))
+        expectNoDifference(try ProcessInstance.all(in: .system).contains(child), geteuid() == 0)
         #expect(try ProcessInstance.all(in: .children(of: child)).isEmpty)
         let executable = try child.executable()
-        expectNoDifference(ProcessInstance.name(of: child.pid), executable.lastComponent?.string)
+        expectNoDifference(try ProcessInstance.processName(of: child.pid), executable.lastComponent?.string)
+        let name = try #require(try child.name())
+        expectNoDifference(try ProcessInstance.matching(name: name, in: .group(of: child)), [child])
+        expectNoDifference(try ProcessInstance.matching(name: name + "!", in: .group(of: child)), [])
         expectNoDifference(try ProcessInstance.all(in: .children(of: own)) { path in path == executable }.contains(child), true)
         try held.send()
         _ = try await child.waitForExit()
         _ = await held.exit.wait()
         expectNoDifference(try isListed(), [false, false])
         #expect(throws: Errno.noSuchProcess) { try ProcessInstance.all(in: .group(of: child)) }
+        #expect(throws: Errno.noSuchProcess) { try ProcessInstance.all(in: .session(of: child)) }
     }
 
     @Test func leavesOutAProcessThatEndsWhileTheListIsRead() async throws {
@@ -343,7 +393,7 @@ private func blocking<Value: Sendable, Failure: Error>(_ work: @escaping @Sendab
         cancelled.cancel()
         let abandoned = await cancelled.value
         expectNoDifference(abandoned, .failure(.canceled))
-        try signalled ? child.signal(SIGKILL) : held.send()
+        try signalled ? child.signal(.kill) : held.send()
         let ended = await exit.value
         let expected = ProcessExit.exited(signalled ? .signaled(SIGKILL) : .exited(3), detail: [])
         expectNoDifference(ended, .success(expected))
@@ -371,7 +421,7 @@ private func blocking<Value: Sendable, Failure: Error>(_ work: @escaping @Sendab
         await #expect(processExitsWith: .success) { [signal] in
             let child = try shieldedFromSignals { try HeldChild() }
             defer { await child.finish() }
-            try child.process.signal(signal)
+            try child.process.signal(Signal(rawValue: signal))
             let ended = await child.exit.outcome()
             expectNoDifference(ended, .success(.exited(.signaled(signal), detail: [])))
         }
@@ -384,7 +434,7 @@ private func blocking<Value: Sendable, Failure: Error>(_ work: @escaping @Sendab
             body: { execution async throws(ProcessError) in
                 try await ProcessError.catching {
                     let child = try ProcessInstance(of: execution.processIdentifier.value)
-                    expectNoDifference(try child.presence(), .living)
+                    expectNoDifference(try child.presence(), .running)
                     try execution.send(signal: .kill)
                     _ = try await child.waitForExit()
                     expectNoDifference(try child.presence(), .zombie)
@@ -396,14 +446,14 @@ private func blocking<Value: Sendable, Failure: Error>(_ work: @escaping @Sendab
                 }
             }
         ).closureResult
-        expectNoDifference(try child.presence(), .gone)
+        expectNoDifference(try child.presence(), .absent)
     }
 
     @Test func aSpawnedChildThatIsGoneStillAnswersHowItEnded() async throws {
         let child = try ProcessInstance.spawn(executable: "/bin/sh", arguments: ["-c", "exit 3"])
         let ended = await child.exit.wait()
         expectNoDifference(ended, .success(.exited(.exited(3), detail: [])))
-        expectNoDifference(try child.process.presence(), .gone)
+        expectNoDifference(try child.process.presence(), .absent)
         let asked = await child.exit.wait()
         expectNoDifference(asked, ended)
     }
@@ -475,6 +525,49 @@ private func blocking<Value: Sendable, Failure: Error>(_ work: @escaping @Sendab
         expectNoDifference(ended, .unobserved(nil))
     }
 
+    @Test func anAuditTokenEndsWithTheProgramItNamesWhileItsProcessGoesOn() async throws {
+        let folder = try TemporaryFolder.current.path
+        let held = try HeldChild("exec /bin/sh -c 'echo ready > ready; read -r finished'", workingDirectory: folder)
+        defer { await held.finish() }
+        let received = try held.process.auditToken()
+        expectNoDifference(try ProcessInstance(received), held.process)
+        try held.send()
+        try await TemporaryFolder.waitForFile(at: folder.appending("ready").url)
+        let current = try held.process.auditToken()
+        expectNoDifference(current.pid, received.pid)
+        #expect(current != received)
+        expectNoDifference(try ProcessInstance(current), held.process)
+        #expect(throws: Errno.noSuchProcess) { try received.executable() }
+        #expect(throws: Errno.noSuchProcess) { try ProcessInstance(received) }
+    }
+
+    @Test func aRequestedSignalTargetsOnlyTheSelectedChild() async throws {
+        let held = try HeldChild()
+        defer { await held.finish() }
+        expectNoDifference(try held.process.requestTermination(.signal(.suspend)), .suspend)
+        expectNoDifference(try held.process.requestTermination(.signal(.resume)), .resume)
+        expectNoDifference(try held.process.requestTermination(.force), .kill)
+        _ = await held.exit.wait()
+        let failure = #expect(throws: ProcessError.self) { try held.process.requestTermination(.force) }
+        expectNoDifference(failure?[case: \.system], .noSuchProcess)
+    }
+
+    @Test func onlyAChildMovesToTheBackground() async throws {
+        let started = try TemporaryFolder.current.path.appending("started")
+        let held = try HeldChild("/bin/sh -c 'echo $$ > number; mv number started; read -r finished'; exit 0", workingDirectory: TemporaryFolder.current.path)
+        defer { await held.finish() }
+        try held.send()
+        try await TemporaryFolder.waitForFile(at: started.url)
+        let number = try String(contentsOf: started.url, encoding: .utf8).split(whereSeparator: \.isNewline).first
+        let grandchild = try ProcessInstance(of: #require(number.flatMap { text in pid_t(text) }))
+        let stale = ProcessInstance(pid: held.process.pid, started: held.process.started - 1)
+        #expect(throws: Errno.noSuchProcess) { try stale.setBackground(true) }
+        #expect(try !held.process.background().byOthers)
+        try held.process.setBackground(true)
+        expectNoDifference(try held.process.background(), .init(byProcess: false, byOthers: true))
+        #expect(throws: Errno.notPermitted) { try grandchild.setBackground(true) }
+    }
+
     // --- [MAIN_THREAD]
 
     @Test(
@@ -503,17 +596,15 @@ private func blocking<Value: Sendable, Failure: Error>(_ work: @escaping @Sendab
     }
 
     @Test(
-        arguments: [
-            (43, 11, PROC_PIDTHREADINFO, 100, 3), (42, 12, PROC_PIDTHREADINFO, 100, 3), (42, 11, PROC_PIDTHREADID64INFO, 100, 3), (42, 11, PROC_PIDTHREADINFO, 0, 3),
-            (42, 11, PROC_PIDTHREADINFO, 100, 1)
-        ] as [(UInt32, UInt64, Int32, Int, UInt64)]) func aReadingWithNothingToCompareKeepsItsOwnState(pid: UInt32, id: UInt64, flavor: Int32, elapsed: Int, ran: UInt64)
+        arguments: [(43, MainThread.Identity.handle(11), 100, 3), (42, .handle(12), 100, 3), (42, .id(11), 100, 3), (42, .handle(11), 0, 3), (42, .handle(11), 100, 1)]
+            as [(UInt32, MainThread.Identity, Int, UInt64)]) func aReadingWithNothingToCompareKeepsItsOwnState(pid: UInt32, identity: MainThread.Identity, elapsed: Int, ran: UInt64)
     {
-        func thread(of pid: UInt32, id: UInt64, flavor: Int32 = PROC_PIDTHREADINFO, after elapsed: Int = 0, ran: UInt64) -> MainThread {
+        func thread(of pid: UInt32, identity: MainThread.Identity, after elapsed: Int = 0, ran: UInt64) -> MainThread {
             var (process, thread) = (proc_bsdinfo(), proc_threadinfo())
             (process.pbi_pid, process.pbi_status) = (pid, UInt32(SRUN))
             (thread.pth_run_state, thread.pth_user_time) = (TH_STATE_RUNNING, ran * NSEC_PER_MSEC)
-            return MainThread(process, thread, at: SuspendingClock().systemEpoch.advanced(by: .milliseconds(elapsed)), id: id, flavor: flavor)
+            return MainThread(process, thread, at: SuspendingClock().systemEpoch.advanced(by: .milliseconds(elapsed)), identity: identity)
         }
-        expectNoDifference(thread(of: pid, id: id, flavor: flavor, after: elapsed, ran: ran).status(since: thread(of: 42, id: 11, ran: 2)), .running)
+        expectNoDifference(thread(of: pid, identity: identity, after: elapsed, ran: ran).status(since: thread(of: 42, identity: .handle(11), ran: 2)), .running)
     }
 }

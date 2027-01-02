@@ -77,7 +77,7 @@ class InterfaceSource<E = never, R = never, EP = never, RP = never> extends Data
                         frame: [[left, top]],
                         transform: [a, b, c, d, tx, ty],
                     } = yield* Effect.fromOption(yield* active.view, () => new Cause.NoSuchElementError('no active document'));
-                    const toDocumentPoint = ([x, y, ...rest]: (typeof Action.PointerInput.Type)['pointer']): (typeof Action.PointerInput.Type)['pointer'] => [a * (x - left) + c * (y - top) + tx, b * (x - left) + d * (y - top) + ty, ...rest];
+                    const toDocumentPoint = ({ at: [x, y], ...metrics }: (typeof Action.PointerInput.Type)['pointer']) => ({ ...metrics, at: [a * (x - left) + c * (y - top) + tx, b * (x - left) + d * (y - top) + ty] as const });
                     return Action.Route.cases.source.make(yield* active.apply({ ...input, pointer: toDocumentPoint(input.pointer), ...UndefinedOr.map(input.path, (path) => ({ path: Array.map(path, toDocumentPoint) })) }));
                 }),
                 press: Effect.fnUntraced(function* ({ locator, to }: typeof InterfaceDescription.Operation.cases.press.Type): Effect.fn.Return<void, E1 | SearchError | Cause.IllegalArgumentError, R1> {

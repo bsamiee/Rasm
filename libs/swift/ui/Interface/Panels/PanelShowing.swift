@@ -15,10 +15,7 @@ internal import SwiftUI
         let activation = panel.flatMap { panel in application.flatMap { application in isOwed(by: panel, reason: reason, to: application) ? application : nil } }
         let owner = panel.flatMap { panel in window.flatMap { owner in accepts(owner, from: panel, reason: reason) ? owner : nil } }
         owner?.makeKey()
-        switch (owner, responder) {
-        case (let owner?, let view?) where FocusRestoreStack.canRestore(view, in: owner): owner.makeFirstResponder(view)
-        case (_, _): ()
-        }
+        owner?.restoreResponder(responder)
         switch (activation, owner?.isKeyWindow == true ? (owner as? SurfacePanelWindow)?.inheritActivation : nil) {
         case (let application?, let inherit?): inherit(application)
         case (let application?, nil): activate(application)
@@ -49,64 +46,71 @@ internal import SwiftUI
     private let scrolls: [NotificationCenter.ObservationToken]
 
     init(_ anchor: NSView, retaining previous: Self?, moved: @escaping @MainActor () -> Void, closed: @escaping @MainActor () -> Void) {
-        let window = unsafe anchor.window
-        let enclosing = anchor.ancestry.compactMap { $0 as? NSClipView }
-        let clips = enclosing.map(ObjectIdentifier.init)
-        switch previous {
-        case let previous? where previous.view === anchor && previous.observation?.observer.window === window && previous.clips == clips:
-            self = previous
-            return
-        default: (view, self.clips) = (anchor, clips)
-        }
-        observation = window.map { window in
+        let clips = anchor.ancestry.compactMap { $0 as? NSClipView }
+        self = previous.flatMap { $0.follows(anchor, through: clips) ? $0 : nil } ?? Self(anchor, through: clips, moved: moved, closed: closed)
+    }
+
+    private init(_ anchor: NSView, through clips: [NSClipView], moved: @escaping @MainActor () -> Void, closed: @escaping @MainActor () -> Void) {
+        (view, self.clips) = (anchor, clips.map(ObjectIdentifier.init))
+        observation = (unsafe anchor.window).map { window in
             WindowObservation(for: window) { [weak anchor, weak window] event, _ in
-                switch event {
-                case .willClose where (unsafe anchor?.window) === window: closed()
-                case .willClose: moved()
-                case .moved, .resized, .changedScreen, .changedBackingProperties, .screenParametersChanged: moved()
-                default: ()
-                }
+                let respond: (@MainActor () -> Void)? =
+                    switch event {
+                    case .willClose where (unsafe anchor?.window) === window: closed
+                    case .willClose, .moved, .resized, .changedScreen, .changedBackingProperties, .screenParametersChanged: moved
+                    case .stateChanged, .becameKey, .resignedKey, .becameMain, .resignedMain, .willMove, .liveResizeBegan, .liveResizeEnded, .changedOcclusion, .willMiniaturize, .miniaturized,
+                        .deminiaturized, .willEnterFullScreen, .enteredFullScreen, .exitedFullScreen, .willBeginSheet, .didEndSheet, .applicationActivated, .willResignActive, .applicationDeactivated,
+                        .activeSpaceChanged:
+                        nil
+                    }
+                respond?()
             }
         }
         frame = anchor.observeFrame(moved)
-        scrolls = enclosing.map { clip in
+        scrolls = clips.map { clip in
             clip.postsBoundsChangedNotifications = true
             return NotificationCenter.default.addObserver(of: clip as NSView, for: .boundsDidChange) { _ in moved() }
         }
     }
+
+    private func follows(_ anchor: NSView, through clips: [NSClipView]) -> Bool {
+        view === anchor && observation?.observer.window === (unsafe anchor.window) && self.clips == clips.map(ObjectIdentifier.init)
+    }
 }
 
 @MainActor final class PanelInput {
+    @MainActor private final class FocusLoss {
+        private let token: NotificationCenter.ObservationToken
+        var check: Task<Void, any Error>? { didSet { oldValue?.cancel() } }
+
+        init(_ resigned: @escaping @MainActor (NSWindow) -> Void) { token = NotificationCenter.default.addObserver(for: NSWindow.DidResignKeyMessage.self) { message in resigned(message.window) } }
+
+        isolated deinit { check?.cancel() }
+    }
+
     private var mask: NSEvent.EventTypeMask = []
     private var monitors: [EventMonitor] = []
-    private var focusLoss: NotificationCenter.ObservationToken?
-    private var check: Task<Void, any Error>?
-
-    isolated deinit { check?.cancel() }
+    private var focusLoss: FocusLoss?
 
     func follow(_ mask: NSEvent.EventTypeMask, followsFocus: Bool, tracking track: @escaping @MainActor (NSEvent) -> Void, resigned: @escaping @MainActor (NSWindow) -> Void) {
-        switch mask {
-        case self.mask: ()
-        default: (self.mask, monitors) = (mask, EventMonitor.everywhere(matching: mask, track))
-        }
-        switch focusLoss {
-        case nil where followsFocus: focusLoss = NotificationCenter.default.addObserver(for: NSWindow.DidResignKeyMessage.self) { message in resigned(message.window) }
-        case .some where !followsFocus:
-            focusLoss = nil
-            keepFocus()
-        case .some, nil: ()
-        }
+        monitors = mask == self.mask ? monitors : EventMonitor.everywhere(matching: mask, track)
+        self.mask = mask
+        focusLoss = followsFocus ? focusLoss ?? FocusLoss(resigned) : nil
     }
 
-    func checkFocus(_ perform: @escaping @MainActor () -> Void) {
-        check?.cancel()
-        check = Task.queued(perform)
-    }
+    func checkFocus(_ perform: @escaping @MainActor () -> Void) { focusLoss?.check = Task.queued(perform) }
 
-    func keepFocus() { check.take()?.cancel() }
+    func keepFocus() { focusLoss?.check = nil }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension NSWindow {
+    @discardableResult func restoreResponder(_ view: NSView?, requiringKey requiresKey: Bool = true) -> Bool {
+        view.map { view in FocusRestoreStack.canRestore(view, in: self, requireKeyWindow: requiresKey) && (FocusRestoreStack.unwrapResponder(firstResponder) === view || makeFirstResponder(view)) }
+            ?? false
+    }
+}
 
 extension NSEvent { @MainActor var screenLocation: CGPoint { window?.convertPoint(toScreen: locationInWindow) ?? locationInWindow } }
 

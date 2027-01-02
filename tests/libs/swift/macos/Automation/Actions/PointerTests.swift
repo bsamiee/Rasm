@@ -2,6 +2,7 @@ internal import CasePathsCore
 internal import CoreGraphics
 internal import CustomDump
 internal import Encoding
+internal import Foundation
 internal import Testing
 internal import WindowServer
 
@@ -39,7 +40,7 @@ struct PointerTests {
             (.zero, CGPoint(x: 0, y: 1117), nil), (nil, CGPoint(x: 0, y: 1117), nil), (CGRect(x: 100, y: 200, width: 60, height: 20), CGPoint(x: 0, y: 1117), SIMD2(130, 210)),
             (CGRect(x: 100, y: 200, width: 60, height: 20), CGPoint(x: 110, y: 205), SIMD2(110, 205))
         ] as [(CGRect?, CGPoint?, SIMD2<Double>?)]) func aimsAtAPointInsideTheElementFrameOrNowhere(frame: CGRect?, activation: CGPoint?, aimed: SIMD2<Double>?)
-    { expectNoDifference(ActionStep.Sample.aimed(within: frame, at: activation)?.at, aimed) }
+    { expectNoDifference(ActionStep.Sample.center(of: frame, preferring: activation)?.at, aimed) }
 
     @Test(arguments: [false, true]) func aHoverIsProvenByItsPixelsOnlyWhereTheyAreAsked(isAsked: Bool) {
         let readBack = ActionStep.ReadBack(of: Input<ActionStep.Sample>(.hover), observing: isAsked ? [.pixels] : [])
@@ -49,8 +50,10 @@ struct PointerTests {
     @Test func writesACustomCursorBesideItsTag() throws {
         let tree = InterfaceTree(
             sequence: 0, containers: [], located: [:],
-            pointer: .init(cursor: .custom(digest: "abcd1234", hotSpot: CGPoint(x: 4, y: 6), size: CGSize(width: 24, height: 24)), draggingFrame: CGRect(x: 10, y: 20, width: 40, height: 40)))
+            pointer: .init(
+                cursor: .custom(digest: Data([0xAB, 0xCD, 0x12, 0x34]), hotSpot: CGPoint(x: 4, y: 6), size: CGSize(width: 24, height: 24)), draggingFrame: CGRect(x: 10, y: 20, width: 40, height: 40)))
         let cursor = try JSONValue(encoding: tree)["pointer"]?["cursor"]
-        expectNoDifference([cursor?["_tag"], cursor?["digest"]], [.string("custom"), .string("abcd1234")])
+        expectNoDifference(cursor?["_tag"], .string("custom"))
+        expectNoDifference(cursor?["digest"], .string("q80SNA=="))
     }
 }

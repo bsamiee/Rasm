@@ -7,10 +7,11 @@ internal import Testing
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 private let boot = SuspendingClock().systemEpoch
+private let timebase = HIDConnection.Event.Timestamp.Timebase(numerator: 125, denominator: 3)
 
 private let intervals: [(start: HIDConnection.Event.Timestamp, end: HIDConnection.Event.Timestamp, speed: Double?)] = [
-    (.ioKit(1_000_000), .ioKit(1_240_000), 3.5921), (.coreHID(boot), .coreHID(boot + .milliseconds(10)), 3.5921), (.ioKit(0), .ioKit(1_240_000), nil), (.coreHID(boot), .ioKit(1_240_000), nil),
-    (.ioKit(1_000_000), .ioKit(1_000_000), nil)
+    (.ioKit(1_000_000, timebase), .ioKit(1_240_000, timebase), 3.5921), (.coreHID(boot), .coreHID(boot + .milliseconds(10)), 3.5921), (.ioKit(0, timebase), .ioKit(1_240_000, timebase), nil),
+    (.coreHID(boot), .ioKit(1_240_000, timebase), nil), (.ioKit(1_000_000, timebase), .ioKit(1_000_000, timebase), nil)
 ]
 
 private let parabola = CurveCalibration.Request(low: 2, ratio: 5 / 4, knee: 1.5, rise: .parabolic, rollOff: nil)
@@ -23,7 +24,7 @@ struct CalibrationTests {
 
     @Test(arguments: intervals) func aReportTakesItsSpeedFromTheSourceClockAndItsTravelFromEachAxis(start: HIDConnection.Event.Timestamp, end: HIDConnection.Event.Timestamp, speed: Double?) throws {
         let (horizontal, vertical) = (try PointerCalibration(dpi: 800, reportRate: 100), try PointerCalibration(dpi: 1_200, reportRate: 100))
-        let elapsed = start.duration(to: end, timebase: (125, 3))
+        let elapsed = start.duration(to: end)
         let measured = try PointerCalibration.measure(SIMD2(8, -12), horizontal: horizontal, vertical: vertical, elapsed: elapsed)
         #expect(abs(measured.millimeters.x - 0.254) < 1e-12)
         #expect(abs(measured.millimeters.y + 0.254) < 1e-12)
@@ -33,7 +34,7 @@ struct CalibrationTests {
     // --- [RESOLUTIONS]
 
     @Test(arguments: [(1_000, 0.6875, 1_400), (1_200, 0.625, 1_500)]) func aMatchedResolutionPutsOneCountOnOnePixel(dpi: Int, pointsPerCount: Double, matched: Int) throws {
-        let sensor = try PointerCalibration(dpi: dpi, backingScale: 2)
+        let sensor = try PointerCalibration(dpi: Double(dpi), backingScale: 2)
         let match = try #require(try sensor.matching(pointsPerCount: pointsPerCount, pixelsPerCount: 1, in: .init(200...2_000, step: 50)))
         expectNoDifference(match.dpi, matched)
         expectNoDifference(match.pointsPerCount, 0.5)
@@ -106,12 +107,40 @@ struct CalibrationTests {
 
     // --- [SPEEDS]
 
+    @Test func anEditChangesOnlyTheTermItNames() throws {
+        let request = CurveCalibration.Request(low: 10, ratio: 1.5, knee: 20, rise: .cubic, rollOff: nil)
+        let edited = try CurveCalibration(thumbReference: 1).applying(.ratio(2), to: request)
+        expectNoDifference([edited.low, edited.knee, edited.rollOff], [10, 20, nil])
+        #expect(abs(edited.ratio - 2) < 1e-9)
+    }
+
     @Test func speedsKeepEveryNonnegativeReading() throws {
         let distribution = SpeedDistribution([-1, 2, 4, 8, 16])
         expectNoDifference([distribution.maximum, distribution.quantile(0), distribution.quantile(0.5), distribution.quantile(1)], [16, 2, 8, 16])
         let bins = try distribution.bins(countSpeed: 2, wholeCounts: 4, perDoubling: 2)
         expectNoDifference(bins.map(\.count), [1, 1, 1, 1])
         expectNoDifference(SpeedDistribution([]).quantile(0.5), nil)
+    }
+
+    @Test func aSummaryRetainsRankOrderAndCountsOnlyUsableSpeeds() throws {
+        let distribution = SpeedDistribution([3, 1, -1, 2, 1, .infinity])
+        let summary = try distribution.summary(countSpeed: 1, quantiles: [1, 0, 0.5, 0])
+        expectNoDifference(summary.samples, 4)
+        expectNoDifference(summary.quantiles.map(\.rank), [1, 0, 0.5, 0])
+        expectNoDifference(summary.quantiles.map(\.value), [3, 1, 2, 1])
+        expectNoDifference(summary.bins.map(\.count), [2, 1, 1])
+        #expect(throws: PointerError.invalidQuantity(2)) { try distribution.summary(countSpeed: 1, quantiles: [2]) }
+    }
+
+    @Test func fittingWeightsTheObservedMedianOfEachBinByItsPopulation() throws {
+        let distribution = SpeedDistribution([1, 1.5, 1.5, 2])
+        let calibration = try CurveCalibration(thumbReference: 1, limits: .init(ratio: 1...1))
+        let fit = try distribution.fit(calibration, rises: [.parabolic]) { $0 + 1 }
+        expectNoDifference(fit.samples, 4)
+        expectNoDifference(fit.bins, 2)
+        expectNoDifference(fit.parameters[.linear], 2)
+        expectNoDifference(fit.maximumError, 1)
+        expectNoDifference(fit.squaredError, 1.75)
     }
 
     @Test func stepRatesMergeOneNotchAndNeverSpanAReversal() {

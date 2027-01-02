@@ -90,7 +90,7 @@ nonisolated struct ProviderTool: Sendable {
 
     init(_ provider: Provider, _ executable: Executable, environment: [Environment.Key: String], withholding prefixes: [String] = [], shutDownWithin grace: Duration = .seconds(2)) {
         (self.provider, self.executable, self.grace) = (provider, executable, grace)
-        self.environment = prefixes.isEmpty ? environment : environment.filter { key, _ in !prefixes.contains(where: key.rawValue.hasPrefix) }
+        self.environment = environment.excluding(prefixes: prefixes)
     }
 
     func resolvedExecutable() async throws(AccountError) -> FilePath {
@@ -113,13 +113,7 @@ nonisolated struct ProviderTool: Sendable {
     }
 
     func connectionFailure(_ failure: JSONRPCError) -> AccountError {
-        let mapped = failure.errors.map { cause in
-            switch cause {
-            case .process(let error): AccountError(provider, child: .subprocess(error))
-            case .exited(let status, let standardError): AccountError(provider, child: .exit(executable, status, standardError: standardError))
-            default: AccountError(cause)
-            }
-        }
+        let mapped = failure.errors.map { cause in cause.underlyingProcessError(for: executable).map { AccountError(provider, child: $0) } ?? AccountError(cause) }
         return AccountError(mapped) ?? AccountError(failure)
     }
 
@@ -231,7 +225,8 @@ extension ProviderClient {
         case nil: return (try await pausingServices(work), [])
         case let identifier?:
             let relaunched = try await Result { () async throws(ApplicationError) in
-                try await RunningApplication.relaunching(bundleIdentifier: identifier, within: .seconds(10)) { () async -> Result<Value, AccountError> in
+                let running = try await Installation.read(bundleIdentifier: identifier)?.runningInstances() ?? []
+                return try await RunningApplication.relaunching(running, within: .seconds(10)) { () async -> Result<Value, AccountError> in
                     await Result { () async throws(AccountError) -> Value in try await pausingServices(work) }
                 }
             }.mapError { error -> AccountError in

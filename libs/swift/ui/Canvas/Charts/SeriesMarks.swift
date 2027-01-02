@@ -68,7 +68,7 @@ public struct SeriesMarks<Position: Plottable & Sendable>: ChartContent where Po
             switch style {
             case .points: points = marked(data.samples(in: visible))
             case .bars(_, let stacking):
-                let all = data.bars(inBands: data.isBanded(on: style.positionAxis), stacking: stacking, filling: Double(filling), positionFloor: positionFloor, valueFloor: valueFloor)
+                let all = data.bars(inBands: data.isBanded(on: style.layout.position), stacking: stacking, filling: Double(filling), positionFloor: positionFloor, valueFloor: valueFloor)
                 bars = visible.map { range in all.filter { range.overlaps($0.across) } } ?? all
                 span = all.lazy.map(\.along).reduce(ClosedRange<Double>?.none) { held, next in
                     let low = min(held?.lowerBound ?? 0, next.lowerBound)
@@ -111,14 +111,14 @@ public struct SeriesMarks<Position: Plottable & Sendable>: ChartContent where Po
     public init(
         _ data: ChartData<Position>, positions: LocalizedStringResource, values: LocalizedStringResource, series: LocalizedStringResource? = nil, style: SeriesPlotStyle = .line(),
         guides: [ChartGuide<Position>] = [], visible: ClosedRange<Position.PrimitivePlottable>? = nil, columns: Int? = nil, plotSize: CGSize = .zero, differentiatesWithoutColor: Bool = false,
-        chartStyle: ChartStyle = ChartStyle(), theme: Theme = .default, projection: (@Sendable (Double) -> Double)? = nil, positionFloor: Double? = nil, valueFloor: Double? = nil
+        chartStyle: ChartStyle = ChartStyle(), theme: Theme = Theme(), projection: (@Sendable (Double) -> Double)? = nil, positionFloor: Double? = nil, valueFloor: Double? = nil
     ) {
         func floor(_ value: Double) -> Double? { value > 0 && value.isFinite ? value : nil }
         let (positionFloor, valueFloor) = (positionFloor.flatMap(floor), valueFloor.flatMap(floor))
         let (data, axes) = data.projected(for: style, positions: .init(positionFloor == nil ? .linear : .logarithmic), values: .init(valueFloor == nil ? .linear : .logarithmic), within: visible)
         let text = SeriesText(
             positions: ChartDimension<Position>(positions), values: ChartDimension<Double>(values), domain: data.positions, locale: .current, calendar: .current, supplied: data.supplied)
-        let limits = visible.flatMap { range in [range.lowerBound, range.upperBound].compactMap { end in data.offset(of: end, on: style.positionAxis) }.extent }
+        let limits = visible.flatMap { range in [range.lowerBound, range.upperBound].compactMap { end in data.offset(of: end, on: style.layout.position) }.extent }
         let settings = chartStyle.marks
         let budget = columns ?? settings.columns(for: data.series.count, across: plotSize.width)
         self.init(
@@ -135,7 +135,7 @@ public struct SeriesMarks<Position: Plottable & Sendable>: ChartContent where Po
     ) {
         (self.data, self.text, self.style, self.rows, self.chartStyle, self.theme) = (data, text, style, rows, chartStyle, theme)
         self.guides = guides.compactMap { guide in
-            data.place(of: guide.anchor, on: style.positionAxis).flatMap { place, level in
+            data.place(of: guide.anchor, on: style.layout.position).flatMap { place, level in
                 let floor = level ? rows.valueFloor : rows.positionFloor
                 return floor == nil || place > 0 ? (guide, place) : nil
             }
@@ -146,8 +146,8 @@ public struct SeriesMarks<Position: Plottable & Sendable>: ChartContent where Po
         strokes = zip(data.series, cues.cycled()).map { held, cue in Self.stroke(held.style.lineWidth ?? chartStyle.lineWidth, dash: held.style.dash ?? cue) }
     }
 
-    private var isUpright: Bool { style.positionAxis == .horizontal }
-    private var isBanded: Bool { data.isBanded(on: style.positionAxis) }
+    private var isUpright: Bool { style.layout.position == .horizontal }
+    private var isBanded: Bool { data.isBanded(on: style.layout.position) }
     private var share: CGFloat { min(1, max(0, chartStyle.barFillRatio)) }
     private var symbolSize: CGSize { CGSize(width: chartStyle.symbolSize, height: chartStyle.symbolSize) }
     private var value: PlottableProjection<Mark, Double> { .value(titles.value, \.observation.value) }
@@ -167,10 +167,10 @@ public struct SeriesMarks<Position: Plottable & Sendable>: ChartContent where Po
     @ChartContentBuilder private func content<X: Plottable>(_ part: Part, on track: Track<X>) -> some ChartContent {
         switch (part, style) {
         case (.captions, _): dots([rows.lines.first, rows.bars.first, rows.points.first].compactMap(\.self), at: value, on: track).foregroundStyle(by: series).opacity(0).accessibilityHidden(true)
-        case (_, .bars(_, let stacking?)) where style.usesNativeStack: nativeBars(stacking, on: track)
+        case (_, .bars(_, let stacking?)) where style.layout.usesNativeStack: nativeBars(stacking, on: track)
         case (_, .bars(_, let stacking)): bars(grouped: stacking == nil, on: track)
         case (_, .line(let interpolation, let area, _, _, _)):
-            lines(interpolation: interpolation.method, area: area, on: track)
+            lines(interpolation: interpolation.rendering.method, area: area, on: track)
             points(on: track)
         case (_, .points): points(on: track)
         }
@@ -231,7 +231,7 @@ public struct SeriesMarks<Position: Plottable & Sendable>: ChartContent where Po
     }
 
     @ChartContentBuilder private func positioned(_ marks: some VectorizedChartContent<Mark>, grouped: Bool) -> some ChartContent {
-        if grouped, isBanded { marks.position(by: series, axis: style.positionAxis, span: .ratio(share)) } else { marks }
+        if grouped, isBanded { marks.position(by: series, axis: style.layout.position, span: .ratio(share)) } else { marks }
     }
 
     // --- [LINES_AND_POINTS]
@@ -262,10 +262,7 @@ public struct SeriesMarks<Position: Plottable & Sendable>: ChartContent where Po
 
     private static func stroke(_ width: CGFloat, dash: [CGFloat]) -> StrokeStyle { StrokeStyle(lineWidth: width, dash: dash.filter { $0.isFinite && $0 > 0 }) }
 
-    private func guideStroke(_ guide: ChartGuide<Position>? = nil) -> StrokeStyle {
-        let dash = guide?.dash ?? chartStyle.guideDashPattern ?? [theme.spacing.xxs, theme.spacing.xxs]
-        return Self.stroke(guide?.lineWidth ?? chartStyle.guideLineWidth, dash: dash)
-    }
+    private func guideStroke(_ guide: ChartGuide<Position>? = nil) -> StrokeStyle { ChartGuide.stroke(guide, style: chartStyle, theme: theme) }
 
     @ChartContentBuilder private func rule<X: Plottable>(for guide: ChartGuide<Position>, at place: Double, in part: Part, on track: Track<X>) -> some ChartContent {
         let stroke = guideStroke(guide)
@@ -318,7 +315,7 @@ extension SeriesMarks {
         let canvas: EffectColor
 
         @concurrent func prepared(on device: any MTLDevice, reusing previous: [Columns]) async throws(RenderingError) -> (layers: [any ChartLayer], columns: [Columns]) {
-            let (position, value) = style.positionAxis == .vertical ? (frame.up, frame.across) : (frame.across, frame.up)
+            let (position, value) = style.layout.position == .vertical ? (frame.up, frame.across) : (frame.across, frame.up)
             var keys: [Double: Position.PrimitivePlottable] = [:]
             var positions: [Double: Double] = [:]
             var values: [Double: Double] = [:]
@@ -334,12 +331,12 @@ extension SeriesMarks {
             let drawable =
                 rows.lines.allSatisfy(distinct) && rows.points.allSatisfy { $0.isDecoration || distinct($0) }
                 && rows.bars.allSatisfy { distinct($0) && fits($0.across, on: position, in: &positions) && fits($0.along, on: value, in: &values) }
-                && (style.lineOptions?.area != true || retains(rows.baseline, at: value.share(of: rows.baseline), in: &values))
+                && (style.layout.line?.area != true || retains(rows.baseline, at: value.share(of: rows.baseline), in: &values))
             return drawable ? try uploaded(on: device, reusing: previous) : ([], [])
         }
 
         private func uploaded(on device: any MTLDevice, reusing previous: [Columns]) throws(RenderingError) -> (layers: [any ChartLayer], columns: [Columns]) {
-            let (interpolation, isLevel, inks) = (style.lineOptions?.interpolation ?? .linear, style.positionAxis == .vertical, pens.map(\.ink))
+            let (interpolation, isLevel, inks) = (style.layout.line?.interpolation ?? .linear, style.layout.position == .vertical, pens.map(\.ink))
             var cache: [Columns] = []
             func packed(_ groups: [[Double]]) throws(RenderingError) -> [ChartColumn] {
                 try RenderingError.checkCancellation()
@@ -394,7 +391,7 @@ extension SeriesMarks {
             let runs = rows.lines.chunked(on: \.observation.run)
             let gaps = rows.bridges.chunked(on: \.observation.run)
             let limit = min(device.maxBufferLength / MemoryLayout<Double>.stride, Int(UInt32.max) - runs.count)
-            let parts = interpolation.maximumParts(in: settings)
+            let parts = interpolation.rendering.segments ?? max(1, settings.maximumCurveSegments)
             try RenderingError.require([runs.count, gaps.count, rules.count].allSatisfy { UInt16(exactly: $0) != nil }, .parameters)
             try RenderingError.require(parts > 0 && rows.lines.count <= limit / parts && rows.bridges.count <= limit && rows.bars.count <= limit && rows.points.count <= limit, .parameters)
             func points(_ run: ArraySlice<Mark>) -> [SIMD2<Double>] { run.map { mark in SIMD2(mark.observation.offset, mark.observation.value) } }
@@ -406,7 +403,7 @@ extension SeriesMarks {
                 return Trace(stroke: pen.stroke, ink: pen.ink, places: vertices)
             }
             let bridges = gaps.map { _, run in Trace(stroke: bridge.stroke, ink: bridge.ink, places: points(run)) }
-            let bands = (style.lineOptions?.area == true ? measured : []).enumerated().map { offset, line in
+            let bands = (style.layout.line?.area == true ? measured : []).enumerated().map { offset, line in
                 SeriesLayer.Band(upper: offset, level: rows.baseline, colors: ColorScale(0...1, colors: [line.ink.opacity(settings.areaFillOpacity)]))
             }
             let marks = rows.bars.isEmpty ? rows.points : rows.bars.filter { bar in symbols[bar.observation.series] != nil }
@@ -450,47 +447,25 @@ public enum SeriesPlotStyle: Equatable, Sendable {
     case bars(axis: Axis = .vertical, stacking: MarkStackingMethod? = nil)
     case line(interpolation: Interpolation = .linear, area: Bool = false, minimumPointSpacing: CGFloat? = nil, points: Points = .isolated, showsExtrema: Bool = false)
 
-    var lineOptions: (interpolation: Interpolation, area: Bool, spacing: CGFloat?)? {
+    var layout: (position: Axis, line: (interpolation: Interpolation, area: Bool, spacing: CGFloat?)?, usesNativeStack: Bool) {
         switch self {
-        case .bars, .points: nil
-        case .line(let interpolation, let area, let spacing, _, _): (interpolation, area, spacing)
-        }
-    }
-
-    var positionAxis: Axis {
-        switch self {
-        case .bars(.horizontal, _): .vertical
-        case .bars(.vertical, _), .line, .points: .horizontal
-        }
-    }
-
-    var usesNativeStack: Bool {
-        switch self {
-        case .bars(_, .center?), .bars(_, .normalized?): true
-        default: false
+        case .points: (.horizontal, nil, false)
+        case .bars(let axis, let stacking): (axis.dimensions.cross, nil, stacking == .center || stacking == .normalized)
+        case .line(let interpolation, let area, let spacing, _, _): (.horizontal, (interpolation, area, spacing), false)
         }
     }
 }
 
 extension SeriesPlotStyle.Interpolation {
-    fileprivate var method: InterpolationMethod {
+    fileprivate var rendering: (method: InterpolationMethod, segments: Int?) {
         switch self {
-        case .linear: .linear
-        case .monotone: .monotone
-        case .stepStart: .stepStart
-        case .stepCenter: .stepCenter
-        case .stepEnd: .stepEnd
-        case .cardinal(let tension): .cardinal(tension: tension)
-        case .catmullRom(let alpha): .catmullRom(alpha: alpha)
-        }
-    }
-
-    fileprivate func maximumParts(in settings: ChartStyle.Marks) -> Int {
-        switch self {
-        case .linear: 1
-        case .stepStart, .stepEnd: 2
-        case .stepCenter: 3
-        case .monotone, .cardinal, .catmullRom: max(1, settings.maximumCurveSegments)
+        case .linear: (.linear, 1)
+        case .monotone: (.monotone, nil)
+        case .stepStart: (.stepStart, 2)
+        case .stepCenter: (.stepCenter, 3)
+        case .stepEnd: (.stepEnd, 2)
+        case .cardinal(let tension): (.cardinal(tension: tension), nil)
+        case .catmullRom(let alpha): (.catmullRom(alpha: alpha), nil)
         }
     }
 
@@ -509,7 +484,7 @@ extension SeriesPlotStyle.Interpolation {
         case .monotone, .cardinal, .catmullRom:
             let steps = edges.map { from, to in to - from }
             let handles = handles(between: steps, scale: scale)
-            let maximum = maximumParts(in: settings)
+            let maximum = max(1, settings.maximumCurveSegments)
             let curve = steps.indices.flatMap { index in
                 let step = steps[index]
                 let way = step * scale
@@ -568,6 +543,11 @@ extension SeriesPlotStyle.Interpolation {
             case .at, .after: false
             }
         }
+    }
+
+    static func stroke(_ guide: Self?, style: ChartStyle.Marks, theme: Theme) -> StrokeStyle {
+        let dash = guide?.dash ?? style.guideDashPattern ?? [theme.spacing.xxs, theme.spacing.xxs]
+        return StrokeStyle(lineWidth: guide?.lineWidth ?? style.guideLineWidth, dash: dash.filter { $0.isFinite && $0 > 0 })
     }
 
     @Init(label: "_") public let anchor: Anchor

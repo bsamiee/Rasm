@@ -19,7 +19,7 @@ extension ImageSource {
             switch self {
             case .data(let bytes): (bytes, nil)
             case .file(let file) where file.isFileURL:
-                try await OperationQueue.reading.run { () throws(RenderingError) -> (Data, Stat?) in
+                try await readImage { () throws(RenderingError) -> (Data, Stat?) in
                     let version = try RenderingError.require(fileVersion, or: .unreadable(file))
                     let bytes = try RenderingError.bridging(as: RenderingError.interrupted) { try [file].withSecurityScope { try file.contents(maximumBytes: Int(version.size)) } }
                     return (try RenderingError.require(bytes, or: .unreadable(file)), version)

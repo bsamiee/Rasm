@@ -1,79 +1,87 @@
-private import Color
+internal import Containers
+private import Files
 internal import Foundation
 private import IdentifiedCollections
+private import InputMapping
 private import Interface
 internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct ControlPanel: View {
-    static let width: CGFloat = 420
     let session: Session
     let floating: Bool
+
     @Environment(\.dismissPanel) private var dismiss
     @Environment(\.theme.spacing) private var spacing
+    @Environment(\.theme.panels.menuWidth) private var width
 
+    @State private var scroll = ScrollPosition()
     @State private var phase = ScrollPhase.idle
 
     var body: some View {
         @Bindable var navigation = session.navigation
         let page = navigation.page
         VStack(spacing: spacing.section) {
-            HStack {
-                TabRow("Section", navigation.tabs, selection: $navigation.tab) { PickerOption(String(localized: $0.id.title)) }
-                if floating { Button("Close", systemImage: "xmark.circle.fill") { dismiss?() }.labelStyle(.iconOnly).keyboardShortcut("w") }
-            }.contentShape(.rect).gesture(WindowDragGesture(), isEnabled: floating)
-            navigation.previous.map { backline(to: $0, from: page) }
-            ScrollViewReader { scroll in
-                ScrollView {
-                    VStack(spacing: spacing.section) {
-                        session.issueRow
-                        content(page, scroll: scroll)
-                    }
-                }.onScrollPhaseChange { _, current in phase = current }.scrollBounceBehavior(.basedOnSize).fittedScrollHeight()
-            }.id(page).onChange(of: page) { phase = .idle }
-            if page != .settings {
-                let settings = Navigation.Page.settings
-                Button {
-                    navigation.show(settings)
-                } label: {
-                    Label(settings.title, systemImage: settings.symbol)
-                }.buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small).keyboardShortcut(",")
+            PanelHeader(dismiss: floating ? { dismiss?() } : nil, draggable: floating) {
+                TabRow("Section", navigation.tabs, selection: .init($navigation.tab)) { PickerOption(String(localized: $0.id.label.title)) }
             }
-        }.sessionPanel(session, width: Self.width, padding: spacing.contentPadding)
+            navigation.previous.map { backline(to: $0, from: page) }
+            page == .bindings ? BindingsHeader() : nil
+            session.store.imported.flatMap { $0.global.additionalMenuItems && page != .settings ? $0 : nil }.map { MappingProfileMenu(profiles: $0) }
+            ScrollView {
+                VStack(spacing: spacing.section) {
+                    session.issueRow
+                    content(page)
+                }
+            }.scrollPosition($scroll).onScrollPhaseChange { _, current in phase = current }.scrollBounceBehavior(.basedOnSize).fittedScrollHeight().id(page).onChange(of: page) {
+                (phase, scroll) = (.idle, ScrollPosition())
+            }
+            page == .settings
+                ? nil
+                : Button(Navigation.Page.settings.label.title, systemImage: Navigation.Page.settings.label.symbol) { navigation.show(.settings) }.buttonStyle(.bordered).buttonBorderShape(.capsule)
+                    .controlSize(.small).keyboardShortcut(",")
+        }.sessionPanel(session, width: width, padding: spacing.contentPadding)
     }
 
     private func backline(to parent: Navigation.Page, from page: Navigation.Page) -> some View {
-        HStack(spacing: spacing.md) {
-            Button(action: session.navigation.back) {
-                Label {
-                    switch parent {
-                    case .profile(let id): Text(session.store.preferences.profiles.named[id: id]?.name ?? String(localized: parent.title))
-                    case .application(let bundleID): ApplicationLabel(bundleID: bundleID)
-                    default: Text(parent.title)
-                    }
-                } icon: {
-                    Image(systemName: "chevron.backward")
-                }
-            }.foregroundStyle(.theme(.secondary)).lineLimit(1)
-            Spacer()
-            switch page {
-            case .profile(let id): ProfileTitle(id: id)
-            case .application(let bundleID): ApplicationLabel(bundleID: bundleID)
-            default: Text(page.title).fontWeight(.semibold).accessibilityHeading(.h1)
-            }
-            Spacer()
-            if page == .indicators { Button("Preview") { session.indicators.preview() } }
-        }.buttonStyle(.plain).padding(.horizontal, spacing.sm)
+        PanelHeader(back: { session.navigation.active.routes.step(.back) }) {
+            title(of: page, editing: true)
+        } previous: {
+            title(of: parent)
+        } actions: {
+            page == .indicators ? Button("Preview") { session.indicators.preview() } : nil
+        }.padding(.horizontal, spacing.sm)
     }
 
-    @ViewBuilder private func content(_ page: Navigation.Page, scroll: ScrollViewProxy) -> some View {
+    @ViewBuilder private func title(of page: Navigation.Page, editing: Bool = false) -> some View {
         switch page {
-        case .devices, .profiles, .profile, .applications, .application, .windows, .audio, .input, .indicators, .keyboards: DevicesView(page: page)
+        case .application(let id): ApplicationLabel(bundleID: id)
+        case .profile(let id) where editing: ProfileTitle(id: id)
+        case .profile(let id): session.store.profiles[id].map { Text(verbatim: $0.name) } ?? Text(page.label.title)
+        default: Text(page.label.title)
+        }
+    }
+
+    @ViewBuilder private func content(_ page: Navigation.Page) -> some View {
+        @Bindable var store = session.store
+        switch page {
+        case .devices: DevicesView()
+        case .indicators: VisualIndicatorsView()
+        case .profiles: ProfilesView()
+        case .profile(let id): ProfileView(id: id)
+        case .windows: WindowOptions(store: store)
+        case .audio: AudioRoutes(settings: $store.audio)
+        case .applications: ApplicationsView()
+        case .application(let bundleID): ApplicationOverrides(bundleID: bundleID)
+        case .input: InputOptions()
+        case .keyboards: KeyboardsView()
         case .pointer: PointerView()
-        case .bindings: BindingsView(scroll: scroll, phase: phase)
+        case .bindings: BindingsView(scroll: $scroll, phase: phase)
         case .timing: TimingView()
-        case .macros, .actions, .presets: MacrosView(page: page)
+        case .macros: MacrosView()
+        case .actions: ActionsView()
+        case .presets: Presets()
         case .settings: SettingsView()
         }
     }
@@ -81,24 +89,13 @@ struct ControlPanel: View {
 
 // --- [PRESENTATION] --------------------------------------------------------------------
 
-extension Session {
-    var issueRow: some View {
-        issue.map { message in
-            HStack {
-                Label {
-                    Text(verbatim: message).textSelection(.enabled)
-                } icon: {
-                    Glyph(.system("exclamationmark.triangle")).foregroundStyle(.theme(.info))
-                }
-                Spacer()
-                Button("Dismiss", systemImage: "xmark.circle.fill") { self.issue = nil }.labelStyle(.iconOnly)
-            }.panelRow(.detail)
-        }
-    }
-}
+extension Session { var issueRow: some View { issue.map { message in NoticeBanner(Notice("\(message)", severity: .warning)) { self.issue = nil }.textSelection(.enabled) } } }
 
 extension View {
     func sessionPanel(_ session: Session, width: CGFloat, padding: CGFloat) -> some View {
-        self.padding(padding).frame(width: width).frame(maxHeight: 880).panelStyle().environment(session).onActionFailure(perform: session.report)
+        let language = session.store.imported?.global.language
+        self.padding(padding).frame(width: width).panelStyle().environment(session).onActionFailure(perform: session.report).transformEnvironment(\.locale) { locale in
+            locale = language.map { Locale(identifier: $0) } ?? locale
+        }
     }
 }

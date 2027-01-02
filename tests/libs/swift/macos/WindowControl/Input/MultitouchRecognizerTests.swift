@@ -1,3 +1,4 @@
+internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
 internal import CoreGraphics
@@ -11,10 +12,10 @@ internal import Synchronization
 internal import Tagged
 internal import TestSupport
 internal import Testing
-internal import Trackpad
 internal import WindowServer
 
 @testable internal import HIDDevices
+@testable internal import Trackpad
 @testable internal import WindowControl
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -24,7 +25,7 @@ private final class TrackpadDouble: Sendable {
         var devices: Result<[MultitouchDevice], TrackpadError> = .success([MultitouchDevice(id: 1)])
         var refused: Set<UInt64> = []
         var senders: [UInt64: UInt64] = [:]
-        var receivers: [UInt64: @Sendable () -> @Sendable (MultitouchDevice.Frame?) -> Void] = [:]
+        var receivers: [UInt64: @Sendable (Duration) -> @Sendable (MultitouchDevice.Frame?) -> Void] = [:]
         var frames: UInt64 = 0
     }
 
@@ -36,7 +37,8 @@ private final class TrackpadDouble: Sendable {
     let feedback = Recorded<@Sendable () -> Bool>()
 
     func recognizer(
-        _ policy: MultitouchPolicy = MultitouchPolicy(), at location: CGPoint = CGPoint(x: 200, y: 120), hit: Bool? = nil, duringStart: @escaping @Sendable () -> Void = {}
+        _ policy: MultitouchPolicy = MultitouchPolicy(), frames: Broadcast<MultitouchDevice.Frame>? = nil, at location: CGPoint = CGPoint(x: 200, y: 120), hit: Bool? = nil,
+        duringStart: @escaping @Sendable () -> Void = {}
     ) -> MultitouchRecognizer {
         let client = MultitouchClient(
             attachedDevices: { [self] () throws(TrackpadError) in try attached.withLock(\.devices).get() },
@@ -56,36 +58,34 @@ private final class TrackpadDouble: Sendable {
             },
             lookup: { [lookups] _, answer in
                 lookups.append(answer)
-                return Task.immediate {
-                    switch hit {
-                    case let result?: answer(result)
-                    case nil: ()
-                    }
-                }
+                return hit.map { result in Task.immediate { answer(result) } }
             }, uptime: { .zero }, pointer: { (location, []) })
         let window = WindowSnapshot(1)
         let bindings: [GestureBinding] = [
-            .swipe(direction: .right, fingerCount: 2), .swipe(direction: .right, fingerCount: 3), .swipe(direction: .down, fingerCount: 2), .pinchOut(fingerCount: 2),
-            .rotateCounterclockwise(fingerCount: 2)
+            GestureBinding(.right, fingerCount: 2), GestureBinding(.right, fingerCount: 3), GestureBinding(.down, fingerCount: 2), GestureBinding(.outward, fingerCount: 2),
+            GestureBinding(.counterclockwise, fingerCount: 2)
         ]
         let projection = TrackpadGestureEvent.Projection(
             bindings: Dictionary(uniqueKeysWithValues: bindings.map { binding in (binding, .execute(.place(.half(.right)))) }), focused: window, windows: [window.id: window],
             displays: [primaryDisplay], surfaces: [1: primarySurface])
-        return MultitouchRecognizer(client: client, policy: policy, broadcast: events, projection: projection, sendersChanged: senders.append)
+        return MultitouchRecognizer(client: client, policy: policy, broadcast: events, projection: projection, frames: frames, sendersChanged: senders.append)
     }
 
-    func receipt(_ positions: [(Double, Double)], on device: UInt64 = 1) -> @Sendable () -> Void {
+    func pendingFrame(_ positions: [(Double, Double)], on device: UInt64 = 1) -> @Sendable () -> Void {
         let contacts = positions.enumerated().map { index, point in MultitouchContact(pathID: Int32(index + 1), fingerID: Int32(index + 1), state: .touching, position: CGPoint(x: point.0, y: point.1))
         }
-        let (receiver, number) = attached.withLock { attached in
+        var number: UInt64 = 0
+        let receiver = attached.withLock { attached in
             attached.frames += 1
-            return (attached.receivers[device], attached.frames)
+            number = attached.frames
+            return attached.receivers[device]
         }
-        let accept = receiver?()
-        return { accept?(MultitouchDevice.Frame(deviceID: device, contacts: contacts, timestamp: .milliseconds(50 * Int(number)), number: number)) }
+        let accept = receiver?(.zero)
+        let frame = MultitouchDevice.Frame(deviceID: device, contacts: contacts, timestamp: .milliseconds(50 * Int(number)), number: number)
+        return { accept?(frame) }
     }
 
-    func touch(_ positions: [(Double, Double)], on device: UInt64 = 1) { receipt(positions, on: device)() }
+    func touch(_ positions: [(Double, Double)], on device: UInt64 = 1) { pendingFrame(positions, on: device)() }
 
     func gestures(during work: () throws -> Void) async rethrows -> [TrackpadGestureEvent] { try await events.delivered(during: work).compactMap { event in event[case: \.trackpadGesture] } }
 }
@@ -101,11 +101,12 @@ private func fingers(_ x: Double...) -> [(Double, Double)] { x.map { x in (x, 0.
 
     @Test(
         arguments: [
-            (fingers(0.4, 0.5, 0.6), fingers(0.5, 0.6, 0.7), .swipe(direction: .right, fingerCount: 3)), (fingers(0.4, 0.5), [(0.4, 0.4), (0.5, 0.4)], .swipe(direction: .down, fingerCount: 2)),
-            (fingers(0.4375, 0.5625), fingers(0.375, 0.625), .pinch(scale: 2, fingerCount: 2)), (fingers(0.375, 0.625), [(0.5, 0.375), (0.5, 0.625)], .rotation(radians: .pi / 2, fingerCount: 2)),
-            (fingers(0.4, 0.5), fingers(0.41, 0.51), nil), (fingers(0.5, 0.6), fingers(0.4, 0.5), nil)
-        ] as [([(Double, Double)], [(Double, Double)], TrackpadGestureEvent.Kind?)]) func aGestureIsWhatTheFingersDidTogetherWhereItIsBound(
-            start: [(Double, Double)], end: [(Double, Double)], kind: TrackpadGestureEvent.Kind?
+            (fingers(0.4, 0.5, 0.6), fingers(0.5, 0.6, 0.7), GestureBinding(.right, fingerCount: 3)), (fingers(0.4, 0.5), [(0.4, 0.4), (0.5, 0.4)], GestureBinding(.down, fingerCount: 2)),
+            (fingers(0.4375, 0.5625), fingers(0.375, 0.625), GestureBinding(.outward, fingerCount: 2)),
+            (fingers(0.375, 0.625), [(0.5, 0.375), (0.5, 0.625)], GestureBinding(.counterclockwise, fingerCount: 2)), (fingers(0.4, 0.5), fingers(0.41, 0.51), nil),
+            (fingers(0.5, 0.6), fingers(0.4, 0.5), nil)
+        ] as [([(Double, Double)], [(Double, Double)], GestureBinding?)]) func aGestureIsWhatTheFingersDidTogetherWhereItIsBound(
+            start: [(Double, Double)], end: [(Double, Double)], binding: GestureBinding?
         ) async throws
     {
         let recognizer = double.recognizer()
@@ -113,7 +114,8 @@ private func fingers(_ x: Double...) -> [(Double, Double)] { x.map { x in (x, 0.
             try recognizer.start()
             [start, end].forEach { positions in double.touch(positions) }
         }
-        expectNoDifference(gestures.map(\.kind), [kind].compactMap(\.self))
+        expectNoDifference(gestures.map(\.recognized.direction), [binding?.direction].compactMap(\.self))
+        expectNoDifference(gestures.map(\.recognized.fingerCount), [binding?.fingerCount].compactMap(\.self))
         extendLifetime(recognizer)
     }
 
@@ -133,7 +135,7 @@ private func fingers(_ x: Double...) -> [(Double, Double)] { x.map { x in (x, 0.
     @Test(arguments: [(24.0, 2, true, true), (24.0, 2, false, false), (120.0, 2, nil, false), (120.0, 3, nil, true)] as [(Double, Int, Bool?, Bool)])
     func twoFingersBelongToTheAppUnlessTheyLandOnATitlebar(fromTop: Double, count: Int, isHit: Bool?, begins: Bool) throws {
         var policy = MultitouchPolicy()
-        policy.activationRegion = .titlebar(height: 50)
+        policy.activationRegions[2] = .titlebar(height: 50)
         let recognizer = double.recognizer(policy, at: CGPoint(x: 200, y: 100 + fromTop), hit: isHit)
         let (start, end) = (Array(fingers(0.3, 0.4, 0.5).prefix(count)), Array(fingers(0.4, 0.5, 0.6).prefix(count)))
         try recognizer.start()
@@ -144,9 +146,9 @@ private func fingers(_ x: Double...) -> [(Double, Double)] { x.map { x in (x, 0.
         extendLifetime(recognizer)
     }
 
-    @Test func aLateTitlebarAnswerCannotAdmitTheNextLanding() throws {
+    @Test func aLateTitlebarAnswerCannotAdmitTheNextInitialContact() throws {
         var policy = MultitouchPolicy()
-        policy.activationRegion = .titlebar()
+        policy.activationRegions[2] = .titlebar()
         let recognizer = double.recognizer(policy)
         try recognizer.start()
         double.touch(fingers(0.3, 0.4))
@@ -169,7 +171,7 @@ private func fingers(_ x: Double...) -> [(Double, Double)] { x.map { x in (x, 0.
         let gestures = try await double.gestures {
             try recognizer.start()
             double.touch(fingers(0.3, 0.4))
-            let move = double.receipt(fingers(0.4, 0.5))
+            let move = double.pendingFrame(fingers(0.4, 0.5))
             recognizer.interrupt()
             move()
             double.touch([])
@@ -225,7 +227,9 @@ private func fingers(_ x: Double...) -> [(Double, Double)] { x.map { x in (x, 0.
         let gestures = try await double.gestures {
             try recognizer.start()
             [fingers(0.3, 0.4), fingers(0.4, 0.5)].forEach { positions in double.touch(positions) }
-            recognizer.devicesChanged(.removed(HIDDiscovery.Attachment(reference: .reportCollection(.init(vendorID: 1)), key: HIDDiscovery.Key(deviceID: 1, isCollection: true, object: 0))))
+            let key = HIDDiscovery.Key(deviceID: 1, isCollection: true, object: 0)
+            let device = HIDDiscovery.Attachment(reference: .reportCollection(.init(vendorID: 1)), isProtected: false, key: key)
+            recognizer.devicesChanged(.removed(device))
             [fingers(0.3, 0.4), fingers(0.4, 0.5)].forEach { positions in double.touch(positions) }
             try recognizer.start()
         }
@@ -255,17 +259,64 @@ private func fingers(_ x: Double...) -> [(Double, Double)] { x.map { x in (x, 0.
 
     // --- [POLICY]
 
-    @Test func aPolicyKeepsItsThresholdsAndPinchRingsWithinTheirLimits() {
+    @Test func aRightEdgeBindingDoesNotClaimTheTopOfTheWindow() async throws {
+        let policy = MultitouchPolicy(activationRegions: [2: .edge(.right, extent: 25)])
+        let recognizer = double.recognizer(policy, at: CGPoint(x: 200, y: 110), hit: true)
+        let gestures = try await double.gestures {
+            try recognizer.start()
+            double.touch(fingers(0.3, 0.4))
+            double.touch(fingers(0.4, 0.5))
+        }
+        #expect(gestures.isEmpty)
+        #expect(double.lookups.elements.isEmpty)
+        extendLifetime(recognizer)
+    }
+
+    @Test func unboundContactsResumeAfterSleepAndClearOnDetach() async throws {
+        let frames = Broadcast<MultitouchDevice.Frame>()
+        let reports = frames.stream()
+        let recognizer = double.recognizer(MultitouchPolicy(devices: .ids([])), frames: frames)
+        try recognizer.start()
+        double.touch(fingers(0.01, 0.5))
+        recognizer.update(.init(), availability: .offline, at: .zero)
+        double.touch(fingers(0.3, 0.4))
+        recognizer.update(.init(), availability: .contacts, at: .zero)
+        double.touch(fingers(0.2, 0.6))
+        double.attached.withLock { $0.devices = .success([]) }
+        try recognizer.start()
+        await recognizer.finish()
+        frames.finish()
+        let received = await Array(reports)
+        expectNoDifference(received.map(\.deviceID), [1, 1, 1, 1])
+        expectNoDifference(received.map { $0.contacts.map(\.pathID) }, [[1, 2], [], [1, 2], []])
+        expectNoDifference(received.map(\.timestamp), [.zero, .zero, .zero, .zero])
+    }
+
+    @Test func onlySelectedTrackpadsOpen() throws {
+        double.attached.withLock { $0.devices = .success([MultitouchDevice(id: 1), MultitouchDevice(id: 2)]) }
+        let recognizer = double.recognizer(MultitouchPolicy(devices: .ids([2])))
+        try recognizer.start()
+        expectNoDifference(double.opened.elements, [2])
+    }
+
+    @Test func aPolicyUsesTheRecognizersThresholds() {
         var policy = MultitouchPolicy()
-        policy.maximumPinchRing = .max
         (policy.recognition.swipeThreshold, policy.recognition.axisLockThreshold, policy.recognition.pinchThreshold, policy.recognition.rotationThresholdRadians) = (0, 0, 0, 0)
-        (policy.recognition.maxContactMajorAxis, policy.recognition.edgeExclusionMargin, policy.recognition.requiredStabilityFrames) = (0, 1, 0)
+        (policy.recognition.maxContactMajorAxis, policy.recognition.edgeMargins, policy.recognition.requiredStabilityFrames) = (0, .init(left: 1, bottom: -1), 0)
+        let expected = policy.recognition.normalized
         policy.clamp()
-        let held = policy.recognition
-        expectNoDifference(
-            [held.swipeThreshold, held.axisLockThreshold, held.pinchThreshold, held.rotationThresholdRadians, held.maxContactMajorAxis, held.edgeExclusionMargin], [0.005, 0.005, 0.01, 0.02, 1, 0.25])
-        expectNoDifference(held.requiredStabilityFrames, 1)
-        let rings = [Double.greatestFiniteMagnitude, -.greatestFiniteMagnitude, .nan, 1.005].map { scale in TrackpadGestureEvent.Kind.pinch(scale: scale, fingerCount: 2).pinchRing(using: policy) }
-        expectNoDifference(rings, [Int.max / 4, -(Int.max / 4), 0, 0])
+        expectNoDifference(policy.recognition, expected)
+    }
+
+    @Test func pinchStepsSaturateWithoutRoundingPastTheLimit() {
+        var policy = MultitouchPolicy(maximumPinchSteps: .max)
+        policy.clamp()
+        let steps = [Double.greatestFiniteMagnitude, -.greatestFiniteMagnitude, .nan, 1.005].map { scale in
+            let event = TouchRecognizer.Event(
+                deviceID: 1, number: 1, startedAt: .zero, timestamp: .zero, fingerCount: 2, gesture: .pinch, transition: .changed, centroid: .zero, translation: .zero, axis: .horizontal, scale: scale,
+                rotation: nil, velocity: nil)
+            return policy.pinchStep(of: event)
+        }
+        expectNoDifference(steps, [Int.max / 4, -(Int.max / 4), 0, 0])
     }
 }

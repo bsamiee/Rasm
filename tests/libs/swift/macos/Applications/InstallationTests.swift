@@ -65,11 +65,33 @@ func application(_ name: String, _ plist: [String: Any] = [:], in folder: URL, i
         expectNoDifference([installation.identifier, installation.name, installation.version, installation.build], ["com.example.fixture", "Fixture", "1.2.3", "45"])
         expectNoDifference(installation.activationPolicy, .accessory)
         expectNoDifference(installation.urlSchemes, ["fix"])
-        expectNoDifference(installation.documentTypes, [.init(role: "Editor", extensions: ["fix"])])
+        expectNoDifference(installation.documentTypes, [.init(role: .known(.editor), extensions: ["fix"])])
         expectNoDifference(try installation.infoPlistValue(Claim.self, forKey: "ServerClaim"), Claim(server: "fixture", scope: "all"))
         expectNoDifference(try installation.infoPlistValue(Claim.self, forKey: "Missing"), nil)
         #expect(try await installation.metadata(includingAppIntents: false).appIntents == nil)
         #expect(try await installation.metadata().appIntents == .success([]))
+    }
+
+    @Test func anExplicitNonOpeningRoleDiffersFromAnOmittedRole() throws {
+        let entries = [["CFBundleTypeRole": "None"], [:]]
+        let bundle = try application("Fixture", ["CFBundleDocumentTypes": entries], in: root)
+        expectNoDifference(try Installation(at: bundle).documentTypes?.map(\.role), [.known(.unassigned), nil])
+    }
+
+    @Test func theWholeDeclarationAndItsUnknownDocumentRolesSurviveAReplacement() throws {
+        struct Declaration: Decodable {
+            let server: Claim
+            let ports: [Int]
+        }
+        let types: [[String: Any]] = [["CFBundleTypeRole": "Future", "CFBundleTypeExtensions": ["TXT"]]]
+        let bundle = try application("Fixture", ["server": ["server": "original", "scope": "user"], "ports": [901, 902], "CFBundleDocumentTypes": types], in: root)
+        let copy = try Installation(at: bundle)
+        _ = try application("Fixture", ["ports": [903]], in: root)
+        let declaration = try #require(try copy.infoPlistValue(Declaration.self))
+        expectNoDifference(declaration.server.server, "original")
+        expectNoDifference(declaration.ports, [901, 902])
+        expectNoDifference(copy.documentTypes, [.init(role: .unknown("Future"), extensions: ["txt"])])
+        #expect(!copy.isCurrent)
     }
 
     @Test func intentOwnersAreTraversedOnceAndEachExtensionFindsItsOwnFramework() async throws {
@@ -259,7 +281,7 @@ func application(_ name: String, _ plist: [String: Any] = [:], in folder: URL, i
         additions.append(indexed)
         live.update([try indexed.localPath])
         launches.append(running)
-        live.runningChanged()
+        live.update([try running.localPath])
         live.gather()
         let opening = try await results.requireNext()
         expectNoDifference(Set(opening.installations), Set(listing.installations))
@@ -269,6 +291,16 @@ func application(_ name: String, _ plist: [String: Any] = [:], in folder: URL, i
             #expect(result.unreadable.isEmpty)
             #expect(result.refreshes.isEmpty)
         }
+    }
+
+    @Test func findingCopiesIncludesUnregisteredBundlesAndRejectsStaleIdentifiers() async throws {
+        let identifier = UUID().uuidString
+        let known = try application("First", ["CFBundleIdentifier": identifier], in: root)
+        let unknown = try application("Second", ["CFBundleIdentifier": identifier], in: root.appending(component: "Nested", directoryHint: .isDirectory))
+        let stale = try application("Other", in: root)
+        let listed = try await Installation.copies(ofBundleIdentifier: identifier, including: [known, known, stale], in: [root])
+        expectNoDifference(Set(listed.installations.map(\.url)), [known, unknown])
+        expectNoDifference(listed.installations.count, 2)
     }
 
     @Test func aFolderRefusalLeavesTheReadableNeighborListed() async throws {
@@ -290,6 +322,10 @@ func application(_ name: String, _ plist: [String: Any] = [:], in folder: URL, i
         let result = try await query.listing()
         expectNoDifference(result.installations.map(\.url), [readable])
         expectNoDifference(result.unreadable, [.init(url: nil, failure: .refused)])
+    }
+
+    @Test(arguments: ["", "2bad", "over:ride", "http://example.org"]) func anInvalidSchemeNeverSelectsAnotherHandler(_ scheme: String) async {
+        await #expect(throws: ApplicationError.invalidData) { try await Installation.opening(.urlScheme(scheme)) }
     }
 
     @Test func thePreferredAliasPrecedesRankedHandlersAndAnUnreadableDefaultIsNeverReplaced() async throws {
@@ -349,7 +385,7 @@ func application(_ name: String, _ plist: [String: Any] = [:], in folder: URL, i
         query.receive([path: flags])
         _ = await started.next(isolation: #isolation)
         running.append(other)
-        query.runningChanged()
+        query.update([try other.localPath])
         _ = await started.next(isolation: #isolation)
         query.update([])
         _ = await started.next(isolation: #isolation)

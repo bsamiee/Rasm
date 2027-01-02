@@ -1,3 +1,4 @@
+private import CasePathsCore
 internal import MemberwiseInit
 public import SwiftUI
 
@@ -7,6 +8,7 @@ public import SwiftUI
     @Init(.ignore) @Environment(\.font) private var font
     @Init(.ignore) @Environment(\.fontResolutionContext) private var fontContext
     @Init(.ignore) @Environment(\.configuredTheme.typography.body) private var bodyFont
+    @Init(.ignore) @Environment(\.configuredTheme.symbols.missing) private var missing
     @Init(.ignore) @Environment(\.configuredTheme.glyphSize) private var themeSize
 
     @Init(.public, label: "_") private let source: SymbolSource
@@ -20,15 +22,10 @@ public import SwiftUI
         let side = size ?? font.resolve(in: fontContext).pointSize
         Group {
             switch source {
-            case .artwork(let artwork): drawing(of: artwork, font: symbolFont, side: side)
-            case .file, .contentType: LoadedArtwork(source: source, size: side) { artwork in drawing(of: artwork, font: symbolFont, side: side) }
+            case .artwork(let artwork): artwork.resolved.view(font: symbolFont, side: side, missing: missing)
+            case .file, .contentType: LoadedArtwork(source: source, size: side) { artwork in artwork.resolved.view(font: symbolFont, side: side, missing: missing) }
             }
         }.frame(width: size, height: size).accessibilityElement(children: .ignore).accessibilityLabel(label ?? Text(verbatim: "")).accessibilityAddTraits(.isImage).accessibilityHidden(label == nil)
-    }
-
-    @ContentBuilder private func drawing(of artwork: Artwork, font: Font, side: CGFloat) -> some View {
-        let (image, isSymbol) = artwork.resolved
-        if isSymbol { image.font(font) } else { image.resizable().scaledToFit().frame(width: side, height: side) }
     }
 }
 

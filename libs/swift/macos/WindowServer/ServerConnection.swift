@@ -5,6 +5,7 @@ public import Concurrency
 public import CoreGraphics
 internal import Encoding
 internal import Foundation
+public import MacOSSPI
 internal import MemberwiseInit
 public import Processes
 internal import Synchronization
@@ -38,9 +39,22 @@ public final class ServerConnection: Sendable {
         public func cancel() { connection.subscriptions.cancel(id) }
     }
 
+    private struct Observers: Sendable {
+        var tasks: [UUID: Task<Void, Never>] = [:]
+
+        func retire(after releases: [Deferred<Void, Never>], _ finish: @escaping @Sendable () async -> Void) {
+            tasks.values.forEach { $0.cancel() }
+            Task.detached { [tasks] in
+                await tasks.values.async.forEach { await $0.value }
+                await releases.async.forEach { _ = await $0.wait() }
+                await finish()
+            }
+        }
+    }
+
     @TaskLocal private static var activeTransactions: [ObjectIdentifier: WindowTransaction] = [:]
 
-    private static let notificationThread = DedicatedRunLoopThread(name: "WindowServer.notifications")
+    private static let notificationThread = DedicatedRunLoopThread(name: String(reflecting: Notifications.self))
 
     let transport: ServerTransport
     public let accessibility: AccessibilityClient
@@ -51,7 +65,7 @@ public final class ServerConnection: Sendable {
     private let queryConnection: OwnedConnection
     private let captureConnection: OwnedConnection
     private let subscriptions: NotificationSubscriptions
-    private let observers = Mutex<[UUID: Task<Void, Never>]?>([:])
+    private let observers = Mutex<Observers?>(Observers())
     private let ownedClient: AccessibilityClient?
     private let retired = Deferred<Void, Never>()
 
@@ -76,8 +90,12 @@ public final class ServerConnection: Sendable {
         frameWriter = FrameWriter(
             accessor: windowAccess,
             requireOwner: { [queryConnection, windowOwner = transport.windowOwner, windows = transport.windows] id, owner throws(WindowServerError) in
-                let current = try queryConnection.access { connection in windowOwner?(id, connection) ?? windows(connection, .ids([id]), false, [])?.first { $0.id == id }?.ownerConnection }
-                try WindowServerError.require(current == owner, .absent)
+                func current(on connection: Int32) -> Int32? {
+                    let listed = windowOwner == nil ? windows(connection, .ids([id]), false, []) : nil
+                    return windowOwner?(id, connection) ?? listed?.first { window in window.id == id }?.ownerConnection
+                }
+                let holder: Int32? = try owner == 0 ? owner : queryConnection.access(current)
+                try WindowServerError.require(holder == owner, .absent)
             })
     }
 
@@ -98,7 +116,9 @@ public final class ServerConnection: Sendable {
 
     // --- [PROCESSES]
 
-    public static func processDisplayName(of pid: pid_t) -> String? { NSRunningApplication(processIdentifier: pid)?.localizedName ?? ProcessInstance.name(of: pid) }
+    public static func processDisplayName(of pid: pid_t) throws(WindowServerError) -> String? {
+        do { return try NSRunningApplication(processIdentifier: pid)?.localizedName ?? ProcessInstance.processName(of: pid) } catch { throw WindowServerError(classifying: error) }
+    }
 
     public func pendingEventAge(for process: ProcessInstance) throws(WindowServerError) -> Duration? {
         try requireOpen()
@@ -120,7 +140,7 @@ public final class ServerConnection: Sendable {
 
     public func performTransaction(_ operations: [WindowTransactionOperation], synchronous: Bool = false) throws(WindowServerError) {
         switch Self.activeTransactions[ObjectIdentifier(self)] {
-        case _ where operations.isEmpty: ()
+        case _ where operations.isEmpty: return
         case let scope?: try scope.stage(operations, synchronous: synchronous)
         case nil: try withQueryConnection { _ throws(WindowServerError) in try transport.applyTransaction(operations, sharedConnectionID, synchronous) }
         }
@@ -143,8 +163,8 @@ public final class ServerConnection: Sendable {
         let id = UUID()
         return try observers.withLock { active throws(WindowServerError) in
             try WindowServerError.require(active != nil, .cancelled)
-            let observation = FocusObservation(of: pid, in: accessibility) { [weak self] in self?.observers.withLock { $0?[id] = nil } }
-            active?[id] = observation.task
+            let observation = FocusObservation(of: pid, in: accessibility) { [weak self] in self?.observers.withLock { $0?.tasks[id] = nil } }
+            active?.tasks[id] = observation.task
             return observation
         }
     }
@@ -163,20 +183,12 @@ public final class ServerConnection: Sendable {
     // --- [SHUTDOWN]
 
     public func close() {
-        switch observers.withLock({ $0.take() }) {
-        case nil: ()
-        case let active?:
-            let written = frameWriter.close()
-            active.values.forEach { $0.cancel() }
-            let releases = [subscriptions.close(), queryConnection.close(), captureConnection.close()]
-            Task.detached { [processes = windowAccess.processes, ownedClient, retired] in
-                _ = await written.wait()
-                await active.values.async.forEach { await $0.value }
-                await releases.async.forEach { _ = await $0.wait() }
-                await processes?.finish()
-                await ownedClient?.finish()
-                retired.resolve()
-            }
+        let active = observers.withLock { $0.take() }
+        let releases = [frameWriter.close(), subscriptions.close(), queryConnection.close(), captureConnection.close()]
+        active?.retire(after: releases) { [processes = windowAccess.processes, ownedClient, retired] in
+            await processes?.finish()
+            await ownedClient?.finish()
+            retired.resolve()
         }
     }
 

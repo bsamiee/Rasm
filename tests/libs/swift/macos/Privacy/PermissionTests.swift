@@ -1,41 +1,18 @@
-internal import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import AsyncAlgorithms
-internal import CasePathsCore
 internal import CustomDump
 internal import Darwin
 internal import Foundation
-internal import Host
-internal import MacOSSPI
-internal import Processes
+internal import Network
 internal import Synchronization
-internal import System
 internal import TestSupport
 internal import Testing
+internal import UserNotifications
+internal import dnssd
 
 @testable internal import Privacy
 
 // --- [FIXTURES] ------------------------------------------------------------------------
-
-private let preflights: [(access: tcc_access_preflight_result?, isRestricted: Bool, status: Permission.Status)] = [
-    (.granted, true, .granted), (.denied, true, .restricted), (.denied, false, .denied), (.unknown, true, .restricted), (.unknown, false, .notDetermined),
-    (tcc_access_preflight_result(rawValue: 99), true, .unavailable), (nil, true, .unavailable)
-]
-
-private let pastes: [(behavior: NSPasteboard.AccessBehavior, type: NSPasteboard.PasteboardType?, reads: Int)] = [
-    (.default, .string, 1), (.default, nil, 0), (.ask, .string, 0), (.alwaysDeny, .string, 0)
-]
-
-private let notificationNames: [(length: Int32, bytes: [UInt8], answered: Int32, name: String?)] = [
-    (4, Array("test".utf8), 4, "test"), (2, [0xC3, 0xA9], 2, "é"), (4, Array("test".utf8), 3, nil), (4, Array("te\0t".utf8), 4, nil), (4, Array("tests".utf8), 4, nil), (2, [0xC3, 0x28], 2, nil),
-    (2, [0xC3, 0xA9, 0], 2, "é"), (511, Array(repeating: 97, count: 511), 511, String(repeating: "a", count: 511)), (0, [], 0, nil), (-1, [], -1, nil), (512, [], 512, nil), (.max, [], .max, nil)
-]
-
-private let resets: [(service: String?, application: String, result: Result<[String], Errno>)] = [
-    ("kTCCServiceTests", "com.example.app", .success(["reset", "Tests", "com.example.app"])), (nil, "com.example.app", .failure(.notSupported)), ("kTCCServiceTests", "", .failure(.invalidArgument)),
-    ("kTCCServiceAll", "com.example.app", .failure(.invalidArgument)), ("All", "com.example.app", .failure(.invalidArgument)), ("kTCCService", "com.example.app", .failure(.invalidArgument)),
-    ("kTCCServiceTests", "com\0app", .failure(.invalidArgument))
-]
 
 private final class Person: Sendable {
     private let state = Mutex<(answers: [String: Permission.Status], asked: [String], open: Int, mostOpen: Int)>(([:], [], 0, 0))
@@ -43,26 +20,33 @@ private final class Person: Sendable {
     var asked: [String] { state.withLock(\.asked) }
     var mostPromptsOpen: Int { state.withLock(\.mostOpen) }
 
-    func request(_ permissions: [Permission]) async -> [PrivacyError] {
-        await Permission.request(permissions, forResponsibleProcess: true, caller: 41, responsiblePID: { nil }, responsibleName: { nil })
-    }
+    func request(_ permissions: [Permission]) async -> [PrivacyError] { await Permission.request(permissions, responsibleName: { nil }) }
 
     func answer(_ name: String, _ status: Permission.Status) { state.withLock { $0.answers[name] = status } }
 
-    func permission(
-        _ name: String, _ status: Permission.Status = .notDetermined, service: String? = nil, answering answer: Permission.Status = .granted, whileAsked: @escaping @Sendable () async -> Void = {}
-    ) -> Permission {
+    func awaited(_ name: String, changes: (@Sendable () -> AsyncStream<Void>)? = nil) -> Permission {
+        Permission(
+            .launchdJob(name), title: "Tests", settings: .loginItems, changes: changes, reading: .awaited { self.state.withLock { $0.answers[name] ?? .notDetermined } },
+            request: {
+                self.state.withLock { state in
+                    state.asked.append(name)
+                    state.answers[name] = .granted
+                }
+            })
+    }
+
+    func permission(_ name: String, _ status: Permission.Status = .notDetermined, answering answer: Permission.Status = .granted, whileAsked: @escaping @Sendable () async -> Void = {}) -> Permission {
         self.answer(name, status)
-        return Permission(name, title: "Tests", pane: "Tests", service: service) {
-            self.state.withLock { $0.answers[name] ?? .notDetermined }
-        } request: {
-            self.state.withLock { state in
-                state.asked.append(name)
-                (state.open, state.mostOpen) = (state.open + 1, max(state.mostOpen, state.open + 1))
-            }
-            await whileAsked()
-            self.state.withLock { state in (state.answers[name], state.open) = (answer, state.open - 1) }
-        }
+        return Permission(
+            .other(name), settings: .privacy("Tests", anchor: "Tests"), reading: .immediate { self.state.withLock { $0.answers[name] ?? .notDetermined } },
+            request: {
+                self.state.withLock { state in
+                    state.asked.append(name)
+                    (state.open, state.mostOpen) = (state.open + 1, max(state.mostOpen, state.open + 1))
+                }
+                await whileAsked()
+                self.state.withLock { state in (state.answers[name], state.open) = (answer, state.open - 1) }
+            })
     }
 }
 
@@ -73,152 +57,102 @@ private final class Person: Sendable {
 
     // --- [STATUS]
 
-    @Test func theChecklistKeepsItsOrderAndSeparatesSettingsWithoutAPrompt() {
-        expectNoDifference(
-            Permission.all,
-            [
-                .accessibility, .screenCapture, .postEvent, .listenEvent, .appleEvents, .camera, .microphone, .pasteboard, .developerTool, .fullDiskAccess, .desktopFolder, .documentsFolder,
-                .downloadsFolder, .networkVolumes, .removableVolumes, .bluetooth
-            ])
-        let settings: [Permission] = [.appleEvents, .fullDiskAccess, .networkVolumes, .removableVolumes]
-        let named = Permission.accessibility(of: ["com.example.a"])
-        let unsupported: [Permission] = if #available(macOS 27.3, *) { [] } else { [named, .accessibility] }
-        expectNoDifference(([named] + Permission.all).filter { !$0.isRequestable }, unsupported + settings)
-        unsupported.forEach { permission in expectNoDifference(permission.status(), .unavailable) }
-    }
-
-    @Test(arguments: preflights) func aRestrictionReplacesOnlyARefusalOrAnOpenQuestion(access: tcc_access_preflight_result?, isRestricted: Bool, status: Permission.Status) {
-        let permission = person.permission("camera", service: "camera-service")
-        let answer = permission.status(
-            for: audit_token_t(),
-            preflight: { service, _ in
-                #expect(service == "camera-service")
-                return access
-            }, restricted: isRestricted)
-        expectNoDifference(answer, status)
-    }
-
-    @Test func aStoredGrantCannotOverruleAScreenThatCannotBeCaptured() {
-        let stored: [Permission.Status] = [.granted, .denied, .restricted, .notDetermined, .unavailable]
-        expectNoDifference(stored.map { Permission.Status(screenCapture: false, stored: $0) }, [.unavailable, .denied, .restricted, .notDetermined, .unavailable])
-    }
-
-    @Test func recoveryNamesTheSettingAndTheApplicationAndNoIdentifier() throws {
+    @Test func aMissingGrantNamesTheAppTheSettingAndItsPathAndNoIdentifier() throws {
         let camera = person.permission("camera", .denied)
-        let suggestion = try #require(camera.missing(to: "Studio")?.recoverySuggestion)
-        #expect(suggestion.contains("Tests"))
-        #expect(suggestion.contains("Studio"))
-        expectNoDifference(["camera", "x-apple"].filter { suggestion.contains($0) }, [])
-        person.answer(camera.id, .unavailable)
-        expectNoDifference(camera.missing(to: "Studio")?.recoverySuggestion, nil)
+        let missing = try #require(camera.missing(when: camera.preflight ?? .unavailable, to: "Studio"))
+        expectNoDifference(missing.errorDescription, "Studio needs Tests.")
+        expectNoDifference(missing.recoverySuggestion, "Turn it on in System Settings › Privacy & Security › Tests.")
+        person.answer("camera", .unavailable)
+        expectNoDifference(camera.missing(when: camera.preflight ?? .unavailable, to: "Studio")?.recoverySuggestion, nil)
     }
 
-    @Test(arguments: [(true, .denied, .notDetermined), (false, .denied, .denied), (false, .granted, .notDetermined)] as [(Bool, Permission.Status, Permission.Status)])
-    func asksAboutANamedApplicationAfterARefusalForAll(isNamed: Bool, stored: Permission.Status, status: Permission.Status) {
-        expectNoDifference(Permission.accessibilityStatus(isTrusted: false, isNamed: isNamed, stored: stored), status)
-        expectNoDifference(Permission.accessibilityStatus(isTrusted: true, isNamed: isNamed, stored: stored), .granted)
+    @Test func anAnswerOutsideTheTableHasNoState() {
+        let table: [Int: Permission.Status] = [0: .granted, 1: .denied]
+        expectNoDifference([0, 1, 2].map { answer in Permission.Status(answer, as: table) }, [.granted, .denied, .unavailable])
+    }
+
+    @Test func aGrantWhoseUsageTheBundleDoesNotStateIsNeitherReadNorAsked() {
+        let undeclared = Permission(.camera, settings: .privacy("Tests", anchor: "Tests"), usageDescription: "TestsUsageDescription", reading: .immediate { .granted }, request: {})
+        expectNoDifference(undeclared.preflight, .unavailable)
+        #expect(!undeclared.isRequestable)
+    }
+
+    @Test func aGrantKeepsItsIdentityThroughStorage() throws {
+        let ids: Set<Permission.ID> = [.accessibility(["com.example.a", "com.example.b"]), .appleEvents("com.example.c"), .launchdJob("com.example.job"), .listenEvent]
+        let stored = try PropertyListEncoder().encode(ids)
+        expectNoDifference(try PropertyListDecoder().decode(Set<Permission.ID>.self, from: stored), ids)
     }
 
     @Test func namedApplicationsFormOneRequestWhateverTheirOrder() {
-        let permissions = [Permission.accessibility, .accessibility(of: ["a", "b"]), .accessibility(of: ["b", "a", "b"]), .accessibility(of: ["a"]), .accessibility(of: ["a, b"])]
+        let permissions = [Permission.accessibility, .accessibility(of: ["a", "b"]), .accessibility(of: ["b", "a", "b"]), .accessibility(of: ["a"])]
         expectNoDifference(permissions[1], permissions[2])
-        expectNoDifference(Set(permissions).count, 4)
+        expectNoDifference(Set(permissions).count, 3)
         expectNoDifference(Permission.accessibility(of: []), .accessibility)
     }
 
-    @Test(arguments: ["", "a,b", "a b", "a\0b"]) func aMalformedApplicationNameIsNeitherReadNorAsked(name: String) {
-        let malformed = Permission.accessibility(of: ["com.example.a", name])
-        expectNoDifference(malformed.status(), .unavailable)
-        #expect(!malformed.isRequestable)
-    }
-
-    @available(macOS 27.3, *) @Test(arguments: [true, false], [[], ["com.example.a"], ["com.example.a", "com.example.b"]]) func trustIsReadWithTheStatedPrompt(prompting: Bool, targets: [String]) {
-        let isTrusted = Permission.isTrusted(for: targets, prompting: prompting) { options in
-            let fields = options as? [String: Any]
-            let asked = unsafe fields?[kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String] as? Bool
+    @Test(arguments: [true, false]) func trustInEveryApplicationIsReadWithTheStatedPrompt(prompting: Bool) {
+        let isTrusted = Permission.isTrusted(for: [], prompting: prompting) { options in
+            let asked = unsafe (options as? [String: Any])?[kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String] as? Bool
             expectNoDifference(asked, prompting)
-            let target = fields?[kAXTrustedCheckOptionTargetBundleIdentifier as String]
-            switch targets.count {
-            case 0: expectNoDifference(target as? String, kAXTrustedCheckTargetAllApplications as String)
-            case 1: expectNoDifference(target as? String, targets.first)
-            default: expectNoDifference(target as? [String], targets)
-            }
             return true
         }
         #expect(isTrusted)
     }
 
-    @Test func aNamedAccessibilityRequestCannotUseABlanketTokenDecision() async {
-        let permission = Permission.accessibility(of: ["com.example.a"])
-        await confirmation(expectedCount: 0) { queried in
-            let status = permission.status(
-                for: audit_token_t(),
-                preflight: { _, _ in
-                    queried()
-                    return .granted
-                }, restricted: false)
-            expectNoDifference(status, .unavailable)
+    @available(macOS 27.3, *) @Test(arguments: [[], ["com.example.a"], ["com.example.a", "com.example.b"]]) func trustIsReadForTheApplicationsNamedOrForAll(targets: [String]) {
+        let isTrusted = Permission.isTrusted(for: Set(targets)) { options in
+            let stated = (options as? [String: Any])?[kAXTrustedCheckOptionTargetBundleIdentifier as String] as? [String]
+            expectNoDifference(stated, targets.isEmpty ? [kAXTrustedCheckTargetAllApplications as String] : targets)
+            return false
         }
+        #expect(!isTrusted)
     }
 
-    @Test(arguments: pastes) func onlyAnUndecidedPasteboardWithContentsIsReadToAsk(behavior: NSPasteboard.AccessBehavior, type: NSPasteboard.PasteboardType?, reads: Int) async {
-        await confirmation(expectedCount: reads) { read in
-            _ = Permission.requestPaste(behavior, firstType: type) { _ in
-                read()
-                return nil
-            }
-        }
+    @Test func notificationRequirementsShareAuthorizationWithoutSharingAnAnswer() {
+        let quiet = Permission.Delivery(authorization: .authorized, alert: .disabled, sound: .enabled, badge: .disabled, center: .enabled)
+        expectNoDifference(quiet.status(for: [.alert]), .limited)
+        expectNoDifference(quiet.status(for: [.sound]), .granted)
+        expectNoDifference(quiet.status(for: [.badge, .sound]), .limited)
+        expectNoDifference(quiet.status(for: []), .granted)
+        expectNoDifference(quiet.status(for: [.providesAppNotificationSettings]), .limited)
+        let provisional = Permission.Delivery(authorization: .provisional, alert: .disabled, sound: .disabled, badge: .enabled, center: .enabled, providesSettings: true)
+        expectNoDifference(provisional.status(for: [.alert, .provisional, .providesAppNotificationSettings]), .granted)
+        expectNoDifference(provisional.status(for: [.alert]), .limited)
+        expectNoDifference(provisional.status(for: [.criticalAlert, .provisional]), .limited)
+        #expect(Permission.notifications([.sound]) != .notifications([.alert]))
+    }
+
+    @Test func aBrowseOnlyReportsDenialOnPolicyFailure() {
+        expectNoDifference(Permission.Status(networkRefusal: .dns(DNSServiceErrorType(kDNSServiceErr_PolicyDenied))), .denied)
+        expectNoDifference(Permission.Status(networkRefusal: .posix(.ENETDOWN)), .indeterminate)
+        expectNoDifference(Permission.Status(networkRefusal: .posix(.ECONNREFUSED)), .indeterminate)
+    }
+
+    @Test func anUndeclaredServiceNeverBrowses() async {
+        let missing = Permission.localNetwork(browsing: "_missing._tcp")
+        let status = await missing.currentStatus()
+        expectNoDifference(status, .unavailable)
+        #expect(!missing.isRequestable)
     }
 
     // --- [OBSERVATION]
 
-    @Test func aSharedNotificationReadsEveryPermissionAgain() async throws {
-        let permissions = [person.permission("a", .granted, service: "one"), person.permission("b", .denied, service: "one"), person.permission("c", service: "two"), person.permission("d")]
-        let names = Recorded<Set<String>>()
-        let (wakes, wake) = AsyncStream<Void>.makeStream()
-        let observed = try Permission.observe(
-            Set(permissions), requiringAll: false, name: { service in service == "one" ? "notify.one" : nil }, restricted: { _ in false },
-            readings: { shared, read throws(HostError) in
-                names.append(shared)
-                return wakes.map { _ in read() }
-            })
-        var changes = observed.changes.makeAsyncIterator()
-        wake.yield()
-        expectNoDifference(names.elements, [["notify.one"]])
-        expectNoDifference(observed.unobserved, Set(permissions.suffix(2)))
-        let first = await changes.next()
-        expectNoDifference(first, Dictionary(uniqueKeysWithValues: zip(permissions, [.granted, .denied, .notDetermined, .notDetermined])))
-        wake.yield()
-        let repeated = await changes.next()
-        expectNoDifference(repeated, first)
-        ["a", "d"].forEach { name in person.answer(name, .unavailable) }
-        wake.yield()
-        let second = await changes.next()
-        expectNoDifference(second, Dictionary(uniqueKeysWithValues: zip(permissions, [.unavailable, .denied, .notDetermined, .unavailable])))
-    }
-
-    @Test(
-        arguments: [(true, nil, .notificationUnavailable(Person().permission("a", service: "one"))), (false, "notify.one", .host(.absent(.notification("notify.one"))))]
-            as [(Bool, String?, PrivacyError)]) func aStrictObservationRefusesAMissingNameBeforeRegistering(requiringAll: Bool, name: String?, failure: PrivacyError)
-    {
-        let registered = Recorded<Set<String>>()
-        #expect(throws: failure) {
-            try Permission.observe(
-                [person.permission("a", service: "one")], requiringAll: requiringAll, name: { _ in name }, restricted: { _ in false },
-                readings: { names, _ throws(HostError) -> AsyncStream<[Permission: Permission.Status]> in
-                    registered.append(names)
-                    throw .absent(.notification("notify.one"))
-                })
-        }
-        expectNoDifference(registered.elements, name.map { [Set([$0])] } ?? [])
-    }
-
-    @Test(arguments: notificationNames) func aNotificationNameFillsExactlyTheLengthItStated(length: Int32, bytes: [UInt8], answered: Int32, name: String?) {
-        let read = Permission.notificationName(length: length) { buffer, _ in
-            zip(buffer.indices, bytes).forEach { index, byte in buffer[index] = CChar(bitPattern: byte) }
-            return answered
-        }
-        expectNoDifference(read, name)
+    @Test func aStatusIsReadAtOnceAndAfterEachSignalOfItsOwnOrOfTheCaller() async throws {
+        let (own, changed) = AsyncStream<Void>.makeStream()
+        let (events, refresh) = AsyncStream<Void>.makeStream()
+        let background = person.awaited("background") { own }
+        var statuses = background.statuses(refreshingOn: events).makeAsyncIterator()
+        let opening = await statuses.next(isolation: nil)
+        expectNoDifference(opening, .notDetermined)
+        person.answer("background", .awaitingApproval)
+        changed.yield()
+        let registered = await statuses.next(isolation: nil)
+        expectNoDifference(registered, .awaitingApproval)
+        refresh.yield()
+        person.answer("background", .granted)
+        refresh.yield()
+        let approved = await statuses.next(isolation: nil)
+        expectNoDifference(approved, .granted)
     }
 
     // --- [REQUESTS]
@@ -232,15 +166,11 @@ private final class Person: Sendable {
         expectNoDifference(repeated, missing)
     }
 
-    @Test(arguments: [(0, false, ["camera"]), (1, false, []), (1, true, ["camera"]), (nil, false, [])] as [(pid_t?, Bool, [String])]) func anotherProcessIsAskedForOnlyWhereTheCallerSaysSo(
-        distance: pid_t?, forResponsibleProcess: Bool, asked: [String]
-    ) async {
+    @Test func aRequestNamesTheResponsibleApplicationWhenDenied() async {
         let camera = person.permission("camera", answering: .denied)
-        let caller: pid_t = 41
-        let host = distance.map { _ in "Host" }
-        let missing = await Permission.request([camera], forResponsibleProcess: forResponsibleProcess, caller: caller, responsiblePID: { distance.map { caller + $0 } }, responsibleName: { host })
-        expectNoDifference(person.asked, asked)
-        expectNoDifference(missing, [asked.isEmpty ? .notDetermined(camera, to: host) : .denied(camera, to: host)])
+        let missing = await Permission.request([camera], responsibleName: { "Host" })
+        expectNoDifference(person.asked, ["camera"])
+        expectNoDifference(missing, [.denied(camera, to: "Host")])
     }
 
     @Test func callersOpenOnePromptAtATime() async {
@@ -258,28 +188,49 @@ private final class Person: Sendable {
                 })
         }
         expectNoDifference(person.asked, asked)
-        batches.forEach { batch in #expect(asked.contains(batch)) }
+        batches.forEach { batch in expectNoDifference(asked.filter(batch.contains), batch) }
         expectNoDifference(person.mostPromptsOpen, 1)
     }
 
-    @Test(arguments: [Permission.Status.granted, .notDetermined]) func cancellingAnOpenPromptAsksNothingMoreAndStillReadsEveryAnswer(answer: Permission.Status) async {
-        let open = person.permission("open", answering: answer) { Task.cancelCurrent() }
+    @Test func cancellingAnOpenPromptReturnsAtOnceAndAsksNothingMore() async throws {
+        let (questions, ask) = Call<String, Void>.held()
+        let open = person.permission("open", answering: .notDetermined) { _ = try? await ask("open") }
         let waiting = person.permission("waiting")
-        let missing = await Task { await person.request([open, waiting]) }.value
+        let requesting = Task { await person.request([open, waiting]) }
+        _ = try await questions.requireFirst()
+        requesting.cancel()
+        let missing = await requesting.value
         expectNoDifference(person.asked, ["open"])
-        let unanswered = answer == .granted ? [waiting] : [open, waiting]
-        expectNoDifference(missing, unanswered.map { .notDetermined($0, to: nil) })
+        expectNoDifference(missing, [.notDetermined(open, to: nil), .notDetermined(waiting, to: nil)])
     }
 
-    // --- [RESETTING]
+    @Test func anUnansweredPromptCanBeRequestedAgain() async {
+        let input = person.permission("input", answering: .notDetermined)
+        _ = await person.request([input, input])
+        _ = await person.request([input])
+        expectNoDifference(person.asked, ["input", "input"])
+    }
 
-    @Test(arguments: resets) func aResetNamesOneServiceAndOneApplication(service: String?, application: String, result: Result<[String], Errno>) throws {
-        let permission = person.permission("camera", .denied, service: service)
-        switch result {
-        case .success(let arguments): expectNoDifference(try permission.resetArguments(for: application), arguments)
-        case .failure(let expected):
-            let error = try #require(throws: ProcessError.self) { try permission.resetArguments(for: application) }
-            expectNoDifference(error[case: \.system], expected)
-        }
+    @Test func aGrantTheSystemAnswersLaterIsAskedForAndReadThroughItsOwnCalls() async {
+        let service = person.awaited("background")
+        expectNoDifference(service.preflight, nil)
+        let opening = await service.currentStatus()
+        expectNoDifference(opening, .notDetermined)
+        let missing = await person.request([service])
+        expectNoDifference(missing, [])
+        expectNoDifference(person.asked, ["background"])
+        let answered = await service.currentStatus()
+        expectNoDifference(answered, .granted)
+        expectNoDifference(service, person.awaited("background"))
+        #expect(service != person.awaited("updater"))
+    }
+
+    @Test func aRequestTheSystemRefusesReportsItsReason() async {
+        let refusal = PrivacyError.request(NSError(domain: "Tests", code: 1))
+        let notices = Permission(
+            .notifications(UNAuthorizationOptions.alert.rawValue), settings: .notifications(), reading: .awaited { .notDetermined }, request: { () async throws(PrivacyError) in throw refusal })
+        let withdrawn = Permission(.other("withdrawn"), settings: .notifications(), reading: .awaited { .notDetermined }, request: { () async throws(PrivacyError) in throw .cancelled })
+        let missing = await person.request([notices, withdrawn])
+        expectNoDifference(missing, [refusal, .notDetermined(withdrawn, to: nil)])
     }
 }

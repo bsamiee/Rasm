@@ -19,6 +19,19 @@ public import Observation
     @Init(default: nil) public let timestamp: Date?
 }
 
+struct LogBuffer<Row: Identifiable> {
+    private(set) var rows = Deque<Row>()
+    var selection: Row.ID?
+
+    mutating func receive(_ entries: [Row], capacity: Int) {
+        rows.prepend(contentsOf: entries.reversed())
+        rows.removeLast(max(0, rows.count - max(0, capacity)))
+        selection = selection.flatMap { selected in rows.contains { $0.id == selected } ? selected : nil }
+    }
+
+    mutating func clear() { self = Self() }
+}
+
 @MainActor @Observable public final class LogOutput<ID: Hashable & Sendable> {
     struct Row: Identifiable, Sendable {
         let number: Int
@@ -70,20 +83,13 @@ public import Observation
         // --- [BUFFER]
 
         mutating func append(_ lines: some Sequence<LogLine<ID>>, within capacity: Int, by blockSize: Int) {
-            let current = Pattern(pattern.query)
-            switch current {
-            case pattern: ()
-            default: match(current)
-            }
+            match(Pattern(pattern.query))
             var arrivals = lines.makeIterator()
             while let first = arrivals.next() {
                 let room = blockSize - (blocks.last?.lines.count ?? blockSize)
-                switch room {
-                case 0:
-                    blocks.append(Block(id: opened))
-                    opened += 1
-                default: ()
-                }
+                let arriving = room == 0 ? [Block(id: opened)] : []
+                blocks += arriving
+                opened += arriving.count
                 let chunk = sequence(first: first) { _ in arrivals.next() }.prefix(room == 0 ? blockSize : room)
                 let rows = zip(received..., chunk).map(Row.init)
                 let evicted = count + rows.count > capacity ? blocks.popFirst() : nil
@@ -140,12 +146,12 @@ public import Observation
         }
 
         private mutating func settle() {
-            let ends = selection.map { held in (held, row(from: held.rows.lowerBound)?.number, row(before: held.rows.upperBound)?.number) }
-            selection =
-                switch ends {
-                case (let held, let first?, let last?)? where first <= last: held.anchor <= held.focus ? Selection(anchor: first, focus: last) : Selection(anchor: last, focus: first)
-                default: nil
+            selection = selection.flatMap { held in
+                switch (row(from: held.rows.lowerBound)?.number, row(before: held.rows.upperBound)?.number) {
+                case (let first?, let last?) where first <= last: held.anchor <= held.focus ? Selection(anchor: first, focus: last) : Selection(anchor: last, focus: first)
+                case (.some, _), (nil, _): nil
                 }
+            }
         }
     }
 
@@ -180,14 +186,12 @@ public import Observation
         return transcript.blocks.lazy.filter { $0.numbers.overlaps(selected) }.map { block in block.matches.filter { selected.contains($0.number) } }
     }
 
-    public func append(_ line: LogLine<ID>) { append(contentsOf: CollectionOfOne(line)) }
-
     public func append(contentsOf lines: some Sequence<LogLine<ID>>) { transcript.append(lines, within: capacity, by: blockSize) }
 
     public func removeAll() { transcript.removeAll() }
     public func selectAll() { transcript.selectAll() }
-    public func deselectAll() { transcript.select(nil) }
+    public func deselectAll() { select(nil) }
 
-    func select(from anchor: Int, to focus: Int) { transcript.select(Selection(anchor: anchor, focus: focus)) }
+    func select(_ next: Selection?) { transcript.select(next) }
     func stepSelection(by offset: Int, extending: Bool) -> Int? { transcript.step(by: offset, extending: extending) }
 }

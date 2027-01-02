@@ -13,6 +13,8 @@ public struct SurfaceInteraction: Equatable, Sendable {
         case hovered
         case pressed
         case dragging
+
+        var controlState: ControlState { ControlState(isHovered: self >= .hovered, isPressed: self >= .pressed, isDragged: self == .dragging) }
     }
 
     public static let idle = Self()

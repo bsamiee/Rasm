@@ -33,7 +33,8 @@ struct AttributeValueCodecTests {
             (.bool(value: false), #"{"_tag":"bool","value":false}"#), (.range(location: 2, length: 5), #"{"_tag":"range","length":5,"location":2}"#),
             (.integer(value: Int.max), #"{"_tag":"integer","value":"\#(Int.max)"}"#), (.unsigned(value: .init(UInt.max)), #"{"_tag":"unsigned","value":"\#(UInt.max)"}"#),
             (.list(values: [.element(id: 9), .text(value: "Untitled")]), #"{"_tag":"list","values":[{"_tag":"element","id":9},{"_tag":"text","value":"Untitled"}]}"#),
-            (.refused(error: .known(.cannotComplete)), #"{"_tag":"refused","error":-25204}"#)
+            (.refused(error: .known(.cannotComplete)), #"{"_tag":"refused","error":-25204}"#),
+            (.color(value: CGColor(srgbRed: 1, green: 0.5, blue: 0.25, alpha: 1)), #"{"_tag":"color","value":{"kCGColorComponents":[1,0.5,0.25,1],"kCGColorContentHeadroom":1,"kCGColorSpace":15}}"#)
         ] as [(AttributeValue<Int>, String)]) func encodesTaggedVariantsMatchingProtocolContract(value: AttributeValue<Int>, expected: String) throws
     { expectNoDifference(try JSONEncoder(outputFormatting: [.sortedKeys]).encode(value), Data(expected.utf8)) }
 
@@ -68,8 +69,8 @@ struct AttributeValueCodecTests {
 
     // --- [READBACK]
 
-    @Test(arguments: [("••••", true, false), ("•••", true, false), ("pass", true, false), ("pass", false, true)]) func onlyUnmaskedTextCanConfirmAWrite(shown: String, masked: Bool, holds: Bool) {
-        #expect(AttributeScalar.text(shown).states(.text("pass"), masked: masked) == holds)
+    @Test(arguments: [("••••", false), ("•••", false), ("pass", true)]) func onlyTheAskedTextConfirmsAWrite(shown: String, holds: Bool) {
+        #expect(AttributeScalar.text(shown).states(.text("pass")) == holds)
     }
 
     @Test(arguments: [(nil, false, false), (.text(""), false, true), (.text("\n"), true, true), (.text("\n"), false, false), (.text(" "), true, false)] as [(AttributeScalar?, Bool, Bool)])

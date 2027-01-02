@@ -10,7 +10,7 @@ public import Search
 // --- [CONDITIONS]
 
 @CasePathable @dynamicMemberLookup public enum FilterCondition: Codable, Hashable, Sendable {
-    public enum Kind: Equatable, Sendable {
+    @CasePathable @dynamicMemberLookup public enum Kind: Equatable, Sendable {
         case text
         case number(in: ClosedRange<Double>? = nil)
         case date(in: ClosedRange<Date>? = nil)
@@ -76,21 +76,13 @@ public import Search
     case choice(Choice)
     case flag(Bool)
 
-    var admitsAll: Bool {
+    var traits: (admitsAll: Bool, acceptsMissingValue: Bool) {
         switch self {
-        case .text(let text): text.relation != .isEmpty && text.text.isEmpty
-        case .choice(let choice): choice.options.isEmpty
-        case .number, .date, .period, .flag: false
-        }
-    }
-
-    var acceptsMissingValue: Bool {
-        switch self {
-        case .text(let text): text.text.isEmpty || text.relation == .isEmpty || text.relation == .doesNotContain
-        case .number(let number): number.relation == .notEqual
-        case .date(let date): date.relation == .notEqual
-        case .choice(let choice): choice.excludes || choice.options.isEmpty
-        case .flag, .period: false
+        case .text(let text): (text.relation != .isEmpty && text.text.isEmpty, text.text.isEmpty || text.relation == .isEmpty || text.relation == .doesNotContain)
+        case .number(let number): (false, number.relation == .notEqual)
+        case .date(let date): (false, date.relation == .notEqual)
+        case .choice(let choice): (choice.options.isEmpty, choice.excludes || choice.options.isEmpty)
+        case .flag, .period: (false, false)
         }
     }
 }
@@ -106,12 +98,12 @@ extension FilterCondition.Choice {
     public enum Unit: String, CaseIterable, Codable, Sendable {
         case day, week, month, year
 
-        var component: Calendar.Component {
+        var traits: (component: Calendar.Component, current: LocalizedStringResource, previous: LocalizedStringResource) {
             switch self {
-            case .day: .day
-            case .week: .weekOfYear
-            case .month: .month
-            case .year: .year
+            case .day: (.day, .init("is today", bundle: .module), .init("was yesterday", bundle: .module))
+            case .week: (.weekOfYear, .init("is this week", bundle: .module), .init("was last week", bundle: .module))
+            case .month: (.month, .init("is this month", bundle: .module), .init("was last month", bundle: .module))
+            case .year: (.year, .init("is this year", bundle: .module), .init("was last year", bundle: .module))
             }
         }
     }
@@ -122,11 +114,11 @@ extension FilterCondition.Choice {
 
     public func interval(at now: Date, in calendar: Calendar) -> DateInterval? {
         switch self {
-        case .current(let unit): calendar.dateInterval(of: unit.component, for: now)
-        case .previous(let unit): calendar.date(byAdding: unit.component, value: -1, to: now).flatMap { calendar.dateInterval(of: unit.component, for: $0) }
+        case .current(let unit): calendar.dateInterval(of: unit.traits.component, for: now)
+        case .previous(let unit): calendar.date(byAdding: unit.traits.component, value: -1, to: now).flatMap { calendar.dateInterval(of: unit.traits.component, for: $0) }
         case .trailing(let count, let unit):
             calendar.dateInterval(of: .day, for: now).flatMap { today in
-                calendar.date(byAdding: unit.component, value: -max(1, count), to: today.end).flatMap { start in
+                calendar.date(byAdding: unit.traits.component, value: -max(1, count), to: today.end).flatMap { start in
                     calendar.dateInterval(of: .day, for: start).map { DateInterval(start: $0.start, end: today.end) }
                 }
             }
@@ -137,19 +129,20 @@ extension FilterCondition.Choice {
 public enum FilterRelation: String, CaseIterable, Codable, Sendable {
     case equal, notEqual, less, atMost, greater, atLeast, between
 
-    fileprivate var admitted: (below: Bool, within: Bool, above: Bool) {
+    var traits: (below: Bool, within: Bool, above: Bool, label: LocalizedStringResource, dateLabel: LocalizedStringResource) {
         switch self {
-        case .equal, .between: (false, true, false)
-        case .notEqual: (true, false, true)
-        case .less: (true, false, false)
-        case .atMost: (true, true, false)
-        case .greater: (false, false, true)
-        case .atLeast: (false, true, true)
+        case .equal: (false, true, false, .init("is", bundle: .module), .init("is on", bundle: .module))
+        case .notEqual: (true, false, true, .init("is not", bundle: .module), .init("is not on", bundle: .module))
+        case .less: (true, false, false, .init("is less than", bundle: .module), .init("is before", bundle: .module))
+        case .atMost: (true, true, false, .init("is at most", bundle: .module), .init("is on or before", bundle: .module))
+        case .greater: (false, false, true, .init("is greater than", bundle: .module), .init("is after", bundle: .module))
+        case .atLeast: (false, true, true, .init("is at least", bundle: .module), .init("is on or after", bundle: .module))
+        case .between: (false, true, false, .init("is between", bundle: .module), .init("is between", bundle: .module))
         }
     }
 
     public func predicate<Value: Comparable & Codable & Sendable>(from first: Value, through last: Value) -> Predicate<Value> {
-        let (below, within, above) = admitted
+        let (below, within, above, _, _) = traits
         return #Predicate<Value> { (below && $0 < first) || (within && first <= $0 && $0 <= last) || (above && last < $0) }
     }
 }
@@ -161,19 +154,15 @@ private struct TextMatch: StandardPredicateExpression {
 
     func evaluate(_ bindings: PredicateBindings) throws(any Error) -> Bool {
         let value = try subject.evaluate(bindings)
-        let anchoring: String.CompareOptions =
-            switch match.relation {
-            case .contains, .doesNotContain, .isEmpty: []
-            case .startsWith, .equals: .anchored
-            case .endsWith: [.anchored, .backwards]
-            }
-        let found = match.text.isEmpty ? nil : value.range(of: match.text, options: anchoring.union([.caseInsensitive, .diacriticInsensitive]), locale: locale)
+        func find(_ anchoring: String.CompareOptions = []) -> Range<String.Index>? { value.range(of: match.text, options: anchoring.union([.caseInsensitive, .diacriticInsensitive]), locale: locale) }
         return switch match.relation {
         case .isEmpty: value.allSatisfy(\.isWhitespace)
         case _ where match.text.isEmpty: true
-        case .contains, .startsWith, .endsWith: found != nil
-        case .doesNotContain: found == nil
-        case .equals: found == value.startIndex..<value.endIndex
+        case .contains: find() != nil
+        case .doesNotContain: find() == nil
+        case .startsWith: find(.anchored) != nil
+        case .endsWith: find([.anchored, .backwards]) != nil
+        case .equals: find(.anchored) == value.startIndex..<value.endIndex
         }
     }
 }
@@ -202,9 +191,9 @@ extension FilterValue where Self: FixedWidthInteger {
             let (lower, upper) = (number.value.rounded(.up), number.upperValue.rounded(.down))
             let (first, last) = (Self(exactly: lower), Self(exactly: upper))
             return switch (first, last) {
-            case (nil, _) where lower > 0: number.relation.admitted.below ? .true : .false
-            case (_, nil) where upper < 0: number.relation.admitted.above ? .true : .false
-            default: number.relation.predicate(from: first ?? .min, through: last ?? .max)
+            case (nil, _) where lower > 0: number.relation.traits.below ? .true : .false
+            case (_, nil) where upper < 0: number.relation.traits.above ? .true : .false
+            case (let first, let last): number.relation.predicate(from: first ?? .min, through: last ?? .max)
             }
         }
     }
@@ -336,7 +325,7 @@ extension Optional: FilterValue where Wrapped: FilterValue {
             Predicate { value in
                 PredicateExpressions.build_NilCoalesce(
                     lhs: PredicateExpressions.build_flatMap(value) { PredicateExpressions.PredicateEvaluate(predicate: PredicateExpressions.Value(test), input: $0) },
-                    rhs: PredicateExpressions.build_Arg(condition.acceptsMissingValue))
+                    rhs: PredicateExpressions.build_Arg(condition.traits.acceptsMissingValue))
             }
         }
     }

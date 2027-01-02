@@ -173,29 +173,29 @@ extension ViewportLines {
             extent = SIMD2(Float(lens.width), Float(lens.height))
             let axes = view.camera.view_to_world.rows
             let step = lens.size / extent
-            let screen = SIMD2(simd_length(simd_make_float3(axes.0) * step.x), simd_length(simd_make_float3(axes.1) * step.y))
+            let screen = SIMD2(simd.length(simd_make_float3(axes.0) * step.x), simd.length(simd_make_float3(axes.1) * step.y))
             (wide, aside) = (1 + 2 * margin / extent, 2 * reach / (extent * screen))
             try RenderingError.require(wide.isFinite && aside.isFinite && screen.isFinite && spacing.isFinite && spacing > 0, .parameters)
             near = depth.reciprocal == 0 ? min(depth.offset, depth.offset + depth.scale) : 1 / max(depth.offset, depth.offset + depth.scale)
             eye = simd_make_float3(axes.3)
             forward = -simd_make_float3(axes.2)
-            sizes = SIMD4(simd_length(simd_make_float3(rows[0])), simd_length(simd_make_float3(rows[1])), simd_length(simd_make_float3(rows[3])), simd_length(forward))
-            baseline = sizes * simd_length(eye) + SIMD4(1, 1, 0, abs(near))
+            sizes = SIMD4(simd.length(simd_make_float3(rows[0])), simd.length(simd_make_float3(rows[1])), simd.length(simd_make_float3(rows[3])), simd.length(forward))
+            baseline = sizes * simd.length(eye) + SIMD4(1, 1, 0, abs(near))
             self.spacing = spacing
         }
 
         func projected(_ point: SIMD3<Float>) -> SIMD4<Float> {
             let at = clip * SIMD4(point, 1)
-            return SIMD4(at.x, at.y, at.w, simd_dot(point - eye, forward) - near)
+            return SIMD4(at.x, at.y, at.w, simd.dot(point - eye, forward) - near)
         }
 
         func samples(_ first: SIMD4<Float>, _ second: SIMD4<Float>, _ third: SIMD4<Float>? = nil, reach: Float) -> Int {
-            let magnitude = simd_max(simd_abs(first), simd_max(simd_abs(second), simd_abs(third ?? first)))
+            let magnitude = pointwiseMax(simd.abs(first), pointwiseMax(simd.abs(second), simd.abs(third ?? first)))
             let error = (baseline + sizes * reach + magnitude) * Self.rounding
             let saturated = Int(viewport_most_samples)
             func inside(_ point: SIMD4<Float>) -> SIMD4<Float> {
                 let side = (point.z + error.z) * wide + aside
-                let radius = side + error.lowHalf + (simd_abs(point.z * wide) + aside) * Self.rounding
+                let radius = side + error.lowHalf + (simd.abs(point.z * wide) + aside) * Self.rounding
                 return SIMD4(lowHalf: radius - point.lowHalf, highHalf: radius + point.lowHalf)
             }
             func entry(_ start: Float, _ end: Float, _ head: SIMD4<Float>, _ tail: SIMD4<Float>) -> Float {
@@ -207,24 +207,24 @@ extension ViewportLines {
             func projected(_ point: SIMD4<Float>) -> SIMD4<Float> {
                 let depth = point.z - error.z
                 let share: SIMD2<Float> = point.lowHalf / point.z
-                let slack = (error.lowHalf + simd_abs(share) * error.z) / depth
+                let slack = (error.lowHalf + simd.abs(share) * error.z) / depth
                 return depth > 0 ? SIMD4(lowHalf: slack - share, highHalf: slack + share) : SIMD4(repeating: .infinity)
             }
             func edge(_ start: SIMD4<Float>, _ end: SIMD4<Float>) -> SIMD4<Float> {
                 let (head, tail) = third == nil ? (inside(start), inside(end)) : (SIMD4<Float>.zero, SIMD4<Float>.zero)
                 let (from, to) = (entry(start.w, end.w, head, tail), entry(end.w, start.w, tail, head))
-                let outside = max(start.w, end.w) + error.w < 0 || from + to > 1 || simd_max(head, tail).min() < 0
-                return outside ? SIMD4(repeating: -.infinity) : simd_max(projected(simd_mix(start, end, SIMD4(repeating: from))), projected(simd_mix(end, start, SIMD4(repeating: to))))
+                let outside = max(start.w, end.w) + error.w < 0 || from + to > 1 || pointwiseMax(head, tail).min() < 0
+                return outside ? SIMD4(repeating: -.infinity) : pointwiseMax(projected(simd.mix(start, end, t: from)), projected(simd.mix(end, start, t: to)))
             }
             let pair = edge(first, second)
-            let box = third.map { last in simd_max(pair, simd_max(edge(first, last), edge(second, last))) } ?? pair
+            let box = third.map { last in pointwiseMax(pair, pointwiseMax(edge(first, last), edge(second, last))) } ?? pair
             let depth = min(first.z, second.z, third?.z ?? first.z) - error.z
             let visibleDepth = depth > 0 ? depth : near - error.w - error.z
             func covering(_ bounds: SIMD4<Float>) -> Int {
                 let limit = wide + (aside + error.lowHalf + wide * error.z) / visibleDepth
-                let length = simd_min(bounds.lowHalf, limit) + simd_min(bounds.highHalf, limit)
-                let span = simd_max(length + Self.rounding * limit, .zero) * extent / 2
-                let count = (simd_length(span) * (1 + Self.rounding) / spacing).rounded(.up)
+                let length = pointwiseMin(bounds.lowHalf, limit) + pointwiseMin(bounds.highHalf, limit)
+                let span = pointwiseMax(length + Self.rounding * limit, .zero) * extent / 2
+                let count = (simd.length(span) * (1 + Self.rounding) / spacing).rounded(.up)
                 return length.min() < -Self.rounding * limit.max() ? 1 : count < Float(saturated) ? max(1, Int(count)) : saturated
             }
             let finite = first.isFinite && second.isFinite && third?.isFinite != false && error.isFinite
@@ -261,13 +261,13 @@ extension ViewportLines {
         let faces = levels.contains { level in level.field != .attribute || topology.attributes != nil } ? mesh.triangles : 0
         let vertices = edgeCount + faces > 0 ? mesh.vertices : 0
         let axes = mesh.axes
-        let (start, size) = (SIMD3<Float>(body.origin), simd_length(SIMD3(simd_length(axes[0]), simd_length(axes[1]), simd_length(axes[2]))))
-        let offset = simd_length(start)
+        let (start, size) = (SIMD3<Float>(body.origin), simd.length(SIMD3(simd.length(axes[0]), simd.length(axes[1]), simd.length(axes[2]))))
+        let offset = simd.length(start)
         let points = try unsafe mesh.withRows(at: body.positions, count: vertices, of: packed_float3.self) { positions throws(RenderingError) in
             try positions.indices.map { index throws(RenderingError) in
                 let point = SIMD3<Float>(positions[index])
                 let scene = axes * point + start
-                let reach = size * simd_length(point) + offset
+                let reach = size * simd.length(point) + offset
                 try RenderingError.require(scene.isFinite && reach.isFinite, .parameters)
                 return (projected: window.projected(scene), placed: SIMD4(scene, reach))
             }
@@ -299,10 +299,10 @@ extension ViewportLines {
         }
         let planes = levels.filter { level in level.field == .distance }.map { level in
             let origin = SIMD3<Float>(level.plane.origin)
-            let normal = simd_cross(SIMD3<Float>(level.plane.across), SIMD3<Float>(level.plane.up))
+            let normal = simd.cross(SIMD3<Float>(level.plane.across), SIMD3<Float>(level.plane.up))
             let shift = level.cut == 0 ? 0 : tolerance
-            let slope = simd_length(normal) * Window.rounding
-            let slack = simd_length(origin) * slope + shift * Window.rounding
+            let slope = simd.length(normal) * Window.rounding
+            let slack = simd.length(origin) * slope + shift * Window.rounding
             return (level: level, origin: origin, normal: normal, slope: slope, slack: slack, shift: shift)
         }
         let attributes = levels.filter { level in level.field == .attribute }
@@ -313,7 +313,7 @@ extension ViewportLines {
                     let (a, b, c) = (Int(corners[3 * face]), Int(corners[3 * face + 1]), Int(corners[3 * face + 2]))
                     let reach = max(points[a].placed.w, points[b].placed.w, points[c].placed.w)
                     let measured = planes.reduce(cosine) { count, plane in
-                        func value(_ vertex: Int) -> Float { simd_dot(plane.normal, simd_make_float3(points[vertex].placed) - plane.origin) + plane.shift }
+                        func value(_ vertex: Int) -> Float { simd.dot(plane.normal, simd_make_float3(points[vertex].placed) - plane.origin) + plane.shift }
                         let (x, y, z) = (value(a), value(b), value(c))
                         let slack = plane.slack + plane.slope * reach
                         return count + plane.level.crossings(from: min(x, y, z) - slack, to: max(x, y, z) + slack)
@@ -356,7 +356,7 @@ extension ViewportLines {
                 let row = rule.pens
                 return row.indices.lazy.map { index in row[index]?.scaled(across: camera.pixel, of: dimensions) }
             }
-            let reach = try pens.folded(from: SIMD2<Float>.zero) { held, pen throws(RenderingError) in simd_max(held, try pen?.reach(in: extent) ?? .zero) }
+            let reach = try pens.folded(from: SIMD2<Float>.zero) { held, pen throws(RenderingError) in pointwiseMax(held, try pen?.reach(in: extent) ?? .zero) }
             let style = lines.held
             let (margin, wide, spacing) = (max(reach.x + 2, style.margin), max(reach.y, style.reach), viewport_lines.held(lines.spacing / camera.pixel, at: \.spacing))
             let cut = try section.record(seen: view.local, from: camera.origin)

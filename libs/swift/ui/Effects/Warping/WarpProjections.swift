@@ -183,7 +183,7 @@ extension Warp {
             let lens = shading_camera_folding(shading_camera_distortion(k1: Float(k1), k2: Float(k2), p1: Float(p1), p2: Float(p2), k3: Float(k3), k4: Float(k4), fold: 0))
             let key = Fit(lens: SIMD8(lens.k1, lens.k2, lens.p1, lens.p2, lens.k3, lens.k4, Float(zoom), Float(fit)), direction: direction, extent: extent, pixels: frame.pixels)
             let window = frame.budget.caches.windows.value(forKey: key) { window(of: lens, extent: extent, pixels: key.pixels) }
-            let radius = simd_length(extent) / 2
+            let radius = simd.length(extent) / 2
             func projection(center: SIMD2<Float>, scale: SIMD2<Float>, isBent: Bool) -> shading_camera_lens {
                 shading_camera_lens(
                     kind: .rectilinear, width: UInt32(max(1, extent.x.rounded(.up))), height: UInt32(max(1, extent.y.rounded(.up))), center: SIMD2(center.x, -center.y), size: extent / radius * scale,
@@ -199,7 +199,7 @@ extension Warp {
             let fit = Float(min(max(0, fit), 1))
             let base: (center: SIMD2<Float>, scale: SIMD2<Float>) = (.zero, SIMD2(repeating: 1 / zoom))
             func fitted() -> (center: SIMD2<Float>, scale: SIMD2<Float>) {
-                let aspect = extent / simd_length(extent)
+                let aspect = extent / simd.length(extent)
                 func edge(_ normal: SIMD2<Float>) -> Float? {
                     let tangent = SIMD2(normal.y, normal.x)
                     let steps = max(1, normal.x == 0 ? pixels.x : pixels.y)
@@ -208,7 +208,7 @@ extension Warp {
                             let offset = 2 * Float(step) / Float(steps) - 1
                             let point = (normal + offset * tangent) * aspect
                             let place = direction == .distort ? shading_camera_undistorted(lens, point) : shading_camera_distorted(lens, point)
-                            return place.x.isFinite && place.y.isFinite ? min(least, simd_dot(place, normal)) : nil
+                            return place.x.isFinite && place.y.isFinite ? min(least, simd.dot(place, normal)) : nil
                         }
                     }
                 }

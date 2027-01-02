@@ -15,13 +15,13 @@ public enum Direction: String, Hashable, Codable, Sendable, CaseIterable {
     public var axis: LayoutAxis { step.dx == 0 ? .vertical : .horizontal }
     public var rectEdge: CGRectEdge { traits.rectEdge }
 
-    var sign: Int { step.dx + step.dy }
-    var coordinate: KeyPath<CGRect, CGFloat> { traits.coordinate }
-
     var outward: CGAffineTransform {
         let (x, y) = step
         return CGAffineTransform(a: CGFloat(x), b: CGFloat(abs(y)), c: CGFloat(y), d: CGFloat(abs(x)), tx: 0, ty: 0)
     }
+
+    var sign: Int { step.dx + step.dy }
+    var coordinate: KeyPath<CGRect, CGFloat> { traits.coordinate }
 
     private var traits: (step: (dx: Int, dy: Int), opposite: Self, rectEdge: CGRectEdge, coordinate: KeyPath<CGRect, CGFloat>) {
         switch self {
@@ -32,6 +32,7 @@ public enum Direction: String, Hashable, Codable, Sendable, CaseIterable {
         }
     }
 
+    public func distance(from point: CGPoint, to bounds: CGRect) -> CGFloat { (bounds[keyPath: coordinate] - point[keyPath: axis.coordinate]) * CGFloat(sign) }
     public func displacement(_ distance: Double) -> CGVector { CGVector(dx: Double(step.dx) * distance, dy: Double(step.dy) * distance) }
 }
 
@@ -40,26 +41,34 @@ public enum LayoutAxis: String, Hashable, Codable, Sendable, CaseIterable {
     case vertical
 
     public init(splitting rect: CGRect, at cursor: CGPoint? = nil) {
-        let spread: (horizontal: CGFloat, vertical: CGFloat) =
-            cursor.flatMap { point in rect.contains(point) ? point : nil }.map { point in (horizontal: abs(point.x - rect.midX) / rect.width, vertical: abs(point.y - rect.midY) / rect.height) } ?? (
-                horizontal: rect.width, vertical: rect.height
-            )
-        self = spread.horizontal >= spread.vertical ? .horizontal : .vertical
+        let spread =
+            switch cursor {
+            case let point? where rect.contains(point): CGSize(width: abs(point.x - rect.midX) / rect.width, height: abs(point.y - rect.midY) / rect.height)
+            case .some, nil: rect.size
+            }
+        self = spread.width >= spread.height ? .horizontal : .vertical
     }
 
     public var opposite: Self { traits.opposite }
-    public var length: KeyPath<CGSize, CGFloat> { traits.length }
-    public var center: KeyPath<CGRect, CGFloat> { traits.center }
     public var edges: (near: Direction, far: Direction) { traits.edges }
+    public var coordinate: WritableKeyPath<CGPoint, CGFloat> { traits.coordinate }
+    public var length: WritableKeyPath<CGSize, CGFloat> { traits.length }
+    public var delta: WritableKeyPath<CGVector, CGFloat> { traits.delta }
+    public var center: KeyPath<CGRect, CGFloat> { traits.center }
 
-    private var traits: (opposite: Self, length: KeyPath<CGSize, CGFloat>, center: KeyPath<CGRect, CGFloat>, edges: (near: Direction, far: Direction)) {
+    private var traits:
+        (
+            opposite: Self, edges: (near: Direction, far: Direction), coordinate: WritableKeyPath<CGPoint, CGFloat>, length: WritableKeyPath<CGSize, CGFloat>,
+            delta: WritableKeyPath<CGVector, CGFloat>, center: KeyPath<CGRect, CGFloat>
+        )
+    {
         switch self {
-        case .horizontal: (.vertical, \.width, \.midX, (.left, .right))
-        case .vertical: (.horizontal, \.height, \.midY, (.up, .down))
+        case .horizontal: (.vertical, (.left, .right), \.x, \.width, \.dx, \.midX)
+        case .vertical: (.horizontal, (.up, .down), \.y, \.height, \.dy, \.midY)
         }
     }
 
-    func point(_ value: CGFloat) -> CGPoint { self == .horizontal ? CGPoint(x: value, y: 0) : CGPoint(x: 0, y: value) }
+    public func point(_ value: CGFloat, cross: CGFloat = 0) -> CGPoint { self == .horizontal ? CGPoint(x: value, y: cross) : CGPoint(x: cross, y: value) }
 }
 
 public enum DisplayOverlap: Equatable, Sendable {
@@ -71,10 +80,12 @@ public enum DisplayOverlap: Equatable, Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension BinaryFloatingPoint { var positiveFinite: Self? { isFinite && self > 0 ? self : nil } }
+
 extension CGFloat {
-    public func pixelAligned(scale: CGFloat) -> CGFloat {
-        let resolvedScale = scale.isFinite && scale > 0 ? scale : 1
-        let result = (self * resolvedScale).rounded() / resolvedScale
+    public func pixelAligned(scale: CGFloat, rounding rule: FloatingPointRoundingRule = .toNearestOrAwayFromZero) -> CGFloat {
+        let resolvedScale = scale.positiveFinite ?? 1
+        let result = (self * resolvedScale).rounded(rule) / resolvedScale
         return result.isFinite ? result : self
     }
 }
@@ -93,6 +104,7 @@ extension CGVector {
 
 extension CGSize {
     public var isFinite: Bool { width.isFinite && height.isFinite }
+    var nonnegative: Self { Self(width: width.positiveFinite ?? 0, height: height.positiveFinite ?? 0) }
     public var isPositiveFinite: Bool { isFinite && width > 0 && height > 0 }
 
     public func capped(to room: Self?) -> Self { Self(width: min(width, room?.width ?? .infinity), height: min(height, room?.height ?? .infinity)) }
@@ -100,6 +112,7 @@ extension CGSize {
 
 extension CGRect {
     public var isFiniteNonEmpty: Bool { !isEmpty && !isInfinite && origin.isFinite && size.isFinite && minX.isFinite && minY.isFinite && maxX.isFinite && maxY.isFinite }
+    public var finiteNonEmpty: Self? { isFiniteNonEmpty ? self : nil }
 
     var areaMagnitude: (exponent: Int, significand: CGFloat) {
         switch width * height {
@@ -111,7 +124,9 @@ extension CGRect {
         }
     }
 
-    public func flippedTopLeft(in container: CGRect) -> CGRect { CGRect(x: minX - container.minX, y: container.maxY - maxY, width: width, height: height) }
+    public func flipped(in container: CGRect, along axes: Set<LayoutAxis> = [.vertical]) -> CGRect {
+        CGRect(x: axes.contains(.horizontal) ? container.maxX - maxX : minX - container.minX, y: axes.contains(.vertical) ? container.maxY - maxY : minY - container.minY, width: width, height: height)
+    }
 
     public func pixelAligned(scale: CGFloat) -> CGRect {
         let near = CGPoint(x: minX, y: minY).pixelAligned(scale: scale)
@@ -119,14 +134,13 @@ extension CGRect {
         return CGRect(origin: near, size: CGSize(width: max(0, far.x - near.x), height: max(0, far.y - near.y)))
     }
 
-    public func pixelAligned(on display: Display, options: AlignmentOptions = .alignAllEdgesNearest) -> CGRect {
-        let (origin, scale) = (display.bounds.origin, display.effectiveScale)
-        let pixels = CGRect(x: (minX - origin.x) * scale, y: (minY - origin.y) * scale, width: width * scale, height: height * scale)
+    public func pixelAligned(scale: CGSize, origin: CGPoint = .zero, options: AlignmentOptions = [.alignAllEdgesNearest, .alignRectFlipped]) -> CGRect {
+        let transform = CGAffineTransform(scaleX: scale.width, y: scale.height).translatedBy(x: -origin.x, y: -origin.y)
+        let pixels = applying(transform)
         switch pixels {
-        case _ where pixels.isFiniteNonEmpty && scale > 0:
-            let aligned = NSIntegralRectWithOptions(pixels, options.union(.alignRectFlipped))
-            let result = CGRect(x: origin.x + aligned.minX / scale, y: origin.y + aligned.minY / scale, width: aligned.width / scale, height: aligned.height / scale)
-            return result.origin.isFinite && result.size.isFinite ? result : self
+        case _ where scale.isPositiveFinite && pixels.isFiniteNonEmpty:
+            let aligned = NSIntegralRectWithOptions(pixels, options).applying(transform.inverted())
+            return aligned.origin.isFinite && aligned.size.isFinite ? aligned : self
         default: return self
         }
     }
@@ -151,7 +165,7 @@ extension CGRect {
         case source: return self
         default:
             let frame = source.size == destination.size ? offsetBy(dx: destination.minX - source.minX, dy: destination.minY - source.minY) : normalized(in: source).denormalized(in: destination)
-            return frame.isFiniteNonEmpty ? frame : nil
+            return frame.finiteNonEmpty
         }
     }
 
@@ -169,7 +183,7 @@ extension CGRect {
         }
     }
 
-    public func neighbor<ID>(toward direction: Direction, among frames: some Sequence<(id: ID, frame: CGRect)>, minimumTravel: Double = 0.5) -> ID? {
+    public func neighbor<ID>(toward direction: Direction, among frames: some Sequence<(id: ID, frame: CGRect)>, minimumTravel: Double = 0) -> ID? {
         let source = facing(direction)
         return frames.lazy.compactMap { candidate -> (id: ID, distance: CGFloat)? in
             let frame = candidate.frame.facing(direction)
@@ -178,39 +192,18 @@ extension CGRect {
         }.min { lhs, rhs in lhs.distance < rhs.distance }?.id
     }
 
-    public func moved(beyond edge: Direction, of bounds: CGRect, peek: CGFloat, avoiding others: [CGRect] = []) -> CGRect { placement(beyond: edge, of: bounds, avoiding: others) { _ in peek }.frame }
-
-    func placement(beyond edge: Direction, of bounds: CGRect, avoiding others: [CGRect], peek: (Direction) -> CGFloat) -> (edge: Direction, frame: CGRect) {
-        func place(_ side: Direction) -> CGRect {
-            let rect = facing(side)
-            return CGRect(x: bounds.facing(side).maxX - peek(side), y: rect.minY, width: rect.width, height: rect.height).unfacing(side)
+    public func placement(
+        beyond edge: Direction, of bounds: CGRect, avoiding others: [CGRect] = [], fallbackEdges: [Direction] = Direction.allCases, exposing extent: (Direction) -> CGFloat
+    ) -> (edge: Direction, frame: CGRect) {
+        let candidates = chain([edge], fallbackEdges).uniqued().map { side -> (edge: Direction, frame: CGRect, covered: Double) in
+            let shift = side.displacement(bounds.facing(side).maxX - extent(side) - facing(side).minX)
+            let frame = offsetBy(dx: shift.dx, dy: shift.dy)
+            return (side, frame, others.reduce(0.0) { area, other in area + (frame.overlapArea(with: other) ?? 0) })
         }
-        let covered = { (frame: CGRect) in others.reduce(0.0) { area, other in area + (frame.overlapArea(with: other) ?? 0) } }
-        let requested = place(edge)
-        let area = covered(requested)
-        switch area {
-        case 0: return (edge, requested)
-        default:
-            let best = Direction.allCases.lazy.filter { $0 != edge }.reduce((edge: edge, frame: requested, area: area)) { best, side in
-                let frame = place(side)
-                let overlap = covered(frame)
-                return overlap < best.area ? (side, frame, overlap) : best
-            }
-            return (best.edge, best.frame)
-        }
+        return candidates.min { lhs, rhs in lhs.covered < rhs.covered }.map { ($0.edge, $0.frame) } ?? (edge, self)
     }
 
-    public func facing(_ direction: Direction) -> CGRect {
-        switch direction {
-        case _ where isNull: .null
-        case .left: CGRect(x: -maxX, y: minY, width: width, height: height)
-        case .right: standardized
-        case .up: CGRect(x: -maxY, y: minX, width: height, height: width)
-        case .down: CGRect(x: minY, y: minX, width: height, height: width)
-        }
-    }
-
-    public func unfacing(_ direction: Direction) -> CGRect { direction == .up && !isNull ? CGRect(x: minY, y: -maxX, width: height, height: width) : facing(direction) }
+    public func facing(_ direction: Direction) -> CGRect { applying(direction.outward) }
 
     func verticalOverlap(with other: CGRect) -> (shared: CGFloat, shorter: CGFloat) { (min(maxY, other.maxY) - max(minY, other.minY), min(height, other.height)) }
 
@@ -220,14 +213,12 @@ extension CGRect {
     }
 }
 
-extension CGAffineTransform { public static var quartzToAppKit: Self { Self(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: CGDisplayBounds(CGMainDisplayID()).height) } }
+extension CGAffineTransform { public static func verticalFlip(height: CGFloat) -> Self { Self(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: height) } }
 
 extension Collection<CGRect> {
     func gridLines(along axis: LayoutAxis) -> [CGFloat] {
-        switch axis {
-        case .horizontal: Set(chain(lazy.map(\.minX), lazy.map(\.maxX))).sorted()
-        case .vertical: Set(chain(lazy.map(\.minY), lazy.map(\.maxY))).sorted()
-        }
+        let edges = axis.edges
+        return Set(chain(lazy.map { $0[keyPath: edges.near.coordinate] }, lazy.map { $0[keyPath: edges.far.coordinate] })).sorted()
     }
 }
 

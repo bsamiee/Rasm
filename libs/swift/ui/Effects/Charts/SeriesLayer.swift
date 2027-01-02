@@ -267,8 +267,8 @@ extension SeriesLayer.Line {
             place(row).map { start in
                 let next = row + 1 < held.upperBound ? place(row + 1) : nil
                 let way: SIMD2<Float> = next.map { next in next - start } ?? .zero
-                let share: Float = simd_clamp(simd_dot(point - start, way) / max(simd_dot(way, way), .leastNormalMagnitude), 0, 1)
-                return (share < 0.5 || next == nil ? row : row + 1, max(0, Double(simd_distance(point, start + share * way)) - half))
+                let share: Float = simd_clamp(simd.dot(point - start, way) / max(simd.dot(way, way), .leastNormalMagnitude), 0, 1)
+                return (share < 0.5 || next == nil ? row : row + 1, max(0, Double(simd.distance(point, start + share * way)) - half))
             }
         }
         let row = try await pointer.nearest(in: held, nearest)?.sample

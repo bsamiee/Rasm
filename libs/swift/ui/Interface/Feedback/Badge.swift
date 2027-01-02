@@ -30,8 +30,9 @@ public enum BadgeAppearance: Hashable, CaseIterable, Sendable {
     public var miniVerticalScale: CGFloat = 0.5
     public var statusDotCapHeightScale: CGFloat = 0.5
     public var borderWidthMultiplier: CGFloat = 1
-    public var corners: CornerRadii.Tier = .pill
-    public var removalSymbol: String = "xmark"
+    public var corners: CornerRadii.Tier = .capsule
+    public var removalSymbol: SystemSymbol? = nil
+    public var washes: [SolvedColorScheme.Role: SolvedColorScheme.Role] = [.accent: .highlight, .destructive: .destructiveSurface]
     public var glassSurface: SurfaceStyle.Tier? = .control(isInteractive: false)
 
     func resolvedInsets(for controlSize: ControlSize, spacing: SpacingScale) -> (role: Typography.Role, horizontal: CGFloat, vertical: CGFloat) {
@@ -40,7 +41,8 @@ public enum BadgeAppearance: Hashable, CaseIterable, Sendable {
             case .mini: (.caption2, spacing.sm, spacing.xxs * miniVerticalScale)
             case .small: (.caption, spacing.sm, spacing.xxs)
             case .large, .extraLarge: (.callout, spacing.md, spacing.xs)
-            case .regular, _: (.footnote, spacing.sm, spacing.xxs)
+            case .regular: (.footnote, spacing.sm, spacing.xxs)
+            @unknown default: (.footnote, spacing.sm, spacing.xxs)
             }
         return (defaults.role, horizontalInset ?? defaults.horizontal, verticalInset ?? defaults.vertical)
     }
@@ -58,7 +60,9 @@ public struct Badge<Leading: View, Trailing: View>: View {
     private let onRemove: (@MainActor () -> Void)?
     private let leading: Leading
     private let trailing: Trailing
+
     @Environment(\.configuredTheme.badge.removalSymbol) private var removalSymbol
+    @Environment(\.configuredTheme.symbols.close) private var closeSymbol
 
     public var body: some View {
         let hasAccessories = Leading.self != EmptyView.self || Trailing.self != EmptyView.self || onRemove != nil
@@ -69,7 +73,7 @@ public struct Badge<Leading: View, Trailing: View>: View {
             leading
             title.accessibilityLabel(label).accessibilityValue(accessibilityStatus ?? Text(verbatim: ""), isEnabled: accessibilityStatus != nil).accessibilityAddTraits(isSelected ? .isSelected : [])
             trailing
-            onRemove.map { remove in IconButton(removeLabel, icon: .system(removalSymbol), action: remove).fontWeight(.semibold).imageScale(.small) }
+            onRemove.map { remove in IconButton(removeLabel, icon: .artwork(.symbol(removalSymbol ?? closeSymbol)), action: remove).fontWeight(.semibold).imageScale(.small) }
         }.accessibilityElement(children: hasAccessories ? .contain : .combine)
     }
 }
@@ -86,15 +90,6 @@ extension Badge {
 }
 
 extension Badge where Leading == EmptyView, Trailing == EmptyView {
-    public init(
-        _ title: LocalizedStringResource, tone: SolvedColorScheme.Role = .secondary, tint: AdaptiveColor? = nil, appearance: BadgeAppearance = .subtle, showsStatusDot: Bool = false,
-        isSelected: Bool = false, accessibilityStatus: LocalizedStringResource? = nil, onRemove: (@MainActor () -> Void)? = nil
-    ) {
-        self.init(
-            Text(title), tone: tone, tint: tint, appearance: appearance, showsStatusDot: showsStatusDot, isSelected: isSelected, accessibilityStatus: accessibilityStatus.map { Text($0) },
-            onRemove: onRemove)
-    }
-
     public init(count: Int, maximum: Int = 99, tone: SolvedColorScheme.Role = .accent, tint: AdaptiveColor? = nil, appearance: BadgeAppearance = .filled) {
         let (shown, cap) = (max(0, count), max(1, maximum))
         let full = Text(shown, format: .number)
@@ -139,12 +134,7 @@ private struct BadgeSurface<Content: View>: View {
         let shape = theme.surfaceShape(badgeMetrics.corners)
         let color = tint ?? colors[tone]
         let preferred = tint ?? colors[tone == .secondary ? .primary : tone]
-        let wash: SolvedColorScheme.Role =
-            switch tone {
-            case .accent: .highlight
-            case .destructive: .destructiveSurface
-            default: .disabledSurface
-            }
+        let wash = badgeMetrics.washes[tone] ?? .disabledSurface
         let metrics = badgeMetrics.resolvedInsets(for: controlSize, spacing: spacing)
         let mark = max(pixelLength, (fonts.opticalCapHeight(for: metrics.role, in: fontContext) * badgeMetrics.statusDotCapHeightScale).rounded(toPixel: pixelLength))
         let style: (fill: AdaptiveColor?, glass: SurfaceStyle.Tier?, ink: AdaptiveColor, border: AdaptiveColor, drawsBorder: Bool) =

@@ -3,12 +3,11 @@ internal import Darwin
 internal import Encoding
 internal import MachO.dyld
 package import SchedulingLayout
-
-private import struct os.OSAllocatedUnfairLock
+internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@safe package struct NativeLibrary: Sendable {
+@safe package final class NativeLibrary: Sendable {
     @safe private final class Image {
         @unsafe private let handle: UnsafeMutableRawPointer
 
@@ -27,7 +26,14 @@ private import struct os.OSAllocatedUnfairLock
         }
     }
 
-    @unsafe private let provider: OSAllocatedUnfairLock<(image: Image, base: UnsafeRawPointer)>
+    @unsafe private struct Loaded {
+        let image: Image
+        let base: UnsafeRawPointer
+    }
+
+    @unsafe private let owner: Mutex<Loaded>
+
+    @unsafe private init(_ source: sending Loaded) { unsafe owner = Mutex(source) }
 
     @unsafe package static func interface<Verifier: Sendable, Reader: Sendable, Table: Sendable>(
         _ prefix: String, for resource: RenderingError.Resource, in paths: [String?], verifier: Verifier.Type, reader: Reader.Type, verify: (Verifier) -> scheduling_status, read: (Reader) -> Table
@@ -55,29 +61,42 @@ private import struct os.OSAllocatedUnfairLock
     @unsafe package static func resolve<Function: Sendable>(
         _ name: String, as type: Function.Type, in path: String?, for resource: RenderingError.Resource, keepLoaded: Bool = false
     ) throws(RenderingError) -> (library: NativeLibrary, function: Function)? {
-        @unsafe func lookup(_ candidate: Image?, matching expected: UnsafeMutableRawPointer? = nil) throws(RenderingError) -> (NativeLibrary, Function) {
+        switch try unsafe lookup(name, in: path, for: resource, keepLoaded: keepLoaded) {
+        case nil: return nil
+        case (let loaded, let address)?:
+            let function = unsafe unsafeBitCast(address, to: type)
+            return unsafe (NativeLibrary(loaded), function)
+        }
+    }
+
+    @unsafe private static func lookup(
+        _ name: String, in path: String?, for resource: RenderingError.Resource, keepLoaded: Bool
+    ) throws(RenderingError) -> (loaded: Loaded, address: UnsafeMutableRawPointer)? {
+        let source: (Image?, UnsafeMutableRawPointer?)?
+        switch path {
+        case let path?: unsafe source = (Image(path, keepLoaded: keepLoaded), nil)
+        case nil:
+            let process = try unsafe RenderingError.require(Image(nil, mode: RTLD_LAZY), or: .unavailable(resource))
+            defer { extendLifetime(process) }
+            unsafe source = process.symbol(name).map { address in unsafe (provider(of: address, keepLoaded: keepLoaded), address) }
+        }
+        switch unsafe source {
+        case nil: return nil
+        case (let candidate, let expected)?:
             let image = try RenderingError.require(candidate, or: .unavailable(resource))
             let address = try unsafe RenderingError.require(image.symbol(name), or: .functionNotFound([name]))
             try unsafe RenderingError.require(expected == nil || address == expected, .functionNotFound([name]))
             let base = try unsafe RenderingError.require(Self.base(of: address), or: .functionNotFound([name]))
-            return unsafe (Self(provider: OSAllocatedUnfairLock(uncheckedState: (image, base))), unsafeBitCast(address, to: type))
-        }
-
-        switch path {
-        case let path?: return try unsafe lookup(Image(path, keepLoaded: keepLoaded))
-        case nil:
-            let process = try unsafe RenderingError.require(Image(nil, mode: RTLD_LAZY), or: .unavailable(resource))
-            defer { extendLifetime(process) }
-            return try unsafe process.symbol(name).map { address throws(RenderingError) in try unsafe lookup(provider(of: address, keepLoaded: keepLoaded), matching: address) }
+            return unsafe (Loaded(image: image, base: base), address)
         }
     }
 
     @unsafe package func function<Function: Sendable>(_ name: String, as type: Function.Type) -> Function? {
-        let (image, base) = unsafe provider.withLockUnchecked { unsafe $0 }
-        defer { extendLifetime(image) }
-        return switch unsafe image.symbol(name) {
-        case let address? where unsafe Self.base(of: address) == base: unsafe unsafeBitCast(address, to: type)
-        default: nil
+        unsafe owner.withLock { held in
+            switch unsafe held.image.symbol(name) {
+            case let address? where unsafe Self.base(of: address) == held.base: unsafe unsafeBitCast(address, to: type)
+            default: nil
+            }
         }
     }
 

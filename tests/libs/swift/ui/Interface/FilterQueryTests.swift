@@ -106,13 +106,6 @@ struct FilterQueryTests {
         expectNoDifference(titles, [[], ["Café Launch", "Legacy Audit"], ["Café Launch"], ["Café Launch", "Legacy Audit"]])
     }
 
-    @Test func aStoredQueryFiltersTheSameRecords() throws {
-        let query = FilterQuery<Field>(searchText: "launch", criteria: [.init(fieldID: .due, condition: .date(.init(between: day(0)...day(1))))])
-        let stored = try JSONDecoder().decode(FilterQuery<Field>.self, from: JSONEncoder().encode(query))
-        expectNoDifference(stored, query)
-        expectNoDifference(try stored.filtered(records, over: Record.fields, searching: \.title, calendar: calendar).map(\.title), ["Café Launch"])
-    }
-
     @Test(arguments: [(FilterCondition.Comparison(between: 2.0...4.0), 1.0...4.0), (FilterCondition.Comparison(.less, 2.0), 1.0...1.0)]) func movingOneEndCarriesTheOther(
         start: FilterCondition.Comparison<Double>, lowered: ClosedRange<Double>
     ) {

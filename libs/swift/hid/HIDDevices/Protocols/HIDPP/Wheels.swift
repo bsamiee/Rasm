@@ -1,13 +1,11 @@
-private import Encoding
+public import Encoding
 internal import Foundation
 private import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 extension HIDPP {
-    public struct Wheel: ModeSwitchable {
-        static let featureID: UInt16 = 0x2121
-
+    public struct Wheel: ModeReading {
         public enum Layout: Sendable {
             case vertical
             case twoAxis
@@ -39,7 +37,7 @@ extension HIDPP {
             var fields: [FieldChange] { FieldChange.requested([.wheelDiversion: diverted, .highResolution: highResolution, .wheelInversion: inverted]) }
         }
 
-        static let switches: [(field: Field, offset: Int, bit: UInt8)] = [(.wheelDiversion, 0, 1), (.highResolution, 0, 2), (.wheelInversion, 0, 4)]
+        static let flags: [(field: Field, offset: Int, bit: UInt8)] = [(.wheelDiversion, 0, 1), (.highResolution, 0, 2), (.wheelInversion, 0, 4)]
 
         public let reading: Reading
         public let capabilities: Reading
@@ -60,20 +58,12 @@ extension HIDPP {
 
         func supports(_ field: Field) -> Bool { field == .wheelInversion ? supportsInversion : field != .highResolution || multiplier != 0 }
 
-        func reread(on turn: HIDConnection.Turn) async throws(DeviceError) -> Self { try await turn.wheel(layout) }
+        func reread(on transaction: HIDConnection.Transaction) async throws(DeviceError) -> Self { try await transaction.wheel(layout) }
     }
 
-    public struct Thumbwheel: ModeSwitchable {
-        static let featureID: UInt16 = 0x2150
-
+    public struct Thumbwheel: ModeReading {
         public struct Movement: Sendable {
-            public enum Phase: Equatable, Sendable {
-                case inactive
-                case start
-                case active
-                case stop
-                case unknown(UInt8)
-            }
+            public enum Phase: UInt8, Sendable { case inactive, start, active, stop }
 
             let report: HIDReport
             let flags: UInt8
@@ -82,15 +72,7 @@ extension HIDPP {
             public var rotation: Int16 { Int16(bitPattern: report.word(at: Frame.headerLength)) }
             public var ticks: UInt16 { report.word(at: Frame.headerLength + 2) }
             public var elapsed: Duration? { flags & 1 != 0 && microsecondsPerTick > 0 ? .microseconds(Int64(ticks) * Int64(microsecondsPerTick)) : nil }
-            public var phase: Phase {
-                switch report[Frame.headerLength + 4] {
-                case 0: .inactive
-                case 1: .start
-                case 2: .active
-                case 3: .stop
-                case let value: .unknown(value)
-                }
-            }
+            public var phase: OpenEnum<Phase> { OpenEnum(rawValue: report[Frame.headerLength + 4]) }
             public var touch: Bool? { reported(2) }
             public var proximity: Bool? { reported(4) }
             public var tap: Bool? { reported(8) }
@@ -105,7 +87,7 @@ extension HIDPP {
             var fields: [FieldChange] { FieldChange.requested([.thumbwheelDiversion: diverted, .thumbwheelInversion: inverted]) }
         }
 
-        static let switches: [(field: Field, offset: Int, bit: UInt8)] = [(.thumbwheelDiversion, 0, 1), (.thumbwheelInversion, 1, 1)]
+        static let flags: [(field: Field, offset: Int, bit: UInt8)] = [(.thumbwheelDiversion, 0, 1), (.thumbwheelInversion, 1, 1)]
 
         public let reading: Reading
         public let capabilities: Reading
@@ -122,20 +104,20 @@ extension HIDPP {
 
         var mode: [UInt8] { [reading[0], reading[1] & 1, 0] }
 
-        func reread(on turn: HIDConnection.Turn) async throws(DeviceError) -> Self { try await turn.thumbwheel() }
+        func reread(on transaction: HIDConnection.Transaction) async throws(DeviceError) -> Self { try await transaction.thumbwheel() }
     }
 
     public struct SmartShift: FeatureReading {
-        public enum Mode: UInt8, Sendable {
+        public enum Mode: UInt8, CaseIterable, Codable, Sendable {
             case freeSpin = 1
             case ratchet = 2
         }
 
-        public enum Threshold: Equatable, Sendable {
+        public enum Threshold: Codable, Hashable, Sendable {
             case quarterTurnsPerSecond(UInt8)
             case never
 
-            init?(_ value: UInt8) {
+            public init?(rawValue value: UInt8) {
                 switch value {
                 case 0: return nil
                 case .max: self = .never
@@ -164,71 +146,64 @@ extension HIDPP {
         public let capabilities: Reading?
 
         public var mode: Mode? { Mode(rawValue: reading[0]) }
-        public var active: Threshold? { Threshold(reading[1]) }
-        public var stored: Threshold? { Threshold(capabilities?[1] ?? reading[2]) }
+        public var active: Threshold? { Threshold(rawValue: reading[1]) }
+        public var stored: Threshold? { Threshold(rawValue: capabilities?[1] ?? reading[2]) }
         public var flags: UInt8? { capabilities?[0] }
-        public var torque: UInt8? { capabilities.map { _ in reading[2] } }
-        public var defaultTorque: UInt8? { capabilities?[2] }
-        public var maximumGramForce: UInt8? { capabilities?[3] }
+        public var torqueRange: ClosedRange<UInt8>? {
+            switch flags {
+            case let flags? where flags & 1 != 0: 1...100
+            case .some, nil: nil
+            }
+        }
+        public var torque: UInt8? { torqueRange.map { _ in reading[2] } }
+        public var defaultTorque: UInt8? { torqueRange.flatMap { _ in capabilities?[2] } }
+        public var maximumGramForce: UInt8? { torqueRange.flatMap { _ in capabilities?[3] } }
 
-        func reread(on turn: HIDConnection.Turn) async throws(DeviceError) -> Self { try await turn.smartShift() }
+        func reread(on transaction: HIDConnection.Transaction) async throws(DeviceError) -> Self { try await transaction.smartShift() }
 
         fileprivate func accepts(_ change: Change) -> Bool {
             let thresholds = [change.active, change.stored].compactMap(\.self)
-            let hasTorque = (flags ?? 0) & 1 != 0
-            return (change.stored == nil || capabilities == nil) && thresholds.allSatisfy { $0.encoded != nil } && (change.torque.map { hasTorque && (1...100).contains($0) } ?? true)
+            return (change.stored == nil || capabilities == nil) && thresholds.allSatisfy { $0.encoded != nil } && (change.torque.map { torqueRange?.contains($0) == true } ?? true)
         }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension HIDPP.Device {
-    public func wheel(layout: HIDPP.Wheel.Layout = .vertical, until deadline: ContinuousClock.Instant) async throws(DeviceError) -> HIDPP.Wheel {
-        try await turn(until: deadline) { turn async throws(DeviceError) in try await turn.wheel(layout) }
-    }
+extension HIDPP {
+    public static func highResolutionWheel(layout: Wheel.Layout = .vertical) -> Query<Wheel> { Query { transaction async throws(DeviceError) in try await transaction.wheel(layout) } }
 
-    public func setWheel(
-        _ change: HIDPP.Wheel.Change, expecting wheel: HIDPP.Wheel, until deadline: ContinuousClock.Instant
-    ) async throws(DeviceError) -> HIDConnection.Edit<HIDPP.Wheel, HIDPP.Wheel.Change> { try await set(change, change.fields, expecting: wheel, until: deadline) }
+    public static let wheelMode = Setting<Wheel, Wheel.Change>(fields: { $0.fields })
 
-    public func thumbwheel(until deadline: ContinuousClock.Instant) async throws(DeviceError) -> HIDPP.Thumbwheel {
-        try await turn(until: deadline) { turn async throws(DeviceError) in try await turn.thumbwheel() }
-    }
+    public static let thumbwheel = Query<Thumbwheel> { transaction async throws(DeviceError) in try await transaction.thumbwheel() }
 
-    public func setThumbwheel(
-        _ change: HIDPP.Thumbwheel.Change, expecting wheel: HIDPP.Thumbwheel, until deadline: ContinuousClock.Instant
-    ) async throws(DeviceError) -> HIDConnection.Edit<HIDPP.Thumbwheel, HIDPP.Thumbwheel.Change> { try await set(change, change.fields, expecting: wheel, until: deadline) }
+    public static let thumbwheelMode = Setting<Thumbwheel, Thumbwheel.Change>(fields: { $0.fields })
 
-    public func smartShift(until deadline: ContinuousClock.Instant) async throws(DeviceError) -> HIDPP.SmartShift {
-        try await turn(until: deadline) { turn async throws(DeviceError) in try await turn.smartShift() }
-    }
+    public static let smartShift = Query<SmartShift> { transaction async throws(DeviceError) in try await transaction.smartShift() }
 
-    public func setSmartShift(
-        _ change: HIDPP.SmartShift.Change, expecting shift: HIDPP.SmartShift, until deadline: ContinuousClock.Instant
-    ) async throws(DeviceError) -> HIDConnection.Edit<HIDPP.SmartShift, HIDPP.SmartShift.Change> {
-        try await connection.edit(change, of: target, expecting: shift, until: deadline) { live, _ throws(DeviceError) in
+    public static let smartShiftSettings = Setting<SmartShift, SmartShift.Change> { shift, change in
+        { live, _ throws(DeviceError) in
             let (mode, active) = (try live.difference(change.mode, expecting: shift) { $0.mode }, try live.difference(change.active, expecting: shift) { $0.active })
             let (stored, torque) = (try live.difference(change.stored, expecting: shift) { $0.stored }, try live.difference(change.torque, expecting: shift) { $0.torque })
             try DeviceError.require(live.accepts(change), .unsupportedReport)
             let bytes = [mode?.rawValue, active?.encoded, live.capabilities == nil ? stored?.encoded : torque]
-            let affected: [HIDPP.Field?] = [mode.map { _ in .mode }, (active ?? stored).map { _ in .threshold }, stored.map { _ in .storedThreshold }, torque.map { _ in .torque }]
+            let affected: [Field?] = [mode.map { _ in .mode }, (active ?? stored).map { _ in .threshold }, stored.map { _ in .storedThreshold }, torque.map { _ in .torque }]
             let fields = affected.compactMap(\.self)
             return fields.isEmpty ? [] : [live.reading.feature.write(live.capabilities == nil ? 1 : 2, bytes.map { $0 ?? 0 }, fields: fields)]
         }
     }
 }
 
-extension HIDConnection.Turn {
+extension HIDConnection.Transaction {
     fileprivate func wheel(_ layout: HIDPP.Wheel.Layout) async throws(DeviceError) -> HIDPP.Wheel {
-        let (capabilities, reading) = try await settings(require(HIDPP.Wheel.featureID))
+        let (capabilities, reading) = try await settings(require(.hiResWheel))
         try directory(target) { $0.wheel = layout }
         let ratchet = await outcome(when: capabilities[1] & 4 != 0) { () async throws(DeviceError) in try await query(capabilities.feature, 3)[0] & 1 }
         return HIDPP.Wheel(reading: reading, capabilities: capabilities, layout: layout, ratchetSwitch: ratchet)
     }
 
     fileprivate func thumbwheel() async throws(DeviceError) -> HIDPP.Thumbwheel {
-        let (capabilities, reading) = try await settings(require(HIDPP.Thumbwheel.featureID), minimum: .long)
+        let (capabilities, reading) = try await settings(require(.thumbWheel), minimum: .long)
         let wheel = HIDPP.Thumbwheel(reading: reading, capabilities: capabilities)
         try DeviceError.require(reading[0] <= 1, .malformed(reading.report.wireBytes, offset: HIDPP.Frame.headerLength))
         try directory(target) { $0.thumbwheel = wheel }
@@ -236,11 +211,11 @@ extension HIDConnection.Turn {
     }
 
     fileprivate func smartShift() async throws(DeviceError) -> HIDPP.SmartShift {
-        switch try await feature(0x2111) {
+        switch try await feature(HIDPP.Feature.ID.smartShiftEnhanced.rawValue) {
         case let enhanced?:
             let (capabilities, reading) = try await settings(enhanced, minimum: .long)
             return HIDPP.SmartShift(reading: reading, capabilities: capabilities)
-        case nil: return HIDPP.SmartShift(reading: try await query(0x2110), capabilities: nil)
+        case nil: return HIDPP.SmartShift(reading: try await query(.smartShift), capabilities: nil)
         }
     }
 }

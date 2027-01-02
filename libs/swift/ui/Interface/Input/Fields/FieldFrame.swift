@@ -1,4 +1,5 @@
 internal import AppKit
+private import CasePathsCore
 internal import Color
 public import CoreFoundation
 public import Foundation
@@ -30,15 +31,16 @@ public struct SearchField<Suggestions: View>: View {
 
     private let recents: Binding<RecentSearches>?
     private let clearsOnEscape: Bool
-    private let suggestions: Suggestions?
+    private let suggestions: Suggestions
 
     @Environment(\.theme) private var theme
 
     @FocusState private var isFocused: Bool
 
-    public init(_ prompt: LocalizedStringResource? = nil, text: Binding<String>, recents: Binding<RecentSearches>? = nil, clearsOnEscape: Bool = true, @ContentBuilder suggestions: () -> Suggestions) {
-        (self.prompt, _text, self.recents, self.clearsOnEscape, self.suggestions) = (prompt ?? .search, text, recents, clearsOnEscape, suggestions())
-    }
+    public init(
+        _ prompt: LocalizedStringResource? = nil, text: Binding<String>, recents: Binding<RecentSearches>? = nil, clearsOnEscape: Bool = true,
+        @ContentBuilder suggestions: () -> Suggestions = { EmptyView() }
+    ) { (self.prompt, _text, self.recents, self.clearsOnEscape, self.suggestions) = (prompt ?? .search, text, recents, clearsOnEscape, suggestions()) }
 
     public var body: some View {
         SearchLocaleReader { locale in
@@ -57,22 +59,13 @@ public struct SearchField<Suggestions: View>: View {
                 let field = TextField(text: $text, prompt: Text(prompt)) { Text(prompt) }.textFieldStyle(.plain).focused($isFocused).accessibilityAddTraits(.isSearchField).onSubmit(record).onChange(
                     of: isFocused, record
                 ).onExitCommand(perform: clearsOnEscape && !text.isEmpty ? clear : nil)
-                switch suggestions {
-                case let suggestions?: field.textInputSuggestions { suggestions }
-                case nil: field
-                }
+                field.textInputSuggestions { suggestions }
                 FieldClearButton(LocalizedStringResource.clearSearch, isVisible: !text.isEmpty) {
                     clear()
                     isFocused = true
                 }
             }.motionAnimation(.micro, value: text.isEmpty).fieldFrame()
         }
-    }
-}
-
-extension SearchField where Suggestions == Never {
-    public init(_ prompt: LocalizedStringResource? = nil, text: Binding<String>, recents: Binding<RecentSearches>? = nil, clearsOnEscape: Bool = true) {
-        (self.prompt, _text, self.recents, self.clearsOnEscape, suggestions) = (prompt ?? .search, text, recents, clearsOnEscape, nil)
     }
 }
 
@@ -97,6 +90,7 @@ struct FieldCaption: ViewModifier {
 }
 
 struct FieldClearButton: View {
+    @Environment(\.theme.symbols) private var symbols
     private let label: LocalizedStringResource
     private let isVisible: Bool
     private let action: @MainActor () -> Void
@@ -105,7 +99,9 @@ struct FieldClearButton: View {
 
     init(_ label: LocalizedStringResource, isVisible: Bool = true, action: @escaping @MainActor () -> Void) { (self.label, self.isVisible, self.action) = (label, isVisible, action) }
 
-    var body: some View { isVisible ? IconButton(Text(label), icon: .system("xmark.circle.fill"), action: action).imageScale(.small).foregroundStyle(.theme(.muted)).padding(.vertical, -inset) : nil }
+    var body: some View {
+        isVisible ? IconButton(Text(label), icon: .artwork(.symbol(symbols.clear)), action: action).imageScale(.small).foregroundStyle(.theme(.muted)).padding(.vertical, -inset) : nil
+    }
 }
 
 private struct FieldFrame: ViewModifier {
@@ -127,18 +123,12 @@ private struct FieldFrame: ViewModifier {
         let chrome = chrome ?? inheritedChrome
         let shape = theme.surfaceShape(theme.field.corners)
         let focused = isFocused || isActive
-        let border: (role: SolvedColorScheme.Role, width: CGFloat) =
-            switch (chrome, validation.role) {
-            case (.plain, _), (.glass, nil): (.borderSubtle, 0)
-            case (.glass, let role?), (.outlined, let role?), (.inset, let role?): (role, theme.controls.validationBorderMultiplier)
-            case (.outlined, nil): (.border, 1)
-            case (.inset, nil): (.borderSubtle, 1)
-            }
+        let border = chrome.border(for: validation.role, validationWidth: theme.controls.validationBorderMultiplier)
 
         let field = content.focused($isFocused).focusEffectDisabled().font(font ?? theme.typography.body).foregroundStyle(.theme(isEnabled ? .primary : .disabled)).padding(
             .horizontal, theme.field.horizontalInset ?? theme.spacing.sm
         ).padding(.vertical, theme.controls.fieldVerticalInset)
-        filled(field, chrome: chrome, isFocused: focused, in: shape).focusVisibleRing(isFocused: focused && chrome != .glass, in: shape, alwaysVisible: true).hairlineBorder(
+        filled(field, chrome: chrome, isFocused: focused, in: shape).focusVisibleRing(isFocused: focused && chrome.showsFocusRing, in: shape, alwaysVisible: true).hairlineBorder(
             .theme(border.role), in: shape, widthMultiplier: border.width
         ).interactiveControl(validation: validation.status, pointerStyle: pointerStyle, in: shape).anchorPreference(key: EditingRegionKey.self, value: .bounds) { isFocused ? $0 : nil }.modifier(
             FieldCaption())
@@ -160,6 +150,19 @@ private struct FieldFrame: ViewModifier {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension FieldChrome {
+    var showsFocusRing: Bool { self != .glass }
+
+    func border(for role: SolvedColorScheme.Role?, validationWidth: CGFloat) -> (role: SolvedColorScheme.Role, width: CGFloat) {
+        switch (self, role) {
+        case (.plain, _), (.glass, nil): (.borderSubtle, 0)
+        case (.glass, let role?), (.outlined, let role?), (.inset, let role?): (role, validationWidth)
+        case (.outlined, nil): (.border, 1)
+        case (.inset, nil): (.borderSubtle, 1)
+        }
+    }
+}
+
 extension EnvironmentValues { @Entry public var fieldChrome: FieldChrome = .glass }
 
 extension FocusState.Binding {
@@ -171,13 +174,9 @@ extension FocusState.Binding {
 extension KeyEquivalent {
     package static let backspace = Self("\u{7F}")
 
-    func listOffset(with modifiers: EventModifiers) -> Int? {
-        switch (self, modifiers.isDisjoint(with: [.shift, .control, .option, .command])) {
-        case (.upArrow, true): -1
-        case (.downArrow, true): 1
-        default: nil
-        }
-    }
+    func listOffset(with modifiers: EventModifiers) -> Int? { modifiers.isDisjoint(with: [.shift, .control, .option, .command]) ? Self.offsets[self] : nil }
+
+    private static let offsets: [Self: Int] = [.upArrow: -1, .downArrow: 1]
 }
 
 extension TextFieldStyle where Self == FramedTextFieldStyle { public static var framed: Self { Self() } }

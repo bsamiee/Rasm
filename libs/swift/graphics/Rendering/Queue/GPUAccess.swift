@@ -1,4 +1,3 @@
-private import Dispatch
 internal import Encoding
 internal import Synchronization
 
@@ -46,14 +45,9 @@ package final class GPUAccess: Sendable {
 struct Scheduler: Sendable {
     static let system = {
         let start = SuspendingClock.now
-        return Self(
-            elapsed: { start.duration(to: .now) },
-            after: { delay, action in
-                let nanoseconds = Int(clamping: delay.attoseconds / Duration.nanoseconds(1).attoseconds)
-                DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + .nanoseconds(nanoseconds), execute: action)
-            })
+        return Self(elapsed: { start.duration(to: .now) }, after: nil)
     }()
 
     let elapsed: @Sendable () -> Duration
-    let after: @Sendable (Duration, @escaping @Sendable () -> Void) -> Void
+    let after: (@Sendable (Duration, @escaping @Sendable () -> Void) -> Void)?
 }

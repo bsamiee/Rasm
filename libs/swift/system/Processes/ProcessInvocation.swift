@@ -7,6 +7,10 @@ public import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+extension Dictionary where Key == Environment.Key, Value == String {
+    public func excluding(prefixes: [String]) -> Self { prefixes.isEmpty ? self : filter { key, _ in !prefixes.contains(where: key.rawValue.hasPrefix) } }
+}
+
 extension ProcessInstance {
     public struct Invocation: Equatable, Sendable {
         public let arguments: [String]

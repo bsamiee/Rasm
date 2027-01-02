@@ -33,12 +33,10 @@ public import SwiftUI
 
 extension NotchIslandShape { public var layoutDirectionBehavior: LayoutDirectionBehavior { .fixed } }
 
-public struct NotchFadeMask: View {
+private struct NotchFade: View {
     @Environment(\.theme.surface.notch.fade) private var fade
 
-    public init() {}
-
-    public var body: some View { LinearGradient(gradient: fade, startPoint: .top, endPoint: .bottom) }
+    var body: some View { LinearGradient(gradient: fade, startPoint: .top, endPoint: .bottom) }
 }
 
 struct NotchIsland<Content: View>: View {
@@ -53,7 +51,7 @@ struct NotchIsland<Content: View>: View {
 
     private var animation: Animation? {
         let resolved = SurfaceTransitionConfiguration.resolved(for: motionPolicy, scale: motion, configuration: transition)
-        let duration = behavior.stage == .closed ? resolved.closeDuration : resolved.openDuration
+        let (duration, _, _) = resolved.course(of: behavior.stage == .closed ? .closing : .opening)
         return motionPolicy == .system && duration > 0 ? .timingCurve(resolved.curve, duration: duration) : nil
     }
 
@@ -70,12 +68,12 @@ struct NotchIsland<Content: View>: View {
         let (scene, stage, message) = (behavior.scene, behavior.stage, self.message)
         let (datum, shape) = (scene.datum, scene.shape(in: stage))
         let frame = scene.frame(in: stage)
-        let region = frame.flippedTopLeft(in: datum)
+        let region = frame.flipped(in: datum)
         let radii = RectangleCornerRadii(bottomLeading: scene.style.bottomCornerRadius, bottomTrailing: scene.style.bottomCornerRadius)
         let drawn = Group(subviews: content.environment(\.layoutDirection, direction).containerCornerRadii(radii)) { parts in
             ZStack(alignment: .topLeading) {
                 NotchShadow(scene: scene, shape: shape).frame(width: region.width, height: region.height).offset(x: region.minX, y: region.minY).opacity(stage == .closed ? 0 : 1)
-                ForEach(NotchSlot.companions, id: \.self) { slot in companion(slot, parts, scene.frame(of: slot, in: stage, around: frame)?.flippedTopLeft(in: datum)) }
+                ForEach(NotchSlot.accessories, id: \.self) { slot in accessory(slot, parts, scene.frame(of: slot, in: stage, around: frame)?.flipped(in: datum)) }
                 island(parts, scene, stage, message, frame).frame(width: region.width, height: region.height, alignment: .topLeading).clipShape(shape).contentShape(shape).background {
                     Color.clear.contentShape(shape).gesture(TapGesture().onEnded { behavior.click() }, isEnabled: stage != .open)
                 }.surface(.notch(isExpanded: stage == .open), in: shape).offset(x: region.minX, y: region.minY)
@@ -84,18 +82,15 @@ struct NotchIsland<Content: View>: View {
         let animated = drawn.reachable(behavior.isDrawn).animation(animation, value: stage).animation(animation, value: region)
         let settling = animated.transaction(value: scene) { transaction in transaction.addAnimationCompletion(criteria: .removed) { behavior.settle(scene) } }
         settling.offset(x: datum.minX - behavior.envelope.minX, y: behavior.envelope.maxY - datum.maxY).environment(\.layoutDirection, .leftToRight).onChange(of: message?.id) {
-            switch message {
-            case .some: ()
-            case nil: behavior.peek(nil)
-            }
+            behavior.peek(message.flatMap { _ in behavior.scene.peek })
         }
     }
 
     private func island(_ parts: SubviewsCollection, _ scene: NotchScene, _ stage: NotchStage, _ message: Overlay.Presentation?, _ frame: CGRect) -> some View {
         ZStack(alignment: .topLeading) {
             ForEach([NotchSlot.leading, .trailing], id: \.self) { slot in part(slot, parts, scene, stage, from: frame) }
-            openBody(parts, scene, stage, scene.frame(in: .open).flippedTopLeft(in: frame))
-            message.map { message in peek(message, scene, stage, scene.frame(in: .peeking).flippedTopLeft(in: frame)) }
+            openBody(parts, scene, stage, scene.frame(in: .open).flipped(in: frame))
+            message.map { message in peek(message, scene, stage, scene.frame(in: .peeking).flipped(in: frame)) }
         }
     }
 
@@ -128,7 +123,7 @@ struct NotchIsland<Content: View>: View {
             ).transition(.opacity)
     }
 
-    private func companion(_ slot: NotchSlot, _ parts: SubviewsCollection, _ frame: CGRect?) -> some View {
+    private func accessory(_ slot: NotchSlot, _ parts: SubviewsCollection, _ frame: CGRect?) -> some View {
         let height = behavior.scene.sizes[slot]?.height ?? 0
         return HStack(spacing: 0) { views(slot, parts) }.fixedSize().onGeometryChange(for: CGSize.self, of: \.size) { behavior.measure($0, of: slot) }.scaleEffect(
             height > 0 ? (frame?.height ?? height) / height : 1, anchor: .topLeading
@@ -155,7 +150,7 @@ private struct NotchShadow: View {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension View {
-    public func notchFadeMask() -> some View { mask { NotchFadeMask() } }
+    public func notchFadeMask() -> some View { mask { NotchFade() } }
 
     fileprivate func reachable(_ isReachable: Bool) -> some View { opacity(isReachable ? 1 : 0).disabled(!isReachable).allowsHitTesting(isReachable).accessibilityHidden(!isReachable) }
 }

@@ -1,3 +1,5 @@
+private import Algorithms
+internal import CasePaths
 internal import Concurrency
 internal import CoreHID
 private import Encoding
@@ -5,15 +7,6 @@ internal import Foundation
 internal import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-extension HIDPP {
-    public struct Reply: Equatable, Sendable {
-        public let feature: Feature
-        public let function: UInt8
-        public let softwareID: UInt8
-        public let refusal: UInt8?
-    }
-}
 
 extension HIDConnection {
     struct Origin: Sendable {
@@ -24,20 +17,18 @@ extension HIDConnection {
         let registryID: UInt64?
 
         init(_ connection: HIDConnection, _ descriptor: Descriptor) {
-            (self.connection, vendor, product) = (connection.id, descriptor.vendorID, descriptor.productID)
-            serial = descriptor.serialNumber.flatMap { $0.isEmpty ? nil : $0 }
+            (self.connection, vendor, product) = (connection.id, descriptor.identity.vendorID, descriptor.identity.productID)
+            serial = descriptor.identity.serialNumber.flatMap { $0.isEmpty ? nil : $0 }
             registryID = descriptor.registryID
         }
 
-        func overlaps(_ other: Self) -> Bool {
-            connection == other.connection
-                || (vendor == nil || other.vendor == nil || vendor == other.vendor) && (product == nil || other.product == nil || product == other.product)
-                    && (serial == nil || other.serial == nil || serial == other.serial)
-        }
+        func overlaps(_ other: Self) -> Bool { connection == other.connection || agrees(with: other, whenUnknown: true) }
 
-        func identifies(_ other: Self) -> Bool {
-            connection == other.connection || registryID != nil && registryID == other.registryID && overlaps(other)
-                || vendor != nil && product != nil && serial != nil && vendor == other.vendor && product == other.product && serial == other.serial
+        func identifies(_ other: Self) -> Bool { connection == other.connection || registryID != nil && registryID == other.registryID && overlaps(other) || agrees(with: other, whenUnknown: false) }
+
+        private func agrees(with other: Self, whenUnknown isAccepted: Bool) -> Bool {
+            func match<Field: Equatable>(_ own: Field?, _ theirs: Field?) -> Bool { own == nil || theirs == nil ? isAccepted : own == theirs }
+            return match(vendor, other.vendor) && match(product, other.product) && match(serial, other.serial)
         }
     }
 
@@ -52,11 +43,20 @@ extension HIDConnection {
             case control
         }
 
-        enum Use: Sendable {
+        @CasePathable enum Use: Sendable {
             case wait
             case get(after: Duration)
             case sample
             case observe(Path)
+
+            var routing: (path: Path, required: Bool) {
+                switch self {
+                case .get: (.control, true)
+                case .wait: (.interrupt, true)
+                case .sample: (.interrupt, false)
+                case .observe(let path): (path, false)
+                }
+            }
         }
 
         static let unknown = [Self(use: .observe(.control)), Self(use: .observe(.interrupt))]
@@ -66,24 +66,13 @@ extension HIDConnection {
         var selection: [HIDReport.Reply] = []
         var isComplete: @Sendable (HIDReport) -> Bool = { _ in true }
 
-        var path: Path {
-            switch use {
-            case .get: .control
-            case .observe(let path): path
-            case .wait, .sample: .interrupt
-            }
-        }
+        var path: Path { use.routing.path }
 
-        var delay: Duration? { if case .get(let delay) = use { delay } else { nil } }
-        var isSample: Bool { if case .sample = use { true } else { false } }
+        var delay: Duration? { use[case: \.get] }
+        var isSample: Bool { use.is(\.sample) }
         var awaitsInput: Bool { isSample || isRequired && path == .interrupt }
 
-        var isRequired: Bool {
-            switch use {
-            case .wait, .get: true
-            case .sample, .observe: false
-            }
-        }
+        var isRequired: Bool { use.routing.required }
 
         var isSingle: Bool { !alternatives.isEmpty && alternatives.allSatisfy(\.isFramed) }
         var routes: Set<Route> { alternatives.isEmpty ? [.any(path)] : Set(alternatives.lazy.map { Route.frame(path, $0.id, $0.length) }) }
@@ -98,15 +87,17 @@ extension HIDConnection {
         }
 
         func outcome(_ report: HIDReport) -> Result<HIDReport, DeviceError> {
-            let isRefusal = alternatives.first { $0.matches(report) }?.isRefusal == true
-            let isSelected = selection.isEmpty || selection.contains { !$0.isRefusal && $0.matches(report) }
-            return isRefusal ? .failure(.refused(report)) : isSelected ? .success(report) : .failure(.unexpectedReply(report))
+            let isSelected = selection.isEmpty || selection.contains { $0.role == .response && $0.matches(report) }
+            return switch alternatives.first(where: { $0.matches(report) })?.role {
+            case .error?: .failure(.refused(report))
+            case .response?, nil: isSelected ? .success(report) : .failure(.unexpectedReply(report))
+            }
         }
 
         func selecting(_ replies: [HIDReport.Reply]) throws(DeviceError) -> Self {
             let isPermitted = replies.allSatisfy { reply in
                 let matches = alternatives.lazy.filter { $0.intersects(reply) }
-                return !matches.isEmpty && matches.allSatisfy { $0.isRefusal == reply.isRefusal }
+                return !matches.isEmpty && matches.allSatisfy { $0.role == reply.role }
             }
             try DeviceError.require(alternatives.isEmpty || isSingle && isPermitted, .ambiguousReply)
             return alternatives.isEmpty ? Self(use: .wait, alternatives: replies) : Self(use: .wait, alternatives: alternatives, selection: replies, isComplete: isComplete)
@@ -117,10 +108,14 @@ extension HIDConnection {
         let target: Target
         let deadline: ContinuousClock.Instant
         let answer = Deferred<(report: HIDReport, event: Event?), DeviceError>()
+
+        fileprivate func settle(_ outcome: Result<HIDReport, DeviceError>, in event: Event) {
+            answer.resolve(with: event.receivedAt < deadline ? outcome.map { report in (report, event) } : .failure(.deadline))
+        }
     }
 
     struct Reservation: Identifiable, Sendable {
-        enum Delivery: Sendable {
+        @CasePathable enum Delivery: Sendable {
             case active(Exchange)
             case unanswered
             case repeated
@@ -131,42 +126,17 @@ extension HIDConnection {
         let target: Target
         let expectation: Expectation
         let delivery: Delivery
+        var admission: UInt64 = 0
 
-        var exchange: Exchange? { if case .active(let exchange) = delivery { exchange } else { nil } }
+        var exchange: Exchange? { delivery[case: \.active] }
 
-        func receive(_ report: HIDReport, in event: Event) {
-            switch exchange {
-            case let exchange?: exchange.answer.resolve(with: event.receivedAt < exchange.deadline ? expectation.outcome(report).map { ($0, event) } : .failure(.deadline))
-            case nil: ()
-            }
-        }
+        func receive(_ report: HIDReport, in event: Event) { exchange?.settle(expectation.outcome(report), in: event) }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Dictionary where Key == HIDConnection.Route, Value == [UUID: HIDConnection.Reservation] {
-    func unmatchedReply(_ report: HIDReport, from origin: HIDConnection.Origin, target: HIDConnection.Target?, directory: HIDPP.Directory?) -> HIDPP.Reply? {
-        switch (target, directory) {
-        case (let target?, let directory?) where !directory.version.isLegacy && directory.version.protocolNumber >= 2 && HIDPP.isMessage(report):
-            let refusal = report[2] == 0xFF
-            let prefix = HIDPP.Frame.headerLength + (refusal ? 1 : 0)
-            let (index, command) = (report[prefix - 2], report[prefix - 1])
-            let softwareID = command & 0x0F
-            switch index {
-            case 0x80...0x83, 0x8F, 0xFF: return nil
-            case _ where softwareID == 0 || self[.any(.interrupt)]?.values.contains(where: { $0.origin.overlaps(origin) }) == true: return nil
-            default:
-                let feature = index == 0 ? HIDPP.Feature.root(target) : directory.byIndex[index]
-                let local = self[.frame(.interrupt, report.id, report.wireBytes.count)]?.values.contains { record in
-                    record.origin.overlaps(origin) && record.expectation.alternatives.contains { $0.matches(report, prefix: prefix) }
-                }
-                return local == true ? nil : feature.map { HIDPP.Reply(feature: $0, function: command >> 4, softwareID: softwareID, refusal: refusal ? report[prefix] : nil) }
-            }
-        default: return nil
-        }
-    }
-
     func blocks(_ next: HIDConnection.Expectation, from origin: HIDConnection.Origin) -> Bool {
         let routes = next.alternatives.isEmpty ? Set(keys) : next.routes.union([.any(next.path)])
         return routes.contains { route in
@@ -182,48 +152,44 @@ extension Dictionary where Key == HIDConnection.Route, Value == [UUID: HIDConnec
         return { latest in (!all || snapshot.count == latest.count) && snapshot.allSatisfy { route, ids in ids == latest[route]?.keys } }
     }
 
-    mutating func reserve(_ records: [HIDConnection.Reservation]) { records.forEach { record in record.expectation.routes.forEach { self[$0, default: [:]][record.id] = record } } }
+    mutating func reserve(_ records: [HIDConnection.Reservation], at admission: UInt64) {
+        records.forEach { record in
+            var admitted = record
+            admitted.admission = admission
+            record.expectation.routes.forEach { self[$0, default: [:]][record.id] = admitted }
+        }
+    }
 
     mutating func finish(_ records: [HIDConnection.Reservation], refused: Bool) {
         records.forEach { record in
             let next = record.expectation
             let bucket = self[next.firstRoute]
-            switch bucket?[record.id] {
-            case nil: ()
-            case .some where refused || next.isSample: remove(record)
-            case .some:
-                let previous = bucket?.values.first { $0.exchange == nil && $0.origin.identifies(record.origin) && $0.expectation.repeats(next) }
-                let id =
-                    previous.map { previous in
-                        remove(record)
-                        remove(previous)
-                        return UUID()
-                    } ?? record.id
-                reserve([.init(id: id, origin: record.origin, target: record.target, expectation: next.observation, delivery: previous == nil ? .unanswered : .repeated)])
-            }
+            let held = bucket?[record.id]
+            let isObserved = held != nil && !refused && !next.isSample
+            let previous = isObserved ? bucket?.values.first { $0.exchange == nil && $0.origin.identifies(record.origin) && $0.expectation.repeats(next) } : nil
+            let (id, delivery): (UUID, HIDConnection.Reservation.Delivery) = previous == nil ? (record.id, .unanswered) : (UUID(), .repeated)
+            [held, previous].compacted().forEach { entry in remove(entry) }
+            reserve(isObserved ? [.init(id: id, origin: record.origin, target: record.target, expectation: next.observation, delivery: delivery)] : [], at: held?.admission ?? record.admission)
         }
     }
 
     func candidate(for report: HIDReport, on path: HIDConnection.Expectation.Path, from origin: HIDConnection.Origin) -> HIDConnection.Reservation? {
-        switch self[.frame(path, report.id, report.wireBytes.count)] {
-        case let frame? where self[.any(path)]?.values.contains(where: { $0.origin.overlaps(origin) }) != true:
-            var iterator = frame.values.lazy.filter { $0.origin.overlaps(origin) && $0.expectation.accepts(report) }.makeIterator()
-            switch iterator.next() {
-            case let first? where first.origin.identifies(origin) && iterator.next() == nil: return first.exchange == nil || first.origin.connection == origin.connection ? first : nil
-            default: return nil
-            }
-        default: return nil
+        let blocked = self[.any(path)]?.values.contains { $0.origin.overlaps(origin) } == true
+        let frame = self[.frame(path, report.id, report.wireBytes.count)]
+        var matches = frame?.values.lazy.filter { $0.origin.overlaps(origin) && $0.expectation.accepts(report) }.makeIterator()
+        switch matches?.next() {
+        case let entry? where !blocked && entry.origin.identifies(origin) && matches?.next() == nil && (entry.exchange == nil || entry.origin.connection == origin.connection): return entry
+        case .some, nil: return nil
         }
     }
 
     mutating func settle(_ candidate: HIDConnection.Reservation?) -> HIDConnection.Reservation? {
         let current = candidate.flatMap { self[$0.expectation.firstRoute]?[$0.id] }
-        switch (current?.delivery, current) {
-        case (.repeated?, _): return nil
-        case (_, let record?) where record.expectation.isSingle:
+        switch current {
+        case let record? where !record.delivery.is(\.repeated) && record.expectation.isSingle:
             remove(record)
             return record
-        default: return nil
+        case .some, nil: return nil
         }
     }
 

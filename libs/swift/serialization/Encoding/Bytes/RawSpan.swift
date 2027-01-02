@@ -1,5 +1,12 @@
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension FixedWidthInteger where Self: ConvertibleToBytes {
+    package func bytes(_ order: ByteOrder) -> [UInt8] {
+        let ascending = (0..<MemoryLayout<Self>.size).map { index in UInt8(truncatingIfNeeded: self >> (index * UInt8.bitWidth)) }
+        return order == .bigEndian ? ascending.reversed() : ascending
+    }
+}
+
 extension RawSpan {
     public func loadUnaligned<Value: ConvertibleFromBytes>(fromByteOffset offset: Int?, as type: Value.Type) -> Value? { read(at: offset) { load(fromByteOffset: $0, as: type) } }
 

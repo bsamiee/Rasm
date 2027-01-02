@@ -1,3 +1,4 @@
+private import CasePathsCore
 internal import Color
 public import SwiftUI
 

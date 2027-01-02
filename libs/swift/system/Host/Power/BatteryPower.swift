@@ -1,43 +1,25 @@
 public import Foundation
 internal import IOKit.pwr_mgt
+private import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct BatteryPower: Equatable, Sendable {
-    public enum Location: Hashable, Sendable {
-        case unspecified
-        case left
-        case right
-        case other(Int)
+    @MemberwiseInit(.public) public struct Location: RawRepresentable, Hashable, Sendable {
+        public static let unspecified = Self(rawValue: 0)
+        public static let left = Self(rawValue: Int(kIOPMPSLocationLeft))
+        public static let right = Self(rawValue: Int(kIOPMPSLocationRight))
 
-        fileprivate init(_ value: Int) {
-            self =
-                switch value {
-                case 0: .unspecified
-                case Int(kIOPMPSLocationLeft): .left
-                case Int(kIOPMPSLocationRight): .right
-                default: .other(value)
-                }
-        }
+        public let rawValue: Int
     }
 
-    public enum ChargeStatus: Hashable, Sendable {
-        case tooHot
-        case tooCold
-        case tooHotOrCold
-        case temperatureGradient
-        case other(String)
+    @MemberwiseInit(.public) public struct ChargeStatus: RawRepresentable, Hashable, Sendable {
+        public static let tooHot = Self(rawValue: kIOPMBatteryChargeStatusTooHot)
+        public static let tooCold = Self(rawValue: kIOPMBatteryChargeStatusTooCold)
+        public static let tooHotOrCold = Self(rawValue: kIOPMBatteryChargeStatusTooHotOrCold)
+        public static let temperatureGradient = Self(rawValue: kIOPMBatteryChargeStatusGradient)
 
-        fileprivate init(_ value: String) {
-            self =
-                switch value {
-                case kIOPMBatteryChargeStatusTooHot: .tooHot
-                case kIOPMBatteryChargeStatusTooCold: .tooCold
-                case kIOPMBatteryChargeStatusTooHotOrCold: .tooHotOrCold
-                case kIOPMBatteryChargeStatusGradient: .temperatureGradient
-                default: .other(value)
-                }
-        }
+        public let rawValue: String
     }
 
     private static let service = "AppleSmartBattery"
@@ -75,7 +57,7 @@ public struct BatteryPower: Equatable, Sendable {
     public let adapter: PowerSources.Adapter?
     public let issues: [HostError]
 
-    public var batteryIntake: Measurement<UnitPower>? {
+    public var instantaneousPower: Measurement<UnitPower>? {
         voltage.flatMap { voltage in amperage.map { current in Measurement(value: voltage.value * current.value, unit: .microwatts).converted(to: .watts) } }
     }
 }
@@ -87,7 +69,7 @@ extension BatteryPower {
         manufacturer = fields.read(kIOPMPSManufacturerKey)
         manufacturerSerialNumber = fields.read(kIOPMPSSerialKey)
         model = fields.read(kIOPMPSModelKey)
-        location = fields.read(kIOPMPSLocationKey, as: Location.init)
+        location = fields.read(kIOPMPSLocationKey, as: Location.init(rawValue:))
         isInstalled = fields.read(kIOPMPSBatteryInstalledKey)
         isCharging = fields.read(kIOPMPSIsChargingKey)
         isFullyCharged = fields.read(kIOPMFullyChargedKey)
@@ -96,7 +78,7 @@ extension BatteryPower {
         isAtWarningLevel = fields.read(kIOPMPSAtWarnLevelKey)
         isAtCriticalLevel = fields.read(kIOPMPSAtCriticalLevelKey)
         isCapacityEstimated = fields.read(kIOPMPSCapacityEstimatedKey)
-        chargeStatus = fields.read(kIOPMPSBatteryChargeStatusKey, as: ChargeStatus.init)
+        chargeStatus = fields.read(kIOPMPSBatteryChargeStatusKey, as: ChargeStatus.init(rawValue:))
         health = fields.read(kIOPMPSBatteryHealthKey, name: PowerSources.Health.init(_:), code: PowerSources.Health.init(code:))
         errorCondition = fields.read(kIOPMPSErrorConditionKey)
         cycleCount = fields.count(kIOPMPSCycleCountKey)

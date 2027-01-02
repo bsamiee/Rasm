@@ -21,7 +21,7 @@ public import SwiftUI
     public var tableSurface: SurfaceStyle.Tier? = .opaque()
     public var codeBlockHeader: Visibility = .automatic
     public var codeBlockChrome: Visibility = .automatic
-    public var foldSymbol = "chevron.forward"
+    public var foldSymbol: SystemSymbol?
     public var assistance: Binding<TextAssistance>?
     public var completions: (triggers: Set<Character>, words: @MainActor (_ word: String, _ text: String, _ offset: Int) -> [String])?
     public var files: (@MainActor ([URL]) -> String?)?
@@ -40,48 +40,33 @@ public enum EditorHeight: Hashable, Sendable {
 }
 
 @MemberwiseInit(.public) public struct EditorMetrics: Hashable, Sendable {
-    public static let standard = Self()
-
     public var richTextMinimumHeight: CGFloat = 100
     public var richTextFloorHeight: CGFloat = 48
-    public var commandButtonWidth: CGFloat = 22
-    public var commandButtonHeight: CGFloat = 20
-    public var textContainerHorizontalInset: CGFloat = 4
-    public var textContainerVerticalInset: CGFloat = 6
+    public var commandButtonSize: CGSize = CGSize(width: 22, height: 20)
+    public var textContainerInset: CGSize = CGSize(width: 4, height: 6)
     public var gutterMinimumWidth: CGFloat = 30
     public var gutterHorizontalPadding: CGFloat = 12
     public var gutterDiffMarkerWidth: CGFloat = 2
     public var gutterBreakpointDiameter: CGFloat = 6
     public var gutterDiagnosticSize: CGFloat = 10
     public var diagnosticMarks: [CodeDiagnostic.Severity: CodeGutterMark.Shape] = [
-        .note: .symbol("info.circle.fill"), .warning: .symbol("exclamationmark.triangle.fill"), .error: .symbol("xmark.octagon.fill")
+        .note: .symbol(.init("info.circle.fill")), .warning: .symbol(.init("exclamationmark.triangle.fill")), .error: .symbol(.init("xmark.octagon.fill"))
     ]
     public var diagnosticUnderline: NSUnderlineStyle = [.thick, .patternDot]
+    public var unorderedListMarker: Character = "•"
     public var blockquoteBarWidth: CGFloat = 2
     public var headingRoles: [Typography.Role] = [.title, .title2, .title3, .headline]
-
-    public var textContainerInset: CGSize { CGSize(width: textContainerHorizontalInset, height: textContainerVerticalInset) }
 
     func heading(_ level: Int) -> Typography.Role { headingRoles.dropFirst(max(1, level) - 1).first ?? headingRoles.last ?? .body }
 }
 
 @MemberwiseInit(.public) public struct TextAssistance: Hashable, Sendable {
-    public static let prose = Self(substitutesQuotes: false, substitutesDashes: false)
+    public enum Feature: CaseIterable, Hashable, Sendable { case spellingCorrection, textReplacement, smartQuotes, smartDashes, spelling, grammar, completion, smartInsertDelete, links, data }
 
-    public static let source = Self(
-        correctsSpelling: false, replacesText: false, substitutesQuotes: false, substitutesDashes: false, checksSpelling: false, checksGrammar: false, completes: false, spacesPastedWords: false,
-        writingTools: .none, rewritesAsPlainText: true)
+    public static let prose = Self(features: [.spellingCorrection, .textReplacement, .spelling, .grammar, .completion, .smartInsertDelete])
+    public static let source = Self(features: [], writingTools: .none, rewritesAsPlainText: true)
 
-    public var correctsSpelling = true
-    public var replacesText = true
-    public var substitutesQuotes = true
-    public var substitutesDashes = true
-    public var checksSpelling = true
-    public var checksGrammar = true
-    public var completes = true
-    public var spacesPastedWords = true
-    public var detectsLinks = false
-    public var detectsData = false
+    public var features: Set<Feature> = Set(Feature.allCases).subtracting([.links, .data])
     public var writingTools: NSWritingToolsBehavior = .default
     public var rewritesAsPlainText = false
 }
@@ -90,5 +75,5 @@ public enum EditorHeight: Hashable, Sendable {
 
 extension EnvironmentValues {
     @Entry public var editorBehavior = EditorBehavior()
-    @Entry public var editorMetrics: EditorMetrics = .standard
+    @Entry public var editorMetrics = EditorMetrics()
 }

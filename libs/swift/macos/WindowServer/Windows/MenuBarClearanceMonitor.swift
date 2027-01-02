@@ -7,6 +7,7 @@ public import CoreGraphics
 public import Desktop
 internal import Encoding
 public import IdentifiedCollections
+internal import MacOSSPI
 public import Processes
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -14,9 +15,9 @@ public import Processes
 public final class MenuBarClearanceMonitor: Sendable {
     private let connection: ServerConnection
     private let messagingTimeout: Duration?
-    private let maximumStatusItemWidthFraction: Double
+    private let maximumStatusItemWidthFraction: Double?
 
-    public init(connection: ServerConnection, messagingTimeout: Duration? = nil, maximumStatusItemWidthFraction: Double = 0.5) {
+    public init(connection: ServerConnection, messagingTimeout: Duration? = nil, maximumStatusItemWidthFraction: Double? = nil) {
         (self.connection, self.maximumStatusItemWidthFraction) = (connection, maximumStatusItemWidthFraction)
         self.messagingTimeout = messagingTimeout.map { max(ContinuousClock().minimumResolution, $0) }
     }
@@ -27,7 +28,7 @@ public final class MenuBarClearanceMonitor: Sendable {
     }
 
     public func updates(
-        every interval: Duration = .seconds(3), settling delay: Duration = .milliseconds(50), clock: some Clock<Duration> = ContinuousClock()
+        menusOf owner: pid_t? = nil, every interval: Duration, settling delay: Duration = .zero, clock: some Clock<Duration> = ContinuousClock()
     ) throws(WindowServerError) -> some AsyncSequence<[MenuBarClearance], WindowServerError> & Sendable {
         let displays = try WindowServerError.catching { try Display.reconfigurations() }
         let fronts = try connection.notifications(for: [.activeSpaceChanged, .frontmostApplicationChanged]).map { _ in () }
@@ -35,7 +36,7 @@ public final class MenuBarClearanceMonitor: Sendable {
             let sampled = await MainActor.run { Display.observedScreens().map { (screens: $0, active: NSWorkspace.shared.menuBarOwningApplication) } }
             switch sampled {
             case (let screens, let active)?:
-                let values = await Result { () async throws(WindowServerError) in try await measure(screens.displays, or: active) }
+                let values = await Result { () async throws(WindowServerError) in try await measure(screens.displays, menusOf: owner, or: active) }
                 return screens.observation.isCurrent ? (screens.displays.map(\.configuration), values) : nil
             case nil: return nil
             }
@@ -59,13 +60,7 @@ public final class MenuBarClearanceMonitor: Sendable {
     private func measure(_ displays: [Display], menusOf owner: pid_t? = nil, or active: NSRunningApplication?) async throws(WindowServerError) -> [MenuBarClearance] {
         let occupied: (menus: [CGRect], statusItems: [CGRect]) = try await displays.isEmpty ? ([], []) : occupancy(menusOf: owner, or: active)
         return displays.sorted { lhs, rhs in lhs.id < rhs.id }.map { display in
-            let bar = display.bounds.divided(atDistance: max(0, display.usableBounds.minY - display.bounds.minY), from: .minYEdge).slice
-            let limit = bar.width * maximumStatusItemWidthFraction
-            let (menus, items) = (occupied.menus.filter(bar.intersects), occupied.statusItems.filter { item in item.width < limit && bar.intersects(item) })
-            let (left, right) = (menus.map(\.maxX).max() ?? bar.minX, items.map(\.minX).min() ?? bar.maxX)
-            return MenuBarClearance(
-                displayID: display.id, displayBounds: display.bounds, menuBarHeight: bar.height, leftOccupiedMaxX: min(bar.maxX, left), rightOccupiedMinX: max(bar.minX, right),
-                notch: display.notch.map { notch in notch.minX..<notch.maxX })
+            display.menuBarClearance(menus: occupied.menus, statusItems: occupied.statusItems, maximumStatusItemWidthFraction: maximumStatusItemWidthFraction)
         }
     }
 
@@ -87,8 +82,8 @@ public final class MenuBarClearanceMonitor: Sendable {
             case (nil, let active?): try WindowServerError.catching { try connection.accessibility.application(active) }
             case (nil, nil): throw WindowServerError.unanswered
             }
-        let bar = try await WindowServerError.require(WindowServerError.catching { try await application.menuBar(priority: .low, timeout: messagingTimeout) }, or: .unanswered)
-        return try await WindowServerError.require(WindowServerError.catching { try await bar.children(priority: .low, timeout: messagingTimeout) }, or: .unanswered)
+        let bar = try await WindowServerError.require(WindowServerError.catching { try await application.requesting(priority: .low, timeout: messagingTimeout).menuBar() }, or: .unanswered)
+        return try await WindowServerError.require(WindowServerError.catching { try await bar.children() }, or: .unanswered)
     }
 }
 
@@ -110,27 +105,27 @@ extension IdentifiedArray where ID == CGWindowID, Element == WindowRecord {
 }
 
 extension ServerConnection {
-    public func statusItems(priority: AccessibilityClient.Priority = .medium, timeout: Duration? = nil) async throws(WindowServerError) -> [pid_t: StatusItems] {
+    public func statusItems(priority: TaskPriority = .medium, timeout: Duration? = nil) async throws(WindowServerError) -> [pid_t: StatusItems] {
         await statusItems(in: try windows(reading: []).menuBarWindows, priority: priority, timeout: timeout)
     }
 
-    public func statusItems(in menuBarWindows: [pid_t: Set<CGWindowID>], priority: AccessibilityClient.Priority = .medium, timeout: Duration? = nil) async -> [pid_t: StatusItems] {
+    public func statusItems(in menuBarWindows: [pid_t: Set<CGWindowID>], priority: TaskPriority = .medium, timeout: Duration? = nil) async -> [pid_t: StatusItems] {
         let replies = await menuBarWindows.concurrentMap(maxConcurrent: max(1, accessibility.policy.maxConcurrentRequests)) { [self] host async in
             (host.key, await statusItems(of: host.key, in: host.value, priority: priority, timeout: timeout))
         }
         return Dictionary(uniqueKeysWithValues: replies)
     }
 
-    private func statusItems(of pid: pid_t, in requested: Set<CGWindowID>, priority: AccessibilityClient.Priority, timeout: Duration?) async -> StatusItems {
+    private func statusItems(of pid: pid_t, in requested: Set<CGWindowID>, priority: TaskPriority, timeout: Duration?) async -> StatusItems {
         do throws(AccessibilityError) {
-            let application = try accessibility.application(pid: pid)
-            let windows = await application.menuElements(.windows, priority: priority, timeout: timeout)
+            let application = try accessibility.application(pid: pid).requesting(priority: priority, timeout: timeout)
+            let windows = await application.menuElements(.windows)
             let samples = await windows.elements.concurrentMap(maxConcurrent: max(1, accessibility.policy.maxConcurrentRequests)) {
                 window async -> (id: CGWindowID?, items: [Element], failure: WindowServerError?) in
                 do throws(AccessibilityError) {
-                    let id = try await window.access(priority: priority, timeout: timeout) { raw throws(AccessibilityError) in try raw.associatedWindow() }
+                    let id = try await window.access { raw throws(AccessibilityError) in try raw.associatedWindow() }
                     let isRequested = id.map(requested.contains) == true
-                    let children: (elements: [Element], failure: WindowServerError?) = await isRequested ? window.menuElements(.children, priority: priority, timeout: timeout) : ([], nil)
+                    let children: (elements: [Element], failure: WindowServerError?) = await isRequested ? window.menuElements(.children) : ([], nil)
                     return (isRequested ? id : nil, children.elements, children.failure)
                 } catch { return (nil, [], WindowServerError(error)) }
             }
@@ -138,13 +133,13 @@ extension ServerConnection {
             let failures = [windows.failure] + samples.map(\.failure)
             let failure = WindowServerError(failures) ?? (isMissing ? WindowServerError.unanswered : nil)
             return StatusItems(host: try application.receiver(), elements: samples.flatMap(\.items), failure: failure)
-        } catch { return StatusItems(host: nil, elements: [], failure: WindowServerError(error.cause)) }
+        } catch { return StatusItems(host: nil, elements: [], failure: WindowServerError(error)) }
     }
 }
 
 extension Element {
-    fileprivate func menuElements(_ name: NSAccessibility.Attribute, priority: AccessibilityClient.Priority, timeout: Duration?) async -> (elements: [Element], failure: WindowServerError?) {
-        do throws(AccessibilityError) { return try await snapshot(.init(attributes: [name]), priority: priority, timeout: timeout).menuElements } catch { return ([], WindowServerError(error)) }
+    fileprivate func menuElements(_ name: NSAccessibility.Attribute) async -> (elements: [Element], failure: WindowServerError?) {
+        do throws(AccessibilityError) { return try await snapshot(.init(attributes: [name])).menuElements } catch { return ([], WindowServerError(error)) }
     }
 }
 

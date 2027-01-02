@@ -3,11 +3,33 @@ public import CoreGraphics
 internal import Foundation
 internal import MemberwiseInit
 internal import Observation
+internal import OrderedCollections
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @MainActor @Observable public final class Tablet {
-    private struct Exit<Subject>: NotificationCenter.MainActorMessage { let device: Int? }
+    enum Proximity {
+        case entering(Tool)
+        case exiting(Tool)
+    }
+
+    @MainActor final class ExitObservation {
+        private weak var tablet: Tablet?
+        private let device: Int
+        private let id = UUID()
+
+        fileprivate init(_ tablet: Tablet, device: Int, perform: @escaping @MainActor () -> Void) {
+            (self.tablet, self.device) = (tablet, device)
+            tablet.exits[device, default: [:]][id] = perform
+        }
+
+        isolated deinit {
+            tablet?.exits[device]?[id] = nil
+            tablet?.exits[device] = tablet?.exits[device].flatMap { $0.isEmpty ? nil : $0 }
+        }
+    }
+
+    @ObservationIgnored private var exits: [Int: OrderedDictionary<UUID, @MainActor () -> Void>] = [:]
 
     @MemberwiseInit(.public) public struct Tool: Hashable, Sendable {
         public let deviceType: NSEvent.PointingDeviceType
@@ -40,26 +62,26 @@ internal import Observation
         }
     }
 
-    func receive(_ tool: Tool, of device: Int, isEntering: Bool) {
-        switch (isEntering, tools[device]?.matches(tool)) {
-        case (false, false): return
-        case (true, false), (false, _):
-            tools[device] = isEntering ? tool : nil
-            NotificationCenter.default.post(Exit<Tablet>(device: device), subject: self)
-        case (true, _): tools[device] = tool
-        }
+    func receive(_ proximity: Proximity, of device: Int) {
+        let current = tools[device]
+        let (next, listeners): (Tool?, OrderedDictionary<UUID, @MainActor () -> Void>?) =
+            switch proximity {
+            case .entering(let tool): (tool, current?.matches(tool) == false ? exits[device] : nil)
+            case .exiting(let tool) where current?.matches(tool) == false: (current, nil)
+            case .exiting: (nil, exits[device])
+            }
+        tools[device] = next
+        listeners?.keys.forEach { exits[device]?[$0]?() }
     }
 
-    func onExit(of device: Int, perform: @escaping @MainActor () -> Void) -> NotificationCenter.ObservationToken {
-        NotificationCenter.default.addObserver(of: self, for: Exit<Tablet>.self) { exit in (exit.device == nil || exit.device == device ? perform : nil)?() }
-    }
+    func onExit(of device: Int, perform: @escaping @MainActor () -> Void) -> ExitObservation { ExitObservation(self, device: device, perform: perform) }
 
     private func listen() {
         monitor = EventMonitor.local(matching: .tabletProximity) { [weak self] event in
-            self?.receive(
-                Tool(
-                    deviceType: event.pointingDeviceType, capabilityMask: event.capabilityMask, uniqueID: event.uniqueID == 0 ? nil : event.uniqueID, pointingDeviceID: event.pointingDeviceID,
-                    systemTabletID: event.systemTabletID), of: event.deviceID, isEntering: event.isEnteringProximity)
+            let tool = Tool(
+                deviceType: event.pointingDeviceType, capabilityMask: event.capabilityMask, uniqueID: event.uniqueID == 0 ? nil : event.uniqueID, pointingDeviceID: event.pointingDeviceID,
+                systemTabletID: event.systemTabletID)
+            self?.receive(event.isEnteringProximity ? .entering(tool) : .exiting(tool), of: event.deviceID)
             return event
         }
         resignation = NotificationCenter.default.addObserver(for: NSApplication.WillResignActiveMessage.self) { [weak self] _ in self?.resign() }
@@ -67,7 +89,7 @@ internal import Observation
 
     private func resign() {
         tools.removeAll()
-        NotificationCenter.default.post(Exit<Tablet>(device: nil), subject: self)
+        exits.values.flatMap(\.values).forEach { $0() }
     }
 }
 

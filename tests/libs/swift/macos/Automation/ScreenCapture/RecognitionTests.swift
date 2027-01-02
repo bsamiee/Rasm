@@ -76,6 +76,15 @@ struct RecognitionTests {
         expectNoDifference(matched.map(\.box), [box(0.2, 0.2, 0.15)])
     }
 
+    @Test func aLabelKeepsItsWhitespaceAfterAnEmojiAndADecomposedAccent() {
+        let label = "Save   As"
+        let target = box(0.25, 0.4, 0.3)
+        let reading = Candidate(string: "👩🏽‍💻 cafe\u{301} Save   As now", boxes: [label: target])
+        let hits = matches("Save A5", labels: ["Save", label], reach: 2, among: [reading])
+        expectNoDifference(hits.map(\.text), [label])
+        expectNoDifference(hits.map(\.box), [target])
+    }
+
     @Test(arguments: [("other", ["A B C D", "D E", "A B C D"]), ("   ", []), ("B", ["B"])]) func aLabelInsideALongerOneIsNotNamedAgain(text: String, named: [String]) {
         let reading = Candidate(string: "A B C D E A B C D", boxes: ["A B C D": box(0.1, 0.1, 0.2), "B": box(0.15, 0.1, 0.05), "C D": box(0.2, 0.1), "D E": box(0.25, 0.1)])
         expectNoDifference(matches(text, labels: ["A B C D", "B", "C D", "D E"], reach: 4, among: [reading]).map(\.text), named)

@@ -110,10 +110,12 @@ public import SwiftUI
         public var handlePadding: CGFloat?
         public var lineWidth: CGFloat?
         public var markSize: CGFloat = 9
+        public var labelInset: CGFloat = 18
         public var ringWidth: CGFloat = 2
     }
 
     @MemberwiseInit(.public, optionalsDefaultNil: true) public struct Marks: Hashable, Sendable {
+        public var denseTickLimit: Int = 24
         public var curveSegmentLength: Double = 2
         public var maximumCurveSegments: Int = 64
         public var lineWidth: CGFloat = 2
@@ -147,6 +149,9 @@ public import SwiftUI
     public var emptySymbol: String?
     public var inspection: Inspection = Inspection()
     public var marks: Marks = Marks()
+    public var plotHeight: CGFloat = 180
+    public var plotAspectRatio: CGFloat = 2
+    public var compactPlotHeight: CGFloat = 100
     public var maximumScrollWidth: CGFloat = 100_000
     public var legendIndicatorSize: CGFloat?
     public var heatmap: Heatmap = Heatmap()
@@ -337,5 +342,7 @@ extension View {
 
     public func chartAppearance<Position: Plottable & Sendable>(
         for data: ChartData<Position>, positions: ChartDimension<Position>? = nil, values: ChartDimension<Double>? = nil, style: SeriesPlotStyle = .line()
-    ) -> some View where Position.PrimitivePlottable: Comparable & Hashable & Sendable { modifier(ChartAppearance(for: data, positions: positions, values: values, positionAxis: style.positionAxis)) }
+    ) -> some View where Position.PrimitivePlottable: Comparable & Hashable & Sendable {
+        modifier(ChartAppearance(for: data, positions: positions, values: values, positionAxis: style.layout.position))
+    }
 }

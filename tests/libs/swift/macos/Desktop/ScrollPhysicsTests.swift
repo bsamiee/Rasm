@@ -1,8 +1,9 @@
 internal import CoreGraphics
 internal import CustomDump
-internal import Desktop
 internal import Foundation
+internal import Interface
 internal import PropertyBased
+internal import SwiftUI
 internal import Testing
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -39,7 +40,9 @@ struct ScrollPhysicsTests {
     @Test func aLimitReplacesTheLengthOfTheView() {
         let (limited, free) = (RubberBand(resistance: 0.55, limit: 120), RubberBand(resistance: 0.55))
         expectNoDifference([80, 900].map { length in limited.offset(for: 100, dimension: length) }, Array(repeating: free.offset(for: 100, dimension: 120), count: 2))
-        #expect(abs(limited.offset(for: 100, dimension: 900) - 55 / (1 + 55.0 / 120)) < 1e-9)
+        let expected: Double = 6_600.0 / 175
+        let difference: Double = limited.offset(for: 100, dimension: 900) - expected
+        #expect(abs(difference) < 1e-9)
     }
 
     // --- [VELOCITY]
@@ -48,12 +51,16 @@ struct ScrollPhysicsTests {
         await propertyCheck(
             input: Gen.double(in: -4_000...4_000), Gen.double(in: 0...1), Gen.int(in: 0...20),
             perform: { speed, smoothing, count in
-                let estimator = (0...count).map { Double($0) / 64 }.reduce(VelocityEstimator(.smoothed(weight: smoothing))) { estimator, time in
-                    estimator.recording(CGPoint(x: speed * time, y: -2 * speed * time), at: .seconds(time))
+                let times = (0...count).map { index in Double(index) / 64 }
+                let resting = VelocityEstimator<CGPoint.AnimatableData>(.smoothed(weight: smoothing))
+                let estimator = times.reduce(resting) { estimator, time in
+                    let distance: Double = speed * time
+                    return estimator.recording(CGPoint(x: distance, y: -2 * distance), at: .seconds(time))
                 }
-                let reached = speed * (1 - pow(1 - smoothing, Double(count)))
-                #expect(abs(estimator.velocity.dx - reached) < 1e-6)
-                #expect(abs(estimator.velocity.dy + 2 * reached) < 1e-6)
+                let reached: Double = speed * (1 - pow(1 - smoothing, Double(count)))
+                let error = CGVector(dx: estimator.velocity.dx - reached, dy: estimator.velocity.dy + 2 * reached)
+                #expect(abs(error.dx) < 1e-6)
+                #expect(abs(error.dy) < 1e-6)
             }, sourceLocation: #Testing::sourceLocation)
     }
 
@@ -63,27 +70,28 @@ struct ScrollPhysicsTests {
             (CGPoint(x: 30, y: 60), .milliseconds(1_125) + .microseconds(10), false), (CGPoint(x: 30, y: 60), .seconds(1), false), (CGPoint(x: CGFloat.nan, y: 60), .milliseconds(1_250), false)
         ] as [(CGPoint, Duration, Bool)]) func aPauseOrAnUnreadableSampleBringsThePointerToRest(location: CGPoint, time: Duration, isMoving: Bool)
     {
-        let estimator = VelocityEstimator(.smoothed(weight: 0.5, gap: .milliseconds(250))).recording(.zero, at: .seconds(1)).recording(CGPoint(x: 10, y: 20), at: .milliseconds(1_125)).recording(
-            location, at: time)
+        let estimator = VelocityEstimator<CGPoint.AnimatableData>(.smoothed(weight: 0.5, gap: .milliseconds(250))).recording(.zero, at: .seconds(1)).recording(
+            CGPoint(x: 10, y: 20), at: .milliseconds(1_125)
+        ).recording(location, at: time)
         expectNoDifference(estimator.velocity != .zero, isMoving)
     }
 
     @Test func aWindowMeasuresFromItsFirstSampleToItsLast() {
         let samples: [(Duration, Double)] = [(.zero, 0), (.milliseconds(50), 10), (.milliseconds(100), 40)]
-        let estimator = samples.reduce(VelocityEstimator(.window(.milliseconds(80)))) { estimator, sample in estimator.recording(CGPoint(x: sample.1, y: 0), at: sample.0) }
+        let estimator = samples.reduce(VelocityEstimator<CGPoint.AnimatableData>(.window(.milliseconds(80)))) { estimator, sample in estimator.recording(CGPoint(x: sample.1, y: 0), at: sample.0) }
         #expect(abs(estimator.velocity.dx - 600) < 1e-6)
         expectNoDifference(estimator.velocity(releasedAt: CGPoint(x: 40, y: 0), time: .milliseconds(300)), .zero)
     }
 
-    @Test(arguments: [VelocityEstimator.Method.window(.milliseconds(80)), .smoothed(weight: 1, gap: .milliseconds(80))]) func releaseVelocityKeepsTheInclusiveDeadlineAndDropsJustPastIt(
-        method: VelocityEstimator.Method
+    @Test(arguments: [VelocityEstimation.window(.milliseconds(80)), .smoothed(weight: 1, gap: .milliseconds(80))]) func releaseVelocityKeepsTheInclusiveDeadlineAndDropsJustPastIt(
+        method: VelocityEstimation
     ) throws {
-        let moving = VelocityEstimator(method).recording(.zero, at: .milliseconds(120))
+        let moving = VelocityEstimator<CGPoint.AnimatableData>(method).recording(.zero, at: .milliseconds(120))
         let exact = try #require(moving.velocity(releasedAt: CGPoint(x: 8, y: 0), time: .milliseconds(200)))
         #expect(abs(exact.dx - 100) < 1e-9)
         expectNoDifference(moving.velocity(releasedAt: CGPoint(x: 8, y: 0), time: .milliseconds(200) + .nanoseconds(1)), nil)
 
-        let stationary = VelocityEstimator(method).recording(.zero, at: .milliseconds(40)).recording(CGPoint(x: 8, y: 0), at: .milliseconds(120))
+        let stationary = VelocityEstimator<CGPoint.AnimatableData>(method).recording(.zero, at: .milliseconds(40)).recording(CGPoint(x: 8, y: 0), at: .milliseconds(120))
         let held = try #require(stationary.velocity(releasedAt: CGPoint(x: 8, y: 0), time: .milliseconds(200)))
         #expect(abs(held.dx - 100) < 1e-9)
         expectNoDifference(stationary.velocity(releasedAt: CGPoint(x: 8, y: 0), time: .milliseconds(200) + .nanoseconds(1)), .zero)

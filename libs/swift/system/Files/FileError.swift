@@ -13,6 +13,8 @@ public import System
     case invalidPath(URL)
     case alreadyLocked(FilePath)
     case lockLost(FilePath)
+    case changedExternally(FilePath)
+    case applicationGroupUnavailable(String?)
     case replacementCommitted(FilePath, Errno)
     case copyFailed(from: FilePath, to: FilePath, cause: Errno)
     case sourceRemovalFailed(from: FilePath, to: FilePath, cause: Errno)
@@ -34,11 +36,18 @@ public import System
             case FileError.encoding(let cause, at: nil), let cause as Swift.EncodingError: .encoding(cause, at: path)
             case FileError.aggregate(let failures) where path != nil: .aggregate(failures.map { Self(classifying: $0, at: path) })
             case let failure as Self: failure
-            case is CancellationError: .cancelled
+            case _ where error.isCancellation: .cancelled
             case let posix as POSIXError: .system(Errno(rawValue: posix.code.rawValue), at: path)
             case let cocoa as CocoaError: .cocoa(cocoa)
             default: .foundation(error as NSError)
             }
+    }
+
+    var isContention: Bool {
+        switch self {
+        case .system(.resourceBusy, at: _), .system(.fileExists, at: _): true
+        default: false
+        }
     }
 
     public var committedReplacement: FilePath? {

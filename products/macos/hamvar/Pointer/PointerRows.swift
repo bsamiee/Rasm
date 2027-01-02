@@ -1,7 +1,12 @@
 internal import Canvas
 internal import Color
+internal import Containers
+internal import CoreGraphics
+internal import Files
 internal import Foundation
 internal import HIDDevices
+internal import Host
+private import Hosting
 internal import InputMapping
 internal import Interface
 internal import Pointer
@@ -11,9 +16,25 @@ internal import Trackpad
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct PointerRows: View {
+    private struct Hold {
+        let parameter: PointerBar.Parameter
+        let reading: Motion.Reading?
+        let values: [(id: PointerBar.Parameter, value: Double)]
+
+        init(_ id: PointerBar.Parameter, in bars: [PointerBar], reading: Motion.Reading?) {
+            let related = id == .knee ? [id, .acceleration] : [id]
+            (parameter, self.reading, values) = (id, reading, related.compactMap { id in bars.first { bar in bar.id == id }.map { bar in (id, bar.field.edit.value) } })
+        }
+
+        func settle(_ bars: [PointerBar]) {
+            let changed = values.compactMap { id, value in bars.first { bar in bar.id == id && bar.field.edit.value != value }.map { bar in (bar: bar, value: value) } }
+            changed.prefix(1).forEach { bar, value in bar.indicateChange(from: value) }
+        }
+    }
+
     let subject: PointerSubject
     let reading: Motion.Reading?
-    let scope: Profiles.Scope
+    let scope: ScopedSettings<Profile, Device.ID, String>.Scope
     let application: String?
     let explicitOnly: Bool
     let live: Bool
@@ -21,323 +42,436 @@ struct PointerRows: View {
     let openWheel: (Device.ID) -> Void
 
     @State private var cache = ResponsePlot.Cache()
+    @Environment(\.theme.controls.disabledOpacity) private var disabledOpacity
     @Environment(\.chartStyle.marks) private var marks
     @Environment(\.hairlineWidth) private var hairline
 
     @Environment(Session.self) private var session
-    @Edited private var profiles: Profiles
+    @Edited private var profiles: ScopedSettings<Profile, Device.ID, String>
 
     @FocusState private var entry: PointerBar.Parameter?
     @State private var hover: PointerBar.Parameter?
     @State private var selection: PointerBar.Parameter?
-    @State private var held: (parameter: PointerBar.Parameter, reading: Motion.Reading?, previous: Double, ratio: Double?)?
+    @State private var held: Hold?
 
     init(
-        subject: PointerSubject, reading: Motion.Reading?, store: SettingsStore, scope: Profiles.Scope, application: String?, explicitOnly: Bool, live: Bool, width: CGFloat,
-        openWheel: @escaping (Device.ID) -> Void
+        subject: PointerSubject, reading: Motion.Reading?, store: DocumentModel<Preferences>, scope: ScopedSettings<Profile, Device.ID, String>.Scope, application: String?, explicitOnly: Bool,
+        live: Bool, width: CGFloat, openWheel: @escaping (Device.ID) -> Void
     ) {
         (self.subject, self.reading, self.scope, self.application, self.explicitOnly) = (subject, reading, scope, application, explicitOnly)
         (self.live, self.width) = (live, width)
         self.openWheel = openWheel
         @Bindable var settings = store
-        _profiles = Edited($settings.preferences.profiles, onEditingChanged: store.editingChanged)
+        _profiles = Edited($settings.profiles, onEditingChanged: store.editing)
     }
 
-    private func editor(bound: Bool) -> PointerEditor {
+    // --- [EDITING]
+
+    private func editor(isBound: Bool) -> PointerEditor {
         let sampling = max(Double(hairline), marks.curveSegmentLength)
-        let resolution = explicitOnly ? 0 : Int((Double(width) / sampling).rounded(.up))
-        let send: (@MainActor (LocalizedStringResource, Double) -> Void)? = live && reading != nil && !bound ? indicate : nil
-        let unit = held?.reading ?? reading
+        let isIndicated = live && reading != nil && !isBound
         return PointerEditor(
-            subject: subject, reading: unit, profiles: $profiles, scope: scope, application: application, explicitOnly: explicitOnly, cache: cache, resolution: resolution, indicate: send,
+            subject: subject, reading: held?.reading ?? reading, profiles: $profiles, scope: scope, application: application, applicationNames: session.actions.applicationNames,
+            explicitOnly: explicitOnly, cache: cache, resolution: explicitOnly ? 0 : Int((Double(width) / sampling).rounded(.up)), denseTickLimit: marks.denseTickLimit,
+            indicate: { [session, subject] notice in session.indicators.present(isIndicated ? notice.map { notice in HUDRequest(notice, for: subject) } : nil) },
             report: { error in session.report(error) })
-    }
-
-    private func indicate(_ title: LocalizedStringResource, fraction: Double) {
-        let name = String(localized: "\(String(localized: subject.heading)) · \(String(localized: title))")
-        session.indicators.value(name, fraction: fraction, symbol: subject.kind.symbol)
     }
 
     private func activity(_ bars: [PointerBar]) -> Binding<PointerBar.Parameter?> {
         Binding(
             get: { held?.parameter },
             set: { parameter in
-                switch parameter {
-                case let id?:
-                    let ratio = id == .knee ? bars.first { $0.id == .acceleration }?.field.edit.value : nil
-                    held = bars.first { $0.id == id }.map { ($0.id, reading, $0.field.edit.value, ratio) }
-                case nil:
-                    switch held.take() {
-                    case let last?:
-                        let bar = bars.first { $0.id == last.parameter }
-                        switch last.ratio {
-                        case let ratio? where bar?.field.edit.value == last.previous: bars.first { $0.id == .acceleration }?.indicateChange(from: ratio)
-                        default: bar?.indicateChange(from: last.previous)
-                        }
-                    case nil: break
-                    }
-                }
+                let last = held
+                held = parameter.map { id in Hold(id, in: bars, reading: reading) }
+                last?.settle(bars)
             })
     }
 
-    private var binding: InputBinding<ActionValue>? {
-        switch (subject, reading) {
-        case (.thumb, let unit?) where !explicitOnly:
-            let axis: InputAxis = unit.thumb == nil ? .horizontal : .thumb
-            let match = session.input.binding(for: .wheel(axis), device: unit.id)
+    private var binding: TriggerBinding<ActionValue>? {
+        let unit = subject == .thumb && !explicitOnly ? reading : nil
+        return unit.flatMap { unit in
+            let match = session.input.binding(for: .wheel(unit.response.hardware.thumbwheel == nil ? .horizontal : .depth), device: unit.id)
             return match?.disposition == .pass ? nil : match
-        default: return nil
         }
     }
+
+    // --- [BODY]
 
     var body: some View {
-        let bound = binding
-        let editor = self.editor(bound: bound != nil)
+        let binding = self.binding
+        let editor = self.editor(isBound: binding != nil)
         switch subject {
         case .click: click(editor)
-        case .thumb where !explicitOnly && reading?.thumb == nil && reading?.thumbRates.maximum == nil: unavailable
-        default:
-            switch Result(catching: { () throws(PointerError) in try editor.response() }) {
-            case .success(let plot):
-                plot.map { chart($0, bound: bound != nil) }
-                controls(editor, plot: plot, bound: bound)
-            case .failure(let error):
-                switch error {
-                case _ where explicitOnly: EmptyView()
-                case .missingInterval: unavailable
-                case .missingDensity: Text("Display or sensor measurements unavailable").foregroundStyle(.secondary).panelRow(.detail)
-                case .unsupportedDomain: Text("The device does not report this curve.").foregroundStyle(.secondary).panelRow(.detail)
-                default: Text(error.localizedDescription).foregroundStyle(.secondary).panelRow(.detail)
-                }
-                controls(editor, plot: nil, bound: bound)
-            }
+        case .thumb where !explicitOnly && reading.map(isUnmeasured) != false: notice("Turn a horizontal wheel to measure its response.")
+        case .tracking, .wheel, .thumb, .padTracking, .padScroll: response(editor, binding: binding)
         }
-        explicitOnly ? nil : reading?.failure.map { Text(verbatim: $0).textRole(.caption).foregroundStyle(.theme(.info)).panelRow(.detail) }
+        explicitOnly
+            ? nil
+            : ForEach(reading.map { reading in reading.failures.values.map(\.localizedDescription).sorted() } ?? [], id: \.self) { failure in
+                Text(verbatim: failure).textRole(.caption).foregroundStyle(.theme(.info)).modifier(RowMetrics.detail)
+            }
     }
 
-    @ContentBuilder private func controls(_ editor: PointerEditor, plot: ResponsePlot?, bound: InputBinding<ActionValue>?) -> some View {
-        subject.path.flatMap { editor.field($0) }.map { field in
-            Picker("Curve", selection: field.binding) {
-                Text("System").tag(PointerSettings.Path.system)
-                Text("Custom").tag(PointerSettings.Path.custom).disabled(editor.thumb && reading?.thumb == nil && !explicitOnly)
+    private func isUnmeasured(_ reading: Motion.Reading) -> Bool { reading.response.hardware.thumbwheel == nil && reading.response.measured.rates(along: .horizontal).maximum == nil }
+
+    private func notice(_ message: LocalizedStringResource) -> some View { Text(message).textRole(.caption).foregroundStyle(.secondary).modifier(RowMetrics.detail) }
+
+    @ContentBuilder private func response(_ editor: PointerEditor, binding: TriggerBinding<ActionValue>?) -> some View {
+        switch Result(catching: { () throws(PointerError) in try editor.response() }) {
+        case .success(let plot):
+            plot.map { plot in chart(plot, isBound: binding != nil) }
+            controls(editor, plot: plot, binding: binding)
+        case .failure(let error):
+            explicitOnly ? nil : refusal(error)
+            controls(editor, plot: nil, binding: binding)
+        }
+    }
+
+    private func refusal(_ error: PointerError) -> some View {
+        let message: LocalizedStringResource? =
+            switch error {
+            case .missingInterval: subject.spec.response?.missing
+            case .missingDensity: "Display or sensor measurements unavailable"
+            case .unsupportedDomain: "The device does not report this curve."
+            default: nil
+            }
+        return (message.map { message in Text(message) } ?? Text(verbatim: error.localizedDescription)).foregroundStyle(.secondary).modifier(RowMetrics.detail)
+    }
+
+    // --- [CONTROLS]
+
+    @ContentBuilder private func controls(_ editor: PointerEditor, plot: ResponsePlot?, binding: TriggerBinding<ActionValue>?) -> some View {
+        let showsSystem = !editor.usesCustom || explicitOnly
+        editor.responseField(\.path).map { field in
+            Picker("Curve", selection: field.edit.binding) {
+                Text("System").tag(ResponseSettings.Path.system)
+                Text("Custom").tag(ResponseSettings.Path.custom)
             }.pickerStyle(.segmented).pointerRow(field)
         }
-        let wheel = subject == .wheel || subject == .thumb
-        if editor.usesCustom, wheel, !explicitOnly, !editor.thumb || reading?.thumb != nil { LabeledContent("Route") { editor.posted ? Text("Posted by Hamvar") : Text("System filter") }.panelRow() }
+        explicitOnly || !editor.usesCustom ? nil : route(editor)
         plot.map(bars)
-        let showSystem = !editor.usesCustom || explicitOnly
-        let showCustom = editor.usesCustom || explicitOnly
-        let rawSpeed = explicitOnly || showSystem && plot?.bars.contains(where: { $0.id == .speed }) != true
-        rawSpeed ? fallback(editor) : nil
+        explicitOnly || showsSystem && plot?.bar(.speed) == nil ? systemSpeed(editor) : nil
         explicitOnly ? savedCurve(editor) : nil
         switch subject {
         case .tracking:
-            showSystem ? toggle("Acceleration", editor.field(\.acceleration)) : nil
-            switch plot?.bars.first(where: { $0.id == .sensor }) ?? editor.sensor() {
-            case let sensor?: bar(sensor)
-            case nil: saved("Sensor", editor.field(\.dpi)) { Text("\($0) dpi") }
-            }
-            editor.field(\.axes, fallback: .init(scale: SIMD2(repeating: 1), swap: false)).map { field in
-                DisclosureGroup("Axes") {
-                    Toggle("Swap horizontal and vertical", isOn: field.edit.part(\.swap).binding)
-                    HStack {
-                        LabeledContent("Horizontal") { NumberField("Horizontal", value: field.edit.part(\.scale.x)) }
-                        LabeledContent("Vertical") { NumberField("Vertical", value: field.edit.part(\.scale.y)) }
-                    }.monospacedDigit().help("Use negative values to reverse the corresponding axis.")
+            showsSystem ? toggle("Acceleration", editor.responseField(\.isAccelerated)) : nil
+            sensor(editor, plot: plot)
+            reportRate(editor)
+            editor.responseField(\.buttonMode).map { field in
+                Picker("Button mode", selection: field.edit.binding) {
+                    Text("Standard").tag(PointerFilter.ButtonMode.standard)
+                    Text("Swap left and right").tag(PointerFilter.ButtonMode.swapped)
+                    Text("Both buttons left-click").tag(PointerFilter.ButtonMode.bothLeft)
                 }.pointerRow(field)
             }
-        case .padTracking: explicitOnly || reading?.observed.withMouse != nil ? toggle("Use trackpad with a mouse", editor.field(\.withMouse)) : nil
-        case .wheel, .thumb:
-            if editor.sharesWheel, !explicitOnly, let unit = reading?.id {
-                LabeledContent("Speed") { Button("Follows Scroll Wheel") { openWheel(unit) }.buttonStyle(.link).help("Edit the shared scroll curve") }.panelRow()
-            }
-            let supportsPosting = editor.thumb ? reading?.thumb != nil : reading?.wheel != nil
-            let supportsFine =
-                editor.thumb ? reading?.thumb.map { $0.divertedCountsPerTurn > $0.nativeCountsPerTurn } == true : (reading?.fineStepsPerNotch ?? reading?.wheel.map { Double($0.multiplier) } ?? 0) > 1
-            showCustom && (explicitOnly || supportsFine) ? toggle("Fine steps", editor.field(editor.thumb ? \.thumbFineSteps : \.fineSteps, fallback: false, observed: false)) : nil
-            showCustom && (explicitOnly || supportsPosting) ? timing(editor, bound: bound != nil) : nil
-            direction(editor, key: editor.thumb ? \.thumbDirection : \.wheelDirection)
-            switch subject == .wheel ? plot?.bars.first(where: { $0.id == .release }) ?? editor.release() : nil {
-            case let release?: bar(release)
-            case nil where subject == .wheel: saved("Release", editor.field(\.release)) { $0 == .max ? Text("Never") : Text("\($0) quarter turns/s") }
-            default: EmptyView()
-            }
-            bound.map { binding in
-                LabeledContent("Bound to") {
-                    Button(binding.outputs.first?.action.title ?? String(localized: "Consumed")) { session.navigation.present(.binding(binding.id)) }.buttonStyle(.link).help("Edit binding")
-                }.panelRow()
-            }
+            axes(editor)
+        case .padTracking:
+            axes(editor)
+            explicitOnly || reading?.observed.trackpad.isIgnoredWithMouse != nil
+                ? editor.field(\.trackpad.isIgnoredWithMouse).map { field in
+                    Toggle("Use trackpad with a mouse", isOn: field.edit.map({ isIgnored in !isIgnored }, { isUsed, _ in !isUsed }).binding).pointerRow(field)
+                } : nil
+        case .wheel:
+            timing(editor, isBound: false)
+            direction(editor)
+            wheelMode(editor)
+            release(editor, plot: plot)
+            scrollAxes(editor)
+        case .thumb:
+            editor.sharesWheel && !explicitOnly ? shared : nil
+            timing(editor, isBound: binding != nil)
+            direction(editor)
+            binding.map(bound)
         case .padScroll:
-            showSystem ? toggle("Inertia", editor.field(\.inertia)) : nil
-            switch editor.value(\.glide) {
-            case nil where editor.usesCustom && !explicitOnly:
-                editor.field(\.glide, fallback: .zero).map { glide in
-                    LabeledContent("Inertia") {
-                        Text("System").foregroundStyle(.secondary)
-                        Button("Turn Off") {
-                            glide.edit.set(.zero)
-                            glide.indicate?("Inertia", 0)
-                        }.buttonStyle(.link)
-                    }.help("Scroll with two fingers and lift to measure inertia, or turn it off to set a custom duration.").panelRow()
-                }
-            default: showCustom ? timing(editor) : nil
-            }
-            direction(editor, key: \.padDirection)
+            showsSystem ? toggle("Inertia", editor.field(\.trackpad.usesMomentumScroll)) : nil
+            glide(editor)
+            direction(editor)
+            scrollAxes(editor)
         case .click: EmptyView()
         }
     }
 
-    private var unavailable: some View {
-        let message: LocalizedStringResource =
-            switch subject {
-            case .tracking, .padTracking: "Move the pointer to measure its speed."
-            case .wheel: "Spin the scroll wheel to measure its speed."
-            case .thumb where reading?.thumb == nil && reading?.thumbRates.maximum == nil: "Turn a horizontal wheel to measure its response."
-            case .thumb: "Spin the horizontal wheel to measure its speed."
-            case .padScroll: "Scroll with two fingers to measure speed."
-            case .click: "Click pressure is unavailable for this trackpad."
-            }
-        return Text(message).textRole(.caption).foregroundStyle(.secondary).panelRow(.detail)
+    @ContentBuilder private func route(_ editor: PointerEditor) -> some View {
+        switch subject {
+        case .wheel, .thumb: LabeledContent("Path") { editor.isPosted ? Text("Posted by \(AppIdentity.displayName)") : Text("System filter") }.modifier(Theme.panel.menu.row)
+        case .tracking, .padTracking, .padScroll, .click: EmptyView()
+        }
     }
 
-    // --- [CONTROLS]
+    private func toggle(_ title: LocalizedStringResource, _ field: PointerField<Bool>?) -> some View { field.map { field in Toggle(title, isOn: field.edit.binding).pointerRow(field) } }
 
     private func saved<Value>(_ name: LocalizedStringResource, _ field: PointerField<Value>?, content: (Value) -> Text) -> some View {
         field.map { field in
             let value = content(field.edit.value)
             return LabeledContent(name) {
                 value.foregroundStyle(.secondary)
-                Button("Remove", action: field.reset).buttonStyle(.plain)
+                Button("Remove", action: field.edit.reset).buttonStyle(.plain)
             }.pointerRow(field)
         }
     }
 
     @ContentBuilder private func savedCurve(_ editor: PointerEditor) -> some View {
-        switch subject {
-        case .tracking, .wheel, .thumb:
-            let key: WritableKeyPath<PointerSettings, CurveCalibration.Request?> = subject == .tracking ? \.trackingCurve : subject == .wheel ? \.wheelCurve : \.thumbCurve
-            saved("Custom curve", editor.field(key)) { request in
-                let low = request.low.formatted(.number.precision(.fractionLength(0...2)))
-                let ratio = request.ratio.formatted(.number.precision(.fractionLength(0...2)))
-                return Text("\(low) × \(ratio)")
+        saved("Custom curve", editor.responseField(\.curve)) { request in
+            let format = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(0...2))
+            return Text("\(format.format(request.low)) × \(format.format(request.ratio))")
+        }
+        saved("Custom curve", editor.responseField(\.parameters)) { _ in Text("Saved") }
+    }
+
+    private func systemSpeed(_ editor: PointerEditor) -> some View {
+        let field = explicitOnly ? editor.responseField(\.speed) : editor.sharesWheel ? nil : subject.spec.response.flatMap { response in editor.field(response.speed) }
+        let stops =
+            subject.spec.response.map { spec in
+                let choices = Result { () throws(PointerError) in try reading?.response.indices(for: spec.filter, along: spec.axis) }
+                return (choices.success ?? nil) ?? spec.filter.systemIndices(for: subject.spec.kind == .trackpad ? .trackpad : .mouse)
+            } ?? []
+        return field.flatMap { field in NumericScale.choices(stops, position: .linear).map { scale in bar(PointerBar(id: .systemSpeed, field: field, scale: scale, digits: 4, ticks: true)) } }
+    }
+
+    @ContentBuilder private func sensor(_ editor: PointerEditor, plot: ResponsePlot?) -> some View {
+        switch plot?.bar(.sensor) ?? editor.sensor() {
+        case let sensor?: bar(sensor)
+        case nil: saved("Sensor", editor.field(\.hardware.dpi)) { dpi in Text("\(Int(dpi)) dpi") }
+        }
+    }
+
+    @ContentBuilder private func reportRate(_ editor: PointerEditor) -> some View {
+        let supported = reading?.response.hardware.interval?.supported ?? []
+        switch supported.isEmpty {
+        case true: saved("Report rate", editor.field(\.hardware.reportInterval)) { interval in Text("\(interval) ms") }
+        case false:
+            editor.field(\.hardware.reportInterval).map { field in
+                Picker("Report rate", selection: field.edit.binding) {
+                    ForEach(supported, id: \.self) { interval in
+                        let rate = Duration.seconds(1) / .milliseconds(Int(interval))
+                        Text("\(rate, format: .number.precision(.fractionLength(0...1))) Hz").tag(interval)
+                    }
+                }.pointerRow(field)
             }
-        case .padTracking, .padScroll: saved("Custom curve", editor.field(subject == .padTracking ? \.padTrackingCurve : \.padScrollCurve)) { _ in Text("Saved") }
-        case .click: EmptyView()
         }
     }
 
-    @ContentBuilder private func fallback(_ editor: PointerEditor) -> some View {
-        switch subject.speed.flatMap({ editor.field($0) }) {
-        case let field? where (explicitOnly ? !editor.thumb : !editor.sharesWheel):
-            let tracking = subject == .tracking || subject == .padTracking
-            let source: PointerFilter.Subject = tracking ? .tracking : .scrolling
-            let stops = source.systemStops(for: subject.trackpad ? .trackpad : .mouse)
-            NumericScale.choices(stops, position: .linear).map { scale in bar(PointerBar(id: .systemSpeed, field: field, scale: scale, digits: 4, ticks: true)) }
-        default: EmptyView()
+    @ContentBuilder private func wheelMode(_ editor: PointerEditor) -> some View {
+        editor.field(\.hardware.ratchet).map { field in
+            Picker("Wheel mode", selection: field.edit.binding) {
+                Text("Free spin").tag(HIDPP.SmartShift.Mode.freeSpin)
+                Text("Ratchet").tag(HIDPP.SmartShift.Mode.ratchet)
+            }.pointerRow(field)
+        }
+        switch reading?.response.hardware.shift?.torqueRange {
+        case let limits?:
+            editor.field(\.hardware.torque, defaultValue: reading?.response.hardware.shift?.defaultTorque).map { field in
+                Stepper(value: field.edit.binding, in: limits) { LabeledContent("Torque") { Text("\(field.edit.value)%") } }.pointerRow(field)
+            }
+        case nil: saved("Torque", editor.field(\.hardware.torque)) { torque in Text("\(torque)%") }
         }
     }
 
-    private func toggle(_ name: LocalizedStringResource, _ field: PointerField<Bool>?) -> some View { field.map { Toggle(name, isOn: $0.binding).pointerRow($0) } }
+    private func scrollAxes(_ editor: PointerEditor) -> some View {
+        editor.field(\.wheelTransform, fallback: .init()).map { field in
+            DisclosureGroup("Scroll axes") {
+                Picker("Axis order", selection: field.edit.part(\.permutation).binding) {
+                    ForEach(WheelEvent.Transform.Permutation.allCases, id: \.self) { order in Text(verbatim: order.rawValue.uppercased()).tag(order) }
+                }
+                LabeledContent("Horizontal") { NumberField("Horizontal", value: field.edit.part(\.scale.x)) }
+                LabeledContent("Vertical") { NumberField("Vertical", value: field.edit.part(\.scale.y)) }
+                LabeledContent("Depth") { NumberField("Depth", value: field.edit.part(\.scale.z)) }
+            }.pointerRow(field)
+        }
+    }
 
-    @ContentBuilder private func direction(_ editor: PointerEditor, key: WritableKeyPath<PointerSettings, PointerSettings.Direction?>) -> some View {
-        let follows: LocalizedStringResource = subject == .padScroll ? "Content follows the fingers" : "Content follows the wheel"
-        let opposes: LocalizedStringResource = subject == .padScroll ? "Content moves against the fingers" : "Content moves against the wheel"
-        switch editor.field(key) {
+    @ContentBuilder private func axes(_ editor: PointerEditor) -> some View {
+        editor.field(\.conversion, fallback: .init(isEnabled: false, modifiers: .maskAlternate)).map { field in
+            DisclosureGroup("Motion to scroll") {
+                Toggle("Scroll with pointer movement", isOn: field.edit.part(\.isEnabled).binding)
+                let flags = field.edit.part(\.modifiers).map(CGEventFlags.init(rawValue:), { flags, current in flags.isEmpty ? current : flags.rawValue })
+                DisclosureGroup("While holding") {
+                    Toggle("Option", isOn: flags.part(\.[contains: .maskAlternate]).binding)
+                    Toggle("Control", isOn: flags.part(\.[contains: .maskControl]).binding)
+                    Toggle("Shift", isOn: flags.part(\.[contains: .maskShift]).binding)
+                    Toggle("Command", isOn: flags.part(\.[contains: .maskCommand]).binding)
+                }
+                LabeledContent("Horizontal") { NumberField("Horizontal", value: field.edit.part(\.scale.x)) }
+                LabeledContent("Vertical") { NumberField("Vertical", value: field.edit.part(\.scale.y)) }
+                LabeledContent("Motion threshold") { NumberField("Motion threshold", value: field.edit.part(\.threshold), scale: .init(in: 0 ... .infinity), unit: Text("pt")) }
+                LabeledContent("Recent motion") {
+                    NumberField("Recent motion", value: field.edit.part(\.recent).binding.units(of: .milliseconds(1)), scale: .init(in: 0 ... .infinity), unit: Text("ms"))
+                }
+                LabeledContent("Direction lock") { NumberField("Direction lock", value: field.edit.part(\.directionLock), scale: .init(in: 0 ... .infinity), unit: Text("×")) }
+                LabeledContent("Release delay") {
+                    NumberField("Release delay", value: field.edit.part(\.release).binding.units(of: .milliseconds(1)), scale: .init(in: 0 ... .infinity), unit: Text("ms"))
+                }
+                LabeledContent("Inertia") { NumberField("Inertia", value: field.edit.part(\.momentum).binding.units(of: .milliseconds(1)), scale: .init(in: 0 ... .infinity), unit: Text("ms")) }
+            }.pointerRow(field)
+        }
+        editor.field(\.axes, fallback: .init()).map { field in
+            DisclosureGroup("Axes") {
+                LabeledContent("Rotation") { NumberField("Rotation", value: field.edit.part(\.rotation), unit: Text("rad")) }
+                Toggle("Swap horizontal and vertical", isOn: field.edit.part(\.isSwapped).binding)
+                Toggle("Discard horizontal motion", isOn: field.edit.part(\.discarded[contains: .horizontal]).binding)
+                Toggle("Discard vertical motion", isOn: field.edit.part(\.discarded[contains: .vertical]).binding)
+                HStack {
+                    LabeledContent("Horizontal") { NumberField("Horizontal", value: field.edit.part(\.scale.x)) }
+                    LabeledContent("Vertical") { NumberField("Vertical", value: field.edit.part(\.scale.y)) }
+                }.monospacedDigit().help("Use negative values to reverse the corresponding axis.")
+            }.pointerRow(field)
+        }
+    }
+
+    // --- [SCROLLING]
+
+    private var shared: some View {
+        reading.map { unit in LabeledContent("Speed") { Button("Follows Scroll Wheel") { openWheel(unit.id) }.buttonStyle(.link).help("Edit the shared scroll curve") }.modifier(Theme.panel.menu.row) }
+    }
+
+    private func bound(_ binding: TriggerBinding<ActionValue>) -> some View {
+        LabeledContent("Bound to") {
+            Button(binding.outputs.first?.action.title ?? String(localized: "Consumed")) { session.navigation.present(.binding(binding.id)) }.buttonStyle(.link).help("Edit binding")
+        }.modifier(Theme.panel.menu.row)
+    }
+
+    private func hasFineSteps(_ response: PointerResponse) -> Bool {
+        let hardware = response.hardware
+        return subject == .thumb
+            ? hardware.thumbwheel.map { wheel in wheel.divertedCountsPerTurn > wheel.nativeCountsPerTurn } == true
+            : (response.measured.subdivision?.countsPerStep ?? hardware.wheel.map { wheel in Double(wheel.multiplier) } ?? 0) > 1
+    }
+
+    @ContentBuilder private func timing(_ editor: PointerEditor, isBound: Bool) -> some View {
+        let showsFineSteps = explicitOnly || editor.usesCustom && reading.map { reading in hasFineSteps(reading.response) } == true
+        showsFineSteps ? toggle("Fine steps", editor.responseField(\.usesFineSteps, fallback: false, observed: false)) : nil
+        explicitOnly || editor.usesCustom ? timed(editor, isBound: isBound) : nil
+    }
+
+    @ContentBuilder private func glide(_ editor: PointerEditor) -> some View {
+        switch editor.responseValue(\.duration) {
+        case nil where editor.usesCustom && !explicitOnly:
+            editor.responseField(\.duration, fallback: .zero).map { glide in
+                LabeledContent("Inertia") {
+                    Text("System").foregroundStyle(.secondary)
+                    Button("Turn Off") {
+                        glide.edit.set(.zero)
+                        glide.notify(PointerNotice(title: "Inertia", fraction: 0))
+                    }.buttonStyle(.link)
+                }.help("Scroll with two fingers and lift to measure inertia, or turn it off to set a custom duration.").modifier(Theme.panel.menu.row)
+            }
+        case .some, nil: editor.usesCustom || explicitOnly ? timed(editor, isBound: false) : nil
+        }
+    }
+
+    @ContentBuilder private func timed(_ editor: PointerEditor, isBound: Bool) -> some View {
+        switch Result(catching: { () throws(PointerError) in try editor.timing() }) {
+        case .success(let plot?):
+            chart(plot, isBound: isBound)
+            bars(plot)
+        case .success(nil): EmptyView()
+        case .failure(let error): Text(error.localizedDescription).modifier(RowMetrics.detail)
+        }
+    }
+
+    @ContentBuilder private func release(_ editor: PointerEditor, plot: ResponsePlot?) -> some View {
+        switch plot?.bar(.release) ?? editor.release() {
+        case let release?: bar(release)
+        case nil:
+            saved("Release", editor.field(\.hardware.release)) { threshold in
+                switch threshold {
+                case .quarterTurnsPerSecond(let quarters): Text("\(quarters) quarter turns/s")
+                case .never: Text("Never")
+                }
+            }
+        }
+    }
+
+    @ContentBuilder private func direction(_ editor: PointerEditor) -> some View {
+        let (follows, opposes): (LocalizedStringResource, LocalizedStringResource) =
+            subject == .padScroll ? ("Content follows the fingers", "Content moves against the fingers") : ("Content follows the wheel", "Content moves against the wheel")
+        switch editor.responseField(\.direction) {
         case let field?:
-            let natural = field.edit.value == .natural
+            let isNatural = field.edit.value == .natural
             LabeledContent("Direction") {
-                Button(natural ? follows : opposes) { field.edit.set(natural ? .reversed : .natural) }.buttonStyle(.plain).accessibilityLabel("Direction").accessibilityValue(
-                    natural ? Text("Natural") : Text("Reversed"))
+                Button(isNatural ? follows : opposes) { field.edit.set(isNatural ? .reversed : .natural) }.buttonStyle(.plain).accessibilityLabel("Direction").accessibilityValue(
+                    isNatural ? Text("Natural") : Text("Reversed"))
             }.pointerRow(field)
         case nil where !explicitOnly:
             LabeledContent("Direction") {
                 Menu("System") {
-                    Button(follows) { editor.field(key, fallback: .natural)?.edit.set(.natural) }
-                    Button(opposes) { editor.field(key, fallback: .reversed)?.edit.set(.reversed) }
+                    Button(follows) { editor.responseField(\.direction, fallback: .natural)?.edit.set(.natural) }
+                    Button(opposes) { editor.responseField(\.direction, fallback: .reversed)?.edit.set(.reversed) }
                 }.help("Scroll to read the current direction or choose one for this device.")
-            }.panelRow()
+            }.modifier(Theme.panel.menu.row)
         case nil: EmptyView()
         }
     }
 
+    // --- [CLICKS]
+
+    private func threshold(_ title: LocalizedStringResource, _ field: PointerField<TrackpadSettings.Click>) -> some View {
+        Picker(title, selection: Binding(get: { field.edit.value }, set: field.select)) { ForEach(TrackpadSettings.Click.allCases, id: \.self) { level in Text(level.title).tag(level) } }.pickerStyle(
+            .segmented
+        ).pointerRow(field, reset: field.resetClick)
+    }
+
     @ContentBuilder private func click(_ editor: PointerEditor) -> some View {
-        let force = editor.field(\.forceClick)
-        switch editor.field(\.click) {
+        let force = editor.field(\.trackpad.usesForceClick)
+        let second = editor.field(\.trackpad.secondClick, fallback: editor.value(\.trackpad.click))
+        switch editor.field(\.trackpad.click) {
         case let click?:
-            explicitOnly ? nil : reading.map { PressureChart(reading: $0, click: click, forceClick: force?.edit.value == true, width: width, cache: cache) }
-            Picker("Click", selection: Binding(get: { click.edit.value }, set: click.select)) { ForEach(TrackpadSettings.Click.allCases, id: \.self) { level in Text(level.label).tag(level) } }
-                .pickerStyle(.segmented).pointerRow(click, reset: click.resetClick)
-        case nil: explicitOnly || reading?.observed.tapToClick != nil ? nil : unavailable
+            explicitOnly
+                ? nil
+                : reading?.presses.map { presses in PressureChart(presses: presses, click: click, second: second ?? click, usesForceClick: force?.edit.value == true, width: width, cache: cache) }
+            threshold("Click", click)
+        case nil: explicitOnly || reading?.observed.trackpad.usesTapToClick != nil ? nil : notice("Click pressure is unavailable for this trackpad.")
         }
         toggle("Force Click", force)
+        second.map { threshold("Force Click threshold", $0) }
+        toggle("Haptic detents", editor.field(\.trackpad.actuatesDetents))
         toggle("Tap to click", editor.tapping)
         editor.dragging.map { field in
-            Picker("Dragging", selection: field.binding) {
-                Text("Hold the click").tag(TrackpadSettings.Dragging.hold)
-                Text("Double tap").tag(TrackpadSettings.Dragging.doubleTap)
-                Text("Double tap with lock").tag(TrackpadSettings.Dragging.lock)
-                if explicitOnly || reading?.supportsThreeFingerDrag == true { Text("Three fingers").tag(TrackpadSettings.Dragging.threeFingers) }
+            Picker("Dragging", selection: field.edit.binding) {
+                ForEach(TrackpadSettings.Dragging.allCases.filter { gesture in gesture != .threeFingerDrag || explicitOnly || reading?.trackpad?.live.supportsThreeFingerDrag == true }, id: \.self) {
+                    gesture in Text(gesture.title).tag(gesture)
+                }
             }.pointerRow(field)
         }
-        explicitOnly || reading?.observed.quietClick != nil ? toggle("Quiet Click", editor.field(\.quietClick)) : nil
+        explicitOnly || reading?.observed.trackpad.usesSilentClick != nil ? toggle("Quiet Click", editor.field(\.trackpad.usesSilentClick)) : nil
     }
 
     // --- [CHARTS]
 
-    @ContentBuilder private func chart(_ plot: ResponsePlot, bound: Bool) -> some View {
-        if !explicitOnly {
-            if !plot.needsMotion || !plot.handles.isEmpty {
-                ResponseChart(plot: plot, entry: $entry, highlight: $hover, selected: $selection, active: activity(plot.bars)).opacity(bound ? 0.35 : 1).disabled(bound)
-            }
-            plot.needsMotion ? unavailable : nil
-        }
-    }
-
-    @ContentBuilder private func timing(_ editor: PointerEditor, bound: Bool = false) -> some View {
-        switch Result(catching: { () throws(PointerError) in try editor.timing() }) {
-        case .success(let plot?):
-            chart(plot, bound: bound)
-            bars(plot)
-        case .success(nil): EmptyView()
-        case .failure(let error): Text(error.localizedDescription).panelRow(.detail)
-        }
+    @ContentBuilder private func chart(_ plot: ResponsePlot, isBound: Bool) -> some View {
+        explicitOnly || plot.needsMotion && plot.handles.isEmpty
+            ? nil : ResponseChart(plot: plot, entry: $entry, highlight: $hover, selected: $selection, active: activity(plot.bars)).opacity(isBound ? disabledOpacity : 1).disabled(isBound)
+        explicitOnly || !plot.needsMotion ? nil : subject.spec.response.map { response in notice(response.missing) }
     }
 
     @ContentBuilder private func bars(_ plot: ResponsePlot) -> some View {
-        ForEach(plot.bars.filter { ![.sensor, .release, .rollOff].contains($0.id) }) { bar($0) }
+        ForEach(plot.bars.filter { bar in ![.sensor, .release, .rollOff].contains(bar.id) }) { item in bar(item) }
         plot.rise.map { field in
-            Picker("Rise", selection: field.binding) {
+            Picker("Rise", selection: field.edit.binding) {
                 Text("Early").tag(CurveCalibration.Rise.parabolic)
                 Text("Mid").tag(CurveCalibration.Rise.cubic)
                 Text("Late").tag(CurveCalibration.Rise.quartic)
             }.pickerStyle(.segmented).pointerRow(field, detail: "Late keeps small movements closer to their starting speed.")
         }
-        plot.bars.first { $0.id == .rollOff }.map(bar)
+        plot.bar(.rollOff).map(bar)
     }
 
     private func bar(_ bar: PointerBar) -> some View {
         let active = activity([bar])
-        let detail: LocalizedStringResource =
-            switch bar.id {
-            case .speed where subject == .wheel || subject == .thumb: "How far one step moves the page at your usual turning speed."
-            case .speed: "Drag the speed point vertically to change how far movement travels on screen."
-            case .systemSpeed: "System setting before calibration. Move or scroll to measure its effect."
-            case .distance: "How far one step moves the page when you turn the wheel slowly."
-            case .acceleration where subject.trackpad: "Gain at your usual finger speed compared with the slowest movement."
-            case .acceleration: "How much the response grows between slow movement and the knee."
-            case .knee: "The speed where the response starts to level out."
-            case .rollOff: "Above this speed the response starts to fall."
-            case .sensor: "Counts per inch. Drag the reading floor to change the sensor resolution."
-            case .release: "How fast you need to turn the wheel before it spins freely."
-            case .duration: "Time to finish scrolling one step. Off delivers the entire step at once."
-            case .easing: "How much of a step arrives in the first half of its duration."
-            case .inertia: "Time for scrolling to slow to one third of its speed after you lift your fingers."
-            }
         return bar.slider(focus: $entry, active: active).theme { theme in
             let focused = active.wrappedValue ?? hover ?? entry ?? selection
-            let emphasized = focused == bar.id || !subject.trackpad && focused == .knee && bar.id == .acceleration
+            let isEmphasized = focused == bar.id || subject.spec.kind == .mouse && focused == .knee && bar.id == .acceleration
             theme.slider.layout = .centered(showsTicks: bar.ticks)
-            theme.slider.fillColor = emphasized ? .accent : .highlight
-        }.onHoverIntent(bar.id, tracking: $hover).pointerRow(bar.field, slider: true, detail: detail)
+            theme.slider.fillColor = isEmphasized ? .accent : .highlight
+        }.onHoverIntent(bar.id, tracking: $hover).pointerRow(bar.field, slider: true, detail: bar.id.description(for: subject).detail)
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension HUDRequest {
+    fileprivate init(_ notice: PointerNotice, for subject: PointerSubject) {
+        let (heading, title) = (String(localized: subject.spec.heading), String(localized: notice.title))
+        self.init(.meter(String(localized: "\(heading) · \(title)"), notice.fraction, subject.spec.kind.symbol), event: .value)
     }
 }

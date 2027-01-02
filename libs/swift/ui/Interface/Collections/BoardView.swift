@@ -1,5 +1,6 @@
 internal import Accessibility
 internal import AppKit
+private import CasePathsCore
 internal import Color
 internal import Foundation
 internal import IdentifiedCollections
@@ -137,12 +138,7 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
     private func row(_ card: Card) -> some View {
         let activates = actions.open != nil || selection != nil
         let isSelected = selection?.wrappedValue.contains(card.id) == true
-        let delete: (() -> Void)? = (isEnabled ? actions.onDelete : nil).map { onDelete in
-            {
-                let live = chosen(with: card.id).filter { board.location(of: $0) != nil }
-                (live.contains(card.id) ? onDelete : nil)?(live)
-            }
-        }
+        let delete: (() -> Void)? = (isEnabled ? actions.onDelete : nil).map { onDelete in { onDelete(chosen(with: card.id).filter { board.location(of: $0) != nil }) } }
         let shape = theme.surfaceShape(.control)
         return content(card).frame(maxWidth: .infinity, alignment: .leading).contentShape([.interaction, .focusEffect], shape).selectionCue(isSelected, in: shape, prominence: prominence)
             .onPrimaryClick(of: card.id) { modifiers, count in
@@ -160,9 +156,10 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
     // --- [SELECTION]
 
     private var cardIDs: [Card.ID] { board.columns.flatMap { column in column.cards.lazy.map(\.id) } }
-    private func select(_ card: Card.ID, modifiers: EventModifiers, in selection: Binding<Set<Card.ID>>) {
+
+    private func select(_ card: Card.ID, modifiers: EventModifiers) {
         let ids = cardIDs
-        selection.model(in: ids, anchor: $anchor, focus: .constant(focused)).wrappedValue.select(card, in: ids, modifiers: modifiers)
+        selection?.model(in: ids, anchor: $anchor, focus: .constant(focused)).wrappedValue.select(card, in: ids, modifiers: modifiers)
     }
 
     private func chosen(with card: Card.ID) -> Set<Card.ID> {
@@ -175,13 +172,13 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
         case (let open?, let card?) where isEnabled:
             open(card)
             return true
-        default: return false
+        case (.some, .some), (.some, nil), (nil, _): return false
         }
     }
 
     private func activate(_ card: Card.ID, modifiers: EventModifiers, clicks: Int = 1) {
         switch (isEnabled && board.location(of: card) != nil, selection, clicks) {
-        case (true, let selection?, 1): select(card, modifiers: modifiers, in: selection)
+        case (true, .some, 1): select(card, modifiers: modifiers)
         case (true, nil, 1): open(card)
         case (true, let selection?, 2) where selection.wrappedValue.contains(card): open(card)
         default: ()
@@ -195,7 +192,7 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
         let delta = isWalked ? RovingDelta.movement(for: press.key, axes: [.horizontal, .vertical], layoutDirection: layoutDirection) : nil
         return delta.flatMap { delta in board.stepping(delta, from: card) }.map { next in
             focus(next)
-            selection.map { select(next, modifiers: press.heldModifiers, in: $0) }
+            select(next, modifiers: press.heldModifiers)
             return true
         } ?? false
     }
@@ -208,19 +205,24 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
 
     // --- [MOVES]
 
-    private func move(_ cards: Set<Card.ID>, to destination: ReorderDifference<Card.ID, ColumnID>.Destination) {
-        let next = isEnabled ? board.moving(cards, to: destination, allows: actions.allows) : nil
-        switch next {
-        case let next? where cards.contains(where: { board.location(of: $0) != next.location(of: $0) }):
-            let affected = Set(cards.compactMap { board.column(of: $0)?.id }).union([destination.collectionID])
-            withAnimation(theme.motion.animation(.snappy, policy: motionPolicy, fallback: .cut)) { board = next }
-            let accepted = affected.allSatisfy { column in board.columns[id: column]?.cards.map(\.id) == next.columns[id: column]?.cards.map(\.id) }
-            let moved = accepted ? board.cards(cards).map(\.id) : []
-            focus(accepted ? focused : nil)
+    @discardableResult private func move(_ cards: Set<Card.ID>, to destination: ReorderDifference<Card.ID, ColumnID>.Destination) -> Bool {
+        let affected = Set(cards.compactMap { board.column(of: $0)?.id }).union([destination.collectionID])
+        let next = board.moving(cards, to: destination) { card, source, target in isEnabled && actions.allows(card, source, target) }
+        let changed = next.flatMap { next in cards.contains { board.location(of: $0) != next.location(of: $0) } ? next : nil }
+        switch changed.flatMap({ next in commit(next, moving: cards, in: affected) }) {
+        case let moved?:
+            focus(focused)
             moved.first.flatMap(announcement(ofMoved:))?.post()
-            (accepted ? actions.onMove : nil)?(moved, destination)
-        case .some, nil: ()
+            actions.onMove?(moved, destination)
+            return true
+        case nil: return false
         }
+    }
+
+    private func commit(_ next: Board<ColumnID, Card>, moving cards: Set<Card.ID>, in affected: Set<ColumnID>) -> [Card.ID]? {
+        withAnimation(theme.motion.animation(.snappy, policy: motionPolicy, fallback: .cut)) { board = next }
+        let isAccepted = affected.allSatisfy { column in board.columns[id: column]?.cards.map(\.id) == next.columns[id: column]?.cards.map(\.id) }
+        return isAccepted ? board.cards(cards).map(\.id) : nil
     }
 
     private func announcement(ofMoved card: Card.ID) -> AccessibilityNotification.Announcement? {

@@ -45,20 +45,30 @@ extension Transport {
                 _ = try fileCall(retryingInterrupts: true) { fcntl(ends.readEnd.rawValue, F_SETFD, FD_CLOEXEC) }
                 let output = try StreamOutput(writer)
                 do {
-                    let child = try await configuration.session(input: input, closingInput: output.close, exitGrace: exitGrace, diagnostics: diagnostics) { identifier, chunks in
+                    let child = try await configuration.exchange(input: input, closingInput: output.close, exitGrace: exitGrace, diagnostics: diagnostics) { identifier, chunks in
                         await output.run(peer, reading: chunks, processIdentifier: identifier)
                     }
-                    let failure: JSONRPCError? =
-                        switch child.value {
-                        case .failure(.cancelled)? where Task.isCancelled: nil
-                        case .success?, .failure(.closed)?, .failure(.system(.brokenPipe))?, .failure(.system(.connectionReset))?:
-                            child.status.isSuccess ? child.value?.failure : .exited(child.status, standardError: child.diagnostics.tail)
-                        case .failure?, nil: child.value?.failure
-                        }
-                    try JSONRPCError([failure, output.failure] + child.failures.map { JSONRPCError($0) } + child.diagnostics.failures)?.raise()
+                    try JSONRPCError.childFailure(
+                        child.value, status: child.status, diagnostics: child.diagnostics, handoff: child.handoff.map { JSONRPCError($0) }, writer: output.failure,
+                        cleanup: child.cleanup.map { JSONRPCError($0) }, outer: child.outer.map { JSONRPCError($0) })?.raise()
                 } catch let error as ProcessError { throw JSONRPCError(error).adding([output.failure]) }
             }
             try JSONRPCError.checkCancellation()
         }
+    }
+}
+
+extension JSONRPCError {
+    static func childFailure(
+        _ exchange: Result<Void, Self>?, status: TerminationStatus?, diagnostics: (tail: String, failures: [Self]), handoff: [Self], writer: Self?, cleanup: [Self], outer: Self?
+    ) -> Self? {
+        let primary: Self? =
+            switch exchange {
+            case .success?, .failure(.closed)?, .failure(.system(.brokenPipe))?, .failure(.system(.connectionReset))?:
+                status.flatMap { $0.isSuccess ? nil : Self.exited($0, standardError: diagnostics.tail) } ?? exchange?.failure
+            case .failure?, nil: exchange?.failure
+            }
+        let exchangeFailures: [Self?] = [primary] + handoff + [writer]
+        return Self(exchangeFailures + cleanup + diagnostics.failures + [outer])
     }
 }

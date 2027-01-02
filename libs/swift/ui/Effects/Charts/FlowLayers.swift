@@ -176,27 +176,28 @@ extension ArrowLayer {
 extension TrailLayer {
     public var authoredColors: [EffectColor] { colors.authoredColors + [density, thickness, strength].flatMap(\.authoredColors) }
 
-    private var stated: (flow: chart_flow, trails: chart_trails) {
+    private var stated: (flow: chart_flow, trails: chart_trails, refusals: [RenderingError.Refusal]) {
+        let refusals = chart_trails.refusals(of: Double(stations), at: \.stations)
         let flow = chart_flow().with { flow in (flow.spacing, flow.grain, flow.steps, flow.seed, flow.reference) = (Float(spacing), 1, 1, seed, colors.scale.strongest) }
         let trails = chart_trails().with { trails in
-            (trails.life, trails.tail, trails.stations) = (SIMD2(Float(life.lowerBound), Float(life.upperBound)), Float(tail), UInt32(exactly: stations) ?? .max)
+            (trails.life, trails.tail, trails.stations) = (SIMD2(Float(life.lowerBound), Float(life.upperBound)), Float(tail), refusals.isEmpty ? UInt32(stations) : 0)
             (trails.pace, trails.time, trails.color.scale) = (Float(speed), Float(time), colors.scale)
             (trails.density, trails.thickness, trails.strength, trails.fading) = (Float(density.value), Float(thickness.value), Float(strength.value), fading)
         }
-        return (flow, trails)
+        return (flow, trails, refusals)
     }
 
     public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] {
         let (stated, fields) = (stated, [density, thickness, strength].compactMap(\.follows).flatMap(\.field.refusals))
-        let parts: [[RenderingError.Refusal]] = [stated.flow.refusals, stated.trails.refusals, fields, colors.refusals, stroke.style.refusals, medium.refusals, paper.tooth.refusals]
+        let parts: [[RenderingError.Refusal]] = [stated.flow.refusals, stated.trails.refusals, stated.refusals, fields, colors.refusals, stroke.style.refusals, medium.refusals, paper.tooth.refusals]
         return Array(parts.joined())
     }
 
     public func hit(by pointer: ChartPointer) async throws(RenderingError) -> ChartHit? { try await field.hit(by: pointer) }
 
     public func passes(on page: ChartPage, graph: inout PassGraph) throws(RenderingError) -> [Pass] {
-        try RenderingError.require(UInt32(exactly: stations) != nil, .parameters)
         let (size, stated, frame) = (page.points, stated, page.frame)
+        try RenderingError.require(none: stated.refusals)
         let ways = SIMD2(Double(size.x) / (frame.across.highest - frame.across.lowest), Double(size.y) / (frame.up.highest - frame.up.lowest))
         let flow = try field.record(stated.flow, on: frame, over: CGSize(width: size.x, height: size.y))
         let table = try frame.table(beside: [ChartChannel(.number(0), on: colors)], in: page.context)

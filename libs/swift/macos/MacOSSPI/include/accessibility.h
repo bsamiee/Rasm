@@ -1,123 +1,198 @@
 #pragma once
 
-#include <stdbool.h>
+#include <stdint.h>
 
 #include <ApplicationServices/ApplicationServices.h> // IWYU pragma: export
 #include <CoreFoundation/CFArray.h>
 #include <CoreFoundation/CFBase.h>
 #include <CoreFoundation/CFData.h>
 #include <CoreFoundation/CFDictionary.h>
+#include <CoreFoundation/CFString.h>
 #include <CoreGraphics/CGWindow.h>
-
-#ifdef __OBJC__
-#import <AppKit/NSAccessibilityConstants.h>
-#import <AppKit/NSWindow.h>
-#import <Foundation/NSString.h>
-#endif
-
-#include "weak_symbol.h"
+#include <os/base.h>
+#include <sys/types.h>
 
 CF_EXTERN_C_BEGIN
 CF_ASSUME_NONNULL_BEGIN
+CF_IMPLICIT_BRIDGING_ENABLED
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-// --- [KEYS]
-
-#define AX_HIERARCHY_KEYS(X) \
-    X(ArrayAttributes) X(SkipInspectionForAttributes) X(MaxArrayCount) X(MaxDepth) X(ReturnAttributeErrors) X(TruncateStrings) X(IncompleteResult) X(ResultCount) X(ResultError) X(ResultValue)
-
-CF_IMPLICIT_BRIDGING_ENABLED
-#define AX_HIERARCHY_DECLARE(name) [[clang::weak_import]] extern const CFStringRef kAXUIElementCopyHierarchy##name##Key;
-AX_HIERARCHY_KEYS(AX_HIERARCHY_DECLARE)
-#undef AX_HIERARCHY_DECLARE
-CF_IMPLICIT_BRIDGING_DISABLED
-
-#ifdef __OBJC__
-
-// --- [NAMES]
-
-#define AX_NAME(type, name, value, ...) SPI_WEAK_OBJECT(NSAccessibility##type, ax_##name, NSAccessibility##value##__VA_ARGS__, @"AX" #value)
-AX_NAME(AttributeName, attributed_user_input_labels_attribute, AttributedUserInputLabels, Attribute)
-AX_NAME(AttributeName, content_size_attribute, ContentSize, Attribute)
-AX_NAME(AttributeName, enhanced_user_interface_attribute, EnhancedUserInterface, Attribute)
-AX_NAME(AttributeName, full_screen_attribute, FullScreen, Attribute)
-AX_NAME(AttributeName, preferred_language_attribute, PreferredLanguage, Attribute)
-AX_NAME(AttributeName, sections_attribute, Sections, Attribute)
-AX_NAME(AttributeName, supports_main_thread_idle_attribute, SupportsMainThreadIdleNotification, Attribute)
-AX_NAME(AttributeName, user_input_labels_attribute, UserInputLabels, Attribute)
-AX_NAME(NotificationName, event_processed_notification, EventProcessed, Notification)
-AX_NAME(NotificationName, focused_tab_changed_notification, FocusedTabChanged, Notification)
-AX_NAME(NotificationName, main_thread_idle_notification, MainThreadIdle, Notification)
-AX_NAME(NotificationName, remote_elements_added_notification, RemoteApplicationElementsAdded, Notification)
-AX_NAME(NotificationName, remote_elements_removed_notification, RemoteApplicationElementsRemoved, Notification)
-AX_NAME(NotificationUserInfoKey, event_source_process_id_key, EventSourceProcessIDKey)
-AX_NAME(NotificationUserInfoKey, event_source_state_id_key, EventSourceStateID, Key)
-AX_NAME(NotificationUserInfoKey, event_source_user_data_key, EventSourceUserDataKey)
-AX_NAME(NotificationUserInfoKey, event_timestamp_key, EventTimestampKey)
-AX_NAME(NotificationUserInfoKey, main_thread_idle_until_key, MainThreadIdleUntilKey)
-AX_NAME(NotificationUserInfoKey, remote_application_elements_key, RemoteApplicationElementsKey)
-AX_NAME(ParameterizedAttributeName, scroll_to_show_descendant_attribute, ScrollToShowDescendant, ParameterizedAttributeAction)
-AX_NAME(Subrole, segment_subrole, Segment, Subrole)
-#undef AX_NAME
-
-#define AX_SECTION_KEY(name, value) SPI_WEAK_OBJECT(NSString*, ax_section_##name##_key, NSAccessibility##value##Key, @ #value)
-AX_SECTION_KEY(description, SectionDescription)
-AX_SECTION_KEY(object, SectionObject)
-AX_SECTION_KEY(unique_id, SectionUniqueID)
-#undef AX_SECTION_KEY
-
-SPI_WEAK_OBJECT(NSAccessibilityAttributeName, ax_frame_attribute, _NSAccessibilityFrameAttribute, @"AXFrame")
-SPI_WEAK_OBJECT(NSAccessibilityAttributeName, ax_supports_event_processed_attribute, NSAccessibilitySupportsEventProcessedNotificationAttribute, @"AXSupportsEventProcessedAttribute")
-
+#ifdef __swift__
+enum AXMenuItemModifiers : UInt32;
 #endif
+
+static const AXMenuItemModifiers kAXMenuItemModifierFunction CF_SWIFT_NAME(AXMenuItemModifiers.function) = (AXMenuItemModifiers)(1U << 4U);
+
+// --- [ATTRIBUTES]
+
+#define kAXAttributedDescriptionAttribute CFSTR("AXAttributedDescription")
+#define kAXAttributedUserInputLabelsAttribute CFSTR("AXAttributedUserInputLabels")
+#define kAXClassNameAttribute CFSTR("AXClassName")
+#define kAXContentSizeAttribute CFSTR("AXContentSize")
+#define kAXEnhancedUserInterfaceAttribute CFSTR("AXEnhancedUserInterface")
+#define kAXFrameAttribute CFSTR("AXFrame")
+#define kAXFullScreenAttribute CFSTR("AXFullScreen")
+#define kAXManualAccessibilityAttribute CFSTR("AXManualAccessibility")
+#define kAXPreferredLanguageAttribute CFSTR("AXPreferredLanguage")
+#define kAXSectionsAttribute CFSTR("AXSections")
+#define kAXSupportsEventProcessedNotificationAttribute CFSTR("AXSupportsEventProcessedAttribute")
+#define kAXSupportsMainThreadIdleNotificationAttribute CFSTR("AXSupportsMainThreadIdleNotification")
+#define kAXUserInputLabelsAttribute CFSTR("AXUserInputLabels")
+
+// --- [PARAMETERIZED_ATTRIBUTES]
+
+#define kAXRangesForSearchPredicateParameterizedAttribute CFSTR("AXRangesForSearchPredicate")
+#define kAXScrollToShowDescendantParameterizedAttributeAction CFSTR("AXScrollToShowDescendant")
+#define kAXSearchTextWithCriteriaParameterizedAttribute CFSTR("AXSearchTextWithCriteria")
+#define kAXSelectTextWithCriteriaParameterizedAttribute CFSTR("AXSelectTextWithCriteria")
+#define kAXTextOperationParameterizedAttribute CFSTR("AXTextOperation")
+#define kAXUIElementCountForSearchPredicateParameterizedAttribute CFSTR("AXUIElementCountForSearchPredicate")
+
+// --- [PARAMETER_KEYS]
+
+#define kAXSearchImmediateDescendantsOnlyKey CFSTR("AXImmediateDescendantsOnly")
+#define kAXSearchVisibleOnlyKey CFSTR("AXVisibleOnly")
+#define kAXSearchTextSearchStringsKey CFSTR("AXSearchTextSearchStrings")
+#define kAXSearchTextStartFromKey CFSTR("AXSearchTextStartFrom")
+#define kAXSearchTextDirectionKey CFSTR("AXSearchTextDirection")
+#define kAXSelectTextActivityKey CFSTR("AXSelectTextActivity")
+#define kAXSelectTextAmbiguityResolutionKey CFSTR("AXSelectTextAmbiguityResolution")
+#define kAXSelectTextReplacementStringKey CFSTR("AXSelectTextReplacementString")
+#define kAXSelectTextSearchStringsKey CFSTR("AXSelectTextSearchStrings")
+#define kAXTextOperationMarkerRangesKey CFSTR("AXTextOperationMarkerRanges")
+#define kAXTextOperationTypeKey CFSTR("AXTextOperationType")
+#define kAXTextOperationIndividualReplacementStringsKey CFSTR("AXTextOperationIndividualReplacementStrings")
+#define kAXTextOperationReplacementStringKey CFSTR("AXTextOperationReplacementString")
+#define kAXTextOperationSmartReplaceKey CFSTR("AXTextOperationSmartReplace")
+
+// --- [TEXT_SEARCH]
+
+#define kAXSearchTextStartFromBegin CFSTR("AXSearchTextStartFromBegin")
+#define kAXSearchTextStartFromEnd CFSTR("AXSearchTextStartFromEnd")
+#define kAXSearchTextDirectionBackward CFSTR("AXSearchTextDirectionBackward")
+#define kAXSearchTextDirectionClosest CFSTR("AXSearchTextDirectionClosest")
+#define kAXSearchTextDirectionAll CFSTR("AXSearchTextDirectionAll")
+
+// --- [SELECTION]
+
+#define kAXSelectTextActivityFindAndReplace CFSTR("AXSelectTextActivityFindAndReplace")
+#define kAXSelectTextActivityFindAndCapitalize CFSTR("AXSelectTextActivityFindAndCapitalize")
+#define kAXSelectTextActivityFindAndLowercase CFSTR("AXSelectTextActivityFindAndLowercase")
+#define kAXSelectTextActivityFindAndUppercase CFSTR("AXSelectTextActivityFindAndUppercase")
+#define kAXSelectTextAmbiguityResolutionClosestAfterSelection CFSTR("AXSelectTextAmbiguityResolutionClosestAfterSelection")
+#define kAXSelectTextAmbiguityResolutionClosestBeforeSelection CFSTR("AXSelectTextAmbiguityResolutionClosestBeforeSelection")
+
+// --- [TEXT_OPERATIONS]
+
+#define kAXTextOperationTypeReplace CFSTR("TextOperationReplace")
+#define kAXTextOperationTypeReplacePreserveCase CFSTR("TextOperationReplacePreserveCase")
+#define kAXTextOperationTypeCapitalize CFSTR("Capitalize")
+#define kAXTextOperationTypeLowercase CFSTR("Lowercase")
+#define kAXTextOperationTypeUppercase CFSTR("Uppercase")
+
+// --- [SECTION_KEYS]
+
+#define kAXSectionDescriptionKey CFSTR("SectionDescription")
+#define kAXSectionObjectKey CFSTR("SectionObject")
+#define kAXSectionUniqueIDKey CFSTR("SectionUniqueID")
+
+// --- [NOTIFICATIONS]
+
+#define kAXEventProcessedNotification CFSTR("AXEventProcessed")
+#define kAXFocusedTabChangedNotification CFSTR("AXFocusedTabChanged")
+#define kAXMainThreadIdleNotification CFSTR("AXMainThreadIdle")
+#define kAXRemoteApplicationElementsAddedNotification CFSTR("AXRemoteApplicationElementsAdded")
+#define kAXRemoteApplicationElementsRemovedNotification CFSTR("AXRemoteApplicationElementsRemoved")
+
+// --- [NOTIFICATION_KEYS]
+
+#define kAXEventSourceProcessIDKey CFSTR("AXEventSourceProcessIDKey")
+#define kAXEventSourceStateIDKey CFSTR("AXEventSourceStateID")
+#define kAXEventSourceUserDataKey CFSTR("AXEventSourceUserDataKey")
+#define kAXEventTimestampKey CFSTR("AXEventTimestampKey")
+#define kAXMainThreadIdleUntilKey CFSTR("AXMainThreadIdleUntilKey")
+#define kAXRemoteApplicationElementsKey CFSTR("AXRemoteApplicationElementsKey")
+
+// --- [SUBROLES]
+
+#define kAXSegmentSubrole CFSTR("AXSegment")
+
+// --- [HIERARCHY_KEYS]
+
+#define AX_HIERARCHY_KEYS(X, SEP) \
+    X(ArrayAttributes) SEP X(SkipInspectionForAttributes) \
+    SEP X(MaxArrayCount) \
+    SEP X(MaxDepth) \
+    SEP X(ReturnAttributeErrors) \
+    SEP X(TruncateStrings) \
+    SEP X(IncompleteResult) \
+    SEP X(ResultCount) \
+    SEP X(ResultError) \
+    SEP X(ResultValue)
+
+#define AX_HIERARCHY_KEY(name) extern OS_WEAK_IMPORT const CFStringRef _Nullable kAXUIElementCopyHierarchy##name##Key;
+AX_HIERARCHY_KEYS(AX_HIERARCHY_KEY, )
+#undef AX_HIERARCHY_KEY
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#ifdef __swift__
+typedef const struct CF_BRIDGED_TYPE(id) __AXUIElement* AXUIElementRef;
+#endif
+
+struct ax_remote_token {
+    pid_t process;
+    uint32_t reserved;
+    uint32_t signature;
+    uint32_t element_low;
+    uint32_t element_high;
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#ifdef __OBJC__
-
-// --- [WINDOW_ZOOM]
-
-@interface NSWindow (MacOSSPI)
-- (void)_zoomFill:(nullable id)sender;
-- (void)_zoomCenter:(nullable id)sender;
-- (void)_zoomLeft:(nullable id)sender;
-- (void)_zoomRight:(nullable id)sender;
-- (void)_zoomTop:(nullable id)sender;
-- (void)_zoomBottom:(nullable id)sender;
-- (void)_zoomTopLeft:(nullable id)sender;
-- (void)_zoomTopRight:(nullable id)sender;
-- (void)_zoomBottomLeft:(nullable id)sender;
-- (void)_zoomBottomRight:(nullable id)sender;
-- (void)_zoomUndo:(nullable id)sender;
-@end
-
-#endif
-
 // --- [ELEMENTS]
 
-SPI_WEAK_SYMBOL(CF_RETURNS_RETAINED AXUIElementRef _Nullable, ax_ui_element_create_with_remote_token, _AXUIElementCreateWithRemoteToken, CFDataRef token);
-SPI_WEAK_SYMBOL(AXError, ax_ui_element_get_actual_pid, _AXUIElementGetActualPid, AXUIElementRef element, pid_t* pid);
-SPI_WEAK_SYMBOL(AXError, ax_ui_element_get_window, _AXUIElementGetWindow, AXUIElementRef element, CGWindowID* window);
+[[nodiscard, gnu::nothrow]] CF_SWIFT_NAME(AXUIElement.createWithRemoteToken(process:element:)) static inline CF_RETURNS_RETAINED AXUIElementRef
+    _Nullable ax_ui_element_create_with_remote_token(pid_t process, uint64_t element) {
+    extern OS_WEAK_IMPORT OS_NOTHROW CF_RETURNS_RETAINED AXUIElementRef _Nullable ax_ui_element_create_with_remote_token_symbol(CFDataRef token) __asm__("__AXUIElementCreateWithRemoteToken");
+    const struct ax_remote_token token_fields = {.process = process, .reserved = 0, .signature = 0x636F636FU, .element_low = (uint32_t)element, .element_high = (uint32_t)(element >> 32U)};
+    const bool available = &ax_ui_element_create_with_remote_token_symbol != nullptr;
+    const CFDataRef _Nullable token = available ? CFDataCreate(kCFAllocatorDefault, (const uint8_t*)&token_fields, sizeof(token_fields)) : nullptr;
+    const AXUIElementRef _Nullable remote = token != nullptr ? ax_ui_element_create_with_remote_token_symbol(token) : nullptr;
+    token != nullptr ? CFRelease(token) : (void)0;
+    return remote;
+}
+
+[[nodiscard, gnu::nothrow]] CF_SWIFT_NAME(AXUIElement.getActualPid(self:_:)) static inline AXError ax_ui_element_get_actual_pid(AXUIElementRef element, pid_t* CF_NOESCAPE pid) {
+    extern OS_WEAK_IMPORT OS_NOTHROW __typeof__(ax_ui_element_get_actual_pid) ax_actual_pid __asm__("__AXUIElementGetActualPid");
+    return &ax_actual_pid != nullptr ? ax_actual_pid(element, pid) : kAXErrorNotImplemented;
+}
+
+[[nodiscard, gnu::nothrow]] CF_SWIFT_NAME(AXUIElement.getWindow(self:_:)) static inline AXError ax_ui_element_get_window(AXUIElementRef element, CGWindowID* CF_NOESCAPE window) {
+    extern OS_WEAK_IMPORT OS_NOTHROW __typeof__(ax_ui_element_get_window) ax_window __asm__("__AXUIElementGetWindow");
+    return &ax_window != nullptr ? ax_window(element, window) : kAXErrorNotImplemented;
+}
 
 // --- [HIERARCHY]
 
-SPI_WEAK_IMPORT(AXError,
-    ax_ui_element_copy_hierarchy,
-    AXUIElementCopyHierarchy,
-    AXUIElementRef element,
-    CFArrayRef attributes,
-    CFDictionaryRef _Nullable options,
-    CFTypeRef _Nullable* _Nonnull CF_RETURNS_RETAINED result)
-CF_SWIFT_NAME(_AXUIElementCopyHierarchy(_:_:_:_:));
+extern OS_WEAK_IMPORT OS_NOTHROW AXError AXUIElementCopyHierarchy(
+    AXUIElementRef element, CFArrayRef attributes, CFDictionaryRef _Nullable options, CFTypeRef _Nullable CF_RETURNS_RETAINED* _Nonnull CF_NOESCAPE result) CF_REFINED_FOR_SWIFT;
 
-[[gnu::nothrow]] static inline bool ax_ui_element_hierarchy_is_available(void) {
-#define AX_HIERARCHY_PRESENT(name) &&(&kAXUIElementCopyHierarchy##name##Key != nullptr && kAXUIElementCopyHierarchy##name##Key != nullptr)
-    return &ax_ui_element_copy_hierarchy != nullptr AX_HIERARCHY_KEYS(AX_HIERARCHY_PRESENT);
-#undef AX_HIERARCHY_PRESENT
+[[nodiscard, gnu::nothrow]] CF_SWIFT_NAME(AXUIElement.canCopyHierarchy()) static inline bool ax_ui_element_can_copy_hierarchy(void) {
+#define AX_HIERARCHY_KEY_PRESENT(name) (&kAXUIElementCopyHierarchy##name##Key != nullptr && kAXUIElementCopyHierarchy##name##Key != nullptr)
+    return &AXUIElementCopyHierarchy != nullptr && AX_HIERARCHY_KEYS(AX_HIERARCHY_KEY_PRESENT, &&);
+#undef AX_HIERARCHY_KEY_PRESENT
+}
+
+[[nodiscard, gnu::nothrow]] CF_SWIFT_NAME(AXUIElement.copyHierarchy(self:_:options:_:)) static inline AXError
+    ax_ui_element_copy_hierarchy(AXUIElementRef element, CFArrayRef attributes, CFDictionaryRef _Nullable options, CFTypeRef _Nullable CF_RETURNS_RETAINED* _Nonnull CF_NOESCAPE result) {
+    *result = nullptr;
+    return ax_ui_element_can_copy_hierarchy() ? AXUIElementCopyHierarchy(element, attributes, options, result) : kAXErrorNotImplemented;
 }
 
 #undef AX_HIERARCHY_KEYS
 
+CF_IMPLICIT_BRIDGING_DISABLED
 CF_ASSUME_NONNULL_END
 CF_EXTERN_C_END

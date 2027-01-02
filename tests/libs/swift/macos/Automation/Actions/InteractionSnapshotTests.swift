@@ -3,6 +3,7 @@ internal import CoreGraphics
 internal import CustomDump
 internal import Foundation
 internal import IdentifiedCollections
+internal import MacOSSPI
 internal import Testing
 internal import WindowServer
 
@@ -35,7 +36,7 @@ private let covers: [(before: InteractionSnapshot, after: InteractionSnapshot, c
 
 private let breaks:
     [(
-        before: InteractionSnapshot, after: InteractionSnapshot, aimed: CGWindowID?, granted: Set<ActionStep.StepOutcome.Disturbance.Invariant>,
+        before: InteractionSnapshot, after: InteractionSnapshot, posted: CGWindowID?, permitted: Set<ActionStep.StepOutcome.Disturbance.Invariant>,
         broken: Set<ActionStep.StepOutcome.Disturbance.Invariant>
     )] = [
         (snapshot(resting), snapshot(resting), 4, [], []), (snapshot(resting), snapshot(resting, pointer: .zero), 4, [], [.pointer]),
@@ -84,9 +85,9 @@ struct InteractionSnapshotTests {
     }
 
     @Test(arguments: breaks) func namesEachInvariantAStepBrokeWithoutConsent(
-        before: InteractionSnapshot, after: InteractionSnapshot, aimed: CGWindowID?, granted: Set<ActionStep.StepOutcome.Disturbance.Invariant>,
+        before: InteractionSnapshot, after: InteractionSnapshot, posted: CGWindowID?, permitted: Set<ActionStep.StepOutcome.Disturbance.Invariant>,
         broken: Set<ActionStep.StepOutcome.Disturbance.Invariant>
-    ) { expectNoDifference(Set(before.broken(in: after, by: target, aimed: aimed, granted: granted)), broken) }
+    ) { expectNoDifference(Set(before.broken(in: after, by: target, posting: posted, permitting: permitted)), broken) }
 
     @Test(arguments: [false, true]) func omitsPointerDisturbanceWhenHardwareMovesDuringEitherSample(_ firstSample: Bool) {
         let original = CGPoint(x: 500, y: 400)
@@ -100,19 +101,19 @@ struct InteractionSnapshotTests {
         let during = InteractionSnapshot(pointer: sampled, front: owner, keyFocus: owner, listing: IdentifiedArray(uniqueElements: resting), stacked: resting.map(\.id))
         let before = firstSample ? during : snapshot(resting, pointer: original, motion: initial)
         let after = firstSample ? snapshot(resting, pointer: .zero, motion: motion) : during
-        #expect(before.broken(in: after, by: target, aimed: nil, granted: []).isEmpty)
+        #expect(before.broken(in: after, by: target, posting: nil, permitting: []).isEmpty)
     }
 
     @Test(arguments: [(snapshot(resting), true), (snapshot(resting, pointer: nil), false), (snapshot(resting, pointer: .zero, motion: 8), false)])
     func reportsPointerRepairedOnlyWhenItObservesTheOriginalPosition(settled: InteractionSnapshot, repaired: Bool) async {
         let reads = [(read: Result<InteractionSnapshot, AutomationError>.success(settled), last: true)]
-        let reported = await snapshot(resting).disturbances([.pointer], rekeyed: false, settling: reads.async, by: target, aimed: nil, granted: [])
+        let reported = await snapshot(resting).disturbances([.pointer], rekeyed: false, settling: reads.async, by: target, posting: nil, permitting: [])
         expectNoDifference(reported.disturbances, [ActionStep.StepOutcome.Disturbance(invariant: .pointer, repaired: repaired)])
         expectNoDifference(reported.failure, nil)
     }
 
     @Test(arguments: settlings) func reportsTheWindowOrderRepairedOnTheFirstReadThatShowsItRestored(reads: [(read: Result<InteractionSnapshot, AutomationError>, last: Bool)], repaired: Bool) async {
-        let reported = await snapshot(resting).disturbances([.windowOrder], rekeyed: false, settling: reads.async, by: target, aimed: 4, granted: [])
+        let reported = await snapshot(resting).disturbances([.windowOrder], rekeyed: false, settling: reads.async, by: target, posting: 4, permitting: [])
         expectNoDifference(reported.disturbances, [ActionStep.StepOutcome.Disturbance(invariant: .windowOrder, repaired: repaired)])
         expectNoDifference(reported.failure, nil)
     }

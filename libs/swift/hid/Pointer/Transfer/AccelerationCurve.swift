@@ -1,3 +1,5 @@
+internal import Algorithms
+public import CasePaths
 internal import Darwin
 internal import Encoding
 internal import MemberwiseInit
@@ -5,7 +7,7 @@ internal import MemberwiseInit
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct AccelerationCurve: Equatable, Sendable {
-    public enum Source: Codable, Equatable, Sendable {
+    @CasePathable @dynamicMemberLookup public enum Source: Codable, Equatable, Sendable {
         case table(AccelerationTable, index: Double)
         case parametric(ParametricCurve)
     }
@@ -40,9 +42,34 @@ public struct AccelerationCurve: Equatable, Sendable {
         }
     }
 
+    private struct Root: Equatable, Sendable {
+        let line: Line
+        let degree: Int
+
+        init(_ tangent: Line, degree: Int, followsPolynomial: Bool) {
+            let ordinate = pow(tangent.y, Double(degree - 1))
+            let factor = followsPolynomial && degree == 2 ? 1 : Double(degree) * ordinate
+            line = Line(x: tangent.x, y: ordinate * tangent.y, slope: factor * tangent.slope)
+            self.degree = degree
+        }
+
+        func value(at input: Double) -> Double {
+            switch degree {
+            case 2: line.squareRoot(at: input)
+            case 3: cbrt(line(input))
+            default: line.squareRoot(at: input).squareRoot()
+            }
+        }
+
+        func tangent(at input: Double) -> Line {
+            let ordinate = value(at: input)
+            return Line(x: input, y: ordinate, slope: line.slope / (Double(degree) * pow(ordinate, Double(degree - 1))))
+        }
+    }
+
     private enum Function: Equatable, Sendable {
         case table(AccelerationTable, AccelerationTable.Row)
-        case parametric(ParametricCurve, tangent: Line?, root: Line?)
+        case parametric(ParametricCurve, tangent: Line?, roots: [Root])
     }
 
     private let function: Function
@@ -64,17 +91,20 @@ public struct AccelerationCurve: Equatable, Sendable {
     public static func table(_ table: AccelerationTable, index: Double) throws(PointerError) -> Self { try Self(function: .table(table, .init(index: index, points: table.points(at: index)))) }
 
     public static func parametric(_ parameters: ParametricCurve) -> Self {
-        let (knee, rollOff) = (parameters[.knee], parameters[.rollOff])
-        let first = knee > 0 ? knee : rollOff
-        let gains = parameters.gains(at: first)
-        let line = first > 0 ? Line(x: first, y: first * gains.sum(), slope: (gains * SIMD4(1, 2, 3, 4)).sum()) : nil
-        let root =
-            rollOff > 0
-            ? line.map { line in
-                let top = line(rollOff)
-                return Line(x: rollOff, y: top * top, slope: knee > 0 ? 2 * top * line.slope : line.slope)
-            } : nil
-        return Self(function: .parametric(parameters, tangent: knee > 0 ? line : nil, root: root))
+        func polynomial(at x: Double) -> Line {
+            let gains = parameters.gains(at: x)
+            return Line(x: x, y: x * gains.sum(), slope: (gains * SIMD4(1, 2, 3, 4)).sum())
+        }
+        let tangent = parameters.transition(.knee).map(polynomial)
+        let transitions = ParametricCurve.Term.allCases.dropFirst(ParametricCurve.Term.rollOff.rawValue).lazy.compactMap { term in
+            parameters.transition(term).map { speed in (degree: term.rawValue - ParametricCurve.Term.knee.rawValue + 1, speed: speed) }
+        }
+        let roots = transitions.reductions(Root?.none) { previous, transition in
+            let speed = transition.speed
+            let line = previous?.tangent(at: speed) ?? tangent.map { line in Line(x: speed, y: line(speed), slope: line.slope) } ?? polynomial(at: speed)
+            return Root(line, degree: transition.degree, followsPolynomial: tangent == nil && previous == nil)
+        }
+        return Self(function: .parametric(parameters, tangent: tangent, roots: roots.compactMap(\.self)))
     }
 
     public static func selection(
@@ -122,9 +152,12 @@ public struct AccelerationCurve: Equatable, Sendable {
     private func value(at x: Double, normalized: Bool) -> Double {
         switch function {
         case .table(_, let row): row.ordinate(at: x, normalized: normalized)
-        case .parametric(_, _, let root?) where x > root.x: root.squareRoot(at: x) / (normalized ? x : 1)
-        case .parametric(_, let tangent?, _) where x > tangent.x: normalized ? tangent.gain(at: x) : tangent(x)
-        case .parametric(let parameters, _, _): parameters.gains(at: x).sum() * (normalized ? 1 : x)
+        case .parametric(let parameters, let tangent, let roots):
+            switch (roots.last { x > $0.line.x }, tangent) {
+            case (let root?, _): root.value(at: x) / (normalized ? x : 1)
+            case (nil, let line?) where x > line.x: normalized ? line.gain(at: x) : line(x)
+            case (nil, _): parameters.gains(at: x).sum() * (normalized ? 1 : x)
+            }
         }
     }
 }

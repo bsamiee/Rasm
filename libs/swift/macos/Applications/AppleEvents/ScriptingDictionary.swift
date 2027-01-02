@@ -504,7 +504,6 @@ public struct ScriptingDictionary: Encodable, Sendable {
                 return accepted.isEmpty ? nil : accepted
             } ?? []
         let found = matches.compactMap(\.success)
-        try (found.isEmpty ? matches.firstNonNil(\.failure) : nil)?.raise()
         let (kind, text): (String, String?) = query == .script ? (query.description, nil) : (Field.command.rawValue, query.description)
         let subject = names.isEmpty ? kind : "\(kind) (\(names.joined(separator: ", ")))"
         func candidates() -> [String] {
@@ -513,7 +512,10 @@ public struct ScriptingDictionary: Encodable, Sendable {
             let parameters = named.joined().lazy.flatMap(\.parameters).filter { !$0.isHidden }
             return named.joined().isEmpty ? OrderedSet(verbs.map(\.name)).elements : OrderedSet(parameters.map(\.name)).elements
         }
-        return try SearchError.single(found, subject: subject, query: text, candidates: candidates(), named: \.code.codeString).mapError(ApplicationError.unmatched).get()
+        return switch matches.first {
+        case .failure(let failure)? where found.isEmpty: throw failure
+        case nil, .some: try SearchError.single(found, subject: subject, query: text, candidates: candidates(), named: \.code.codeString).mapError(ApplicationError.unmatched).get()
+        }
     }
 
     package func event(

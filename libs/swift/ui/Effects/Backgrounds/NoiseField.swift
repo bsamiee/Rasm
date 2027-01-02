@@ -79,7 +79,7 @@ internal import simd
         let placed = packed_float3x2(rows: (pitch.x * across, pitch.y * down, -(middle.x * across) - middle.y * down))
         let seeded = shading_random_seed(seed: seed, stream: "noise-texture")
         let sway = bend?.noise.layout(cell: cell, time: frame.context.time, seed: seeded) ?? .init()
-        let light = matter.light == .zero ? .zero : simd_normalize(matter.light) * Float(min(cell.width, cell.height))
+        let light = matter.light == .zero ? .zero : simd.normalize(matter.light) * Float(min(cell.width, cell.height))
         let toward = matter.sun.map { sun in (SIMD2(Float(sun.center.x), Float(sun.center.y)) * extent - middle, Float(max(sun.distance, 0))) }
         let sun = toward.map { offset, distance in SIMD3<Float>(offset.x * across + offset.y * down, distance) } ?? .zero
         let paint = imaging_density_transfer(

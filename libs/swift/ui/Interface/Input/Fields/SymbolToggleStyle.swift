@@ -7,15 +7,16 @@ public import SwiftUI
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @MemberwiseInit(.public) public struct SymbolToggleMetrics: Hashable, Sendable {
-    public var corners: CornerRadii.Tier = .pill
+    public var corners: CornerRadii.Tier = .capsule
     public var diameter: CGFloat = 26
     public var symbolSize: CGFloat = 13
     public var diameterAboveTitle: CGFloat = 38
     public var symbolSizeAboveTitle: CGFloat = 17
     public var spacing: CGFloat? = nil
     public var offOpacity: Double = 0.5
-    public var symbol: StateValue<String> = StateValue("square", [.mixed: "minus.square.fill", .selected: "checkmark.square.fill"])
-    public var mixedIndicator: String = "minus"
+    public var symbol: StateValue<SystemSymbol>? = nil
+    public var mixedSymbol: SystemSymbol = .init("minus.square.fill")
+    public var mixedIndicator: SystemSymbol = .init("minus")
     public var ink: StateValue<SolvedColorScheme.Role> = StateValue(.secondary, [.mixed: .accent, .selected: .accent])
     public var iconFill: SolvedColorScheme.Role = .selected
     public var surface: StateValue<SurfaceStyle.Tier?> = StateValue(.control(), [.mixed: .wash(.selected), .selected: .wash(.selected)])
@@ -52,35 +53,37 @@ public struct SymbolLabelStyle: LabelStyle {
     public func makeBody(configuration: Configuration) -> some View {
         let metrics = theme.symbolToggle
         let spacing = metrics.spacing ?? theme.spacing.sm
+        let (diameter, size) = title == .below ? (metrics.diameterAboveTitle, metrics.symbolSizeAboveTitle) : (metrics.diameter, metrics.symbolSize)
+        let icon = symbol(configuration, diameter: diameter, size: size)
         switch title {
         case .beside:
             HStack(spacing: spacing) {
-                symbol(configuration, diameter: metrics.diameter, size: metrics.symbolSize)
+                icon
                 configuration.title.frame(maxWidth: .infinity, alignment: .leading)
             }.contentShape(.rect)
         case .below:
             VStack(spacing: spacing) {
-                symbol(configuration, diameter: metrics.diameterAboveTitle, size: metrics.symbolSizeAboveTitle)
+                icon
                 configuration.title
             }.contentShape(.rect)
-        case .hidden: symbol(configuration, diameter: metrics.diameter, size: metrics.symbolSize).accessibilityLabel { _ in configuration.title }
+        case .hidden: icon.accessibilityLabel { _ in configuration.title }
         }
     }
 
     private func symbol(_ configuration: Configuration, diameter: CGFloat, size: CGFloat) -> some View {
         let shape = theme.surfaceShape(theme.symbolToggle.corners)
         let isOn = selection != .unselected
-        let fill = tint ?? theme.colors[theme.symbolToggle.ink[InteractionState<Never>(selection: selection).controlState]]
-        let isFaded = !fillsCircle && !isOn
-        let ink =
+        let fill = tint ?? theme.colors[theme.symbolToggle.ink[ControlState(selection: selection)]]
+        let style: (ink: AnyShapeStyle, background: AnyShapeStyle?, saturation: Double, opacity: Double) =
             switch (isOn, fillsCircle) {
-            case (true, true): AnyShapeStyle(theme.colors.foreground(theme.colors.primary, on: fill, requirement: .ui))
-            case (true, false): AnyShapeStyle(tint ?? theme.colors.primary)
-            case (false, _): AnyShapeStyle(theme.colors.primary)
+            case (true, true): (AnyShapeStyle(theme.colors.foreground(theme.colors.primary, on: fill, requirement: .ui)), AnyShapeStyle(fill), 1, 1)
+            case (true, false): (AnyShapeStyle(tint ?? theme.colors.primary), nil, 1, 1)
+            case (false, true): (AnyShapeStyle(theme.colors.primary), AnyShapeStyle(.theme(.disabledSurface)), 1, 1)
+            case (false, false): (AnyShapeStyle(theme.colors.primary), nil, 0, theme.symbolToggle.offOpacity)
             }
-        return configuration.icon.font(.system(size: size)).frame(width: diameter, height: diameter).foregroundStyle(ink).background {
-            fillsCircle ? shape.fill(isOn ? AnyShapeStyle(fill) : AnyShapeStyle(.theme(.disabledSurface))) : nil
-        }.saturation(isFaded ? 0 : 1).opacity(isFaded ? theme.symbolToggle.offOpacity : 1).selectionCue(isOn, in: shape)
+        return configuration.icon.font(.system(size: size)).frame(width: diameter, height: diameter).foregroundStyle(style.ink).background { style.background.map { shape.fill($0) } }.saturation(
+            style.saturation
+        ).opacity(style.opacity).selectionCue(isOn, in: shape)
     }
 }
 

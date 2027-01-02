@@ -1,4 +1,5 @@
 internal import AsyncAlgorithms
+public import CasePaths
 internal import Concurrency
 internal import Encoding
 public import Foundation
@@ -8,7 +9,7 @@ public import SwiftUI
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @MainActor @Observable public final class ThemeEditorSession {
-    public enum Source: Sendable {
+    @CasePathable @dynamicMemberLookup public enum Source: Sendable {
         case document(ThemeDocument)
         case saved(ThemeStore.Entry)
 
@@ -64,7 +65,7 @@ public import SwiftUI
         change(&next)
         switch next.id {
         case draft.id where next != draft: restore(next, action: name, undoManager: undoManager)
-        default: ()
+        default: return
         }
     }
 
@@ -81,13 +82,8 @@ public import SwiftUI
             }
         (saving, failedSave) = (submitted, nil)
         defer { saving = nil }
-        let original: ThemeStore.Entry? =
-            switch source {
-            case .document: nil
-            case .saved(let entry): entry
-            }
         do throws(InterfaceError) {
-            let entry = try await store.save(submitted, replacing: original)
+            let entry = try await store.save(submitted, replacing: source.saved)
             (savedDraft, draft) = draft == submitted ? (nil, entry.document) : (submitted, draft)
             source = .saved(entry)
             return entry
@@ -103,8 +99,11 @@ public import SwiftUI
             let restored = session.savedDraft == inverse ? session.source.document : inverse
             session.restore(restored, action: action, undoManager: undoManager)
         }
-        action.map { undoManager?.setActionName($0) }
         (draft, failedSave) = (document, nil)
+        switch action {
+        case let name?: undoManager?.setActionName(name)
+        case nil: return
+        }
     }
 
     // --- [PREVIEW]
@@ -121,7 +120,7 @@ public import SwiftUI
                 switch update {
                 case .failure(let error): publish(.failure(error), during: current)
                 case .success(let catalog) where document == draft: publish(.success(await Self.resolve(document, in: catalog)), during: current)
-                case .success: ()
+                case .success: return
                 }
             }
         } catch { publish(.failure(error), during: current) }
@@ -129,13 +128,13 @@ public import SwiftUI
 
     private func publish(_ reading: Result<Reading, InterfaceError>, during current: UUID) {
         switch reading {
-        case _ where Task.isCancelled || activation != current: ()
+        case _ where Task.isCancelled || activation != current: return
         case .failure(let error): observationFailure = error
         case .success(let reading) where reading.document == draft:
             preview = reading.resolution.success ?? preview
             invalid = reading.resolution.failure.map { (reading.document, $0) }
             (parent, parentThemes, observationFailure) = (reading.parent, reading.parents, nil)
-        case .success: ()
+        case .success: return
         }
     }
 
@@ -175,7 +174,12 @@ private struct StoredThemeModifier: ViewModifier {
     func body(content: Content) -> some View {
         let selection = document.map { document in Selection(store: ObjectIdentifier(store), document: document) }
         let shown = applied.flatMap { $0.selection == selection ? $0 : nil }
-        return content.modifier(ThemeDocumentModifier(document: shown?.theme)).onChange(of: shown?.failure?.reason) { shown?.failure.map { onFailure?($0) } }.task(id: selection) {
+        return content.modifier(ThemeDocumentModifier(document: shown?.theme)).onChange(of: shown?.failure?.reason) {
+            switch shown?.failure {
+            case let failure?: onFailure?(failure)
+            case nil: return
+            }
+        }.task(id: selection) {
             switch selection {
             case let selection?: await follow(selection)
             case nil: applied = nil

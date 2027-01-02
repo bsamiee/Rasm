@@ -33,7 +33,7 @@ const imageId: unknown = expect.any(String);
 const panel = { ...window, number: 5, kind: 'panel' as const };
 const prompt = { ...window, number: 9, prompting: true, kind: 'dialog' as const };
 const annotationStyle = { fillColor: { red: 0.5, green: 0.25, blue: 0, alpha: 0.75 }, textColor: { red: 1, green: 1, blue: 0 }, fontSize: 17 };
-const labelPolicy = { margin: 0, maxConcurrent: 3, instructions: 'Name each tool' };
+const labelPolicy = { margin: 0, maxConcurrent: 3, maxWords: 4, instructions: 'Name each tool' };
 const labels = [
     { frame: window.frame, label: '2', window: 7 },
     { frame: window.frame, label: '6', window: 12 },

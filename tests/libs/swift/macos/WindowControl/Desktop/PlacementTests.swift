@@ -3,12 +3,14 @@ internal import Containers
 internal import CoreGraphics
 internal import CustomDump
 internal import Desktop
+internal import Encoding
 internal import Foundation
 internal import Keyboard
 internal import Pointer
 internal import Processes
 internal import PropertyBased
 internal import Tagged
+internal import TestSupport
 internal import Testing
 internal import WindowServer
 
@@ -16,7 +18,7 @@ internal import WindowServer
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-private let halves = WindowCommand.cycle(id: "halves", steps: [.place(.half(.left)), .place(.half(.right)), PlacementPreset.maximize.command], reverseOnShift: true)
+private let halves = WindowCommand.cycle(id: "halves", steps: [.place(.half(.left)), .place(.half(.right)), .place(.maximize)], reverseOnShift: true)
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -27,8 +29,8 @@ struct PlacementTests {
 
     @Test func eachWindowIsSentToWhereTheDesktopShowsIt() async {
         let commands: [WindowCommand] = [
-            .place(.half(.down)), .display(.next), .arrange(.tile()), .arrange(.cascade), .place(.undo), .place(.initial), halves, .place(.grid(GridCell(columns: 2, rows: 2, column: 1))),
-            PlacementPreset.anchor(anchor: .center).command
+            .place(.half(.down)), .display(.next), .arrange(.tile()), .arrange(.cascade(.init())), .place(.undo), .place(.initial), halves, .place(.grid(GridCell(columns: 2, rows: 2, column: 1))),
+            .place(.frame(by: .anchor(anchor: .center)))
         ]
         await propertyCheck(
             input: Gen.int(in: 0...(commands.count - 1)).array(of: 1...12),
@@ -50,7 +52,7 @@ struct PlacementTests {
     @Test(arguments: [(200, 7, 1), (100, 8, 1), (100, 7, 2)] as [(pid_t, Int32, UInt64)]) func aReusedNumberRejectsTheOldTargetAndItsLateFrame(pid: pid_t, connection: Int32, started: UInt64) throws {
         let instance = UUID()
         let original = WindowSnapshot(7).with { window in
-            (window.instance, window.ownerConnection, window.tabGroupID, window.process) = (instance, 7, "original", ProcessInstance(pid: 100, started: 1))
+            (window.instance, window.ownerConnection, window.tabGroupID, window.process) = (instance, 7, .init(rawValue: 1), ProcessInstance(pid: 100, started: 1))
         }
         let before = DesktopState([original])
         var state = before
@@ -60,7 +62,7 @@ struct PlacementTests {
         let replacement = WindowSnapshot(
             record, owned: .init(name: "Editor", bundleID: "com.example.Editor", isHidden: false), known: identity, on: primaryDisplay, in: state,
             prior: state.previousWindow(for: record, known: identity))
-        _ = state.reduce(.windowObserved(replacement))
+        _ = state.reduce(.windowsObserved([replacement]))
         let current = try #require(state.windows[7])
         #expect(current.instance != nil)
         #expect(current.instance != instance)
@@ -68,7 +70,7 @@ struct PlacementTests {
         expectNoDifference(current.title, "")
         expectNoDifference(current.tabGroupID, nil)
         expectNoDifference(current.process, identity.process)
-        expectNoDifference(state.reduce(.execute(command: .system(command: .close), target: .instance(id: instance))), [])
+        expectNoDifference(state.reduce(.execute(command: .system(.close), target: .instance(id: instance))), [])
         state.run(.place(.undo), on: .window(id: 7))
         expectNoDifference(state.windows[7]?.frame, standing)
         state.run(halves, on: .window(id: 7))
@@ -78,19 +80,46 @@ struct PlacementTests {
 
     @Test func theLastWriteOfEachWindowIsMadeWhereItsBatchStood() {
         let write = { (id: CGWindowID, x: CGFloat) in FrameWriteRequest(windowID: id, pid: 100, targetFrame: CGRect(x: x, y: 0, width: 100, height: 100), ownerConnection: 8) }
-        let toast = DesktopEffect.flashToast(title: "Placed", subtitle: nil, displayID: 1)
-        let (writing, effects) = WindowController.selectingFrameWrites(in: [.writeFrames([write(1, 1), write(2, 1), write(1, 2)]), toast, .writeFrames([write(2, 2), write(3, 1), write(2, 3)])])
+        let notice = DesktopEffect.showNotice(title: "Placed", subtitle: nil, displayID: 1)
+        let (writing, effects) = WindowController.selectingFrameWrites(in: [.writeFrames([write(1, 1), write(2, 1), write(1, 2)]), notice, .writeFrames([write(2, 2), write(3, 1), write(2, 3)])])
         expectNoDifference(writing, [1: 0, 2: 2, 3: 2])
-        expectNoDifference(effects, [.writeFrames([write(1, 2)]), toast, .writeFrames([write(2, 3), write(3, 1)])])
+        expectNoDifference(effects, [.writeFrames([write(1, 2)]), notice, .writeFrames([write(2, 3), write(3, 1)])])
     }
 
     // --- [HISTORY]
+
+    @Test func aHiddenWindowNeverTakesItsEarlierWriteAndARefusalLeavesItsSiblingApplied() async throws(any Error) {
+        let windows = ([1, 2, 3] as [WindowSnapshot.ID]).map { id in WindowSnapshot(id, frame: standing) }
+        let before = DesktopState(windows)
+        var next = before
+        let requests = windows.map { window in FrameWriteRequest(windowID: window.id.rawValue, pid: window.pid, targetFrame: leftHalf) }
+        windows.forEach { window in next.windows[window.id]?.frame = leftHalf }
+        next.managed[2, default: ManagedWindow()].isHiddenByWorkspace = true
+        let earlier = FrameWriteRequest(windowID: 2, pid: windows[1].pid, targetFrame: rightHalf)
+        let selected = WindowController.selectingFrameWrites(in: [.writeFrames([requests[0], earlier]), .writeFrames(Array(requests.dropFirst()))])
+        let sent = Recorded<[CGWindowID]>()
+        var operations = WindowController.Operations.accepting
+        operations.write = { batch, _, _, _ in
+            sent.append(batch.map(\.windowID))
+            return (FrameWriteReport(outcomes: [1: .applied(Self.fitted), 3: .failure(.refused)]), [])
+        }
+        let controller = WindowController(initialState: before, operations: operations)
+        let effects = selected.effects.map(\.writes)
+        let changes = try await controller.write(effects[0], motion: .instant, policy: .init(), from: before, into: &next)
+        let failure = await WindowControlError.failure { () async throws(WindowControlError) in _ = try await controller.write(effects[1], motion: .instant, policy: .init(), from: before, into: &next)
+        }
+        expectNoDifference(failure, .windowServer(.refused))
+        expectNoDifference(sent.elements, [[1], [3]])
+        expectNoDifference(changes.map(\.achieved), [Self.fitted])
+        expectNoDifference(next.windows[1]?.frame, Self.fitted)
+        expectNoDifference(next.windows[3]?.frame, standing)
+    }
 
     @Test(arguments: [([.place(.undo)], leftHalf), ([.place(.undo), .place(.undo)], standing), ([.place(.initial)], standing)] as [([WindowCommand], CGRect)]) func aPlacedWindowGoesBackToWhereItStood(
         commands: [WindowCommand], frame: CGRect
     ) {
         var state = DesktopState([WindowSnapshot(1, frame: standing)])
-        ([.place(.half(.left)), PlacementPreset.maximize.command] + commands).forEach { command in state.run(command) }
+        ([WindowCommand.place(.half(.left)), .place(.maximize)] + commands).forEach { command in state.run(command) }
         expectNoDifference(state.windows[1]?.frame, frame)
     }
 
@@ -117,7 +146,7 @@ struct PlacementTests {
     }
 
     @Test func aCycleStartsOverOnceTheKeysOfAnotherRan() throws {
-        let links = [halves, .cycle(id: "whole", steps: [PlacementPreset.maximize.command], reverseOnShift: false)].enumerated().map { index, cycle in
+        let links = [halves, .cycle(id: "whole", steps: [.place(.maximize)], reverseOnShift: false)].enumerated().map { index, cycle in
             BindingLink(trigger: SystemShortcut(keyCode: CGKeyCode(index), modifiers: [.command]), command: cycle, sequenceOriginID: UUID())
         }
         var state = DesktopState([WindowSnapshot(7)])
@@ -147,7 +176,7 @@ struct PlacementTests {
 
     @Test func fillTakesTheRoomAnotherWindowLeaves() {
         var state = DesktopState([WindowSnapshot(1, frame: leftHalf), WindowSnapshot(2, frame: standing)], focusedWindowID: 2)
-        state.run(PlacementPreset.fill.command)
+        state.run(.place(.frame(by: .fill(avoiding: []))))
         expectNoDifference(state.windows[2]?.frame, rightHalf)
     }
 
@@ -156,12 +185,12 @@ struct PlacementTests {
         var state = DesktopState([WindowSnapshot(1), hidden])
         let other = try #require(state.workspaceKey(for: 10, slot: 2))
         state.run(.workspace(.moveWindow(workspace: other)), on: .window(id: hidden.id))
-        let minimizing = state.run(.system(command: .minimizeOthers))
+        let minimizing = state.run(.system(.minimizeOthers))
         #expect(minimizing.isEmpty)
 
-        state.run(PlacementPreset.fill.command)
+        state.run(.place(.frame(by: .fill(avoiding: []))))
         expectNoDifference(state.windows[1]?.frame, usableScreen)
-        state.run(.arrange(.tile(columns: 1)))
+        state.run(.arrange(.tile(lineLength: 1)))
         expectNoDifference(state.windows[1]?.frame, usableScreen)
         expectNoDifference(state.windows[2]?.frame, hidden.frame)
     }
@@ -173,7 +202,7 @@ struct PlacementTests {
         let otherSpace = WindowSnapshot(4, pid: 104, bundleID: "com.example.D", spaceID: 20, mruRank: 4)
         var state = DesktopState([focused, siblingA, siblingB, otherSpace])
 
-        let effects = state.run(.system(command: .minimizeOthers))
+        let effects = state.run(.system(.minimizeOthers))
         expectNoDifference(effects, [.performSystemCommand(window: siblingA, command: .minimize), .performSystemCommand(window: siblingB, command: .minimize)])
     }
 

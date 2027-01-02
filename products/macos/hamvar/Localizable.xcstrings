@@ -1,0 +1,1550 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "%": {},
+    "%@": {},
+    "%@\n%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@\n%2$@"
+          }
+        }
+      }
+    },
+    "%@ %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ %2$@"
+          }
+        }
+      }
+    },
+    "%@ (offline)": {},
+    "%@ (unavailable)": {},
+    "%@ Hz": {},
+    "%@ a day": {},
+    "%@ case opened": {},
+    "%@ connected": {},
+    "%@ contains %lld profiles, %lld bindings and %lld macros. App preferences, permissions and update settings stay on this Mac.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ contains %2$lld profiles, %3$lld bindings and %4$lld macros. App preferences, permissions and update settings stay on this Mac."
+          }
+        }
+      }
+    },
+    "%@ could not be read. %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ could not be read. %2$@"
+          }
+        }
+      }
+    },
+    "%@ disconnected": {},
+    "%@ equals %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ equals %2$@"
+          }
+        }
+      }
+    },
+    "%@ failed.": {},
+    "%@ is connected": {},
+    "%@ is nearby": {},
+    "%@ is no longer running.": {},
+    "%@ is unavailable.": {},
+    "%@ ms": {},
+    "%@ off": {},
+    "%@ pixels per count": {},
+    "%@ pt": {},
+    "%@ removed from case": {},
+    "%@ · %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ · %2$@"
+          }
+        }
+      }
+    },
+    "%@ · %lld": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ · %2$lld"
+          }
+        }
+      }
+    },
+    "%@ × %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ × %2$@"
+          }
+        }
+      }
+    },
+    "%@ × %lld": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ × %2$lld"
+          }
+        }
+      }
+    },
+    "%@, %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@, %2$@"
+          }
+        }
+      }
+    },
+    "%@. Allow notifications in Settings.": {},
+    "%@. Charged notifications are off.": {},
+    "%lld cancelled": {},
+    "%lld days": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld day"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld days"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld device settings": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld device setting"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld device settings"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld dpi": {},
+    "%lld fingers": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld finger"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld fingers"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld fires": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld fire"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld fires"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld misfires": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld misfire"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld misfires"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld more": {},
+    "%lld of %lld": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld of %2$lld"
+          }
+        }
+      }
+    },
+    "%lld possible": {},
+    "%lld rules and %lld bindings": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld rules and %2$lld bindings"
+          }
+        }
+      }
+    },
+    "%lld starts": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld start"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld starts"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld unavailable": {},
+    "%lld-finger %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld-finger %2$@"
+          }
+        }
+      }
+    },
+    "%u ms": {},
+    "%u quarter turns/s": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%u quarter turn/s"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%u quarter turns/s"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%u%%": {},
+    "1/%@": {},
+    "A background service reads the keyboards and types for them.": {},
+    "A bud leaves its case": {},
+    "A case opens nearby": {},
+    "A device connects": {},
+    "A device disconnects": {},
+    "A helper is running. Use its app to stop it.": {},
+    "A keyboard’s Caps Lock light couldn’t be set.": {},
+    "A layer is held": {},
+    "A lock key changes": {},
+    "A press and release without moving commits on a click instead": {},
+    "A required value is missing at %@.": {},
+    "A system service is running. Review its background item in Login Items.": {},
+    "A value changes": {},
+    "About %@ a day": {},
+    "About %@ ms": {},
+    "Above this speed the response starts to fall.": {},
+    "Acceleration": {},
+    "Acceleration starts": {},
+    "Access required": {},
+    "Act on a background window with the first click": {},
+    "Action cancelled.": {},
+    "Actions": {},
+    "Add": {},
+    "Add Values": {},
+    "Add a binding to this rule using the next input": {},
+    "Add action": {},
+    "Add actions to %@": {},
+    "Add binding": {},
+    "Add change": {},
+    "Add condition": {},
+    "Add input": {},
+    "Add input source": {},
+    "Add slot": {},
+    "Add these rules to the current configuration. You can undo this change.": {},
+    "Add trigger": {},
+    "Added": {},
+    "Adjust": {},
+    "All of": {},
+    "All released": {},
+    "Allow": {},
+    "Allow any extra modifier": {},
+    "Allow notifications in Settings": {},
+    "Allow other inputs between presses": {},
+    "Allow scripts to read and change settings.": {},
+    "Allows": {},
+    "Always": {},
+    "An audio route is kept": {},
+    "An external change was restored": {},
+    "Annotated session": {},
+    "Another process changed these devices. Their settings were restored.": {},
+    "Any": {},
+    "Any button": {},
+    "Any key": {},
+    "Any of": {},
+    "Any usage on page %u": {},
+    "Any wheel": {},
+    "App Exposé": {},
+    "AppleScript": {},
+    "Application": {},
+    "Application activated": {},
+    "Application closed": {},
+    "Application opened": {},
+    "Applications": {},
+    "Apply %lld changes to %@": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Apply %1$lld change to %2$@"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Apply %1$lld changes to %2$@"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Apply keyboard bindings that need no user session at the login window.": {},
+    "Apps": {},
+    "Arrange output": {},
+    "Arrange rule": {},
+    "Arrange step": {},
+    "Artwork depth": {},
+    "As listed": {},
+    "Assigned devices return to shared values": {},
+    "Audio": {},
+    "Automation": {},
+    "Axes": {},
+    "Axis %u": {},
+    "Axis number": {},
+    "Axis order": {},
+    "Back %lld seconds": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Back %lld second"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Back %lld seconds"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Back, forward, new tab and reopen tab, where you choose": {},
+    "Background service": {},
+    "Battery": {},
+    "Battery alerts": {},
+    "Battery and firmware alerts": {},
+    "Battery device": {},
+    "Battery history": {},
+    "Battery in the menu bar": {},
+    "Before login": {},
+    "Binding": {},
+    "Binding disabled": {},
+    "Binding removed": {},
+    "Bindings": {},
+    "Bindings and pointer settings": {},
+    "Bindings without recorded actions": {},
+    "Block": {},
+    "Boolean": {},
+    "Both apps can change the same device settings. Check Login Items if the other app starts again.": {},
+    "Both apps can remap keys. If a key behaves unexpectedly, turn off one mapping.": {},
+    "Both buttons left-click": {},
+    "Bound to": {},
+    "Brightness": {},
+    "Browser slots": {},
+    "Build %@": {},
+    "Built into this Mac": {},
+    "Built-in keyboard off": {},
+    "Button": {},
+    "Button %lld": {},
+    "Button held": {},
+    "Button mode": {},
+    "Buttons": {},
+    "Cancel": {},
+    "Cancelled": {},
+    "Caps Lock light": {},
+    "Caps Lock off": {},
+    "Caps Lock on": {},
+    "Center": {},
+    "Change": {},
+    "Changed": {},
+    "Changed by an earlier rule": {},
+    "Charged": {},
+    "Charged notifications for all devices": {},
+    "Charged to %@": {},
+    "Charging": {},
+    "Charging, %@": {},
+    "Chip": {},
+    "Choose System to let macOS select the device": {},
+    "Choose a listening mode": {},
+    "Choose an action or drop it on the slot": {},
+    "Choose an action or drop one here": {},
+    "Choose configuration…": {},
+    "Choose features and review the access each one needs": {},
+    "Choose file…": {},
+    "Chord": {},
+    "Chord with": {},
+    "Circular": {},
+    "Clear": {},
+    "Clear slot": {},
+    "Clear the name to use the original": {},
+    "Clear the selection to follow the last device you used": {},
+    "Click": {},
+    "Click %lld times": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Click %lld time"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Click %lld times"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Click force": {},
+    "Click pressure is unavailable for this trackpad.": {},
+    "Click threshold": {},
+    "Click through": {},
+    "Click · %@": {},
+    "Clicks %lld": {},
+    "Clicks and scrolls": {},
+    "Closes if not used": {},
+    "Closes when playback starts": {},
+    "Collapsed": {},
+    "Columns": {},
+    "Combine": {},
+    "Command": {},
+    "Commits": {},
+    "Compact": {},
+    "Computer": {},
+    "Computer %lld": {},
+    "Configuration": {},
+    "Configuration changed elsewhere": {},
+    "Connect": {},
+    "Connect %@": {},
+    "Connect a mouse or trackpad to adjust its response.": {},
+    "Connect first": {},
+    "Connected": {},
+    "Connected device": {},
+    "Consumed": {},
+    "Contact pressure": {},
+    "Content": {},
+    "Content distance over finger distance": {},
+    "Content follows the fingers": {},
+    "Content follows the wheel": {},
+    "Content moves against the fingers": {},
+    "Content moves against the wheel": {},
+    "Content speed after lift": {},
+    "Control": {},
+    "Control %u": {},
+    "Control number": {},
+    "Control with an empty case": {},
+    "Copies the selection, runs a Shortcut on it and pastes the result": {},
+    "Copy through a Shortcut": {},
+    "Could not create a keyboard event for key %@.": {},
+    "Could not lock the pointer.": {},
+    "Could not process %@. %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not process %1$@. %2$@"
+          }
+        }
+      }
+    },
+    "Counts": {},
+    "Counts per inch. Drag the reading floor to change the sensor resolution.": {},
+    "Create": {},
+    "Currently matched by %@": {},
+    "Curve": {},
+    "Custom": {},
+    "Custom curve": {},
+    "Custom usage": {},
+    "Daily delay": {},
+    "Daily delay unavailable": {},
+    "Dashed sections skip pixels. Orange marks skips in your precision range.": {},
+    "Dated revisions": {},
+    "Debounce": {},
+    "Default user socket": {},
+    "Delay": {},
+    "Delay (ms)": {},
+    "Delayed": {},
+    "Delayed action": {},
+    "Delayed sleep": {},
+    "Delete": {},
+    "Delete binding": {},
+    "Delete macro": {},
+    "Delete macro and references": {},
+    "Delete rule": {},
+    "Delete this macro and its references?": {},
+    "Depends on an earlier substitution": {},
+    "Depth": {},
+    "Device": {},
+    "Device connected": {},
+    "Device disconnected": {},
+    "Device nearby": {},
+    "Device settings": {},
+    "Devices": {},
+    "Devices and batteries": {},
+    "Dial": {},
+    "Diamonds mark the median first click at each measured setting.": {},
+    "Direction": {},
+    "Direction lock": {},
+    "Disable the built-in keyboard while this keyboard is active.": {},
+    "Discard horizontal": {},
+    "Discard horizontal motion": {},
+    "Discard vertical": {},
+    "Discard vertical motion": {},
+    "Disconnect": {},
+    "Disconnect %@": {},
+    "Dismiss": {},
+    "Dismiss automatically": {},
+    "Dismisses the Connect button after %@.": {},
+    "Display": {},
+    "Display or sensor measurements unavailable": {},
+    "Distance": {},
+    "Dock": {},
+    "Dock by gesture": {},
+    "Done": {},
+    "Double press": {},
+    "Drag a bell to change the alert": {},
+    "Drag a bell to change the alert for both earbuds": {},
+    "Drag a window to a display edge to snap it into the nearest edge cell": {},
+    "Drag an action from the catalog here, or press and choose one to add it at the end": {},
+    "Drag distance": {},
+    "Drag the speed point vertically to change how far movement travels on screen.": {},
+    "Drag to replace the stroke. The dot marks its start. Perform the stroke with a button that passes through.": {},
+    "Dragged down": {},
+    "Dragged left": {},
+    "Dragged right": {},
+    "Dragged up": {},
+    "Dragging": {},
+    "Draw a stroke": {},
+    "Draw the trigger here": {},
+    "Drawn stroke": {},
+    "Duration": {},
+    "Early": {},
+    "Easing": {},
+    "Edit": {},
+    "Edit binding": {},
+    "Edit condition": {},
+    "Edit in a window": {},
+    "Edit radial menu": {},
+    "Edit slot": {},
+    "Edit the shared scroll curve": {},
+    "Enable AppleScript in %@ to run commands.": {},
+    "Enable rule": {},
+    "Enable the saved outputs for this trigger": {},
+    "Enabled": {},
+    "Enabled in Login Items.": {},
+    "End on": {},
+    "Estimated %@ ms at these settings": {},
+    "Estimated from this binding’s observed delay": {},
+    "Even": {},
+    "Event Viewer": {},
+    "Event tap": {},
+    "Event viewer": {},
+    "Events": {},
+    "Everywhere": {},
+    "Exclude bundle identifiers": {},
+    "Exclude executable paths": {},
+    "Expanded": {},
+    "Export": {},
+    "Export configuration": {},
+    "Expression": {},
+    "Fallback": {},
+    "File": {},
+    "Finds and moves windows in other apps.": {},
+    "Finds nearby devices and reads their batteries.": {},
+    "Finds the devices paired with this Mac.": {},
+    "Fine steps": {},
+    "Finger speed": {},
+    "Fingers": {},
+    "Fired again": {},
+    "Fires a day": {},
+    "Firmware": {},
+    "Firmware notices": {},
+    "Firmware updated to %@": {},
+    "First release": {},
+    "Flow": {},
+    "Focus follows the pointer": {},
+    "Focus the window under the pointer without raising it": {},
+    "Focused": {},
+    "Focused window": {},
+    "Follow Caps Lock": {},
+    "Followed by": {},
+    "Follows Scroll Wheel": {},
+    "Force": {},
+    "Force Click": {},
+    "Force Click threshold": {},
+    "Forget": {},
+    "Forget Recent Configuration": {},
+    "Forward %lld seconds": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Forward %lld second"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Forward %lld seconds"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Free spin": {},
+    "From Everywhere": {},
+    "From trigger": {},
+    "Front": {},
+    "Function keys": {},
+    "Function keys run after rules": {},
+    "Gain": {},
+    "Gain at your usual finger speed compared with the slowest movement.": {},
+    "Gap": {},
+    "Glass": {},
+    "Glide": {},
+    "Grid": {},
+    "Group": {},
+    "Guided setup": {},
+    "HID": {},
+    "HID key": {},
+    "HID page %u, usage %u": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "HID page %1$u, usage %2$u"
+          }
+        }
+      }
+    },
+    "HID usage": {},
+    "Halt": {},
+    "Halves": {},
+    "Handles volume and brightness keys on supported devices.": {},
+    "Haptic detents": {},
+    "Hat switch": {},
+    "Held": {},
+    "Hidden while the Mac is locked": {},
+    "Hide battery history": {},
+    "History hidden": {},
+    "History index": {},
+    "History visible": {},
+    "Hold": {},
+    "Hold %@": {},
+    "Hold modifiers": {},
+    "Horizontal": {},
+    "Horizontal scale": {},
+    "Host changed": {},
+    "Hour": {},
+    "How far one step moves the page at your usual turning speed.": {},
+    "How far one step moves the page when you turn the wheel slowly.": {},
+    "How fast you need to turn the wheel before it spins freely.": {},
+    "How much of a step arrives in the first half of its duration.": {},
+    "How much the response grows between slow movement and the knee.": {},
+    "Identifier": {},
+    "Ignore events outside the standard keys of a keyboard Apple did not make.": {},
+    "Import": {},
+    "Import configuration": {},
+    "In System Settings, open Trackpad and choose App Exposé under More Gestures.": {},
+    "In System Settings, open Trackpad and choose Force Click and haptic feedback under Point & Click.": {},
+    "In System Settings, open Trackpad and choose Mission Control under More Gestures.": {},
+    "In System Settings, open Trackpad and choose Rotate under Scroll & Zoom.": {},
+    "In System Settings, open Trackpad and choose Secondary click under Point & Click.": {},
+    "In System Settings, open Trackpad and choose Swipe between pages or full-screen applications under More Gestures.": {},
+    "In System Settings, open Trackpad and choose Tap to click under Point & Click.": {},
+    "In System Settings, open Trackpad and choose Zoom in or out under Scroll & Zoom.": {},
+    "In the notch": {},
+    "In use": {},
+    "Includes profiles, bindings, macros and device settings. Excludes app preferences, permissions, history and updates.": {},
+    "Indicator": {},
+    "Inertia": {},
+    "Input": {},
+    "Input source": {},
+    "Inspect": {},
+    "Inspect device setting changes and overlapping input filters": {},
+    "Integer": {},
+    "Integer value": {},
+    "Invalid expression at %@. %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invalid expression at %1$@. %2$@"
+          }
+        }
+      }
+    },
+    "Is ignored": {},
+    "JSON payload": {},
+    "JavaScript failed at %@. %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "JavaScript failed at %1$@. %2$@"
+          }
+        }
+      }
+    },
+    "Karabiner-Elements": {},
+    "Keep %@ unchanged": {},
+    "Key": {},
+    "Key %u": {},
+    "Key bindings are active on this keyboard.": {},
+    "Key number": {},
+    "Keyboard brightness": {},
+    "Keyboard layout": {},
+    "Keyboard mappings": {},
+    "Keyboard service build %@ differs from the running app.": {},
+    "Keyboard service connected": {},
+    "Keyboard service inactive": {},
+    "Keyboard settings": {},
+    "Keyboard unavailable": {},
+    "Keyboards": {},
+    "Keys": {},
+    "Keys with no device": {},
+    "Keystroke": {},
+    "Knee": {},
+    "Language": {},
+    "Large": {},
+    "Larger battery numbers": {},
+    "Last reading %@ ago": {},
+    "Last release": {},
+    "Last used": {},
+    "Late": {},
+    "Late keeps small movements closer to their starting speed.": {},
+    "Layer %@ held": {},
+    "Layout": {},
+    "Lazy": {},
+    "Leave empty to dismiss": {},
+    "Left": {},
+    "Let low battery alerts through when other notifications are silenced.": {},
+    "Limit": {},
+    "Lines mark the median click and Force Click pressures. Adjust each threshold separately.": {},
+    "Listening mode is read-only": {},
+    "Listens for clicks, scrolls and keys that trigger bindings.": {},
+    "Lists nearby mice, keyboards and headphones with their batteries, and connects them.": {},
+    "Lock screen": {},
+    "Login Items": {},
+    "Long press": {},
+    "Low battery": {},
+    "Low battery alerts during Focus": {},
+    "Low battery · %@": {},
+    "Macro": {},
+    "Macro %@ calls itself.": {},
+    "Macro name": {},
+    "Macro removed": {},
+    "Macros": {},
+    "Make macro": {},
+    "Makes an empty profile, named in place": {},
+    "Match": {},
+    "Match all modifier combinations": {},
+    "Match an integer value": {},
+    "Match input source": {},
+    "Matches now": {},
+    "Media slots": {},
+    "Median %@": {},
+    "Median press · %@": {},
+    "Memory": {},
+    "Menu bar": {},
+    "Message": {},
+    "Microphone muted": {},
+    "Mid": {},
+    "Middle button": {},
+    "Milliseconds": {},
+    "Misfires": {},
+    "Missing configuration": {},
+    "Missing device": {},
+    "Missing macro": {},
+    "Mission Control": {},
+    "Mode ID": {},
+    "Mode changed": {},
+    "Model": {},
+    "Modifiers": {},
+    "Momentum": {},
+    "More than %@ of actions were undone within %@.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "More than %1$@ of actions were undone within %2$@."
+          }
+        }
+      }
+    },
+    "More than one choice matches “%@”. Choose a unique name or identifier.": {},
+    "Motion threshold": {},
+    "Motion to scroll": {},
+    "Mouse key": {},
+    "Mouse · Scroll Wheel": {},
+    "Mouse · Thumb Wheel": {},
+    "Mouse · Tracking": {},
+    "Move horizontally": {},
+    "Move pointer": {},
+    "Move pointer by %lf, %lf": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move pointer by %1$lf, %2$lf"
+          }
+        }
+      }
+    },
+    "Move the pointer to measure its speed.": {},
+    "Move vertically": {},
+    "Movement": {},
+    "Movement inside this radius selects nothing": {},
+    "Multiple actions or values conflict at %@.": {},
+    "Mute or unmute audio": {},
+    "Mute the microphone": {},
+    "Name": {},
+    "Name and conditions": {},
+    "Natural": {},
+    "Nearby devices alone": {},
+    "Nearest sensor setting for one pixel per count at this speed": {},
+    "Needs": {},
+    "Negate": {},
+    "Never": {},
+    "Never fired": {},
+    "New Profile": {},
+    "New configuration…": {},
+    "New macro": {},
+    "New rule": {},
+    "New variable": {},
+    "No active input tap to compare": {},
+    "No days observed": {},
+    "No matching events": {},
+    "No mouse connected": {},
+    "No overlapping input filters": {},
+    "No pointing device": {},
+    "No profile: the values every device shares": {},
+    "No recent readings": {},
+    "No recorded actions": {},
+    "No refusals": {},
+    "No trackpad connected": {},
+    "None": {},
+    "None found": {},
+    "None of": {},
+    "Not": {},
+    "Not matched": {},
+    "Not paired": {},
+    "Notch": {},
+    "Notification": {},
+    "Notification %@ · %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notification %1$@ · %2$@"
+          }
+        }
+      }
+    },
+    "Now Playing": {},
+    "Number": {},
+    "Off": {},
+    "On": {},
+    "On a Dock icon, a swipe up restores that application's windows and a swipe down minimizes them": {},
+    "On a second click": {},
+    "On press": {},
+    "On release": {},
+    "Onboard": {},
+    "One display pixel per sensor count": {},
+    "One set of values applies to every device until you make a profile": {},
+    "Only if": {},
+    "Open": {},
+    "Open Bindings": {},
+    "Open Login Items": {},
+    "Open Login Items for %@": {},
+    "Open Settings": {},
+    "Open Trackpad in System Settings.": {},
+    "Open a workspace": {},
+    "Open at login": {},
+    "Open configuration…": {},
+    "Open in external editor": {},
+    "Open its rule in Bindings": {},
+    "Open, create or reset a configuration": {},
+    "Opens the app when you log in": {},
+    "Opens two applications and places each on its half of the display": {},
+    "Option": {},
+    "Options": {},
+    "Original input": {},
+    "Other device apps": {},
+    "Other key": {},
+    "Other thresholds": {},
+    "Other writers": {},
+    "Out of reach": {},
+    "Out of reach, seen %@ ago": {},
+    "Output": {},
+    "Output options": {},
+    "Over the app that is playing": {},
+    "Override timing": {},
+    "Page": {},
+    "Pairing status unavailable": {},
+    "Pass through": {},
+    "Passed": {},
+    "Path": {},
+    "Pause": {},
+    "Percent": {},
+    "Perform a trigger, including Escape, or press Stop": {},
+    "Perform an input to find its binding or create one": {},
+    "Period": {},
+    "Phase": {},
+    "Pointer": {},
+    "Pointer motion": {},
+    "Pointer over": {},
+    "Pointer region": {},
+    "Points": {},
+    "Points per step": {},
+    "Position": {},
+    "Position pointer": {},
+    "Posted by %@": {},
+    "Preferred": {},
+    "Presets": {},
+    "Press order": {},
+    "Press the trackpad to measure click force.": {},
+    "Pressed": {},
+    "Preview": {},
+    "Preview %@": {},
+    "Primary button": {},
+    "Process %d": {},
+    "Profile": {},
+    "Profile for %@": {},
+    "Profiles": {},
+    "Quarters": {},
+    "Quiet Click": {},
+    "Quit": {},
+    "Quit %@": {},
+    "Radial Menu": {},
+    "Radial menu": {},
+    "Radial menu bindings": {},
+    "Raise a background window when scrolling over it": {},
+    "Range": {},
+    "Ratchet": {},
+    "Reads the mice, trackpads and keyboards you use.": {},
+    "Reads them over Wi-Fi while they are not plugged in.": {},
+    "Recent application": {},
+    "Recent application %lld": {},
+    "Recent motion": {},
+    "Record": {},
+    "Record a trigger for this macro or open the binding that already uses it": {},
+    "Reduce delay": {},
+    "Reduce motion": {},
+    "Reduce transparency": {},
+    "Refresh": {},
+    "Refusals only": {},
+    "Refused": {},
+    "Relative to": {},
+    "Release": {},
+    "Release delay": {},
+    "Release held buttons and keys when a device stops reporting input": {},
+    "Release held input now": {},
+    "Release order": {},
+    "Released": {},
+    "Remap": {},
+    "Remove": {},
+    "Remove %@": {},
+    "Remove and Quit": {},
+    "Remove negation": {},
+    "Remove output": {},
+    "Remove step": {},
+    "Remove the background service and the login item, then quit?": {},
+    "Remove the keyboard service from Login Items. Remap will need approval again.": {},
+    "Removed": {},
+    "Remove…": {},
+    "Rename": {},
+    "Repeat": {},
+    "Repeat %lld times": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Repeat %lld time"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Repeat %lld times"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Repeat delay": {},
+    "Repeat interval": {},
+    "Repeat while the input stays down": {},
+    "Replace Configuration": {},
+    "Replace bindings, timing and imported profiles. Apply the selected profile’s keyboard and device settings. You can undo this change.": {},
+    "Replace only this input in the chord or sequence": {},
+    "Replace the current configuration?": {},
+    "Replace the entire trigger and its required modifiers with the next input": {},
+    "Replaces the system’s volume display": {},
+    "Replayed": {},
+    "Report rate": {},
+    "Reset": {},
+    "Reset %@ to its original settings. This removes your profiles, bindings and macros from this file.": {},
+    "Reset alert": {},
+    "Reset battery alerts": {},
+    "Reset configuration…": {},
+    "Reset gap": {},
+    "Resting fingers": {},
+    "Restore": {},
+    "Result": {},
+    "Resume": {},
+    "Retry": {},
+    "Reverse": {},
+    "Reversed": {},
+    "Review My Edits…": {},
+    "Review configuration": {},
+    "Review existing configuration": {},
+    "Review profiles, bindings and macros before replacing this configuration": {},
+    "Review the configuration before replacing %@.": {},
+    "Right": {},
+    "Rise": {},
+    "Roll-off": {},
+    "Rotation": {},
+    "Route this device through the keyboard service for combined pointer and keyboard bindings.": {},
+    "Row": {},
+    "Rows": {},
+    "Rule": {},
+    "Rule name": {},
+    "Rules run after substitutions and before function keys": {},
+    "Run actions": {},
+    "Run now": {},
+    "Running in another user’s session.": {},
+    "Runs from": {},
+    "Samples": {},
+    "Sampling interval": {},
+    "Saved": {},
+    "Screen": {},
+    "Screen distance over finger distance": {},
+    "Screen distance over hand distance": {},
+    "Screen index": {},
+    "Screenshot": {},
+    "Scroll": {},
+    "Scroll Wheel": {},
+    "Scroll axes": {},
+    "Scroll by %lf, %lf": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scroll by %1$lf, %2$lf"
+          }
+        }
+      }
+    },
+    "Scroll horizontally": {},
+    "Scroll interval": {},
+    "Scroll or drag on the slot while the radial menu is open to change it": {},
+    "Scroll to raise": {},
+    "Scroll to read the current direction or choose one for this device.": {},
+    "Scroll vertically": {},
+    "Scroll with pointer movement": {},
+    "Scroll with two fingers and lift to measure inertia, or turn it off to set a custom duration.": {},
+    "Scroll with two fingers to measure speed.": {},
+    "Search actions": {},
+    "Second step": {},
+    "Secondary button": {},
+    "Section": {},
+    "Select configuration": {},
+    "Select profile": {},
+    "Selection through Shortcut": {},
+    "Send JSON to socket": {},
+    "Sends the clicks, scrolls and keys your bindings name.": {},
+    "Sensor": {},
+    "Sensor force": {},
+    "Sensor · %lld dpi": {},
+    "Sent": {},
+    "Sequence": {},
+    "Sequence gap": {},
+    "Sequence, delay, repeat and stroke": {},
+    "Sequences of bindings you repeat by hand, from %@ activity. A macro runs each from one trigger.": {},
+    "Serial number": {},
+    "Session": {},
+    "Set": {},
+    "Set %@ to %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set %1$@ to %2$@"
+          }
+        }
+      }
+    },
+    "Set a variable": {},
+    "Set for %@. Option-click to restore %@ from Everywhere.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set for %1$@. Option-click to restore %2$@ from Everywhere."
+          }
+        }
+      }
+    },
+    "Set in Bindings or on a radial menu slot": {},
+    "Set up %@": {},
+    "Settings": {},
+    "Settings changed. Review the file again before importing.": {},
+    "Share": {},
+    "Share of readings": {},
+    "Share of the step delivered": {},
+    "Shared timing": {},
+    "Shared values": {},
+    "Shift": {},
+    "Short events always use the small size.": {},
+    "Shortcut": {},
+    "Shortcuts and AppleScript": {},
+    "Show Desktop": {},
+    "Show Panel": {},
+    "Show at the pointer": {},
+    "Show battery": {},
+    "Show battery history": {},
+    "Show in the menu bar": {},
+    "Show incoming events and the bindings they trigger": {},
+    "Show it now": {},
+    "Show status": {},
+    "Show the binding that wins with these modifiers and the current input context": {},
+    "Shows alerts and plays their sounds.": {},
+    "Shows the track": {},
+    "Shows when": {},
+    "Side scroll": {},
+    "Size": {},
+    "Skip back": {},
+    "Skip by": {},
+    "Skip forward": {},
+    "Skip later actions in this phase when this action’s conditions match": {},
+    "Skip vendor keys": {},
+    "Skips pixels": {},
+    "Sleep": {},
+    "Slider": {},
+    "Slot": {},
+    "Small": {},
+    "Snap layout": {},
+    "Socket path": {},
+    "Some background items could not be read": {},
+    "Some devices could not be read": {},
+    "Sound": {},
+    "Source": {},
+    "Source ID": {},
+    "Source document": {},
+    "Sources": {},
+    "Space": {},
+    "Space between snapped windows": {},
+    "Spaces": {},
+    "Specific screen": {},
+    "Speed": {},
+    "Speed multiplier": {},
+    "Spin the horizontal wheel to measure its speed.": {},
+    "Spin the scroll wheel to measure its speed.": {},
+    "Stage": {},
+    "Standard": {},
+    "Start": {},
+    "Start of the fastest tenth of measured motion": {},
+    "Starts again": {},
+    "Startup disk": {},
+    "Stay in place": {},
+    "Stays for": {},
+    "Steady": {},
+    "Step": {},
+    "Step pause": {},
+    "Sticky %@": {},
+    "Sticky %@ · %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sticky %1$@ · %2$@"
+          }
+        }
+      }
+    },
+    "Sticky key": {},
+    "Sticky modifiers": {},
+    "Stop": {},
+    "Stop recording and release held buttons and keys": {},
+    "Stopped": {},
+    "Stops every binding and returns each device to its own values": {},
+    "Stops the run": {},
+    "Stroke tolerance": {},
+    "Style": {},
+    "Submenu": {},
+    "Submenu name": {},
+    "Substitution": {},
+    "Substitutions run first, and rules see the keys and buttons they send": {},
+    "Suggested": {},
+    "Supply the command’s requested name and value.": {},
+    "Swallowed": {},
+    "Swap ISO keys": {},
+    "Swap axes": {},
+    "Swap horizontal and vertical": {},
+    "Swap left and right": {},
+    "Swap the keys to the left of 1 and Z on an ISO keyboard.": {},
+    "System": {},
+    "System filter": {},
+    "System setting before calibration. Move or scroll to measure its effect.": {},
+    "System speed": {},
+    "Tap alone": {},
+    "Tap to click": {},
+    "Tapped alone": {},
+    "Target": {},
+    "Tells you when a battery runs low, is charged, or a device has new firmware.": {},
+    "Text": {},
+    "The band spans the second step and steady scrolling. The horizontal line marks the first step.": {},
+    "The bars show the share of contacts in each measured pressure range.": {},
+    "The brightness changes": {},
+    "The data at %@ exceeds %lld bytes.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The data at %1$@ exceeds %2$lld bytes."
+          }
+        }
+      }
+    },
+    "The device does not report this curve.": {},
+    "The dotted line shows the System response.": {},
+    "The expression library is missing or was built for another version of this app.": {},
+    "The expression stops at line %lld, column %lld. %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The expression stops at line %1$lld, column %2$lld. %3$@"
+          }
+        }
+      }
+    },
+    "The keyboard service couldn’t answer a sleep request.": {},
+    "The keyboard service couldn’t update the settings used before login.": {},
+    "The keyboard service in this copy of the app couldn’t be verified.": {},
+    "The keyboard service lost contact with the connected keyboards.": {},
+    "The line marks the median Force Click pressure.": {},
+    "The line marks the median pressure at the first click.": {},
+    "The listening mode changes": {},
+    "The mapping at %@ cannot be represented.": {},
+    "The microphone mutes": {},
+    "The other changes are in use. Your previous edits are available to restore.": {},
+    "The pointer position is unavailable.": {},
+    "The rule was removed before the binding could be added.": {},
+    "The speed where the response starts to level out.": {},
+    "The time constant controls how quickly scrolling slows after you lift your fingers.": {},
+    "The value at %@ has the wrong format.": {},
+    "The virtual keyboard reports this layout so keys type as printed.": {},
+    "The virtual keyboard stopped. macOS has control of the keyboards.": {},
+    "The volume changes": {},
+    "These processes can change the same input events.": {},
+    "Thirds": {},
+    "This Mac": {},
+    "This control is no longer available on the selected device.": {},
+    "This keyboard is unavailable.": {},
+    "This removes its actions from bindings, radial menu slots and other macros. You can undo this change.": {},
+    "Threshold": {},
+    "Thumb Wheel": {},
+    "Thumb wheel": {},
+    "Time": {},
+    "Time to finish scrolling one step. Off delivers the entire step at once.": {},
+    "Times per day": {},
+    "Timing": {},
+    "Timing and usage": {},
+    "Title bar": {},
+    "Toggle": {},
+    "Torque": {},
+    "Tracking": {},
+    "Trackpad · Click": {},
+    "Trackpad · Scroll": {},
+    "Trackpad · Tracking": {},
+    "Transform motion": {},
+    "Treat as built in": {},
+    "Trigger": {},
+    "True": {},
+    "Turn Caps Lock light off": {},
+    "Turn Caps Lock light on": {},
+    "Turn Off": {},
+    "Turn a horizontal wheel to measure its response.": {},
+    "Turn off": {},
+    "Turn on": {},
+    "Turn on Keys with no device for Mac key codes": {},
+    "Turn on Remap and this keyboard to use its bindings.": {},
+    "Turns/s": {},
+    "Typed text": {},
+    "URL": {},
+    "Unavailable": {},
+    "Unavailable choice “%@”.": {},
+    "Unavailable device": {},
+    "Unavailable input source": {},
+    "Unavailable macro": {},
+    "Unchanged": {},
+    "Under pointer": {},
+    "Unknown": {},
+    "Unknown name %@ at %@.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unknown name %1$@ at %2$@."
+          }
+        }
+      }
+    },
+    "Unnamed input source": {},
+    "Unregister": {},
+    "Unset": {},
+    "Unset %@": {},
+    "Unstick input": {},
+    "Untitled rule": {},
+    "Unused actions": {},
+    "Usage": {},
+    "Usage page": {},
+    "Use %@": {},
+    "Use %lld fingers on a title bar, a Dock icon or the menu bar to place, minimize, close and move windows.": {},
+    "Use Input Monitoring for keys from devices the service cannot open. This option cannot read password fields or physical Caps Lock.": {},
+    "Use Run Action for commands and saved actions, or Run Macro to play all steps.": {},
+    "Use control": {},
+    "Use front window": {},
+    "Use inherited pointer values": {},
+    "Use key bindings on selected keyboards. Turning this off returns them to macOS.": {},
+    "Use last input %@": {},
+    "Use negative values to reverse the corresponding axis.": {},
+    "Use only this input": {},
+    "Use recommendation": {},
+    "Use screen": {},
+    "Use settings saved on the device. Application rules and macros require %@.": {},
+    "Use the current value": {},
+    "Use the factory settings saved on the device": {},
+    "Use the keys you assigned on each keyboard, including at the login window.": {},
+    "Use the slot from Everywhere": {},
+    "Use trackpad with a mouse": {},
+    "Use your devices to trigger shortcuts and send clicks, keys or scrolls to other apps.": {},
+    "Used in %lld binding rows, %lld radial menu slots and %lld macro steps.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Used in %1$lld binding rows, %2$lld radial menu slots and %3$lld macro steps."
+          }
+        }
+      }
+    },
+    "Used when the preferred device leaves": {},
+    "Uses shared values": {},
+    "Uses the event that triggered this rule.": {},
+    "Value": {},
+    "Value type": {},
+    "Variable": {},
+    "Variables and layers": {},
+    "Version": {},
+    "Vertical": {},
+    "Vertical scale": {},
+    "Visual Indicators": {},
+    "Volume": {},
+    "Volume, brightness, mute and screenshot, where you choose": {},
+    "Wait": {},
+    "Wait %@": {},
+    "Wait for another input before sending this action": {},
+    "Waiting for input": {},
+    "What its trigger does while it runs": {},
+    "Wheel": {},
+    "Wheel distance": {},
+    "Wheel mode": {},
+    "When": {},
+    "When charged": {},
+    "When low": {},
+    "When off, use repeat events from the device": {},
+    "Where the slots apply. A slot set for one application replaces that slot while it is in front.": {},
+    "While holding": {},
+    "Whole counts": {},
+    "Whole points at each wheel increment": {},
+    "Window": {},
+    "Window title": {},
+    "Window title contains": {},
+    "Windows": {},
+    "Windows by gesture": {},
+    "Windows follow the pointer, take the first click and scroll without focus.": {},
+    "With a mouse": {},
+    "Without a window": {},
+    "Worn": {},
+    "X axis": {},
+    "X rotation": {},
+    "Y axis": {},
+    "Y rotation": {},
+    "Your settings stay. To delete the app, move it to the Trash afterwards.": {},
+    "Z axis": {},
+    "Z rotation": {},
+    "click": {},
+    "clockwise rotation": {},
+    "cm/s": {},
+    "counterclockwise rotation": {},
+    "dpi": {},
+    "force click": {},
+    "iPhone, iPad and Apple Watch batteries": {},
+    "macOS": {},
+    "ms": {},
+    "notches/s": {},
+    "pinch in": {},
+    "pinch out": {},
+    "pt": {},
+    "rad": {},
+    "rest": {},
+    "s": {},
+    "steps/s": {},
+    "swipe down": {},
+    "swipe left": {},
+    "swipe right": {},
+    "swipe up": {},
+    "tap": {},
+    "×": {},
+    "×%@": {},
+    "—": {},
+    "“%@” isn’t a valid pattern.": {},
+    "← Left": {},
+    "↑ Up": {},
+    "→ Right": {},
+    "↓ Down": {},
+    "↩ Return": {},
+    "⇥ Tab": {},
+    "⇪ Caps Lock": {},
+    "⌦ Forward delete": {},
+    "⌫ Delete": {},
+    "⎋ Escape": {}
+  },
+  "version": "1.0"
+}

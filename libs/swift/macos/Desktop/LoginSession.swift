@@ -2,13 +2,13 @@ internal import AppKit
 internal import AsyncAlgorithms
 internal import Carbon.HIToolbox
 internal import Concurrency
-internal import CoreFoundation
 internal import CoreGraphics
 public import Darwin
 internal import Encoding
 public import Foundation
 internal import Host
 internal import IOKit
+internal import MacOSSPI
 internal import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -19,30 +19,31 @@ public struct LoginSession: Codable, Equatable, Sendable {
         case notOnConsole
         case screenLocked
         case displayAsleep
+
+        fileprivate var refusal: DesktopError? {
+            switch self {
+            case .available: nil
+            case .notOnConsole: .notOnConsole
+            case .screenLocked: .screenLocked
+            case .displayAsleep: .displayAsleep
+            }
+        }
     }
 
     @MemberwiseInit(.public) public struct SecureInput: Codable, Equatable, Sendable { @Init(default: nil) public let frontmostWhenEnabled: pid_t? }
 
-    private enum CodingKeys: String, CodingKey {
-        case onConsole
-        case lockIndication = "locked"
-        case asleep
-        case secureInput
-    }
-
-    private static let unlocked = Notification.Name("com.apple.screenIsUnlocked")
-    private static let screenSaverStates: [Notification.Name: Bool] = [.init("com.apple.screensaver.didstart"): true, .init("com.apple.screensaver.didstop"): false, unlocked: false]
+    private static let screenSaverStates: [Notification.Name: Bool] = [.screenSaverDidStart: true, .screenSaverDidStop: false, .screenIsUnlocked: false]
 
     public let onConsole: Bool
-    public let lockIndication: Bool?
+    public let reportedScreenLock: Bool?
     public let asleep: Bool
     public let secureInput: SecureInput?
 
     public init(onConsole: Bool, locked: Bool?, asleep: Bool, secureInput: SecureInput? = nil) {
-        (self.onConsole, lockIndication, self.asleep, self.secureInput) = (onConsole, locked, asleep, secureInput)
+        (self.onConsole, reportedScreenLock, self.asleep, self.secureInput) = (onConsole, locked, asleep, secureInput)
     }
 
-    public var locked: Bool { lockIndication == true }
+    public var locked: Bool { reportedScreenLock == true }
 
     public var availability: Availability {
         switch (onConsole, locked, asleep) {
@@ -53,9 +54,9 @@ public struct LoginSession: Codable, Equatable, Sendable {
         }
     }
 
-    // --- [READINGS] --------------------------------------------------------------------
+    // --- [READINGS]
 
-    public static var isOnConsole: Bool? { console.flag(kCGSessionOnConsoleKey) }
+    public static var isOnConsole: Bool? { console.property(kCGSessionOnConsoleKey) }
 
     private static var console: [String: Any] { CGSessionCopyCurrentDictionary() as? [String: Any] ?? [:] }
 
@@ -74,7 +75,8 @@ public struct LoginSession: Codable, Equatable, Sendable {
 
     private static func reading(asleep: Bool, secured: Bool = false) -> Self {
         let console = console
-        return Self(onConsole: console.flag(kCGSessionOnConsoleKey) == true, locked: console.flag("CGSSessionScreenIsLocked"), asleep: asleep, secureInput: secured ? .current(in: console) : nil)
+        return Self(
+            onConsole: console.property(kCGSessionOnConsoleKey) ?? false, locked: console.property(kCGSSessionScreenIsLocked), asleep: asleep, secureInput: secured ? .current(in: console) : nil)
     }
 
     private static func everyDisplaySleeps() throws(DesktopError) -> Bool {
@@ -82,7 +84,7 @@ public struct LoginSession: Codable, Equatable, Sendable {
         return !displays.isEmpty && displays.allSatisfy(\.isAsleep)
     }
 
-    // --- [OBSERVATION] -----------------------------------------------------------------
+    // --- [OBSERVATION]
 
     public static func systemEvents() throws(DesktopError) -> some AsyncSequence<Void, Never> & Sendable {
         let hardware = try DisplayObservation.system.hardwareChanges()
@@ -90,7 +92,7 @@ public struct LoginSession: Codable, Equatable, Sendable {
         let workspace = NSWorkspace.shared.notificationCenter
         let console = merge(workspace.signals(of: NSWorkspace.self, for: .sessionDidBecomeActive), workspace.signals(of: NSWorkspace.self, for: .sessionDidResignActive))
         let screens = merge(workspace.signals(of: NSWorkspace.self, for: .screensDidSleep), workspace.signals(of: NSWorkspace.self, for: .screensDidWake))
-        let locks = DistributedNotificationCenter.notifications(named: [.init("com.apple.screenIsLocked"), unlocked]) { _ in () }
+        let locks = DistributedNotificationCenter.notifications(named: [.screenIsLocked, .screenIsUnlocked]) { _ in () }
         return merge(console, screens, merge(hardware, locks, sessions))
     }
 
@@ -112,7 +114,7 @@ public struct LoginSession: Codable, Equatable, Sendable {
         names.compactMap { name in screenSaverStates[name] }.removeDuplicates()
     }
 
-    // --- [WAKE] ------------------------------------------------------------------------
+    // --- [WAKE]
 
     @discardableResult public static func require(waking limit: Duration = .seconds(5), clock: some Clock<Duration> = SuspendingClock()) async throws(DesktopError) -> Self {
         try await require(
@@ -155,12 +157,8 @@ public struct LoginSession: Codable, Equatable, Sendable {
         }
         try DesktopError.checkCancellation()
         let settled = try outcome.get()
-        return switch settled.availability {
-        case .available: settled
-        case .notOnConsole: throw .notOnConsole
-        case .screenLocked: throw .screenLocked
-        case .displayAsleep: throw .displayAsleep
-        }
+        try settled.availability.refusal?.raise()
+        return settled
     }
 }
 
@@ -172,14 +170,13 @@ extension LoginSession.SecureInput {
         case sessionAndAudit
 
         init?(active: (uuid: UUID?, audit: UInt32?), candidate: (uuid: UUID?, audit: UInt32?)) {
-            switch (active.uuid, candidate.uuid, active.audit, candidate.audit) {
-            case (let a?, let b?, _, _) where a != b: return nil
-            case (_, _, let a?, let b?) where a != b: return nil
-            case (_?, _?, _?, _?): self = .sessionAndAudit
-            case (_?, _?, _, _): self = .session
-            case (_, _, _?, _?): self = .audit
-            case (nil, _, nil, _): self = .user
-            default: return nil
+            func agreement<ID: Equatable>(_ lhs: ID?, _ rhs: ID?) -> Bool? { lhs.flatMap { lhs in rhs.map { rhs in lhs == rhs } } }
+            switch (agreement(active.uuid, candidate.uuid), agreement(active.audit, candidate.audit)) {
+            case (true, true): self = .sessionAndAudit
+            case (true, nil): self = .session
+            case (nil, true): self = .audit
+            case (nil, nil) where active.uuid == nil && active.audit == nil: self = .user
+            case (false, _), (_, false), (nil, nil): return nil
             }
         }
     }
@@ -190,37 +187,29 @@ extension LoginSession.SecureInput {
             let matches = consoleUsers.lazy.filter { $0.userID == userID }.compactMap { user in user.identity.flatMap { Match(active: active, candidate: $0) }.map { ($0, Optional(user)) } }
             let unique = Dictionary(matches) { _, _ in nil }
             let owner = unique.max { lhs, rhs in lhs.key < rhs.key }?.value
-            return owner?.number("kCGSSessionSecureInputPID").flatMap(pid_t.init(exactly:))
+            return owner?.property(kCGSSessionSecureInputPID)
         }
         self.init(frontmostWhenEnabled: process.flatMap { $0 > 0 ? $0 : nil })
     }
 
     fileprivate static func current(in session: [String: Any]) -> Self {
         let userID = getuid()
-        let resources = session.userID == userID ? IORegistryEntryCopyFromPath(kIOMainPortDefault, "\(kIOServicePlane):/\(kIOResourcesClass)" as CFString) : IO_OBJECT_NULL
-        switch resources {
-        case IO_OBJECT_NULL: return Self()
-        default:
-            defer { _ = IOObjectRelease(resources) }
-            let users = unsafe IORegistryEntryCreateCFProperty(resources, "IOConsoleUsers" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? [[String: Any]]
-            return Self(consoleUsers: users ?? [], userID: userID, session: session)
-        }
+        let resources = session.userID == userID ? RegistryEntry(path: "\(kIOServicePlane):/\(kIOResourcesClass)") : nil
+        return resources.map { Self(consoleUsers: $0[kIOConsoleUsersKey] as? [[String: Any]] ?? [], userID: userID, session: session) } ?? Self()
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Dictionary where Key == String, Value == Any {
-    fileprivate var userID: uid_t? { number(kCGSessionUserIDKey).flatMap(uid_t.init(exactly:)) }
+    fileprivate var userID: uid_t? { property(kCGSessionUserIDKey) }
 
     fileprivate var identity: (uuid: UUID?, audit: UInt32?)? {
-        let uuid = self["CGSSessionUniqueSessionUUID"]
-        let audit = "kCGSSessionAuditIDKey"
+        let uuid = self[kCGSSessionUniqueSessionUUID]
         let identifier = (uuid as? String).flatMap(UUID.init(uuidString:))
-        let auditID = number(audit).flatMap(UInt32.init(exactly:))
-        return (uuid == nil || identifier != nil) && (self[audit] == nil || auditID != nil) ? (identifier, auditID) : nil
+        let auditID: UInt32? = property(kCGSSessionAuditIDKey)
+        return (uuid == nil || identifier != nil) && (self[kCGSSessionAuditIDKey] == nil || auditID != nil) ? (identifier, auditID) : nil
     }
 
-    fileprivate func flag(_ key: String) -> Bool? { (self[key] as? NSNumber).flatMap { CFGetTypeID($0) == CFBooleanGetTypeID() ? $0.boolValue : nil } }
-    fileprivate func number(_ key: String) -> NSNumber? { (self[key] as? NSNumber).flatMap { CFGetTypeID($0) == CFBooleanGetTypeID() ? nil : $0 } }
+    fileprivate func property<Property>(_ key: String) -> Property? { self[key].flatMap { value in decodedProperty(value) } }
 }

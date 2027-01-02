@@ -23,6 +23,13 @@ struct CommandCostsTests {
 
     private static func milliseconds(_ cost: Double) -> (CommandCosts.Work) -> TimeInterval { { work in cost / 1_000 * work.amount / photograph } }
 
+    @Test func anUnknownBudgetStillSendsOneMeasuredPassWhenThereIsWork() {
+        var costs = CommandCosts()
+        _ = costs.record(Self.blurs.prefix(4), in: 0.006)
+        #expect(costs.count(of: Self.blurs.prefix(0), within: .nan) == 0)
+        #expect(costs.count(of: Self.blurs, within: .nan) == 1)
+    }
+
     @Test func sendsAPassNobodyMeasuredInACommandOfItsOwn() {
         var gpu = CommandCosts()
         let commands = gpu.run((0..<3).map { CommandCosts.Work(.pass("\($0)")) }[...]) { _ in 0.000_1 }

@@ -37,6 +37,8 @@ struct DefaultedCodableMacro: ConformanceMacro {
 private struct Field {
     enum Wrapper: String {
         case document = "JSONDocument"
+        case keepingUnknown = "KeepingUnknown"
+        case lossy = "Lossy"
         case seconds = "Seconds"
     }
 

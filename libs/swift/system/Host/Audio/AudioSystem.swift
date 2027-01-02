@@ -1,4 +1,5 @@
 internal import AsyncAlgorithms
+private import CDarwin.CoreAudio
 internal import CasePathsCore
 internal import Concurrency
 internal import CoreAudio
@@ -24,6 +25,11 @@ struct AudioSystem: Sendable {
     enum Scope: Sendable {
         case device(Target)
         case route(AudioDevice.Route)
+    }
+
+    struct Selection: Hashable, Sendable {
+        let route: AudioDevice.Route
+        let uid: String
     }
 
     static let shared = AudioSystem(AudioHardware())
@@ -546,12 +552,39 @@ struct AudioSystem: Sendable {
         }
     }
 
+    func share<C: Clock<Duration>>(_ selection: Selection, until deadline: C.Instant, clock: C) async throws(HostError) -> AudioDevice {
+        try await listeners.selections.value(for: selection) { () async throws(HostError) in try await select(selection.uid, for: selection.route, until: deadline, clock: clock) }
+    }
+
+    func destination(for route: AudioDevice.Route, preferring preferences: [AudioDevice.ID]) -> AudioDevice.ID? {
+        preferences.first { uid in
+            let eligibility = Result { () throws(HostError) in try hardware.resolve(uid).map { id throws(HostError) in try hardware.device(id).canBeDefault(for: route).get() } }
+            return eligibility == .success(true)
+        }
+    }
+
+    @concurrent func keep<C: Clock<Duration>>(
+        _ preferences: [String], on route: AudioDevice.Route, within limit: Duration, clock: C, onChange: @Sendable (Result<AudioDevice, HostError>) async -> Void
+    ) async {
+        let wanted = observations(of: .devices, reading: .selection(route)) { system in system.destination(for: route, preferring: preferences) }
+        let current = observations(of: route.address, reading: .selection(route)) { system throws(HostError) in try system.target(for: route)?.uid }
+        let strays = combineLatest(wanted, current).compactMap { wanted, _ -> String? in
+            switch (wanted, Result { () throws(HostError) in try target(for: route)?.uid }) {
+            case (.success(let uid?), .success(let held)) where uid != held: uid
+            default: nil
+            }
+        }
+        await strays.map { uid in await Result { () async throws(HostError) in try await share(Selection(route: route, uid: uid), until: clock.now.advanced(by: limit), clock: clock) } }.prefix { _ in
+            !Task.isCancelled
+        }.forEach(onChange)
+    }
+
     func setListeningMode<C: Clock<Duration>>(
         _ mode: AudioDevice.ListeningMode, on device: AudioDevice, confirmingFor interval: Duration, until deadline: C.Instant, clock: C
     ) async throws(HostError) -> (previous: AudioDevice.ListeningMode, current: AudioDevice.ListeningMode) {
-        let address = AudioDevice.ListeningMode.address(on: device.objectID)
+        let address = AudioHardware.Address(kAudioDevicePropertyListeningMode, of: device.objectID)
         let query = device.target.query(address)
-        let mask = device.target.query(AudioDevice.ListeningMode.capabilities(on: device.objectID))
+        let mask = device.target.query(.init(kAudioDevicePropertyListeningModeCapabilities, of: device.objectID))
         let requested = AudioDevice.Change.listeningMode(mode)
         let last = Mutex<Result<AudioDevice.Change, HostError>?>(nil)
         try HostError.require(interval > .zero, .outOfRange(query, interval / .seconds(1)))
@@ -567,7 +600,6 @@ struct AudioSystem: Sendable {
             switch previous {
             case mode: return .unchanged((previous, mode))
             default:
-                try HostError.require(mode != .off, .unsupported(query))
                 try HostError.require(reading.capabilities?.get().advertised.contains(mode) == true, .unsupported(mask))
                 try HostError.require(reading.isSettable?.get() == true, .unsupported(query))
                 return .request(requested) { [self] () throws(HostError) in

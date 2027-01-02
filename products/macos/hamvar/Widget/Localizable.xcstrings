@@ -1,0 +1,77 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "%@ %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ %2$@"
+          }
+        }
+      }
+    },
+    "%@, charging": {},
+    "Back %lld seconds": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Back %lld second"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Back %lld seconds"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Check a device’s battery and change its settings.": {},
+    "Connect": {},
+    "Device unavailable": {},
+    "Disconnect": {},
+    "Forward %lld seconds": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Forward %lld second"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Forward %lld seconds"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Last seen at %@": {},
+    "No battery readings": {},
+    "Not playing": {},
+    "Now Playing": {},
+    "Open the device panel.": {},
+    "Opens the device panel": {},
+    "Pause": {},
+    "Play": {},
+    "See and control what’s playing.": {},
+    "See charge levels for your devices.": {},
+    "Show Artwork": {},
+    "Show Panel": {}
+  },
+  "version": "1.0"
+}

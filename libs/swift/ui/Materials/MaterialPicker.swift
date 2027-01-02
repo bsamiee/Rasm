@@ -289,10 +289,12 @@ private struct MaterialBrowser: View {
     }
 }
 
-private struct MaterialResults: View {
+struct MaterialResults: View {
     struct Row: Hashable, Sendable {
         let results: UUID
         let index: Int
+
+        func accepts(_ proof: ObjectIdentifier, in query: UUID?, selected: ObjectIdentifier?, hovered: ObjectIdentifier? = nil) -> Bool { query == results && (proof == selected || proof == hovered) }
     }
 
     @MainActor final class Rows {
@@ -483,7 +485,7 @@ private struct MaterialResults: View {
         case nil where !Task.isCancelled && isCurrent():
             let result = await Proof.load(item.match)
             switch item.design {
-            case nil where !Task.isCancelled && isCurrent() && (item === chosen || item === pointed): item.design = result
+            case nil where !Task.isCancelled && item.row.accepts(item.id, in: isCurrent() ? rows.id : nil, selected: selected?.id, hovered: pointed?.id): item.design = result
             default: ()
             }
         default: ()
@@ -527,7 +529,7 @@ private struct MaterialResults: View {
 
     private func finish(_ id: ObjectIdentifier?) {
         switch opening {
-        case let item? where item.id == id && item === selected && isCurrent():
+        case let item? where item.id == id && item.row.accepts(item.id, in: isCurrent() ? rows.id : nil, selected: selected?.id):
             opening = nil
             let design: MaterialDesign? = isEnabled ? item.design?.success ?? nil : nil
             let declined = design.flatMap { open?($0) } == false

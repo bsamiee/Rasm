@@ -50,15 +50,10 @@ public struct PanelSections<Primary: View, Results: View>: View {
     }
 }
 
-struct CommandPaletteChoice: Sendable {
-    let id: Command.ID
-    let route: CommandCenter.Route?
-}
-
 struct CommandPaletteView: View {
     let center: CommandCenter
     let configuration: CommandPaletteConfiguration
-    let onSelect: @MainActor (CommandPaletteChoice) -> Void
+    let onSelect: @MainActor (Command.ID, CommandCenter.Route?) -> Void
     let onDismiss: @MainActor () -> Void
 
     @Environment(\.overlayPresentation) private var presentation
@@ -104,7 +99,7 @@ private struct CommandPaletteResults: View {
 
     @Binding var query: String
 
-    let onSelect: @MainActor (CommandPaletteChoice) -> Void
+    let onSelect: @MainActor (Command.ID, CommandCenter.Route?) -> Void
 
     @Environment(\.locale) private var locale
     @Environment(\.theme) private var theme
@@ -119,14 +114,14 @@ private struct CommandPaletteResults: View {
         let fittedHeight = configuration.maxHeight?.positiveFinite ?? theme.panels.commandPaletteSize.height
         let scopes = center.groups.compactMap { section in section.scope.prefix.map { prefix in (prefix: prefix, title: section.title) } }.uniqued(on: \.prefix)
         let legend = scopes.isEmpty ? nil : self.legend(scopes)
-        let choose = { (id: Command.ID) in onSelect(CommandPaletteChoice(id: id, route: matches[id]?.item.route)) }
+        let choose = { (id: Command.ID) in onSelect(id, matches[id]?.item.route) }
 
         PanelSections {
             searchField(eligible: eligible, choose: choose)
         } results: {
-            if matches.ids.isEmpty {
-                ContentUnavailableView.search(text: terms).safeAreaBar(edge: .bottom, spacing: 0) { legend }
-            } else {
+            switch matches.ids.first {
+            case nil: ContentUnavailableView.search(text: terms).safeAreaBar(edge: .bottom, spacing: 0) { legend }
+            case .some:
                 ListBox(
                     matches, highlighted: $highlightedID, title: { $0.command.presentation.title }, section: { $0.section }, canActivate: { eligible.contains($0.id) },
                     activate: { match in choose(match.id) }
@@ -140,7 +135,7 @@ private struct CommandPaletteResults: View {
 
     private func searchField(eligible: OrderedSet<Command.ID>, choose: @escaping (Command.ID) -> Void) -> some View {
         SearchField(configuration.placeholder, text: $query).textRole(configuration.searchRole).focused($searchFocused).onAppear { searchFocused = true }.onSubmit {
-            activeHighlight(in: eligible).map(choose)
+            eligible.filter { $0 == activeHighlight(in: eligible) }.forEach(choose)
         }.onListStep(in: eligible, from: activeHighlight(in: eligible), highlighting: $highlightedID, locale: locale) { id in center.inventory[id]?.presentation.title }
     }
 
@@ -186,6 +181,7 @@ private struct WindowCommandPalette: ViewModifier {
         let recentStorage: String?
         let store: ObjectIdentifier
         let hints: ShortcutHintPolicy
+        let selectAll: KeyboardShortcut?
     }
 
     let overlays: OverlayController
@@ -195,6 +191,7 @@ private struct WindowCommandPalette: ViewModifier {
     @Environment(WindowAttachment.self) private var attachment: WindowAttachment?
     @Environment(\.commandPaletteConfiguration) private var configuration
     @Environment(\.shortcutHints) private var hints
+    @Environment(\.selectAllShortcut) private var selectAll
     @Environment(\.continuousClock) private var clock
     @Environment(\.commandShortcuts) private var shortcuts
     @Environment(\.actionFailureHandler) private var failureHandler
@@ -209,25 +206,26 @@ private struct WindowCommandPalette: ViewModifier {
             failureIcon: theme.failureIcon, failureHandler: failureHandler)
         let store = configuration.recentStorage()
         let preferences = Preferences(
-            center: ObjectIdentifier(center), recentLimit: configuration.recentLimit, recentStorage: configuration.recentStorageKey, store: ObjectIdentifier(store), hints: hints)
+            center: ObjectIdentifier(center), recentLimit: configuration.recentLimit, recentStorage: configuration.recentStorageKey, store: ObjectIdentifier(store), hints: hints, selectAll: selectAll)
         let (scale, commandPaletteSize) = (theme.motion.scaleFadeFactor, theme.panels.commandPaletteSize)
-        let base = configuration.overlay ?? Overlay(.palette) { $0.transition = { AnyTransition(ScaleTransition(scale, anchor: .top).combined(with: .opacity)) } }
+        let base = configuration.overlay ?? Overlay(.palette) { palette in palette.transition = { ScaleTransition(scale, anchor: .top).combined(with: .opacity) } }
         let palette = Overlay(base) { palette in palette.maxWidth = configuration.maxWidth?.positiveFinite.map(Extent.points) ?? palette.maxWidth ?? .points(commandPaletteSize.width) }
         return content.commands(LocalizedStringResource.commands) {
-            Command(.palette, LocalizedStringResource.commandPalette, icon: .system("command"), shortcuts: configuration.shortcuts, isEnabled: isAttached, recordsRecent: false) {
-                [weak center, weak overlays, configuration] in
-                let chosen: CommandPaletteChoice? = await overlays?.present(palette) { choose in
-                    center.map { CommandPaletteView(center: $0, configuration: configuration, onSelect: { choose($0) }, onDismiss: { choose.presentation.dismiss() }) }
+            Command(.palette, LocalizedStringResource.commandPalette, icon: .artwork(.symbol(theme.symbols.commands)), shortcuts: configuration.shortcuts, isEnabled: isAttached, recordsRecent: false)
+            { [weak center, weak overlays, configuration] in
+                let run: (@MainActor @Sendable () -> Void)? = await overlays?.present(palette) { choose in
+                    center.map { center in
+                        CommandPaletteView(
+                            center: center, configuration: configuration, onSelect: { id, route in choose { center.run(id, along: route) } }, onDismiss: { choose.presentation.dismiss() })
+                    }
                 }
-                switch chosen {
-                case let chosen?: center?.run(chosen.id, along: chosen.route)
-                case nil: ()
-                }
+                run?()
             }
         }.commands(LocalizedStringResource.help, placement: .after(.help)) {
-            Command(.shortcuts, LocalizedStringResource.keyboardShortcuts, icon: .system("keyboard"), shortcuts: configuration.referenceShortcuts, isEnabled: isAttached, recordsRecent: false) {
-                [weak overlays, configuration] in _ = await overlays?.present(palette) { (_: Overlay.Reply<Never>) in ShortcutReference().environment(\.commandPaletteConfiguration, configuration) }
-            }
+            Command(
+                .shortcuts, LocalizedStringResource.keyboardShortcuts, icon: .artwork(.symbol(theme.symbols.shortcuts)), shortcuts: configuration.referenceShortcuts, isEnabled: isAttached,
+                recordsRecent: false
+            ) { [weak overlays, configuration] in _ = await overlays?.present(palette) { (_: Overlay.Reply<Never>) in ShortcutReference().environment(\.commandPaletteConfiguration, configuration) } }
         }.environment(\.commandCenter, center).onChange(of: admission, initial: true) { [overlays] in
             center.onFailure =
                 admission.failureHandler?.value ?? { @MainActor [weak overlays, icon = admission.failureIcon] failure in
@@ -235,13 +233,13 @@ private struct WindowCommandPalette: ViewModifier {
                 }
             center.configure(overlays: overlays, shortcuts: admission.shortcuts)
             dispatch.follow(center, in: isShown ? attachment?.window : nil, attachment: admission.attachment)
-        }.onChange(of: preferences, initial: true) { center.configure(recentLimit: preferences.recentLimit, key: preferences.recentStorage, hints: preferences.hints, defaults: store, clock: clock) }
-            .onAppear { isShown = true }.onDisappear {
-                isShown = false
-                dispatch.follow(center, in: nil)
-            }
+        }.onChange(of: preferences, initial: true) {
+            center.configure(recentLimit: preferences.recentLimit, key: preferences.recentStorage, hints: preferences.hints, selectAll: preferences.selectAll, defaults: store, clock: clock)
+        }.onAppear { isShown = true }.onDisappear {
+            isShown = false
+            dispatch.follow(center, in: nil)
+        }
     }
-
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

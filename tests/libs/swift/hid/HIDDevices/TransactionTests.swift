@@ -13,8 +13,8 @@ internal import Testing
 
 private let command = report("10 02 40 03 @7", .output)
 private let reply = report("10 02 A5 @7")
-private let success = HIDReport.Reply.answer(id: command.id, length: 7, offset: 1, bytes: wire("00 02 A0").dropFirst(), mask: wire("00 FF F0").dropFirst())
-private let refusal = HIDReport.Reply.refusal(id: command.id, length: 7, offset: 2, bytes: wire("B0"), mask: wire("F0"))
+private let success = HIDReport.Reply(.response, id: command.id, length: 7, offset: 1, bytes: wire("00 02 A0").dropFirst(), mask: wire("00 FF F0").dropFirst())
+private let refusal = HIDReport.Reply(.error, id: command.id, length: 7, offset: 2, bytes: wire("B0"), mask: wire("F0"))
 private let zeroID = reportIDs(0...1).lowerBound
 
 private let refusedRequests: [(request: HIDReport, error: DeviceError)] = [
@@ -119,13 +119,13 @@ extension Hold { fileprivate var blocked: Exchange { Exchange("10 02 40 03").the
     // --- [PATTERNS]
 
     @Test(arguments: refusedPatterns) func aMalformedReplyPatternIsRefusedBeforeSubmission(offset: Int, bytes: String, mask: String) async throws {
-        let pattern = HIDReport.Reply.answer(id: command.id, length: 7, offset: offset, bytes: wire(bytes), mask: wire(mask))
+        let pattern = HIDReport.Reply(.response, id: command.id, length: 7, offset: offset, bytes: wire(bytes), mask: wire(mask))
         try await Conversation(with: unit()).open { connection in await #expect(throws: DeviceError.unsupportedReport) { try await connection.exchange(command, matching: [pattern], until: deadline) }
         }
     }
 
     @Test(arguments: [(UInt8(0x12), 7), (0x10, 6), (0x11, 7)]) func anUndeclaredReplyCannotRideBesideAValidAnswer(id: UInt8, length: Int) async throws {
-        let invalid = HIDReport.Reply.refusal(id: HIDReportID(rawValue: id), length: length, offset: 2, bytes: wire("B0"), mask: wire("F0"))
+        let invalid = HIDReport.Reply(.error, id: HIDReportID(rawValue: id), length: length, offset: 2, bytes: wire("B0"), mask: wire("F0"))
         try await Conversation(with: unit()).open { connection in
             await #expect(throws: DeviceError.unsupportedReport) { try await connection.exchange(command, matching: [success, invalid], until: deadline) }
         }
@@ -143,7 +143,7 @@ extension Hold { fileprivate var blocked: Exchange { Exchange("10 02 40 03").the
     }
 
     @Test func anExchangeNeedsAnAnswerDisjointFromItsRefusals() async throws {
-        let overlapping = HIDReport.Reply.refusal(id: command.id, length: 7, offset: 2, bytes: wire("05"), mask: wire("0F"))
+        let overlapping = HIDReport.Reply(.error, id: command.id, length: 7, offset: 2, bytes: wire("05"), mask: wire("0F"))
         try await Conversation(with: unit(), ["10 02 40 03 > 10 02 A5"]).open { connection in
             await #expect(throws: DeviceError.ambiguousReply) { try await connection.exchange(command, matching: [success, overlapping], until: deadline) }
             await #expect(throws: DeviceError.ambiguousReply) { try await connection.exchange(command, matching: [refusal], until: deadline) }
@@ -155,7 +155,7 @@ extension Hold { fileprivate var blocked: Exchange { Exchange("10 02 40 03").the
 
     @Test(arguments: terminalReplies) func aKnownTerminalOutsideTheRequestedAnswersEndsTheExchange(packet: String, error: DeviceError) async throws {
         let request = report("11 FF 00 05 22 01 @20", .output)
-        let selected = HIDReport.Reply.answer(id: request.id, length: 20, offset: 1, bytes: wire("FF 00 05 0D"), mask: wire("FF FF FF FF"))
+        let selected = HIDReport.Reply(.response, id: request.id, length: 20, offset: 1, bytes: wire("FF 00 05 0D"), mask: wire("FF FF FF FF"))
         let conversation = Conversation(with: bluetoothMouse, directMouse, ["11 FF 00 05 22 01 > \(packet)", "11 FF 00 05 22 01 > 11 FF 00 05 0D 00 02"])
         try await conversation.mouse { mouse in
             let (write, cause) = try await transaction { try await mouse.connection.exchange(request, to: mouse.target, matching: [selected], until: deadline) }
@@ -169,10 +169,11 @@ extension Hold { fileprivate var blocked: Exchange { Exchange("10 02 40 03").the
 
     // --- [HANDOFF]
 
-    @Test func cancellingASendCannotReleaseTheNextOneAheadOfAnIncomingReport() async throws {
+    @Test(arguments: [false, true]) func cancellingASendCannotReleaseTheNextOneAheadOfAnIncomingReport(buffered: Bool) async throws {
         let conversation = Conversation(with: unit(), ["10 02 40 03"], on: fixture)
         try await conversation.open { connection in
-            let receipt = connection.beginReceipt()
+            let queued = buffered ? connection.bufferReport(at: fixture.clock.now) : nil
+            let receipt = buffered ? nil : connection.beginReceipt()
             @Sendable func waiting() -> Bool { connection.state.withLock { state in state.capture.waiting?.isResolved == false } }
             let first = Task { try await connection.send(command, until: fixture.clock.now + .seconds(1)) }
             try await fixture.reached(.seconds(1), when: waiting)
@@ -181,7 +182,7 @@ extension Hold { fileprivate var blocked: Exchange { Exchange("10 02 40 03").the
             let second = Task { try await connection.send(command, until: fixture.clock.now + .seconds(2)) }
             try await fixture.reached(.seconds(2), when: waiting)
             #expect(conversation.count == 0)
-            connection.deliver("10 02 A5", receipt: receipt)
+            connection.deliver("10 02 A5", receipt: receipt ?? connection.beginReceipt(queued))
             let sent = try await second.value
             #expect(sent.report == command)
         }
@@ -273,20 +274,22 @@ extension Hold { fileprivate var blocked: Exchange { Exchange("10 02 40 03").the
         }
     }
 
-    @Test func leavingABlockedWriteReturnsItsAttemptBesideTheOutstandingRelease() async throws {
-        let native = Hold()
+    @Test func leavingABlockedWriteReturnsItsAttemptOnceTheWriteHasEnded() async throws {
+        let (native, expired) = (Hold(), Deferred<Void, Never>())
         defer { native.release.resolve() }
         let conversation = Conversation(with: unit(), [native.blocked], on: fixture)
         let limit = fixture.clock.now + .milliseconds(40)
-        let opening = Task { try await conversation.open { connection in try await connection.send(command, until: limit) } }
+        let opening = Task {
+            try await conversation.open { connection in
+                defer { expired.resolve() }
+                return try await connection.send(command, until: limit)
+            }
+        }
         try await native.entered.value()
-        let error = try await fixture.elapsing(.milliseconds(40)) { try await #require(throws: DeviceError.self) { try await opening.value } }
-        let errors = try #require(error[case: \.aggregate])
-        try #require(errors.count == 2)
-        #expect(errors[0][case: \.transaction]?.cause == .deadline)
-        let released = try #require(errors[1][case: \.closePending])
+        try await fixture.elapsing(.milliseconds(40)) { try await expired.value() }
         native.release.resolve()
-        try await released()
+        let error = try await #require(throws: DeviceError.self) { try await opening.value }
+        #expect(error[case: \.transaction]?.cause == .deadline)
     }
 
     // --- [LATE_REPLIES]
@@ -294,7 +297,7 @@ extension Hold { fileprivate var blocked: Exchange { Exchange("10 02 40 03").the
     @Test func anUnattributedTerminalFreesNeitherProvenUnit() async throws {
         try await expire("A", on: fixture)
         try await expire("B", on: fixture)
-        let disjoint = HIDReport.Reply.answer(id: command.id, length: 7, offset: 2, bytes: wire("C0"), mask: wire("F0"))
+        let disjoint = HIDReport.Reply(.response, id: command.id, length: 7, offset: 2, bytes: wire("C0"), mask: wire("F0"))
         try await Conversation(with: unit(), ["10 02 40 03 > 10 02 C1"], on: fixture).open { connection in
             connection.deliver("10 02 A5")
             await #expect(throws: DeviceError.ambiguousReply) { try await connection.exchange(command, matching: [success], until: deadline) }
@@ -315,7 +318,7 @@ extension Hold { fileprivate var blocked: Exchange { Exchange("10 02 40 03").the
 
     @Test func anOldRefusalBlocksANewAnswerWithItsBytesUntilItArrives() async throws {
         try await expire("A", on: fixture)
-        let answer = HIDReport.Reply.answer(id: command.id, length: 7, offset: 1, bytes: wire("02 B5"), mask: wire("FF FF"))
+        let answer = HIDReport.Reply(.response, id: command.id, length: 7, offset: 1, bytes: wire("02 B5"), mask: wire("FF FF"))
         try await Conversation(with: unit("A"), ["10 02 40 03 > 10 02 B5"], on: fixture).open { connection in
             await #expect(throws: DeviceError.ambiguousReply) { try await connection.exchange(command, matching: [answer], until: deadline) }
             connection.deliver("10 02 B5")
@@ -324,13 +327,14 @@ extension Hold { fileprivate var blocked: Exchange { Exchange("10 02 40 03").the
         }
     }
 
-    @Test(arguments: ["10 02 A5", "10 02 B5"]) func anEarlierReceiptCannotAnswerAReplacementExchange(packet: String) async throws {
+    @Test(arguments: ["10 02 A5", "10 02 B5"], [false, true]) func anEarlierReceiptCannotAnswerAReplacementExchange(packet: String, buffered: Bool) async throws {
         try await expire("A", on: fixture)
         try await fixture.open(unit("A"), id: 42) { copying in
-            let receipt = copying.beginReceipt()
+            let queued = buffered ? copying.bufferReport(at: fixture.clock.now) : nil
+            let receipt = buffered ? nil : copying.beginReceipt()
             try await fixture.open(unit("A"), id: 43) { other in other.deliver(packet) }
             let setter = Exchange("10 02 40 03").then { connection, _ in
-                copying.deliver(packet, receipt: receipt)
+                copying.deliver(packet, receipt: receipt ?? copying.beginReceipt(queued))
                 connection.deliver("10 02 A6")
             }
             try await Conversation(with: unit("A"), [setter], on: fixture).open { connection in
@@ -341,14 +345,14 @@ extension Hold { fileprivate var blocked: Exchange { Exchange("10 02 40 03").the
         }
     }
 
-    @Test func repeatedSubmissionsShareOneRecordThatOneEchoCannotRetire() async throws {
+    @Test func noNumberOfEchoesTellsRepeatedSubmissionsApart() async throws {
         try await Conversation(with: unit(), ["10 02 40 03", "10 02 40 03"]).open { connection in
             let targets = [try await connection.send(command, until: deadline).target, try await connection.send(command, until: deadline).target]
             #expect(targets == [connection.target, connection.target])
-            connection.deliver("10 02 A5")
-            await #expect(throws: DeviceError.ambiguousReply) { try await connection.exchange(command, matching: [success], until: deadline) }
-            let records = connection.watch.registry.state.withLock { registry in registry.replies.values.flatMap(\.values).count(where: { reservation in reservation.expectation.path == .interrupt }) }
-            #expect(records == 1)
+            await (1...2).async.forEach { _ in
+                connection.deliver("10 02 A5")
+                await #expect(throws: DeviceError.ambiguousReply) { try await connection.exchange(command, matching: [success], until: deadline) }
+            }
         }
     }
 }

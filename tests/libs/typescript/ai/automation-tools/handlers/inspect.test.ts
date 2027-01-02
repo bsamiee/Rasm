@@ -82,7 +82,7 @@ it.effect('transforms only screen points and preserves native inspection capabil
         const inspection = { attributes: [], details: ['attributeNames'], checkingSettable: ['AXValue'], relationships: ['AXChildren'], maxDepth: 2, arrayOffsets: { AXChildren: 2 }, xml: 'metadata' } as const;
         const omitted = yield* call('inspect', point);
         const { value, content } = yield* call('inspect', { ...point, inspection });
-        const query = { matching: { identifier: 'snapToGrid' }, attributes: [], details: ['actions'], checkingSettable: ['AXValue'] } as const;
+        const query = { matching: { identifier: 'snapToGrid', subrole: 'AXToggle', attributes: { AXEnabled: true } }, attributes: [], details: ['actions'], checkingSettable: ['AXValue'] } as const;
         const selection = yield* call('inspect', { query });
         assert.deepStrictEqual(selection.value['query'], { ...answer, matches: [{ reference, attributes: encoded, writability: { AXValue: false }, actions: [{ identifier: 'AXPress' }] }] });
         const text = yield* call('inspect', { in: { _tag: 'window', id: window.number }, at: [25, 22.5], parameterized: { _tag: 'rangeForPosition', at: [11.5, 62] } });
@@ -93,6 +93,7 @@ it.effect('transforms only screen points and preserves native inspection capabil
             { _tag: 'rangeForLine', line: 3 },
             { _tag: 'rangeForIndex', index: 6 },
             { _tag: 'styleRangeForIndex', index: 6 },
+            { _tag: 'attribute', name: 'AXIndexForChildUIElement', parameter: { _tag: 'list', values: [{ _tag: 'element', ref: reference }] } },
         ] as const;
         const reads = yield* Effect.forEach(offsets, (parameterized) => call('inspect', { in: reference, parameterized }));
         const root: InterfaceQuery['root'] = { _tag: 'point', at: point.at, window: window.number };
@@ -112,7 +113,7 @@ it.effect('transforms only screen points and preserves native inspection capabil
         assert.deepStrictEqual(converted.value['parameterized'], { ...expected, observation: layout });
         assert.deepStrictEqual(
             reads.map((read) => read.value['parameterized']),
-            [{ ...expected, observation: line }, expected, expected, expected],
+            [{ ...expected, observation: line }, expected, expected, expected, expected],
         );
         const projected = { root: reference, unbound: 0, nodes: [], visited: 1, limits: [], window: window.number, at: point.at };
         assert.deepStrictEqual(omitted.value['inspection'], projected);

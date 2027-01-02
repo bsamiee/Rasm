@@ -87,13 +87,7 @@ public struct Locator: Codable, Hashable, Sendable {
 
             private static let pasteboardName = String(describing: NSPasteboard.self)
 
-            init(rawValue: String) {
-                self =
-                    switch rawValue {
-                    case Self.pasteboardName: .pasteboard
-                    default: .element(NSAccessibility.Role(rawValue: rawValue))
-                    }
-            }
+            init(rawValue: String) { self = rawValue == Self.pasteboardName ? .pasteboard : .element(NSAccessibility.Role(rawValue: rawValue)) }
 
             var rawValue: String {
                 switch self {
@@ -167,11 +161,7 @@ public struct Locator: Codable, Hashable, Sendable {
         let key: Step.Key =
             switch selector {
             case .identifier(let identifier): .identifier(value: identifier)
-            case .label(let label):
-                switch Step.Key.label(folding: label) {
-                case let label?: label
-                case nil: throw .invalidValue(.text(label))
-                }
+            case .label(let label): try AutomationError.require(Step.Key.label(folding: label), or: .invalidValue(.text(label)))
             case .sole: .sole
             case .occurrence(let index) where index > 0: .offset(from: nil, by: index)
             case .occurrence(let index): throw .invalidValue(.number(Double(index)))

@@ -7,6 +7,7 @@ internal import Foundation
 internal import OrderedCollections
 internal import Tagged
 internal import Testing
+internal import WindowServer
 
 @testable internal import WindowControl
 
@@ -32,7 +33,8 @@ struct SwitcherTests {
             ([], .recentlyUsed, "", [2, 3, 1, 4]), ([], .alphabetical, "", [2, 4, 3, 1]), ([], .creationOrder, "", [1, 4, 3, 2]), ([], .spaceOrder, "", [2, 1, 4, 3]),
             ([.activeApp], .recentlyUsed, "", [2, 4]), ([.activeSpace], .recentlyUsed, "", [2, 1, 4]), ([.activeDisplay], .recentlyUsed, "", [2, 1, 4]),
             ([.notMinimized], .recentlyUsed, "", [2, 3, 4]), ([.notHidden], .recentlyUsed, "", [2, 3, 1]), ([.notFullscreen], .recentlyUsed, "", [2, 1, 4]),
-            ([.activeSpace, .notHidden], .alphabetical, "", [2, 1]), ([], .recentlyUsed, "Diagram", [3])
+            ([.activeSpace, .notHidden], .alphabetical, "", [2, 1]), ([.minimized], .recentlyUsed, "", [1]), ([.hidden], .recentlyUsed, "", [4]), ([.fullscreen], .recentlyUsed, "", [3]),
+            ([], .recentlyUsed, "Diagram", [3])
         ] as [(Set<SwitcherFilter.Condition>, SwitcherProfile.Order, String, [WindowSnapshot.ID])]) func aProfileListsTheWindowsItAsksForInItsOrder(
             conditions: Set<SwitcherFilter.Condition>, order: SwitcherProfile.Order, query: String, expected: [WindowSnapshot.ID]
         )
@@ -42,12 +44,27 @@ struct SwitcherTests {
         expectNoDifference(state.groups.map(\.representative.window?.id), expected.map(Optional.some))
     }
 
+    @Test(
+        arguments: [
+            (SwitcherFilter(includedBundleIDs: ["com.mitchellh.ghostty"]), [2, 4]), (SwitcherFilter(displayIDs: [secondaryDisplay.uuid]), [3]),
+            (SwitcherFilter(spaceIDs: [primarySurface.spaceID]), [2, 1, 4]), (SwitcherFilter(includedBundleIDs: []), [])
+        ] as [(SwitcherFilter, [WindowSnapshot.ID])]) func aProfileListsOnlyTheAppsDisplaysAndSpacesItNames(filter: SwitcherFilter, expected: [WindowSnapshot.ID])
+    {
+        let state = SwitcherState(SwitcherProfile(title: "Named", filter: filter), query: "", input: .init(session: 1), displayID: nil, in: listedDesktop)
+        expectNoDifference(state.groups.map(\.representative.window?.id), expected.map(Optional.some))
+    }
+
+    @Test func aReversedProfileListsTheOldestWindowFirst() {
+        let state = SwitcherState(SwitcherProfile(title: "Oldest", direction: .reverse), query: "", input: .init(session: 1), displayID: nil, in: listedDesktop)
+        expectNoDifference(state.groups.map(\.representative.window?.id), [4, 1, 3, 2])
+    }
+
     @Test func switcherTabGroupIdentityCannotCollideWithStandaloneWindowIDsOrOtherApps() {
         let windows = [
-            WindowSnapshot(1, bundleID: "a", appName: "A", title: "Tab", mruRank: 3).with { window in window.tabGroupID = "3" },
-            WindowSnapshot(2, bundleID: "a", appName: "A", title: "Recent Tab", mruRank: 1).with { window in window.tabGroupID = "3" },
+            WindowSnapshot(1, bundleID: "a", appName: "A", title: "Tab", mruRank: 3).with { window in window.tabGroupID = .init(rawValue: 3) },
+            WindowSnapshot(2, bundleID: "a", appName: "A", title: "Recent Tab", mruRank: 1).with { window in window.tabGroupID = .init(rawValue: 3) },
             WindowSnapshot(3, bundleID: "a", appName: "A", title: "Standalone", mruRank: 2),
-            WindowSnapshot(4, bundleID: "b", appName: "B", title: "Other App Tab", mruRank: 4).with { window in window.tabGroupID = "3" }
+            WindowSnapshot(4, bundleID: "b", appName: "B", title: "Other App Tab", mruRank: 4).with { window in window.tabGroupID = .init(rawValue: 3) }
         ]
         let profile = SwitcherProfile(slot: 1, title: "Tabs", filter: SwitcherFilter(grouping: .tab))
         let state = SwitcherState(profile, query: "", input: .init(session: 1), displayID: nil, in: DesktopState(windows))
@@ -87,6 +104,19 @@ struct SwitcherTests {
 
     // --- [SESSION]
 
+    @Test func clearingAQueryRestoresAllCandidatesAndKeepsTheSelection() throws(any Error) {
+        var state = listedDesktop
+        state.run(.switcher(.open(slot: 1)))
+        let panel = try #require(state.overlays.panel?.switcher)
+        let original = panel.groups.map(\.count)
+        let actions: [SwitcherEvent.Action] = [.query("Shell", ordinal: 1), .navigate(.next), .query("", ordinal: 2)]
+        actions.forEach { action in _ = state.reduce(.input(.switcher(.acted(action, from: .panel(panel.id))))) }
+        let restored = try #require(state.overlays.panel?.switcher)
+        expectNoDifference(restored.groups.map(\.count), original)
+        expectNoDifference(restored.selectedCandidate?.window?.id, 4)
+        expectNoDifference(restored.queryOrdinal, 2)
+    }
+
     @Test func anotherProfileOpensInTheSamePanelWithTheSameSearch() throws {
         var state = listedDesktop
         state.run(.switcher(.open(slot: 1)))
@@ -107,17 +137,28 @@ struct SwitcherTests {
         var state = listedDesktop
         state.run(.switcher(.open(slot: 1)))
         state.run(.switcher(.move(direction: .next)))
-        expectNoDifference(state.run(.switcher(.perform(command: .close))), [.performSystemCommand(window: listed[2], command: .close)])
+        expectNoDifference(state.run(.switcher(.perform(.close))), [.performSystemCommand(window: listed[2], command: .close)])
     }
 
     @Test func aWindowStaysChosenWhileTheListChangesAroundIt() throws {
         var state = listedDesktop
         state.run(.switcher(.open(slot: 1)))
         state.run(.switcher(.move(direction: .next)))
-        _ = state.reduce(.windowObserved(WindowSnapshot(9, pid: 109, mruRank: -1)))
+        _ = state.reduce(.windowsObserved([WindowSnapshot(9, pid: 109, mruRank: -1)]))
         let switcher = try #require(state.overlays.panel?.switcher)
         expectNoDifference(switcher.groups.map(\.representative.window?.id), [9, 2, 3, 1, 4])
         expectNoDifference(switcher.selectedCandidate?.window?.id, 3)
+    }
+
+    @Test(arguments: [true, false]) func aPanelPressFollowsAReorderButNeverAReusedWindowNumber(replaced: Bool) throws(any Error) {
+        let original = WindowSnapshot(2, pid: 102, mruRank: 2)
+        var state = DesktopState([WindowSnapshot(1, pid: 101), original])
+        state.run(.switcher(.open(slot: 1)))
+        let panel = try #require(state.overlays.panel?.switcher)
+        let held = SwitcherEvent.acted(.activate(SwitcherCandidate.window(original).target), from: .panel(panel.id))
+        _ = state.reduce(.windowsObserved([WindowSnapshot(3, pid: 103, mruRank: -1)]))
+        _ = state.reduce(.windowsObserved([replaced ? WindowSnapshot(2, pid: 104) : original]))
+        expectNoDifference(state.reduce(.input(.switcher(held))).focused, replaced ? [] : [2])
     }
 
     @Test(arguments: [(SwitcherEvent.Action.commit, [2]), (.cancel, [])] as [(SwitcherEvent.Action, [WindowSnapshot.ID])]) func theSwitcherClosesAndOnlyACommitMovesTheFocus(

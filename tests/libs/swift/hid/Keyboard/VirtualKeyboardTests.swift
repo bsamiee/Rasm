@@ -14,7 +14,7 @@ private let (firstID, secondID) = (HIDReportID(rawValue: 1), HIDReportID(rawValu
 private let refusals: [(packets: Set<Data>, closing: DeviceError?)] = [([bytes("02 01")], nil), ([bytes("02 01"), bytes("02 00")], .coreHID(.ioError))]
 private let stamp = SuspendingClock().systemEpoch
 
-private actor Host: VirtualKeyboard.Device {
+private actor Host: HIDConnection.VirtualDevice {
     enum Operation: Equatable, Sendable {
         case exclude, activate, release
         case dispatch(Data)
@@ -51,7 +51,7 @@ private actor Host: VirtualKeyboard.Device {
     }
 
     func attach(_ usages: Set<HIDUsage> = [keyA]) async throws -> (keyboard: VirtualKeyboard, delegate: VirtualKeyboard.Delegate) {
-        let keyboard = try #require(try await VirtualKeyboard(vendorID: 0x1234, standardType: .ansi, usages: usages) { _ in self })
+        let keyboard = try #require(try await VirtualKeyboard(vendorID: 0x1234, standardType: .ansi, usages: usages, create: { _ in self }))
         return (keyboard, try #require(delegate))
     }
 }
@@ -60,7 +60,7 @@ private actor Host: VirtualKeyboard.Device {
 
 @Suite(.timeLimit(.minutes(1))) struct VirtualKeyboardTests {
     @Test func aRefusedDeviceLeavesNoKeyboard() async throws {
-        let keyboard = try await VirtualKeyboard(vendorID: 0x1234, standardType: .ansi, usages: [keyA]) { _ in nil }
+        let keyboard = try await VirtualKeyboard(vendorID: 0x1234, standardType: .ansi, usages: [keyA], create: { _ in nil })
         #expect(keyboard == nil)
     }
 

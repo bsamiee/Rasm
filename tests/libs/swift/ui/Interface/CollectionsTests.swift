@@ -253,6 +253,21 @@ struct PageStripTests {
 @MainActor struct LogOutputTests {
     private let output = LogOutput<Int>()
 
+    @Test func aLogKeepsNewestEntriesAndDropsOnlyAnEvictedSelection() {
+        var log = LogBuffer<Item>()
+        log.receive([Item(id: 1), Item(id: 2)], capacity: 3)
+        log.selection = 2
+        log.receive([Item(id: 3), Item(id: 4)], capacity: 3)
+        #expect(log.rows.map(\.id) == [4, 3, 2])
+        #expect(log.selection == 2)
+        log.receive([Item(id: 5)], capacity: 3)
+        #expect(log.selection == nil)
+        log.selection = 5
+        log.clear()
+        #expect(log.selection == nil)
+        #expect(log.rows.isEmpty)
+    }
+
     private nonisolated static func line(_ id: Int) -> LogLine<Int> { LogLine(id: id, text: id.isMultiple(of: 3) ? "Café \(id)" : "tea \(id)") }
 
     @Test(arguments: [1, 7, 256, 1_000]) func aFilterHoldsForLinesThatArriveUnderIt(batch: Int) {
@@ -288,7 +303,7 @@ struct PageStripTests {
     {
         let output = LogOutput<Int>(capacity: capacity)
         output.append(contentsOf: (0..<1_800).map(Self.line))
-        output.select(from: anchor, to: focus)
+        output.select(.init(anchor: anchor, focus: focus))
         output.query = query
         output.append(contentsOf: (1_800..<2_000).map(Self.line))
         expectNoDifference(output.selectedLines.map(\.id), copied)
@@ -298,7 +313,7 @@ struct PageStripTests {
     @Test func aStepPassesTheLinesAFilterHides() {
         output.append(contentsOf: (0..<900).map(Self.line))
         output.query = "cafe"
-        output.select(from: 255, to: 255)
+        output.select(.init(anchor: 255, focus: 255))
         let shown = [(1, false), (1, true), (1, true), (-1, true), (-1, false)].map { offset, extending in (output.stepSelection(by: offset, extending: extending), output.selectedLines.map(\.id)) }
         expectNoDifference(shown.map(\.0), [258, 261, 264, 261, 258])
         expectNoDifference(shown.map(\.1), [[258], [258, 261], [258, 261, 264], [258, 261], [258]])
@@ -337,6 +352,19 @@ struct PageStripTests {
 
 struct EditableCellTests {
     private static let german = IntegerFormatStyle<Int>(locale: Locale(identifier: "de_DE"))
+
+    @MainActor @Test func anEmptyNameStaysEditableAndAValidNameCommitsTrimmed() {
+        let name = Binding(storing: "original")
+        var cell = CellEdit<String>()
+        cell.type("   ", over: name.wrappedValue, shown: name.wrappedValue)
+        cell.commit(to: name, as: TrimmedTextFormat(), rule: .nonEmpty())
+        #expect(cell.validation.isInvalid)
+        #expect(name.wrappedValue == "original")
+        cell.type("  new name  ", over: name.wrappedValue, shown: name.wrappedValue)
+        cell.commit(to: name, as: TrimmedTextFormat(), rule: .nonEmpty())
+        #expect(name.wrappedValue == "new name")
+        #expect(cell.text == nil)
+    }
 
     @MainActor private func committing(_ typed: [String], over stored: Int, changedTo synced: Int? = nil, commits: Int = 1, rule: FieldRule<Int>? = nil) -> (value: Int, text: String?, isInvalid: Bool)
     {

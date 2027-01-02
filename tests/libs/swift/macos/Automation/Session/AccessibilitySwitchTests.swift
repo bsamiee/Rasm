@@ -5,6 +5,7 @@ internal import Concurrency
 internal import CoreGraphics
 internal import CustomDump
 internal import Encoding
+internal import Interface
 internal import SwiftUI
 internal import Synchronization
 internal import System
@@ -64,8 +65,9 @@ private actor Borrower: AccessibilityAssistance {
     let assistanceClock = HeldClock()
     let webContentDelay = Duration.milliseconds(500)
     let launched = true
+    let webContentProbes = SessionPolicy().webContentProbes
     let closed = false
-    let assisting: ApplicationAssistance
+    let assisting: EnhancedUserInterfaceSession
     var webContentCompletes: ContinuousClock.Instant?
     private(set) var tracking = ApplicationSession.ObservationMode.active
     var switches: [AccessibilitySwitch.Kind: AccessibilitySwitch] = [.manualAccessibility: .init(), .enhancedUserInterface: .init()]
@@ -73,7 +75,7 @@ private actor Borrower: AccessibilityAssistance {
     private(set) var bypasses: [Bool] = []
     private let assistance: Assistance
 
-    init(_ assisting: ApplicationAssistance, _ assistance: Assistance) { (self.assisting, self.assistance) = (assisting, assistance) }
+    init(_ assisting: EnhancedUserInterfaceSession, _ assistance: Assistance) { (self.assisting, self.assistance) = (assisting, assistance) }
 
     func observe(_ mode: ApplicationSession.ObservationMode) { tracking = mode }
 
@@ -99,7 +101,7 @@ private actor Borrower: AccessibilityAssistance {
         do throws(WindowServerError) { try assistance.set(enabled) } catch { throw .accessibility(AccessibilityStatus(.failure)) }
     }
 
-    func send(_: ApplicationSession.Message) {}
+    func send(_: ApplicationSession.Message?...) {}
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -154,7 +156,7 @@ private actor Borrower: AccessibilityAssistance {
     {
         let (worker, assistance) = (ProcessRequests(pid: .max), Assistance(enhanced: true))
         assistance.state.withLock { $0.refusesEnabling = true }
-        let assisting = ApplicationAssistance(worker)
+        let assisting = EnhancedUserInterfaceSession(worker)
         let (pauses, pause) = Call<Duration, Void>.held()
         let request = FrameWriteRequest(windowID: 1, pid: .max, targetFrame: CGRect(x: 200, y: 40, width: 300, height: 100))
         async let placing = assistance.writer(for: worker).write(
@@ -202,7 +204,7 @@ private actor Borrower: AccessibilityAssistance {
         wasOn: Bool, attempts: [Bool], held: AccessibilitySwitch
     ) async {
         let assistance = Assistance(enhanced: wasOn)
-        let borrower = Borrower(ApplicationAssistance(ProcessRequests(pid: .max)), assistance)
+        let borrower = Borrower(EnhancedUserInterfaceSession(ProcessRequests(pid: .max)), assistance)
         await borrower.observe(.passive)
         await borrower.completeWebContent(of: [area])
         expectNoDifference(assistance.state.withLock(\.attempts), [])

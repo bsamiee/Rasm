@@ -16,15 +16,19 @@ func withBlockingCallsMarked(_ body: (_ isCurrent: @escaping @Sendable () -> Boo
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct BlockingCallTests {
-    @Test func aBlockingCallRunsOnItsOwnQueueUnlessItsCallerLeft() async throws {
-        try await withBlockingCallsMarked { isCurrent in
-            let runsOnItsQueue = try await blocking(isCurrent)
-            #expect(runsOnItsQueue)
-            let left = Task {
-                Task.cancelCurrent()
-                return try await blocking(isCurrent)
-            }
-            await #expect(throws: ApplicationError.cancelled) { try await left.value }
+    @Test @MainActor func noWorkStartsAfterCancellationOrExpiry() async throws(any Error) {
+        let entered = Recorded<Int>()
+        let result = try await blocking { () throws(ApplicationError) in
+            entered.append(1)
+            return 42
         }
+        #expect(result == 42)
+        let left = Task {
+            Task.cancelCurrent()
+            try await blocking { () throws(ApplicationError) in entered.append(2) }
+        }
+        await #expect(throws: ApplicationError.cancelled) { try await left.value }
+        await #expect(throws: ApplicationError.deadlineExpired) { try await blocking(by: .now) { entered.append(3) } }
+        #expect(entered.elements == [1])
     }
 }

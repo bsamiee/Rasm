@@ -19,7 +19,7 @@ private struct Drag: Sendable {
         root =
             (1...count).reduce(TilingWorkspace<Int>()) { workspace, id in workspace.inserting(id, beside: id > 1 ? id / 2 : nil, axis: id.isMultiple(of: 2) ? .horizontal : .vertical) }.balancing()
             .root
-        let placed = root?.layout(in: display, gap: Double(gap)).frames ?? [:]
+        let placed = root?.layout(in: display, gap: CGSize(width: gap, height: gap)).frames ?? [:]
         let frames = (1...count).compactMap { id in placed[id] }
         let samples = 16
         let hits = frames.map { (frame: CGRect) -> CGPoint in CGPoint(x: frame.maxX + gap / 2, y: frame.midY) }.filter { point in point.x < display.maxX }.prefix(samples)
@@ -30,7 +30,7 @@ private struct Drag: Sendable {
 
     var layout: (frames: [Int: CGRect], steps: [(isOnDivider: Bool, zone: Int?)]) {
         let resolved = zones.resolved(in: display)
-        let tiles = root?.layout(in: display, gap: Double(gap))
+        let tiles = root?.layout(in: display, gap: CGSize(width: gap, height: gap))
         let steps = points.map { point in (isOnDivider: tiles?.divider(at: point) != nil, zone: resolved.selectZone(at: point)) }
         return (tiles?.frames ?? [:], steps)
     }
@@ -43,7 +43,7 @@ private struct Swipe: Sendable {
 
     init(columns count: Int) {
         let columns = (0..<count).map { index in StripColumn(members: [2 * index, 2 * index + 1], width: .points(value: Double(columnWidth(index)))) }
-        strip = StripWorkspace(columns: columns, in: display.size, policy: StripLayoutPolicy(axis: .horizontal, gap: Double(gap)))
+        strip = StripWorkspace(columns: columns, in: display.size, policy: StripLayoutPolicy(axis: .horizontal, gap: CGSize(width: gap, height: gap)))
         windows = Set(0..<2 * count)
         offsets = (0..<32).map { step in Double(37 * step) }
     }

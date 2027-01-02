@@ -61,7 +61,7 @@ extension ResolvedPalette {
             let base = token.ground == .role(.canvas) ? ground : support(of: token.ground, on: ground, in: environment)
             return tokenOverrides[token.name].map { base.compositing($0, in: self) } ?? support(of: token.source, on: base, in: environment)
         case .native(_, let fallback) where !usesNativeColors: return support(of: fallback, on: ground, in: environment)
-        default: return ground.compositing(color(of: source, on: ground.resolved(in: self) ?? visibleCanvas, in: environment), in: self)
+        case .role, .token, .native, .hue, .adjusted, .fixed: return ground.compositing(color(of: source, on: ground.resolved(in: self) ?? visibleCanvas, in: environment), in: self)
         }
     }
 

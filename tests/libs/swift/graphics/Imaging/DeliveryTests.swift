@@ -27,11 +27,14 @@ extension RenderingError {
     }
 }
 
-private func delivering(to folder: URL, once ready: () -> Void = {}) async throws(RenderingError) -> [URL] {
+private func delivering(to folder: URL, before: [String: () -> Void] = [:], once ready: (URL) -> Void = { _ in }) async throws(RenderingError) -> [URL] {
     try await deliver(to: folder) { staging throws(RenderingError) in
         try RenderingError.bridging(as: RenderingError.unwritten) { try names.forEach { name in try Data("new \(name)".utf8).write(to: staging.appending(component: name)) } }
-        ready()
-        return names
+        ready(staging)
+        return names.lazy.map { name in
+            before[name]?()
+            return name
+        }
     }
 }
 
@@ -68,9 +71,21 @@ private func texts(in folder: URL) throws -> [String: String] {
         expectNoDifference(try texts(in: folder), expected)
     }
 
+    @Test func cancellationBetweenDependenciesPreservesTheCommittedPrefix() async throws {
+        try Data("old root".utf8).write(to: folder.appending(component: names[2]))
+        let stages = Recorded<URL>()
+        let delivery = Task { [folder] in try await delivering(to: folder, before: [names[2]: { Task.cancelCurrent() }]) { stages.append($0) } }
+        let failure = try await #require(throws: RenderingError.self) { try await delivery.value }.delivery
+        expectNoDifference(failure.published, Array(names.prefix(2)))
+        #expect(failure.cause == .cancelled)
+        expectNoDifference(try texts(in: folder), ["first": "new first", "second": "new second", "third": "old root"])
+        let stage = try #require(stages.elements.first)
+        #expect(!FileManager.default.fileExists(atPath: stage.path(percentEncoded: false)))
+    }
+
     @Test func aDeliveryCancelledOnceItsFilesAreReadyPublishesNone() async throws {
         let folder = folder
-        let delivery = Task { try await delivering(to: folder) { Task.cancelCurrent() } }
+        let delivery = Task { try await delivering(to: folder) { _ in Task.cancelCurrent() } }
         await #expect(throws: RenderingError.cancelled) { try await delivery.value }
         expectNoDifference(try texts(in: folder), [:])
     }

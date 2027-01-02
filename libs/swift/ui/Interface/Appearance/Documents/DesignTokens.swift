@@ -253,13 +253,14 @@ private enum ColorSpace: String {
     case xyz = "xyz-d65"
 
     func color(_ components: SIMD3<Double>) -> PerceptualColor {
-        switch self {
-        case .srgb: PerceptualColor(gamut: .sRGB, encoded: components)
+        func encoded(_ gamut: Gamut) -> PerceptualColor { PerceptualColor(gamut: gamut, encoded: components) }
+        return switch self {
+        case .srgb: encoded(.sRGB)
         case .linear: PerceptualColor(gamut: .sRGB, linear: components)
-        case .displayP3: PerceptualColor(gamut: .displayP3, encoded: components)
-        case .a98: PerceptualColor(gamut: .a98RGB, encoded: components)
-        case .proPhoto: PerceptualColor(gamut: .proPhoto, encoded: components)
-        case .rec2020: PerceptualColor(gamut: .rec2020, encoded: components)
+        case .displayP3: encoded(.displayP3)
+        case .a98: encoded(.a98RGB)
+        case .proPhoto: encoded(.proPhoto)
+        case .rec2020: encoded(.rec2020)
         case .oklab: PerceptualColor(oklab: components)
         case .oklch: PerceptualColor(oklch: .init(lightness: components.x, chroma: components.y, hue: components.z))
         case .xyz: PerceptualColor(xyz: components)
@@ -270,12 +271,7 @@ private enum ColorSpace: String {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension JSONValue {
-    fileprivate var group: [String: JSONValue]? {
-        switch self {
-        case .object(let fields) where fields[DesignTokens.Key.value.rawValue] == nil && fields[DesignTokens.Key.reference.rawValue] == nil: return fields
-        default: return nil
-        }
-    }
+    fileprivate var group: [String: JSONValue]? { self[.value] == nil && self[.reference] == nil ? self[case: \.object] : nil }
 
     fileprivate var groupMembers: [String: Self] { group?.filter { name, _ in GroupExpansion.isMember(name) } ?? [:] }
 
@@ -305,11 +301,7 @@ extension JSONValue {
     fileprivate subscript(key: DesignTokens.Key) -> Self? { self[key.rawValue] }
 
     fileprivate func member(_ name: String) -> Self? {
-        switch self {
-        case .object(let members): members[name]
-        case .array(let items): Int(name).flatMap { index in String(index) == name && items.indices.contains(index) ? items[index] : nil }
-        case _: nil
-        }
+        self[name] ?? self[case: \.array].flatMap { items in Int(name).flatMap { index in String(index) == name && items.indices.contains(index) ? items[index] : nil } }
     }
 }
 
@@ -317,12 +309,10 @@ extension PerceptualColor {
     fileprivate init?(token: JSONValue) {
         let values = token["components"]?.array ?? []
         let components = values.compactMap { component in component == .string("none") ? 0 : component.double }
-        let color: Self? =
-            switch token["colorSpace"]?.string.flatMap(ColorSpace.init(rawValue:)) {
-            case let space? where components.count == SIMD3<Double>.scalarCount && components.count == values.count: space.color(SIMD3(components))
-            default: (token["hex"] ?? token).string.flatMap { hex in Self(hex: hex) }
-            }
-        switch color {
+        let color = token["colorSpace"]?.string.flatMap(ColorSpace.init(rawValue:)).flatMap { space in
+            components.count == SIMD3<Double>.scalarCount && components.count == values.count ? space.color(SIMD3(components)) : nil
+        }
+        switch color ?? (token["hex"] ?? token).string.flatMap({ Self(hex: $0) }) {
         case let color?: self = token["alpha"]?.double.map(color.withAlpha) ?? color
         case nil: return nil
         }
@@ -387,17 +377,15 @@ extension ThemeDocument {
     }
 
     private static func refuse(_ paths: [String], _ reason: String) throws(CodingError) {
-        switch paths.first {
-        case let first?:
+        try paths.first.map { first in
             let keys = first.split(separator: ".").map { StringCodingKey(stringValue: String($0)) }
-            throw .decoding(.dataCorrupted(.init(codingPath: keys, debugDescription: reason + paths.uniqued().joined(separator: ", "))))
-        case nil: ()
-        }
+            return CodingError.decoding(.dataCorrupted(.init(codingPath: keys, debugDescription: reason + paths.uniqued().joined(separator: ", "))))
+        }?.raise()
     }
 }
 
 extension ThemeDocument.Resolved {
-    public func designTokens(over inherited: Theme = .default, tokens: [ColorToken] = [], identifier: String = DesignTokens.identifier) throws(InterfaceError) -> DesignTokens {
+    public func designTokens(over inherited: Theme = Theme(), tokens: [ColorToken] = [], identifier: String = DesignTokens.identifier) throws(InterfaceError) -> DesignTokens {
         let written = applying(to: inherited).colors.variants().flatMap { appearance, palette in palette.named(tokens).map { name, color in ("\(appearance.rawValue).\(name)", color) } }
         let colors = Dictionary(written) { first, _ in first }
         let exported = colors.mapValues(\.token)

@@ -118,19 +118,20 @@ final class MainThreadWork<Measure: Clock<Duration>>: Sendable {
                 finish()
                 found.finish()
             }
-            try await AsyncStream(unfolding: { self.state.withLock { held in (held.start, held.nextChange()) } }).forEach { start, change in
+            let turns = AsyncStream(unfolding: { self.state.withLock { held in (held.start, held.nextChange()) } })
+            try await turns.compactMap { start, change -> (Measure.Instant, Duration, Deferred<Measure.Instant, Never>)? in
                 switch start {
                 case let start? where threshold > .zero:
                     try await clock.sleep(until: start.advanced(by: threshold), tolerance: threshold / 10)
-                    switch elapsed(since: start, until: change) {
-                    case let elapsed?:
-                        found.yield(.init(phase: .blocked(sample()), duration: elapsed))
-                        let end = try await change.value()
-                        found.yield(.init(phase: .ended, duration: start.duration(to: end)))
-                    case nil: break
-                    }
-                default: _ = try await change.value()
+                    return self.elapsed(since: start, until: change).map { (start, $0, change) }
+                case .some, nil:
+                    _ = try await change.value()
+                    return nil
                 }
+            }.forEach { start, elapsed, change in
+                found.yield(.init(phase: .blocked(sample()), duration: elapsed))
+                let end = try await change.value()
+                found.yield(.init(phase: .ended, duration: start.duration(to: end)))
             }
         }
         found.onTermination = { _ in watching.cancel() }

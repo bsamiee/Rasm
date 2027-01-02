@@ -26,7 +26,7 @@ struct TilingTests {
     @Test(arguments: [LayoutMode.bsp, .dwindle, .containers]) func windowsThatAreOpenAreTiledAsIfTheyHadOpenedInTurn(mode: LayoutMode) {
         let ids: [WindowSnapshot.ID] = [1, 2, 3, 4, 5]
         var state = tiled([], as: mode)
-        ids.forEach { id in _ = state.reduce(.windowObserved(WindowSnapshot(id))) }
+        ids.forEach { id in _ = state.reduce(.windowsObserved([WindowSnapshot(id)])) }
         expectNoDifference(tiled(ids, as: mode).shown, state.shown)
     }
 
@@ -58,7 +58,7 @@ struct TilingTests {
     @Test func aStripNamesTheWindowsOutOfView() {
         var state = DesktopState([WindowSnapshot(1), WindowSnapshot(2), WindowSnapshot(3, title: "Music")])
         state.run(.workspace(.setLayoutMode(mode: .strip)))
-        expectNoDifference(state.overlays.navigation[primaryDisplay.uuid]?.peeks.map(\.titles), [["Music"]])
+        expectNoDifference(state.overlays.navigation[primaryDisplay.uuid]?.margins.map(\.titles), [["Music"]])
     }
 
     @Test func aColumnTakesItsNeighborInBelowItsOwnWindowAndFocusesIt() {
@@ -73,9 +73,9 @@ struct TilingTests {
         state.run(.strip(.consume(direction: .right)))
         let effects = state.run(.strip(.toggleTabbed))
         expectNoDifference(state.shown, [2: leftHalf, 3: rightHalf])
-        let parked = try #require(effects.compactMap { effect in effect[case: \.parkWindow] }.first)
-        expectNoDifference(parked.window.id, 1)
-        expectNoDifference(parked.displayBounds, primaryDisplay.bounds)
+        let hidden = try #require(effects.compactMap { effect in effect[case: \.hideWindow] }.first)
+        expectNoDifference(hidden.window.id, 1)
+        expectNoDifference(hidden.displayBounds, primaryDisplay.bounds)
     }
 
     @Test func centeringAColumnEndsWithItInTheMiddle() throws {
@@ -90,12 +90,18 @@ struct TilingTests {
         expectNoDifference(state.timers, [])
     }
 
-    @Test func nothingIsLeftToWaitForOnceTheControllerEnds() {
+    @Test func nothingIsLeftToWaitForOnceTheControllerEnds() throws(any Error) {
         var state = tiled([1, 2, 3], as: .strip)
         state.run(.tile(.focus(direction: .right)))
         state.run(.strip(.centerColumn))
         state.hover.window = 2
+        let key = try #require(state.workspaceKey(for: 10))
+        let interrupted = try #require(state.layoutWorkspaces[key]?.stripMotion)
         _ = state.reduce(.shutdown)
+        let stopped = state.shown
+        let late = state.reduce(.stripMotionTick(workspace: key, motion: interrupted, elapsed: interrupted.duration))
+        #expect(late.flatMap(\.writes).isEmpty)
+        expectNoDifference(state.shown, stopped)
         expectNoDifference(state.timers, [])
     }
 

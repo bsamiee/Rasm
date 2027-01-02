@@ -7,42 +7,44 @@ public import SwiftUI
 extension Overlay {
     public struct Arrangement: Hashable, Sendable {
         public var newestAtEdge: Bool
-        public var deck: Deck?
+        public var collapsedStack: CollapsedStack?
 
         private let axis: Axis?
         private let identity: ConcurrencyExtras.AnyHashableSendable
         private let make: @Sendable (UnitPoint) -> AnyLayout
 
-        public init(_ layout: some Layout & Hashable & Sendable, along axis: Axis? = nil, newestAtEdge: Bool = true, deck: Deck? = nil) {
-            self.init(layout, along: axis, newestAtEdge: newestAtEdge, deck: deck) { _ in AnyLayout(layout) }
+        public init(_ layout: some Layout & Hashable & Sendable, along axis: Axis? = nil, newestAtEdge: Bool = true, collapsedStack: CollapsedStack? = nil) {
+            self.init(layout, along: axis, newestAtEdge: newestAtEdge, collapsedStack: collapsedStack) { _ in AnyLayout(layout) }
         }
 
-        private init(_ identity: some Hashable & Sendable, along axis: Axis?, newestAtEdge: Bool, deck: Deck?, make: @escaping @Sendable (UnitPoint) -> AnyLayout) {
-            (self.newestAtEdge, self.deck, self.axis, self.identity, self.make) = (newestAtEdge, deck, axis, ConcurrencyExtras.AnyHashableSendable(identity), make)
+        private init(_ identity: some Hashable & Sendable, along axis: Axis?, newestAtEdge: Bool, collapsedStack: CollapsedStack?, make: @escaping @Sendable (UnitPoint) -> AnyLayout) {
+            (self.newestAtEdge, self.collapsedStack, self.axis, self.identity, self.make) = (newestAtEdge, collapsedStack, axis, ConcurrencyExtras.AnyHashableSendable(identity), make)
         }
 
-        public static func column(spacing: CGFloat? = nil, newestAtEdge: Bool = true, deck: Deck? = nil) -> Self {
-            Self(spacing, along: .vertical, newestAtEdge: newestAtEdge, deck: deck) { AnyLayout(VStackLayout(alignment: $0.alignment.horizontal, spacing: spacing)) }
+        public static func column(spacing: CGFloat? = nil, newestAtEdge: Bool = true, collapsedStack: CollapsedStack? = nil) -> Self {
+            Self(spacing, along: .vertical, newestAtEdge: newestAtEdge, collapsedStack: collapsedStack) { AnyLayout(VStackLayout(alignment: $0.alignment.horizontal, spacing: spacing)) }
         }
 
-        public static func row(spacing: CGFloat? = nil, newestAtEdge: Bool = true, deck: Deck? = nil) -> Self {
-            Self(spacing, along: .horizontal, newestAtEdge: newestAtEdge, deck: deck) { AnyLayout(HStackLayout(alignment: $0.alignment.vertical, spacing: spacing)) }
+        public static func row(spacing: CGFloat? = nil, newestAtEdge: Bool = true, collapsedStack: CollapsedStack? = nil) -> Self {
+            Self(spacing, along: .horizontal, newestAtEdge: newestAtEdge, collapsedStack: collapsedStack) { AnyLayout(HStackLayout(alignment: $0.alignment.vertical, spacing: spacing)) }
         }
 
-        public static func pile(deck: Deck? = nil) -> Self { Self(CGFloat?.none, along: nil, newestAtEdge: false, deck: deck) { AnyLayout(ZStackLayout(alignment: $0.alignment)) } }
+        public static func pile(collapsedStack: CollapsedStack? = nil) -> Self {
+            Self(CGFloat?.none, along: nil, newestAtEdge: false, collapsedStack: collapsedStack) { AnyLayout(ZStackLayout(alignment: $0.alignment)) }
+        }
 
-        public static func == (lhs: Self, rhs: Self) -> Bool { lhs.identity == rhs.identity && (lhs.axis, lhs.newestAtEdge, lhs.deck) == (rhs.axis, rhs.newestAtEdge, rhs.deck) }
+        public static func == (lhs: Self, rhs: Self) -> Bool { lhs.identity == rhs.identity && (lhs.axis, lhs.newestAtEdge, lhs.collapsedStack) == (rhs.axis, rhs.newestAtEdge, rhs.collapsedStack) }
 
         public func hash(into hasher: inout Hasher) {
             hasher.combine(identity)
             hasher.combine(axis)
             hasher.combine(newestAtEdge)
-            hasher.combine(deck)
+            hasher.combine(collapsedStack)
         }
 
         func layout(at placement: UnitPoint, isFolded: Bool) -> AnyLayout {
-            switch (isFolded, deck) {
-            case (true, let deck?): AnyLayout(DeckLayout(deck: deck, placement: placement, axis: axis ?? .vertical))
+            switch (isFolded, collapsedStack) {
+            case (true, let collapsedStack?): AnyLayout(CollapsedStackLayout(collapsedStack: collapsedStack, placement: placement, axis: axis ?? .vertical))
             case (true, nil), (false, _): make(placement)
             }
         }
@@ -56,7 +58,7 @@ extension Overlay {
         func placesNewestFirst(at placement: UnitPoint) -> Bool { newestAtEdge && axis.map { placement.projected(along: $0).beforeCenter } == true }
     }
 
-    @MemberwiseInit(.public) public struct Deck: Hashable, Sendable {
+    @MemberwiseInit(.public) public struct CollapsedStack: Hashable, Sendable {
         public var peek: CGFloat = 10
         public var scale: CGFloat = 0.05
         public var visible: Int = 3
@@ -89,28 +91,28 @@ extension Overlay {
     }
 }
 
-private struct DeckLayout: Layout, Equatable {
+private struct CollapsedStackLayout: Layout, Equatable {
     struct Measurement {
-        let layout: DeckLayout
+        let layout: CollapsedStackLayout
         let proposal: ProposedViewSize
         let frames: [CGRect]
     }
 
-    let deck: Overlay.Deck
+    let collapsedStack: Overlay.CollapsedStack
     let placement: UnitPoint
     let axis: Axis
 
     func makeCache(subviews _: Subviews) -> Measurement? { nil }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Measurement?) -> CGSize {
-        let arranged = deck.arranged(subviews.map { $0.sizeThatFits(proposal) }, at: placement, along: axis)
+        let arranged = collapsedStack.arranged(subviews.map { $0.sizeThatFits(proposal) }, at: placement, along: axis)
         cache = Measurement(layout: self, proposal: proposal, frames: arranged.frames)
         return arranged.size
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Measurement?) {
         let held = cache.flatMap { $0.layout == self && $0.proposal == proposal && $0.frames.count == subviews.count ? $0.frames : nil }
-        let frames = held ?? deck.arranged(subviews.map { $0.sizeThatFits(proposal) }, at: placement, along: axis).frames
+        let frames = held ?? collapsedStack.arranged(subviews.map { $0.sizeThatFits(proposal) }, at: placement, along: axis).frames
         zip(subviews, frames).forEach { card, frame in card.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY), proposal: ProposedViewSize(frame.size)) }
     }
 }

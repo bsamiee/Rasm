@@ -1,5 +1,6 @@
 internal import Algorithms
 internal import AppKit
+public import CasePaths
 internal import ConcurrencyExtras
 private import Containers
 public import Foundation
@@ -15,7 +16,7 @@ public import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum CommandShortcut: Hashable, Sendable {
+@CasePathable public enum CommandShortcut: Hashable, Sendable {
     case keyboard(KeyboardShortcut)
     case physical(PhysicalShortcut)
 
@@ -87,9 +88,9 @@ public enum CommandShortcut: Hashable, Sendable {
     }
 
     @MainActor @discardableResult public func perform() async throws(any Error) -> Bool {
-        switch (action, presentation.isEnabled && !Task.isCancelled) {
-        case (let action?, true): try await action()
-        default: false
+        switch action {
+        case let action? where presentation.isEnabled && !Task.isCancelled: try await action()
+        case .some, nil: false
         }
     }
 
@@ -103,18 +104,11 @@ public enum CommandShortcut: Hashable, Sendable {
     }
 }
 
-public enum CommandPlacement: Sendable {
+@CasePathable public enum CommandPlacement: Sendable {
     case menu
     case before(CommandGroupPlacement)
     case after(CommandGroupPlacement)
     case replacing(CommandGroupPlacement)
-
-    var isMenu: Bool {
-        switch self {
-        case .menu: true
-        case .before, .after, .replacing: false
-        }
-    }
 }
 
 @MemberwiseInit(.public) public struct CommandScope: Hashable, Sendable {
@@ -243,12 +237,19 @@ final class CommandInventory: Sendable {
 }
 
 @MainActor @Observable final class RecentCommands {
+    private struct Store {
+        let key: String
+        let defaults: UserDefaults
+
+        func save(_ ids: [Command.ID]) { defaults.set(ids.map(\.rawValue), forKey: key) }
+    }
+
     private(set) var ids: [Command.ID]
 
-    @ObservationIgnored private let store: (key: String, defaults: UserDefaults)?
+    @ObservationIgnored private let store: Store?
 
     init(key: String?, in defaults: UserDefaults) {
-        store = key.map { key in (key, defaults) }
+        store = key.map { Store(key: $0, defaults: defaults) }
         ids = key.flatMap(defaults.stringArray(forKey:))?.map(Command.ID.init(rawValue:)) ?? []
     }
 
@@ -256,7 +257,7 @@ final class CommandInventory: Sendable {
 
     func replace(with next: [Command.ID]) {
         ids = next
-        store.map { $0.defaults.set(next.map(\.rawValue), forKey: $0.key) }
+        store?.save(next)
     }
 }
 

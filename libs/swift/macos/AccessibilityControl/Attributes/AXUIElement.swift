@@ -20,85 +20,6 @@ extension CoreFoundationType { static func decode(_ value: CFTypeRef) -> Self? {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension AXMenuItemModifiers { public static let function = Self(rawValue: 1 << 4) }
-
-extension NSAccessibility.Attribute {
-    public static let ariaCurrent = Self(rawValue: kAXARIACurrentAttribute)
-    public static let ariaPosInSet = Self(rawValue: kAXARIAPosInSetAttribute)
-    public static let ariaRowCount = Self(rawValue: kAXARIARowCountAttribute)
-    public static let ariaSetSize = Self(rawValue: kAXARIASetSizeAttribute)
-    public static let attributedDescription = Self(rawValue: "AXAttributedDescription")
-    public static let attributedUserInputLabels = ax_attributed_user_input_labels_attribute()
-    public static let chromeAXNodeId = Self(rawValue: "ChromeAXNodeId")
-    public static let contentSize = ax_content_size_attribute()
-    public static let domIdentifier = Self(rawValue: kAXDOMIdentifierAttribute)
-    public static let editableAncestor = Self(rawValue: kAXEditableAncestorAttribute)
-    public static let endTextMarker = Self(rawValue: kAXEndTextMarkerAttribute)
-    public static let enhancedUserInterface = ax_enhanced_user_interface_attribute()
-    public static let fullScreen = ax_full_screen_attribute()
-    public static let hasPopup = Self(rawValue: kAXHasPopupAttribute)
-    public static let intersectionWithSelectionRange = Self(rawValue: kAXIntersectionWithSelectionRangeAttribute)
-    public static let invalid = Self(rawValue: kAXInvalidAttribute)
-    public static let loaded = Self(rawValue: kAXLoadedAttribute)
-    public static let loadingProgress = Self(rawValue: kAXLoadingProgressAttribute)
-    public static let manualAccessibility = Self(rawValue: "AXManualAccessibility")
-    public static let markedTextMarkerRange = Self(rawValue: kAXTextInputMarkedTextMarkerRangeAttribute)
-    public static let menuItemCmdChar = Self(rawValue: kAXMenuItemCmdCharAttribute)
-    public static let menuItemCmdGlyph = Self(rawValue: kAXMenuItemCmdGlyphAttribute)
-    public static let menuItemCmdModifiers = Self(rawValue: kAXMenuItemCmdModifiersAttribute)
-    public static let menuItemCmdVirtualKey = Self(rawValue: kAXMenuItemCmdVirtualKeyAttribute)
-    public static let menuItemMarkChar = Self(rawValue: kAXMenuItemMarkCharAttribute)
-    public static let menuItemPrimaryUIElement = Self(rawValue: kAXMenuItemPrimaryUIElementAttribute)
-    public static let popupValue = Self(rawValue: kAXPopupValueAttribute)
-    public static let preferredLanguage = ax_preferred_language_attribute()
-    public static let sections = ax_sections_attribute()
-    public static let selectedTextMarkerRange = Self(rawValue: kAXSelectedTextMarkerRangeAttribute)
-    public static let startTextMarker = Self(rawValue: kAXStartTextMarkerAttribute)
-    public static let supportsEventProcessedNotification = ax_supports_event_processed_attribute()
-    public static let supportsMainThreadIdleNotification = ax_supports_main_thread_idle_attribute()
-    public static let userInputLabels = ax_user_input_labels_attribute()
-    public static let valueIncrement = Self(rawValue: kAXValueIncrementAttribute)
-    public static let valueWraps = Self(rawValue: kAXValueWrapsAttribute)
-}
-
-extension NSAccessibility.ParameterizedAttribute {
-    public static let attributedStringForTextMarkerRange = Self(rawValue: kAXAttributedStringForTextMarkerRangeParameterizedAttribute)
-    public static let boundsForTextMarkerRange = Self(rawValue: kAXBoundsForTextMarkerRangeParameterizedAttribute)
-    public static let indexForTextMarker = Self(rawValue: kAXIndexForTextMarkerParameterizedAttribute)
-    public static let lengthForTextMarkerRange = Self(rawValue: kAXLengthForTextMarkerRangeParameterizedAttribute)
-    public static let lineForTextMarker = Self(rawValue: kAXLineForTextMarkerParameterizedAttribute)
-    public static let scrollToShowDescendant = ax_scroll_to_show_descendant_attribute()
-    public static let selectTextWithCriteria = Self(rawValue: "AXSelectTextWithCriteria")
-    public static let stringForTextMarkerRange = Self(rawValue: kAXStringForTextMarkerRangeParameterizedAttribute)
-    public static let textMarkerForIndex = Self(rawValue: kAXTextMarkerForIndexParameterizedAttribute)
-    public static let textMarkerRangeForLine = Self(rawValue: kAXTextMarkerRangeForLineParameterizedAttribute)
-    public static let textMarkerRangeForUIElement = Self(rawValue: kAXTextMarkerRangeForUIElementParameterizedAttribute)
-}
-
-extension NSAccessibility.Role {
-    public static let dateField = Self(rawValue: kAXDateFieldRole)
-    public static let dockItem = Self(rawValue: kAXDockItemRole)
-    public static let imageMap = Self(rawValue: kAXImageMapRole)
-    public static let timeField = Self(rawValue: kAXTimeFieldRole)
-}
-
-extension NSAccessibility.Subrole {
-    public static let applicationAlertDialog = Self(rawValue: kAXApplicationAlertDialogSubrole)
-    public static let applicationDialog = Self(rawValue: kAXApplicationDialogSubrole)
-    public static let applicationDockItem = Self(rawValue: kAXApplicationDockItemSubrole)
-    public static let dockExtraDockItem = Self(rawValue: kAXDockExtraDockItemSubrole)
-    public static let documentDockItem = Self(rawValue: kAXDocumentDockItemSubrole)
-    public static let folderDockItem = Self(rawValue: kAXFolderDockItemSubrole)
-    public static let minimizedWindowDockItem = Self(rawValue: kAXMinimizedWindowDockItemSubrole)
-    public static let processSwitcherList = Self(rawValue: kAXProcessSwitcherListSubrole)
-    public static let segment = ax_segment_subrole()
-    public static let separatorDockItem = Self(rawValue: kAXSeparatorDockItemSubrole)
-    public static let trashDockItem = Self(rawValue: kAXTrashDockItemSubrole)
-    public static let urlDockItem = Self(rawValue: kAXURLDockItemSubrole)
-}
-
-extension NSAccessibility.Action { public var customName: String? { rawValue.wholeMatch(of: /Name:(?<name>[^\n]*)\nTarget:[^\n]*\nSelector:[^\n]*/).map { String($0.output.name) } } }
-
 func written<Value, Status, Failure: Error>(_ value: consuming Value, by call: (inout Value) throws(Failure) -> Status) throws(Failure) -> (Status, Value) {
     let status = try call(&value)
     return (status, consume value)
@@ -108,6 +29,7 @@ extension AXTextMarker: CoreFoundationType { static var typeID: CFTypeID { AXTex
 extension AXTextMarkerRange: CoreFoundationType { static var typeID: CFTypeID { AXTextMarkerRangeGetTypeID() } }
 extension AXUIElement: CoreFoundationType { static var typeID: CFTypeID { AXUIElementGetTypeID() } }
 extension AXValue: CoreFoundationType { static var typeID: CFTypeID { AXValueGetTypeID() } }
+extension CFAttributedString: CoreFoundationType { static var typeID: CFTypeID { CFAttributedStringGetTypeID() } }
 extension CFArray: CoreFoundationType { static var typeID: CFTypeID { CFArrayGetTypeID() } }
 
 extension AXError: AXValueContent { static var valueType: AXValueType { .axError } }
@@ -141,8 +63,8 @@ extension AXUIElement {
     private func copyValue(call: AccessibilityCall = .read, by copy: (inout CFTypeRef?) -> AXError) throws(AccessibilityError) -> (AXError, CFTypeRef?) {
         try readOutcome(CFTypeRef?.none, call: call) { value throws(AccessibilityError) in
             let answer = copy(&value)
-            switch answer == .success ? value.flatMap(AXValue.decode) : nil {
-            case let error? where AXValueGetType(error) == .axError:
+            switch (answer, value.flatMap(AXValue.decode)) {
+            case (.success, let error?) where AXValueGetType(error) == .axError:
                 value = nil
                 return try error.decode(AXError.success) { $0 != .success }.required()
             default: return answer
@@ -153,10 +75,10 @@ extension AXUIElement {
     // --- [IDENTITY]
 
     package var process: pid_t? { Self.reportedProcess(written(pid_t.zero) { pid in unsafe AXUIElementGetPid(self, &pid) }) }
-    package var actualProcess: pid_t? { Self.reportedProcess(written(pid_t.zero) { pid in unsafe _AXUIElementGetActualPid?(self, &pid) ?? .notImplemented }) }
+    package var actualProcess: pid_t? { Self.reportedProcess(written(pid_t.zero) { pid in unsafe getActualPid(&pid) }) }
 
     package func drawingWindow(until deadline: ContinuousClock.Instant? = nil) throws(AccessibilityError) -> CGWindowID? {
-        let (answer, window) = try readOutcome(kCGNullWindowID, until: deadline) { window in unsafe _AXUIElementGetWindow?(self, &window) ?? .notImplemented }
+        let (answer, window) = try readOutcome(kCGNullWindowID, until: deadline) { window in unsafe getWindow(&window) }
         try answer.check()
         return window == kCGNullWindowID ? nil : window
     }
@@ -171,13 +93,12 @@ extension AXUIElement {
 
     package var frame: CGRect? {
         get throws(AccessibilityError) {
-            let frame = Element.names.frame.name
-            let read = attributes([.position, .size, frame])
+            let read = attributes([.position, .size, .frame])
             let origin = try read.value(.position)?.point.required()
             let size = try read.value(.size)?.size.required()
             return switch (origin, size) {
             case (let origin?, let size?): CGRect(origin: origin, size: size)
-            default: try read.value(frame)?.rect.required()
+            default: try read.value(.frame)?.rect.required()
             }
         }
     }
@@ -189,7 +110,7 @@ extension AXUIElement {
         do throws(AccessibilityError) {
             let (status, value) = try readAttribute(attribute)
             return .init(attribute, answer: status, raw: value, decoding: decoding)
-        } catch where error.cause == .malformed { return .init(name: attribute, observation: .malformed) }
+        } catch where error == .malformed { return .init(name: attribute, observation: .malformed) }
     }
 
     func rawAttribute(_ attribute: NSAccessibility.Attribute) throws(AccessibilityError) -> CFTypeRef? {
@@ -207,18 +128,18 @@ extension AXUIElement {
         try value(attribute).map { value throws(AccessibilityError) in try value.reference.get().element }
     }
 
-    package func elements(_ attribute: NSAccessibility.Attribute, in range: Range<Int>? = nil) throws(AccessibilityError) -> [AXUIElement] {
-        let observed =
-            switch range {
-            case let range?: try page(attribute, in: range).observation.offeredValue()
-            case nil: try value(attribute)
-            }
-        return try observed?.requiredElements(allowingSingle: !Self.isCollection(attribute)) ?? []
-    }
-
-    package func elements(_ attribute: NSAccessibility.Attribute, limit: Int) throws(AccessibilityError) -> (elements: [AXUIElement], truncated: Bool) {
-        let page = try elementSlots(attribute, limit: limit)
-        return (try page.slots.map { slot throws(AccessibilityError) in try slot.get().element }, page.truncated)
+    package func elements(_ attribute: NSAccessibility.Attribute, in range: Range<Int>? = nil, limit: Int? = nil) throws(AccessibilityError) -> (elements: [AXUIElement], truncated: Bool) {
+        switch (range, limit) {
+        case (nil, let limit?):
+            let page = try elementSlots(attribute, limit: limit)
+            return (try page.slots.map { slot throws(AccessibilityError) in try slot.get().element }, page.truncated)
+        case (let range?, let maximum):
+            let field = try page(attribute, in: range)
+            let items = try field.observation.offeredValue()?.requiredElements() ?? []
+            let count = max(0, maximum ?? items.count)
+            return (Array(items.prefix(count)), field.truncated || count < items.count)
+        case (nil, nil): return (try value(attribute)?.requiredElements(allowingSingle: !Self.isCollection(attribute)) ?? [], false)
+        }
     }
 
     func elementSlots(_ attribute: NSAccessibility.Attribute, limit: Int) throws(AccessibilityError) -> (slots: [Result<AXElementHandle, AccessibilityError>], truncated: Bool) {
@@ -326,19 +247,15 @@ extension AXUIElement {
     package func actions() throws(AccessibilityError) -> [NSAccessibility.Action] { try copyNames { list in unsafe AXUIElementCopyActionNames(self, &list) } }
 
     func description(of action: NSAccessibility.Action) throws(AccessibilityError) -> String? {
-        switch action.customName {
-        case let name?: return name
-        case nil:
-            let (answer, value) = try readOutcome(CFString?.none) { value in unsafe AXUIElementCopyActionDescription(self, action.rawValue as CFString, &value) }
-            try answer.check()
-            return value.map { $0 as String }
-        }
+        let (answer, value) = try readOutcome(CFString?.none) { value in unsafe AXUIElementCopyActionDescription(self, action.rawValue as CFString, &value) }
+        try answer.check()
+        return value.map { $0 as String }
     }
 
-    package func perform(_ action: NSAccessibility.Action) throws(AccessibilityError) { try performAction(action).check(call: .action) }
-
-    package func performAction(_ action: NSAccessibility.Action) throws(AccessibilityError) -> AXError {
-        try ProcessRequests.send(self, call: .action) { AXUIElementPerformAction(self, action.rawValue as CFString) }
+    @discardableResult package func perform(_ action: NSAccessibility.Action, reportingFailure: Bool = true) throws(AccessibilityError) -> AXError {
+        let result = try ProcessRequests.send(self, call: .action) { AXUIElementPerformAction(self, action.rawValue as CFString) }
+        try AccessibilityError.require(!reportingFailure || result == .success, result.responseError(call: .action))
+        return result
     }
 
     // --- [HIT_TESTING]

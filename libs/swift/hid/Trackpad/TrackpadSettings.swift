@@ -2,6 +2,7 @@ private import Algorithms
 public import CasePaths
 private import Concurrency
 private import Encoding
+public import Foundation
 private import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -12,31 +13,67 @@ private import MemberwiseInit
         case medium
         case firm
 
-        var driverLevel: Int {
+        public var title: LocalizedStringResource {
             switch self {
-            case .light: 0
-            case .medium: 1
-            case .firm: 2
+            case .light: "Light"
+            case .medium: "Medium"
+            case .firm: "Firm"
+            }
+        }
+
+        var driverLevel: Int { Self.allCases.firstIndex(of: self) ?? Self.allCases.startIndex }
+
+        init?(driverLevel: Int) {
+            switch Self.allCases.first(where: { level in level.driverLevel == driverLevel }) {
+            case let level?: self = level
+            case nil: return nil
             }
         }
     }
 
     public enum Dragging: String, CaseIterable, Codable, Hashable, Sendable {
-        case hold
-        case doubleTap
-        case lock
-        case threeFingers
+        case off
+        case withoutDragLock
+        case withDragLock
+        case threeFingerDrag
 
-        public var requiresTap: Bool { self == .doubleTap || self == .lock }
+        var switches: (drags: Bool, locks: Bool, usesThreeFingers: Bool) {
+            switch self {
+            case .off: (false, false, false)
+            case .withoutDragLock: (true, false, false)
+            case .withDragLock: (true, true, false)
+            case .threeFingerDrag: (false, false, true)
+            }
+        }
+
+        public var requiresTap: Bool { switches.drags }
+
+        public var title: LocalizedStringResource {
+            switch self {
+            case .off: "Hold the click"
+            case .withoutDragLock: "Double tap"
+            case .withDragLock: "Double tap with lock"
+            case .threeFingerDrag: "Three fingers"
+            }
+        }
     }
 
     public var click: Click?
-    public var forceClick: Bool?
-    public var tapToClick: Bool?
+    public var secondClick: Click?
+    public var usesForceClick: Bool?
+    public var actuatesDetents: Bool?
+    public var usesTapToClick: Bool?
     public var dragging: Dragging?
-    public var quietClick: Bool?
-    public var inertia: Bool?
-    public var ignoreWithMouse: Bool?
+    public var usesSilentClick: Bool?
+    public var usesMomentumScroll: Bool?
+    public var isIgnoredWithMouse: Bool?
+
+    public func merging(_ base: Self) -> Self {
+        Self(
+            click: click ?? base.click, secondClick: secondClick ?? base.secondClick, usesForceClick: usesForceClick ?? base.usesForceClick, actuatesDetents: actuatesDetents ?? base.actuatesDetents,
+            usesTapToClick: usesTapToClick ?? base.usesTapToClick, dragging: dragging ?? base.dragging, usesSilentClick: usesSilentClick ?? base.usesSilentClick,
+            usesMomentumScroll: usesMomentumScroll ?? base.usesMomentumScroll, isIgnoredWithMouse: isIgnoredWithMouse ?? base.isIgnoredWithMouse)
+    }
 
     // --- [OBSERVATION]
 
@@ -67,20 +104,23 @@ private import MemberwiseInit
         case usbMouseStopsTrackpad = "USBMouseStopsTrackpad"
         case tapBehavior = "com.apple.mouse.tapBehavior"
         case threeFingerDragGesture = "com.apple.trackpad.threeFingerDragGesture"
-        case inertia = "com.apple.trackpad.momentumScroll"
+        case momentumScrollGesture = "com.apple.trackpad.momentumScroll"
 
-        fileprivate static let mirrors: [Self] = [.tapBehavior, .threeFingerDragGesture, .inertia]
+        fileprivate static let mirrors: [Self] = [.tapBehavior, .threeFingerDragGesture, .momentumScrollGesture]
         fileprivate static let controls = allCases.filter { !mirrors.contains($0) }
 
-        fileprivate var control: Self {
+        fileprivate var record: (control: Self, writesInteger: Bool, isCoupled: Bool, isSupported: (Snapshot) -> Bool) {
             switch self {
-            case .secondClickThreshold: .firstClickThreshold
-            case .actuateDetents: .forceSuppressed
-            case .dragging, .dragLock, .threeFingerDrag, .tapBehavior, .threeFingerDragGesture: .clicking
-            case .inertia: .momentumScroll
-            default: self
+            case .firstClickThreshold, .secondClickThreshold: (.firstClickThreshold, true, true, { snapshot in snapshot.device.supportsForce })
+            case .forceSuppressed, .actuateDetents: (.forceSuppressed, false, true, { snapshot in snapshot.device.supportsForce })
+            case .actuationStrength: (.actuationStrength, true, false, { snapshot in snapshot.device.supportsSilentClick == true })
+            case .usbMouseStopsTrackpad: (.usbMouseStopsTrackpad, true, false, { snapshot in snapshot.supportsMouseExclusion })
+            case .momentumScroll, .momentumScrollGesture: (.momentumScroll, false, false, { snapshot in snapshot.supportsMomentumScroll == true })
+            case .clicking, .dragging, .dragLock, .threeFingerDrag, .tapBehavior, .threeFingerDragGesture: (.clicking, false, false, { _ in true })
             }
         }
+
+        fileprivate var control: Self { record.control }
     }
 
     @MemberwiseInit(.public) public struct Address: Hashable, Sendable {
@@ -100,7 +140,7 @@ private import MemberwiseInit
         case malformed
         case unavailable
 
-        var flag: Bool? {
+        var isOn: Bool? {
             switch self {
             case .boolean(let value): value
             case .integer(0): false
@@ -109,11 +149,11 @@ private import MemberwiseInit
             }
         }
 
-        fileprivate var unreadable: Bool { self == .unavailable || self == .malformed }
+        fileprivate var isUnreadable: Bool { self == .unavailable || self == .malformed }
 
         func difference(from expected: Self, at address: Address, replacing original: Self? = nil) -> TrackpadError? {
             switch self {
-            case _ where unreadable || expected.unreadable: .unconfirmed(address)
+            case _ where isUnreadable || expected.isUnreadable: .unconfirmed(address)
             case expected: nil
             case _ where self == original: .refused(address)
             default: .conflict(address)
@@ -121,11 +161,9 @@ private import MemberwiseInit
         }
 
         func encoded(for address: Address) -> Self {
-            switch (address.store, address.key.control, flag) {
-            case (.sharedDriver, .firstClickThreshold, _): self
-            case (.sharedDriver, .actuationStrength, let flag?), (.sharedDriver, .usbMouseStopsTrackpad, let flag?): .integer(flag ? 1 : 0)
-            case (.sharedDriver, _, let flag?): .boolean(flag)
-            default: self
+            switch (address.store, self.isOn, address.key.record.control) {
+            case (.sharedDriver, _?, .firstClickThreshold), (.preferences, _, _), (.currentHost, _, _), (.sharedDriver, nil, _): self
+            case (.sharedDriver, let isOn?, let control): control.record.writesInteger ? .integer(isOn ? 1 : 0) : .boolean(isOn)
             }
         }
     }
@@ -133,7 +171,7 @@ private import MemberwiseInit
     public struct Snapshot: Equatable, Sendable {
         public let device: MultitouchDevice
         public let domain: Domain
-        public let supportsInertia: Bool?
+        public let supportsMomentumScroll: Bool?
         public let supportsThreeFingerDrag: Bool?
         public let canDisable: Bool?
         public let forced: Set<Key>
@@ -141,20 +179,16 @@ private import MemberwiseInit
 
         public var driver: TrackpadSettings { settings(in: .sharedDriver) }
         public var preferences: TrackpadSettings { settings(in: .preferences) }
-        public subscript(store: Store, key: Key) -> Observation { self[Address(store: store, key: key)] }
+        subscript(store: Store, key: Key) -> Observation { self[Address(store: store, key: key)] }
         public subscript(address: Address) -> Observation { observations[address] ?? .unavailable }
 
-        public var supportsMouseExclusion: Bool { device.isBuiltIn && domain == .trackpad && (canDisable ?? (self[.sharedDriver, .usbMouseStopsTrackpad].flag != nil)) }
+        public var supportsMouseExclusion: Bool { device.isBuiltIn && domain == .trackpad && (canDisable ?? (self[.sharedDriver, .usbMouseStopsTrackpad].isOn != nil)) }
 
         fileprivate func drag(in store: Store) -> Dragging? {
             let observed = self[store, .threeFingerDrag]
-            let three = observed == .absent && supportsThreeFingerDrag == false ? false : observed.flag
-            return switch (self[store, .dragging].flag, self[store, .dragLock].flag, three) {
-            case (false, false, false): .hold
-            case (true, false, false): .doubleTap
-            case (true, true, false): .lock
-            case (false, false, true): .threeFingers
-            default: nil
+            let three = observed == .absent && supportsThreeFingerDrag == false ? false : observed.isOn
+            return Dragging.allCases.first { choice in
+                choice.switches.drags == self[store, .dragging].isOn && choice.switches.locks == self[store, .dragLock].isOn && choice.switches.usesThreeFingers == three
             }
         }
 
@@ -162,15 +196,7 @@ private import MemberwiseInit
             device.id != 0 && device.id == other.device.id && device.registryID.map { $0 != 0 && $0 == other.device.registryID } == true && domain == other.domain
         }
 
-        private func supports(_ key: Key) -> Bool {
-            switch key.control {
-            case .firstClickThreshold, .forceSuppressed: device.supportsForce
-            case .actuationStrength: device.supportsSilentClick == true
-            case .momentumScroll: supportsInertia == true
-            case .usbMouseStopsTrackpad: supportsMouseExclusion
-            default: true
-            }
-        }
+        private func supports(_ key: Key) -> Bool { key.record.isSupported(self) }
 
         fileprivate func obstacle(at address: Address) -> TrackpadError? {
             switch self[address] {
@@ -186,14 +212,16 @@ private import MemberwiseInit
         private func settings(in store: Store) -> TrackpadSettings {
             let first = self[store, .firstClickThreshold].integer
             let second = self[store, .secondClickThreshold].integer
-            let force = self[store, .actuateDetents].flag
-            let tapping = self[store, .clicking].flag
-            let dragging = drag(in: store).flatMap { choice in choice.requiresTap && tapping != true || choice == .threeFingers && supportsThreeFingerDrag != true ? nil : choice }
+            let force = self[store, .forceSuppressed].isOn.map(!)
+            let detents = self[store, .actuateDetents].isOn
+            let tapping = self[store, .clicking].isOn
+            let dragging = drag(in: store).flatMap { choice in choice.requiresTap && tapping != true || choice == .threeFingerDrag && supportsThreeFingerDrag != true ? nil : choice }
+            let (click, secondClick) = (first.flatMap(Click.init(driverLevel:)), second.flatMap(Click.init(driverLevel:)))
             return TrackpadSettings(
-                click: supports(.firstClickThreshold) && first == second ? Click.allCases.first { $0.driverLevel == first } : nil,
-                forceClick: supports(.forceSuppressed) && self[store, .forceSuppressed].flag == force.map(!) ? force : nil, tapToClick: tapping, dragging: dragging,
-                quietClick: supports(.actuationStrength) ? self[store, .actuationStrength].flag.map(!) : nil, inertia: supports(.momentumScroll) ? self[store, .momentumScroll].flag : nil,
-                ignoreWithMouse: supportsMouseExclusion ? self[store, .usbMouseStopsTrackpad].flag : nil)
+                click: supports(.firstClickThreshold) ? click : nil, secondClick: supports(.secondClickThreshold) && secondClick != click ? secondClick : nil,
+                usesForceClick: supports(.forceSuppressed) ? force : nil, actuatesDetents: supports(.actuateDetents) ? detents : nil, usesTapToClick: tapping, dragging: dragging,
+                usesSilentClick: supports(.actuationStrength) ? self[store, .actuationStrength].isOn.map(!) : nil,
+                usesMomentumScroll: supports(.momentumScroll) ? self[store, .momentumScroll].isOn : nil, isIgnoredWithMouse: supportsMouseExclusion ? self[store, .usbMouseStopsTrackpad].isOn : nil)
         }
     }
 
@@ -215,7 +243,7 @@ private import MemberwiseInit
                 case .unchanged, .interrupted: nil
                 }
             }
-            fileprivate var accepted: Bool { self.is(\.submitted) && failure?.is(\.synchronizationFailed) != true }
+            fileprivate var wasAccepted: Bool { self.is(\.submitted) && failure?.is(\.synchronizationFailed) != true }
         }
 
         public struct Field: Equatable, Sendable {
@@ -237,7 +265,7 @@ private import MemberwiseInit
                 case (let claim?, _): return claim.observing(observed)
                 case (nil, _) where attempt.wasSubmitted && original != requested:
                     let claim = Replacement(original: original, lastConfirmed: original, unconfirmed: requested)
-                    return attempt.accepted && observed == original ? claim : claim.observing(observed)
+                    return attempt.wasAccepted && observed == original ? claim : claim.observing(observed)
                 default: return nil
                 }
             }
@@ -252,7 +280,7 @@ private import MemberwiseInit
 
             fileprivate func observing(_ value: Observation) -> Self? {
                 switch value {
-                case _ where value.unreadable: self
+                case _ where value.isUnreadable: self
                 case _ where value != original && holds(value): Self(original: original, lastConfirmed: value, unconfirmed: nil)
                 default: nil
                 }
@@ -271,7 +299,7 @@ private import MemberwiseInit
             return switch pending[address] {
             case let claim? where claim.holds(value) || value == claim.original: nil
             case let claim?: value.difference(from: claim.lastConfirmed, at: address)
-            case nil: value.difference(from: observed.unreadable ? previous[address] : observed, at: address)
+            case nil: value.difference(from: observed.isUnreadable ? previous[address] : observed, at: address)
             }
         }
 
@@ -280,6 +308,8 @@ private import MemberwiseInit
             let changes = related.compactMap { divergence(at: $0, in: current) }
             return changes.first { $0.is(\.conflict) } ?? changes.first ?? related.firstNonNil { pending[$0] == nil ? nil : current.obstacle(at: $0) }
         }
+
+        public func isIntact(in snapshot: Snapshot) -> Bool { pending.allSatisfy { address, claim in claim.holds(snapshot[address]) } }
 
         public func requiresRestore(before change: TrackpadSettings) throws(TrackpadError) -> Bool {
             switch effective {
@@ -339,14 +369,14 @@ private import MemberwiseInit
             let order = prior == nil ? Address.all : Array(Address.all.reversed())
             let targets = order.filter { requests[$0] != nil }
             let skipped = requests.compactMapKeyedValues { address, requested -> Update.Attempt? in
-                let coupled = address.key.control == .firstClickThreshold || address.key.control == .forceSuppressed
+                let coupled = address.key.record.isCoupled
                 let paired = prior == nil && coupled && address.related.contains { snapshot[$0] != requests[$0] }
                 return !paired && snapshot[address] == requested ? .unchanged : prior?.obstacle(at: address, in: snapshot).map(Update.Attempt.skipped)
             }
             let batches = targets.filter { skipped[$0] == nil }.chunked(on: \.store)
             let outcomes = batches.reductions(Update.Attempt.unchanged) { last, batch in
                 switch prior {
-                case nil where last != .unchanged && !last.accepted: return .interrupted
+                case nil where last != .unchanged && !last.wasAccepted: return .interrupted
                 case nil where Task.isCancelled: return .skipped(.cancelled)
                 default:
                     let (store, addresses) = batch
@@ -362,9 +392,9 @@ private import MemberwiseInit
             }.dropFirst()
             let submitted = zip(batches, outcomes).flatMap { batch, attempt in batch.1.map { ($0, attempt) } }
             let attempts = skipped.merging(submitted) { _, attempt in attempt }
-            let changed = Set(submitted.compactMap { address, attempt in attempt.accepted && snapshot[address] != requests[address] ? address : nil })
+            let changed = Set(submitted.compactMap { address, attempt in attempt.wasAccepted && snapshot[address] != requests[address] ? address : nil })
             let effective: Result<Snapshot, TrackpadError> = withTaskCancellationShield {
-                (changed.isEmpty ? nil : notify)?(snapshot.domain, changed)
+                notify(snapshot.domain, changed)
                 return submitted.isEmpty ? .success(snapshot) : Result { () throws(TrackpadError) in try read(matching: snapshot) }
             }
             let fields = requests.mapKeyedValues { address, requested in
@@ -396,30 +426,31 @@ private import MemberwiseInit
     private enum Tap: Int { case off, click, drag, lock }
 
     private func tap(in snapshot: Snapshot) throws(TrackpadError) -> Tap? {
-        let choice = dragging ?? (tapToClick == true ? snapshot.drag(in: .sharedDriver) : nil)
-        return switch (tapToClick, choice) {
+        let choice = dragging ?? (usesTapToClick == true ? snapshot.drag(in: .sharedDriver) : nil)
+        return switch (usesTapToClick, choice) {
         case (nil, nil): nil
-        case (true, nil) where snapshot[.sharedDriver, .dragging].flag == false && snapshot[.sharedDriver, .dragLock].flag == false: .click
-        case (false, .doubleTap), (false, .lock), (true, nil): throw .incompatibleTapping
-        case (_, .doubleTap): .drag
-        case (_, .lock): .lock
+        case (true, nil) where snapshot[.sharedDriver, .dragging].isOn == false && snapshot[.sharedDriver, .dragLock].isOn == false: .click
+        case (false, .withoutDragLock), (false, .withDragLock), (true, nil): throw .incompatibleTapping
+        case (_, .withoutDragLock): .drag
+        case (_, .withDragLock): .lock
         case (false, _): .off
-        default: try TrackpadError.require(tapToClick ?? snapshot[.sharedDriver, .clicking].flag, or: .incompatibleTapping) ? .click : .off
+        default: try TrackpadError.require(usesTapToClick ?? snapshot[.sharedDriver, .clicking].isOn, or: .incompatibleTapping) ? .click : .off
         }
     }
 
     private func replacements(in snapshot: Snapshot) throws(TrackpadError) -> [Address: Observation] {
-        try TrackpadError.require(dragging != .threeFingers || snapshot.supportsThreeFingerDrag == true, .unsupportedSetting(.threeFingerDrag))
-        let threshold = click.map { Observation.integer($0.driverLevel) }
+        try TrackpadError.require(dragging != .threeFingerDrag || snapshot.supportsThreeFingerDrag == true, .unsupportedSetting(.threeFingerDrag))
+        let (first, second) = (click.map { Observation.integer($0.driverLevel) }, (secondClick ?? click).map { Observation.integer($0.driverLevel) })
         let tap = try tap(in: snapshot)
-        let drag = dragging ?? (tapToClick == false ? .hold : nil)
-        let three = snapshot.supportsThreeFingerDrag == false ? nil : dragging.map { Observation.boolean($0 == .threeFingers) }
-        let momentum = inertia.map(Observation.boolean)
+        let drag = dragging ?? (usesTapToClick == false ? .off : nil)
+        let three = snapshot.supportsThreeFingerDrag == false ? nil : dragging.map { Observation.boolean($0.switches.usesThreeFingers) }
+        let momentum = usesMomentumScroll.map(Observation.boolean)
         let settings: [Key: Observation?] = [
-            .firstClickThreshold: threshold, .secondClickThreshold: threshold, .forceSuppressed: forceClick.map { .boolean(!$0) }, .actuateDetents: forceClick.map { .integer($0 ? 1 : 0) },
-            .actuationStrength: quietClick.map { .integer($0 ? 0 : 1) }, .usbMouseStopsTrackpad: ignoreWithMouse.map { .integer($0 ? 1 : 0) },
-            .clicking: (dragging?.requiresTap == true ? true : tapToClick).map(Observation.boolean), .dragging: drag.map { .boolean($0.requiresTap) }, .dragLock: drag.map { .boolean($0 == .lock) },
-            .tapBehavior: tap.map { .integer($0.rawValue) }, .threeFingerDrag: three, .threeFingerDragGesture: three, .momentumScroll: momentum, .inertia: momentum
+            .firstClickThreshold: first, .secondClickThreshold: second, .forceSuppressed: usesForceClick.map { .boolean(!$0) },
+            .actuateDetents: (actuatesDetents ?? usesForceClick).map { .integer($0 ? 1 : 0) }, .actuationStrength: usesSilentClick.map { .integer($0 ? 0 : 1) },
+            .usbMouseStopsTrackpad: isIgnoredWithMouse.map { .integer($0 ? 1 : 0) }, .clicking: (dragging?.requiresTap == true ? true : usesTapToClick).map(Observation.boolean),
+            .dragging: drag.map { .boolean($0.requiresTap) }, .dragLock: drag.map { .boolean($0.switches.locks) }, .tapBehavior: tap.map { .integer($0.rawValue) }, .threeFingerDrag: three,
+            .threeFingerDragGesture: three, .momentumScroll: momentum, .momentumScrollGesture: momentum
         ]
         return Dictionary(uniqueKeysWithValues: Address.all.compactMap { address in settings[address.key]?.map { (address, $0.encoded(for: address)) } })
     }

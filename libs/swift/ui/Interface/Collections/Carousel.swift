@@ -1,5 +1,4 @@
 internal import Algorithms
-internal import Clocks
 internal import Foundation
 internal import IdentifiedCollections
 internal import MemberwiseInit
@@ -112,7 +111,6 @@ public struct Carousel<Item: Identifiable, Content: View>: View where Item.ID: S
     @Environment(\.layoutDirection) private var direction
     @Environment(\.accessibilityVoiceOverEnabled) private var isSpoken
     @Environment(\.accessibilityPlayAnimatedImages) private var playsMotion
-    @Environment(\.continuousClock) private var clock
 
     @FocusState private var isFocused: Bool
 
@@ -142,7 +140,7 @@ public struct Carousel<Item: Identifiable, Content: View>: View where Item.ID: S
         let shown = current
         let count = strip.items.count
         let next = advance(from: shown)
-        AnyLayout(along: axis.paging.cross, spacing: theme.spacing.sm) {
+        AnyLayout(along: axis.dimensions.cross, spacing: theme.spacing.sm) {
             scroller(at: shown).accessibilityScrollAction { edge in
                 let allowed = isEnabled && edge.isHorizontal == (axis == .horizontal)
                 turn(to: allowed ? page(edge == .top || edge == .leading ? -1 : 1) : nil)
@@ -155,25 +153,20 @@ public struct Carousel<Item: Identifiable, Content: View>: View where Item.ID: S
                         ? PageIndicator(page: Binding(get: { index + 1 }, set: { page in turn(to: stop(at: page - 1)) }), count: count, axis: axis, boundary: strip.laps > 1 ? .wrap : .clamp) : nil
                     showsPlayback ? playback : nil
                 } : nil
-        }.onHoverIntent { isHovered = $0 }.task(id: next) {
-            switch next {
-            case let next? where (try? await clock.sleep(for: next.interval)) != nil && !Task.isCancelled && next == advance(from: current): turn(to: next.destination)
-            default: break
-            }
-        }.accessibilityElement(children: .contain)
+        }.onHoverIntent { isHovered = $0 }.task(id: next, after: next?.interval) { turn(to: next == advance(from: current) ? next?.destination : nil) }.accessibilityElement(children: .contain)
     }
 
     private var playback: some View {
-        let (title, symbol) = isPlaying ? (LocalizedStringResource.pause, "pause.fill") : (.play, "play.fill")
-        return Button(title, systemImage: symbol) { isPlaying.toggle() }.labelStyle(.iconOnly).buttonStyle(.borderless).help(Text(title))
+        let (title, symbol) = isPlaying ? (LocalizedStringResource.pause, theme.symbols.pause) : (.play, theme.symbols.play)
+        return Button(title, systemImage: symbol.name) { isPlaying.toggle() }.labelStyle(.iconOnly).buttonStyle(.borderless).help(Text(title))
     }
 
     private var arrows: some View {
         let isVisible = isEnabled && strip.items.count > 1 && (isHovered || isFocused)
         return AnyLayout(along: axis, spacing: theme.spacing.sm) {
-            NavigationDirection.back.button(.previousPage, along: axis) { turn(to: page(-1)) }.disabled(page(-1) == nil)
+            NavigationDirection.back.button(.previousPage, along: axis, symbols: theme.symbols) { turn(to: page(-1)) }.disabled(page(-1) == nil)
             Spacer(minLength: 0)
-            NavigationDirection.forward.button(.nextPage, along: axis) { turn(to: page(1)) }.disabled(page(1) == nil)
+            NavigationDirection.forward.button(.nextPage, along: axis, symbols: theme.symbols) { turn(to: page(1)) }.disabled(page(1) == nil)
         }.labelStyle(.iconOnly).padding(theme.spacing.sm).disabled(!isVisible).opacity(isVisible ? 1 : 0).allowsHitTesting(isVisible).accessibilityHidden(!isVisible).motionAnimation(
             .snappy, value: isVisible, fallback: .fade)
     }
@@ -181,7 +174,7 @@ public struct Carousel<Item: Identifiable, Content: View>: View where Item.ID: S
     private func scroller(at shown: PageStrip<Item>.Stop?) -> some View {
         let metrics = theme.carousel
         let spacing = metrics.spacing.nonnegativeFinite ?? theme.spacing.sm
-        let paging = axis.paging
+        let paging = axis.dimensions
         let (count, laps) = (strip.items.count, strip.laps)
         return ScrollView(paging.axes) {
             switch axis {
@@ -193,8 +186,9 @@ public struct Carousel<Item: Identifiable, Content: View>: View where Item.ID: S
         ).scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize, axes: paging.axes).focusable(isEnabled && count > 1).focused($isFocused).onPageMove(
             along: axis, count: count, step: { turn(to: page($0)) }
         ) { turn(to: stop(at: $0 - 1)) }.onScrollGeometryChange(for: Double.self) { [axis, direction] geometry in
-            let (start, length): (Edge, CGFloat) = axis == .horizontal ? (.leading, geometry.contentSize.width) : (.top, geometry.contentSize.height)
-            return PagePosition.value(at: geometry.distance(to: start, layoutDirection: direction), in: length, spacing: spacing, count: count, laps: laps)
+            PagePosition.value(
+                at: geometry.distance(to: axis.edges.start, layoutDirection: direction), in: axis.oriented(geometry.contentSize.width, geometry.contentSize.height).0, spacing: spacing, count: count,
+                laps: laps)
         } action: { _, value in
             position?.value = value
         }.onScrollPhaseChange { _, phase in
@@ -206,7 +200,7 @@ public struct Carousel<Item: Identifiable, Content: View>: View where Item.ID: S
     private func pages(in lap: Int?) -> some View {
         let metrics = theme.carousel
         return ForEach(strip.pages) { page in
-            content(page.item).containerRelativeFrame(axis.paging.axes).motionScrollTransition(axis: axis, fallback: .cut) { view, phase in
+            content(page.item).containerRelativeFrame(axis.dimensions.axes).motionScrollTransition(axis: axis, fallback: .cut) { view, phase in
                 let (scale, opacity) = phase.isIdentity ? (1, 1) : (metrics.neighborScale.nonnegativeFinite ?? 1, min(1, metrics.neighborOpacity.nonnegativeFinite ?? 1))
                 return view.scaleEffect(scale).opacity(opacity)
             }.accessibilityHidden(page.id.lap != lap)
@@ -216,11 +210,9 @@ public struct Carousel<Item: Identifiable, Content: View>: View where Item.ID: S
     // --- [PAGING]
 
     private func advance(from current: PageStrip<Item>.Stop?) -> Advance? {
-        let isHeld = !isPlaying || isHovered || isFocused || isScrolling || isSpoken || !playsMotion || renderActivity.isPaused || !motionPolicy.permitsMotion
-        return switch (current, interval) {
-        case (let stop?, let interval?) where isEnabled && !isHeld && strip.items.count > 1: strip.stop(1, from: stop).map { Advance(from: stop, destination: $0, interval: interval) }
-        default: nil
-        }
+        let isHeld = !isEnabled || !isPlaying || isHovered || isFocused || isScrolling || isSpoken || !playsMotion || renderActivity.isPaused || !motionPolicy.permitsMotion
+        let following = isHeld || strip.items.count < 2 ? nil : current.flatMap { stop in strip.stop(1, from: stop).map { (stop, $0) } }
+        return following.flatMap { stop, destination in interval.map { Advance(from: stop, destination: destination, interval: $0) } }
     }
 
     private func page(_ offset: Int) -> PageStrip<Item>.Stop? { current.flatMap { stop in strip.stop(offset, from: stop) } }

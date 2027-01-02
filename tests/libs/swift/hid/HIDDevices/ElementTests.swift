@@ -59,17 +59,33 @@ private func element(_ type: HIDReportType, id: UInt8 = 2, bits: UInt32 = 1, usa
     }
 
     @Test func invalidStepsNeverReachTheClient() async throws {
-        let batch = Batch([element(.output), element(.input, bits: 8), element(.output, bits: 9), element(.output, id: 4), element(.feature)])
+        let batch = Batch([element(.output), element(.input, bits: 8), element(.output, bits: 9), element(.output, id: 4), element(.feature), element(.output, bits: 0)])
         let ids = batch.elements.map(\.id)
         let (one, two) = (Data([1]), Data([1, 0]))
         let unsupported: [HIDConnection.Update] = [
-            .read([], pollDevice: true), .write([:]), .write([ids[1]: one]), .write([ids[2]: one]), .write([ids[2]: two + one]), .write([ids[0]: one, ids[3]: one]), .write([ids[0]: one, ids[4]: one])
+            .read([], pollDevice: true), .write([:]), .write([ids[1]: one]), .write([ids[2]: one]), .write([ids[2]: two + one]), .write([ids[0]: one, ids[3]: one]), .write([ids[0]: one, ids[4]: one]),
+            .write([ids[5]: Data()]), .write([ids[5]: one])
         ]
         let stale = HIDConnection.Update.read([element(.input, usage: .keyboardOrKeypad(.keyboardA)).id], pollDevice: true)
         let valid = HIDConnection.Update.write([ids[0]: one, ids[2]: two])
         let outcomes = try await batch.update(unsupported + [stale, valid])
         expectNoDifference(batch.steps, [valid])
         expectNoDifference(outcomes, unsupported.map { _ in .failed(.unsupportedReport) } + [.failed(.staleTarget), .written])
+    }
+
+    @Test func elementsFollowTheirDescriptorFieldThenTheirPosition() {
+        let places: [(field: Int?, position: Int?)] = [(nil, nil), (2, 0), (1, 1), (1, 0), (1, nil), (nil, nil)]
+        let elements = places.map { field, position in HIDConnection.Element(type: .output, usage: .led(.capsLock), reportSize: 1, fieldIndex: field, position: position) }
+        expectNoDifference(elements.inDescriptorOrder.map(\.id), [3, 2, 4, 1, 0, 5].map { index in elements[index].id })
+    }
+
+    @Test func anUnmappableElementUpdateEndsCaptureAsLostInput() async throws {
+        let key = element(.input, usage: .keyboardOrKeypad(.keyboardA))
+        try await DeviceFixture().open(object: nil, elements: [key], observing: .init(capacity: 2, elements: [key.id])) { connection in
+            connection.receive { () throws(DeviceError) in throw .inputLost }
+            var reader = try connection.events().makeAsyncIterator()
+            try await reader.expectEnd(throwing: .inputLost)
+        }
     }
 
     @Test func aReportCollectionHasNoElementTransport() async throws {
@@ -86,7 +102,7 @@ private func element(_ type: HIDReportType, id: UInt8 = 2, bits: UInt32 = 1, usa
         try await batch.fixture.open(object: nil, elements: [retired]) { connection in
             connection.seized()
             let loss = try #require(connection.lastAccessChange)
-            connection.unseized(descriptor: .init(bytes: keyboardDescriptor, versionNumber: 3), elements: [returned], transport: batch.transport)
+            connection.unseized(descriptor: .init(bytes: keyboardDescriptor, .init(versionNumber: 3)), elements: [returned], transport: batch.transport)
             let outcomes = await connection.update([.write([retired.id: Data([1])]), write], until: deadline)
             expectNoDifference(outcomes, [.failed(.staleTarget), .written])
             expectNoDifference(connection.lastAccessChange?.ordinal, loss.ordinal + 1)

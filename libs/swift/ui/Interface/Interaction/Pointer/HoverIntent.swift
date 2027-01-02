@@ -1,5 +1,4 @@
 internal import AppKit
-internal import Clocks
 public import CoreGraphics
 internal import Desktop
 public import SwiftUI
@@ -34,15 +33,17 @@ struct HoverIntentState: Equatable, Sendable {
     var pendingTarget: Bool? { pending?.target }
     var isInside: Bool { pendingTarget ?? isEngaged }
 
-    mutating func move(inside: Bool, dwell: HoverDwell) {
+    @discardableResult mutating func move(inside: Bool, dwell: HoverDwell) -> Bool? {
+        let previous = isEngaged
         let delay = inside ? dwell.enterDelay : dwell.exitDelay
         let waits = inside != isEngaged && delay > .zero
         revision &+= waits && (pending?.target != inside || pending?.delay != delay) ? 1 : 0
         pending = waits ? Pending(target: inside, delay: delay, revision: revision) : nil
         isEngaged = pending == nil ? inside : isEngaged
+        return previous == isEngaged ? nil : isEngaged
     }
 
-    mutating func complete(_ target: Bool) { (isEngaged, pending) = pendingTarget == target ? (target, nil) : (isEngaged, pending) }
+    @discardableResult mutating func complete(_ target: Bool) -> Bool? { pendingTarget == target ? move(inside: target, dwell: .immediate) : nil }
 }
 
 enum HoverPlace: Equatable {
@@ -67,7 +68,7 @@ struct HoverIntent<Outline: Shape, Space: CoordinateSpaceProtocol, Target: Equat
     var sample: (@MainActor (HoverPlace) -> Void)? = nil
     let action: (@MainActor (Target, Bool) -> Void)?
 
-    @Environment(\.continuousClock) private var clock
+    @Environment(\.hoverLocation) private var location
     @Environment(\.isEnabled) private var environmentEnabled
     @Environment(\.suppressesPointerHover) private var isSuppressed
 
@@ -85,13 +86,10 @@ struct HoverIntent<Outline: Shape, Space: CoordinateSpaceProtocol, Target: Equat
             }
         }.background {
             isInside && isEnabled
-                ? Color.clear.observeWindow(onEvent: { event, state in
-                    let isLost = [.willClose, .willMiniaturize, .willBeginSheet, .activeSpaceChanged].contains(event) || event == .changedOcclusion && state.isOccluded
-                    (isLost ? move : nil)?(nil, .refused)
-                }).onGeometryChange(for: CGPoint?.self) { proxy in
+                ? Color.clear.observeWindow(onEvent: { event, state in event.effects(in: state).hover.forEach { move(to: nil, $0) } }).onGeometryChange(for: CGPoint?.self) { proxy in
                     proxy.bounds(of: .scrollView)?.origin
-                } action: { old, new in
-                    (old == new ? nil : move)?(nil, .refused)
+                } action: { _ in
+                    move(to: nil, .refused)
                 }.allowsHitTesting(false).accessibilityHidden(true) : nil
         }.onChange(of: isAllowed && sample != nil) { _, allowed in sample?(allowed ? pointer.place : .refused) }.onChange(of: isAllowed && action != nil) { _, allowed in
             respond(to: allowed ? pointer.place : .refused)
@@ -100,50 +98,98 @@ struct HoverIntent<Outline: Shape, Space: CoordinateSpaceProtocol, Target: Equat
             change(of: previous) { $0.move(inside: false, dwell: .immediate) }
             change { $0.move(inside: isInside && !isPaused, dwell: dwell()) }
         }.onChange(of: isPaused) { _, paused in
-            rest = NSEvent.mouseLocation
+            rest = location()
             change { $0.move(inside: !paused && $0.isInside, dwell: .immediate) }
-        }.task(id: state.pending) { [pending = state.pending] in
-            switch pending {
-            case let pending? where (try? await clock.sleep(for: pending.delay)) != nil && state.pending == pending: change { $0.complete(pending.target) }
-            default: ()
-            }
-        }
+        }.task(id: state.pending, after: state.pending?.delay) { [pending = state.pending] in change { state in pending.flatMap { state.pending == $0 ? state.complete($0.target) : nil } } }
     }
 
     private func move(to location: CGPoint?, _ place: HoverPlace) {
         pointer.location = location
         $isInside.commit(location != nil)
         sample?(place)
-        (action == nil ? nil : respond)?(place)
+        respond(to: place)
     }
 
     private func respond(to place: HoverPlace) {
         let resting = rest.flatMap { origin in
-            let pointer = NSEvent.mouseLocation
+            let pointer = location()
             return hypot(pointer.x - origin.x, pointer.y - origin.y) > distance ? nil : origin
         }
         $rest.commit(resting)
-        switch place {
-        case .inside where !isPaused && resting == nil: change { $0.move(inside: true, dwell: dwell()) }
-        case .outside: change { $0.move(inside: false, dwell: dwell()) }
-        case .inside, .refused: change { $0.move(inside: false, dwell: .immediate) }
-        }
+        let (inside, delay): (Bool, HoverDwell) =
+            switch place {
+            case .inside where !isPaused && resting == nil: (true, dwell())
+            case .outside: (false, dwell())
+            case .inside, .refused: (false, .immediate)
+            }
+        change { $0.move(inside: inside, dwell: delay) }
     }
 
-    private func change(of target: Target? = nil, _ update: (inout HoverIntentState) -> Void) {
-        let previous = state
-        var next = previous
-        update(&next)
-        $state.commit(next)
-        (next.isEngaged == previous.isEngaged ? nil : action)?(target ?? self.target, next.isEngaged)
+    private func change(of target: Target? = nil, _ update: (inout HoverIntentState) -> Bool?) {
+        let engagement = action.map { HoverEngagement(target: target ?? self.target, state: $state, action: $0) }
+        engagement?.apply(update)
     }
+}
+
+@MainActor private struct HoverEngagement<Target> {
+    let target: Target
+    @Binding var state: HoverIntentState
+    let action: @MainActor (Target, Bool) -> Void
+
+    func apply(_ update: (inout HoverIntentState) -> Bool?) {
+        var next = state
+        let engagement = update(&next)
+        $state.commit(next)
+        switch engagement {
+        case let inside?: action(target, inside)
+        case nil: return
+        }
+    }
+}
+
+private struct HoverScope: ViewModifier {
+    let dwell: HoverDwell
+    let isHeld: Bool
+
+    @State private var isHovered = false
+    @FocusState private var isFocused: Bool
+    @Environment(\.accessibilityVoiceOverEnabled) private var isSpoken
+    @Environment(\.accessibilitySwitchControlEnabled) private var isSwitched
+
+    func body(content: Content) -> some View {
+        content.focused($isFocused).environment(\.isScopeEngaged, isHeld || isHovered || isFocused || isSpoken || isSwitched).onHoverIntent(dwell: dwell) { isHovered = $0 }
+    }
+}
+
+private struct HoverReveal: ViewModifier {
+    let opacity: Double
+    let timing: Motion.Timing
+
+    @Environment(\.isScopeEngaged) private var isShown
+
+    func body(content: Content) -> some View { content.opacity(isShown ? 1 : opacity.unitFraction ?? 0).allowsHitTesting(isShown).motionAnimation(timing, value: isShown, fallback: .fade) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension EnvironmentValues { @Entry public var suppressesPointerHover = false }
+extension EnvironmentValues {
+    private static let systemPointerLocation = Reference<@MainActor @Sendable () -> CGPoint>({ NSEvent.mouseLocation })
+    @Entry private var pointerLocation = EnvironmentValues.systemPointerLocation
+
+    public var hoverLocation: @MainActor @Sendable () -> CGPoint {
+        get { pointerLocation.value }
+        set { pointerLocation = Reference(newValue) }
+    }
+
+    @Entry public var suppressesPointerHover = false
+    @Entry fileprivate var isScopeEngaged = true
+}
 
 extension View {
+    public func hoverScope(dwell: HoverDwell = .immediate, isEngaged: Bool = false) -> some View { modifier(HoverScope(dwell: dwell, isHeld: isEngaged)) }
+
+    public func shownOnHover(resting opacity: Double = 0, timing: Motion.Timing = .instant) -> some View { modifier(HoverReveal(opacity: opacity, timing: timing)) }
+
     public func onHoverIntent(
         in shape: some Shape = Rectangle(), dwell: HoverDwell = .immediate, isPaused: Bool = false, resumingAfter distance: CGFloat = 2, _ action: @escaping @MainActor (Bool) -> Void
     ) -> some View { modifier(HoverIntent(outline: shape, space: .local, target: true, dwell: { dwell }, isPaused: isPaused, distance: distance) { _, inside in action(inside) }) }

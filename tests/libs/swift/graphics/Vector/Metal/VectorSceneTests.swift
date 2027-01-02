@@ -71,13 +71,15 @@ private func filling(_ nodes: [VectorNode], width: Int, height: Int) throws(Rend
         let (ring, other) = (try FrameRing(device: device), try FrameRing(device: device))
         let expected = Raster<SIMD4<Float16>>(width: 32, height: 28) { x, y in (8..<20).contains(x) && (4..<24).contains(y) ? SIMD4(1, 0, 0, 1) : .zero }
         let scene = try filling([tile(x: 8, y: 4, width: 12, height: 20, SIMD4(1, 0, 0, 1))], width: expected.width, height: expected.height)
-        let first = try await scene.prepared(on: ring, using: library)
-        let cancelled = Task {
-            Task.cancelCurrent()
-            return try await scene.prepared(on: ring, using: library)
-        }
+        let executor = ManualExecutor()
+        let cancelled = Task(executorPreference: executor) { try await scene.prepared(on: ring, using: library) }
+        let survivor = Task(executorPreference: executor) { try await scene.prepared(on: other, using: library) }
+        executor.runUntilIdle(limit: 2)
+        cancelled.cancel()
+        executor.release()
+        let first = try await survivor.value
         await #expect(throws: RenderingError.cancelled) { try await cancelled.value }
-        let second = try await scene.prepared(on: other, using: library)
+        let second = try await scene.prepared(on: ring, using: library)
         let segments = try #require(first.kept[.segments]?.buffer)
         #expect(second.kept[.segments]?.buffer === segments)
         let target = try device.output(.rgba16, expected.width, expected.height, usage: [.shaderRead, .shaderWrite])

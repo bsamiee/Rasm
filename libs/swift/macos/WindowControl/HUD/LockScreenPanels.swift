@@ -12,27 +12,32 @@ internal import os
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @MainActor final class LockScreenPanels {
-    private final class Owner: Sendable {
+    @MainActor private final class Owner {
         let level: Int32
         let space: LockScreenSpace
+        private(set) var isSaverActive = false
 
         init(level: Int32, timeout: Duration, clock: AnyClock<Duration>) async throws(WindowServerError) {
             self.level = level
             space = try await LockScreenSpace(level: level, settlingWithin: timeout, clock: clock)
         }
+
+        func follow(saver isActive: Bool) throws(WindowServerError) {
+            isSaverActive = isActive
+            try space.setVisible(!isActive)
+        }
     }
 
     private let clock: AnyClock<Duration>
     private let sessionChanged: @MainActor () -> Void
-    private let logger = Logger(subsystem: "WindowControl", category: "LockScreen")
-    private let windows = NSHashTable<GlassVariantPanel>.weakObjects()
+    private let logger = Logger(subsystem: String(reflecting: WindowController.self), category: "LockScreen")
+    private let windows = NSHashTable<GlassPanel>.weakObjects()
     private let transitions = AsyncLock()
 
     private var owner: Owner?
     private var generation: UInt64 = 0
     private var settling = DesktopPolicy.standard.spaceSwitchTimeout
     private var session: LoginSession?
-    private var isSaverActive = false
     private var observation: Task<Void, Never>?
     private var showings: [ObjectIdentifier: UUID] = [:]
     private var bindings: [UUID: Task<Void, Never>] = [:]
@@ -42,7 +47,7 @@ internal import os
     isolated deinit { retire() }
 
     var isActive: Bool { owner != nil }
-    var panels: [GlassVariantPanel] { windows.allObjects }
+    var panels: [GlassPanel] { windows.allObjects }
 
     private func report(_ work: () throws(WindowServerError) -> Void) { do throws(WindowServerError) { try work() } catch { logger.error("\(String(describing: error), privacy: .public)") } }
 
@@ -61,22 +66,15 @@ internal import os
                 let previous = owner
                 do throws(WindowServerError) {
                     try await join(candidate, revision: revision, timeout: timeout)
-                    try candidate.space.setVisible(!isSaverActive)
+                    try candidate.follow(saver: previous?.isSaverActive == true)
                     cancelBindings()
                     owner = candidate
                     try commit()
                 } catch {
-                    switch owner {
-                    case let active? where active === candidate:
-                        cancelBindings()
-                        owner = previous
-                    default: ()
-                    }
-                    let rollback: WindowServerError? = await withTaskCancellationShield {
-                        switch owner {
-                        case let prior?: return await WindowServerError.failure { () async throws(WindowServerError) in try await join(prior, revision: generation, timeout: settling) }
-                        case nil: return nil
-                        }
+                    bindings.values.filter { _ in owner === candidate }.forEach { binding in binding.cancel() }
+                    owner = owner === candidate ? previous : owner
+                    let rollback = await withTaskCancellationShield {
+                        await WindowServerError.failure { () async throws(WindowServerError) in try await join(owner, revision: generation, timeout: settling) }
                     }
                     throw error.adding([rollback])
                 }
@@ -89,16 +87,17 @@ internal import os
         }
     }
 
-    private func join(_ owner: Owner, revision: UInt64, timeout: Duration, after joined: Set<UUID> = []) async throws(WindowServerError) {
+    private func join(_ owner: Owner?, revision: UInt64, timeout: Duration, after joined: Set<UUID> = []) async throws(WindowServerError) {
         try WindowServerError.checkCancellation()
         try WindowServerError.require(revision == generation, .cancelled)
         let arriving = panels.firstNonNil { panel in showings[ObjectIdentifier(panel)].flatMap { showing in !joined.contains(showing) && panel.isVisible ? (panel, showing) : nil } }
-        switch arriving {
-        case nil: ()
-        case (let panel, let showing)?:
+        switch (arriving, owner) {
+        case (nil, _), (_, nil): return
+        case ((let panel, let showing)?, let owner?):
             let binding = try owner.space.submitBinding(panel)
             let failure = await WindowServerError.failure { () async throws(WindowServerError) in try await binding.settle(within: timeout, clock: clock) }
-            try (showings[ObjectIdentifier(panel)] == showing && panel.isVisible ? failure : nil)?.raise()
+            let isShown = showings[ObjectIdentifier(panel)] == showing && panel.isVisible
+            try WindowServerError(isShown ? [failure] : [])?.raise()
             try await join(owner, revision: revision, timeout: timeout, after: joined.union([showing]))
         }
     }
@@ -113,21 +112,14 @@ internal import os
         }
     }
 
-    private func follow(saver isActive: Bool) {
-        switch owner {
-        case let current? where !Task.isCancelled:
-            isSaverActive = isActive
-            report { () throws(WindowServerError) in try current.space.setVisible(!isActive) }
-        default: ()
-        }
-    }
+    private func follow(saver isActive: Bool) { report { [owner] () throws(WindowServerError) in try owner?.follow(saver: isActive) } }
 
     private func follow(session reading: Result<LoginSession, DesktopError>) {
         switch reading {
         case .success(let current) where !Task.isCancelled && current != session:
             session = current
             sessionChanged()
-        case .success, .failure: ()
+        case .success, .failure: return
         }
     }
 
@@ -143,7 +135,7 @@ internal import os
         generation &+= 1
         observation.take()?.cancel()
         cancelBindings()
-        (owner, session, isSaverActive) = (nil, nil, false)
+        (owner, session) = (nil, nil)
     }
 
     private func cancelBindings() { bindings.values.forEach { binding in binding.cancel() } }
@@ -154,7 +146,7 @@ internal import os
         session.flatMap { session in displays.display(chosen: id, during: session) } ?? id.flatMap { id in displays[id: id] }
     }
 
-    func manage(_ window: GlassVariantPanel) { windows.add(window) }
+    func manage(_ window: GlassPanel) { windows.add(window) }
 
     func bind(_ window: SurfacePanelWindow) {
         release(window)
@@ -169,10 +161,10 @@ internal import os
                         extendLifetime(owner)
                     }
                     let failure = await WindowServerError.failure { () async throws(WindowServerError) in try await binding.settle(within: settling, clock: clock) }
-                    switch failure {
-                    case let failure? where !Task.isCancelled: logger.error("A panel did not join the lock screen: \(String(describing: failure), privacy: .public)")
-                    default: ()
-                    }
+                    let isReported = failure != nil && !Task.isCancelled
+                    logger.log(
+                        level: isReported ? .error : .debug, "A panel \(isReported ? "did not join" : "settled on", privacy: .public) the lock screen: \(String(describing: failure), privacy: .public)"
+                    )
                 }
             }
         }

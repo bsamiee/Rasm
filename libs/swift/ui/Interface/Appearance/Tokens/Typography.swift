@@ -1,3 +1,4 @@
+public import CasePaths
 internal import CoreText
 internal import Encoding
 public import Foundation
@@ -6,7 +7,7 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public, optionalsDefaultNil: true) public struct Typography: Codable, Hashable, Sendable {
+@dynamicMemberLookup @MemberwiseInit(.public, optionalsDefaultNil: true) public struct Typography: Codable, Hashable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case styles
         case scale
@@ -15,7 +16,7 @@ public import SwiftUI
         case ownMinimumPointSize = "minimumPointSize"
     }
 
-    public enum Role: String, CaseIterable, Codable, CodingKeyRepresentable, Hashable, Sendable {
+    @CasePathable public enum Role: String, CaseIterable, Codable, CodingKeyRepresentable, Hashable, Sendable {
         case largeTitle
         case title
         case title2
@@ -30,19 +31,23 @@ public import SwiftUI
         case reading
         case code
 
-        public var textStyle: Font.TextStyle {
+        public var textStyle: Font.TextStyle { descriptor.textStyle }
+
+        var descriptor: (textStyle: Font.TextStyle, design: Font.Design?, title: LocalizedStringResource) {
             switch self {
-            case .largeTitle: .largeTitle
-            case .title: .title
-            case .title2: .title2
-            case .title3: .title3
-            case .headline: .headline
-            case .subheadline: .subheadline
-            case .body, .reading, .code: .body
-            case .callout: .callout
-            case .footnote: .footnote
-            case .caption: .caption
-            case .caption2: .caption2
+            case .largeTitle: (.largeTitle, nil, .largeTitle)
+            case .title: (.title, nil, .title)
+            case .title2: (.title2, nil, .title2)
+            case .title3: (.title3, nil, .title3)
+            case .headline: (.headline, nil, .headline)
+            case .subheadline: (.subheadline, nil, .subheadline)
+            case .body: (.body, nil, .body)
+            case .callout: (.callout, nil, .callout)
+            case .footnote: (.footnote, nil, .footnote)
+            case .caption: (.caption, nil, .caption)
+            case .caption2: (.caption2, nil, .caption2)
+            case .reading: (.body, nil, .reading)
+            case .code: (.body, .monospaced, .code)
             }
         }
 
@@ -50,7 +55,7 @@ public import SwiftUI
 
         public var defaultPointSize: CGFloat { pointSize(in: Self.baseline) }
         public func pointSize(in context: Font.Context) -> CGFloat { Font.system(textStyle, design: design).resolve(in: context).pointSize }
-        public var design: Font.Design? { self == .code ? .monospaced : nil }
+        public var design: Font.Design? { descriptor.design }
     }
 
     public enum Face: Codable, Hashable, Sendable {
@@ -146,18 +151,20 @@ public import SwiftUI
             minimumPointSize: fields.decodeIfPresent(CGFloat.self, forKey: .ownMinimumPointSize))
     }
 
+    public static let standard: (stackingScale: Double, largeControlScale: Double, minimumPointSize: CGFloat) = (1.4, 1.2, 10)
+
     public var stackingScale: Double {
-        get { ownStackingScale ?? 1.4 }
+        get { ownStackingScale ?? Self.standard.stackingScale }
         set { ownStackingScale = newValue }
     }
 
     public var largeControlScale: Double {
-        get { ownLargeControlScale ?? 1.2 }
+        get { ownLargeControlScale ?? Self.standard.largeControlScale }
         set { ownLargeControlScale = newValue }
     }
 
     public var minimumPointSize: CGFloat {
-        get { ownMinimumPointSize ?? 10 }
+        get { ownMinimumPointSize ?? Self.standard.minimumPointSize }
         set { ownMinimumPointSize = newValue }
     }
 
@@ -179,24 +186,15 @@ public import SwiftUI
 
     // --- [FONTS]
 
-    public var largeTitle: Font { font(for: .largeTitle) }
-    public var title: Font { font(for: .title) }
-    public var title2: Font { font(for: .title2) }
-    public var title3: Font { font(for: .title3) }
-    public var headline: Font { font(for: .headline) }
-    public var subheadline: Font { font(for: .subheadline) }
-    public var body: Font { font(for: .body) }
-    public var callout: Font { font(for: .callout) }
-    public var footnote: Font { font(for: .footnote) }
-    public var caption: Font { font(for: .caption) }
-    public var caption2: Font { font(for: .caption2) }
-    public var code: Font { font(for: .code) }
+    public subscript(dynamicMember path: KeyPath<Role.AllCasePaths, AnyCasePath<Role, Void>>) -> Font { font(for: Role.allCasePaths[keyPath: path].embed(())) }
 
-    public func font(for role: Role, inheriting inherited: Font? = nil) -> Font {
+    public func font(for role: Role, inheriting inherited: Font? = nil) -> Font { font(for: role, inheriting: inherited, isFixedPitch: InstalledFonts.shared.isFixedPitch) }
+
+    func font(for role: Role, inheriting inherited: Font? = nil, isFixedPitch: (String) -> Bool?) -> Font {
         let system = Font.system(role.textStyle, design: role.design)
         let selected: Font =
             switch styles[role]?.face {
-            case .custom(let name) where InstalledFonts.shared.isFixedPitch(name).map({ $0 || role != .code }) == true: .custom(name, size: role.defaultPointSize, relativeTo: role.textStyle)
+            case .custom(let name) where isFixedPitch(name).map({ isFixed in isFixed || role != .code }) == true: .custom(name, size: role.defaultPointSize, relativeTo: role.textStyle)
             case .custom, .system: system
             case nil: inherited ?? system
             }
@@ -240,3 +238,15 @@ extension EnvironmentValues {
 }
 
 extension View { public func textRole(_ role: Typography.Role) -> some View { modifier(TextRoleModifier(role: role)) } }
+
+extension AttributedString.LineHeight {
+    var title: LocalizedStringResource {
+        switch self {
+        case .variable: .variable
+        case .tight: .tight
+        case .normal: .normal
+        case .loose: .loose
+        default: .custom
+        }
+    }
+}

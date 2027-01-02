@@ -2,11 +2,27 @@ internal import Accessibility
 internal import Algorithms
 public import Charts
 public import Foundation
-internal import Interface
+public import Interface
 internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+@MainActor public final class HistogramCache<Source: Equatable, Bin> {
+    private var previous: (source: Source, step: Double, divisions: Int?, bins: [Bin])?
+
+    public init() {}
+
+    public func bins<Failure: Error>(for source: Source, step: Double, divisions: Int? = nil, computing compute: () throws(Failure) -> [Bin]) throws(Failure) -> [Bin] {
+        switch previous {
+        case let last? where last.step == step && last.divisions == divisions && last.source == source: return last.bins
+        default:
+            let result = try compute()
+            previous = (source, step, divisions, result)
+            return result
+        }
+    }
+}
 
 public struct HistogramData: Equatable, ExpressibleByArrayLiteral, Sendable {
     @MemberwiseInit(.public) public struct Bin: Hashable, Sendable {
@@ -50,9 +66,37 @@ public struct HistogramData: Equatable, ExpressibleByArrayLiteral, Sendable {
 
     public init(arrayLiteral samples: Double...) { self.init(samples) }
 
+    static func bar(
+        _ range: Range<Double>, height: Double, in area: CGRect, domain: ClosedRange<Double>, spacing: CGFloat, from edge: Edge = .bottom, direction: LayoutDirection = .leftToRight,
+        project: (Double) -> CGFloat?
+    ) -> CGRect? {
+        let lower = max(range.lowerBound, domain.lowerBound)
+        let upper = min(range.upperBound, domain.upperBound)
+        switch lower < upper && height.isFinite && height > 0 ? (project(lower), project(upper)) : nil {
+        case (let start?, let end?)? where start.isFinite && end.isFinite && start != end:
+            let origin = min(start, end)
+            let width = max(spacing, abs(end - start) - spacing)
+            let length = (edge.isHorizontal ? area.width : area.height) * min(1, height)
+            return switch edge.physical(in: direction) {
+            case .top: CGRect(x: origin, y: area.minY, width: width, height: length)
+            case .bottom: CGRect(x: origin, y: area.maxY - length, width: width, height: length)
+            case .leading: CGRect(x: area.minX, y: origin, width: length, height: width)
+            case .trailing: CGRect(x: area.maxX - length, y: origin, width: length, height: width)
+            }
+        default: return nil
+        }
+    }
+
     public func index(containing value: Double) -> Int? {
         let index = Self.slot(for: value, in: bins.lazy.map(\.range))
         return bins.indices.contains(index) && (bins[index].range.contains(value) || value == inclusiveUpperBound) ? index : nil
+    }
+
+    func place(of anchor: ChartGuide<Double>.Anchor) -> Double? {
+        switch anchor {
+        case .after(let value): index(containing: value).map { bins[$0].range.upperBound }
+        case .at(let value), .value(let value): value.isFinite ? value : nil
+        }
     }
 
     private static func slot<Ranges: RandomAccessCollection<Range<Double>>>(for value: Double, in ranges: Ranges) -> Int where Ranges.Index == Int {
@@ -135,11 +179,58 @@ public struct HistogramData: Equatable, ExpressibleByArrayLiteral, Sendable {
     }
 }
 
+public struct HistogramMarks: ChartContent {
+    private struct Bar {
+        let range: Range<Double>
+        let height: Double
+    }
+
+    private let data: HistogramData
+    private let heights: [Bar]?
+    private let titles: (x: Text, y: Text)
+    private let guides: [(guide: ChartGuide<Double>, place: Double)]
+    private let style: ChartStyle
+    private let theme: Theme
+
+    public init(
+        _ data: HistogramData, values: LocalizedStringResource? = nil, counts: LocalizedStringResource? = nil, guides: [ChartGuide<Double>] = [], style: ChartStyle = ChartStyle(),
+        theme: Theme = Theme(), height: ((HistogramData.Bin) -> Double)? = nil
+    ) {
+        (self.data, self.style, self.theme) = (data, style, theme)
+        titles = (Text(values ?? LocalizedStringResource("Value", bundle: .module)), Text(counts ?? LocalizedStringResource("Count", bundle: .module)))
+        self.guides = guides.compactMap { guide in data.place(of: guide.anchor).map { (guide, $0) } }
+        heights = height.map { measure in
+            data.bins.compactMap { bin in
+                let value = measure(bin)
+                return value.isFinite ? Bar(range: bin.range, height: value) : nil
+            }
+        }
+    }
+
+    public var body: some ChartContent {
+        let color = style.histogramColor ?? theme.colors.accent
+        if let heights {
+            RectanglePlot(heights, xStart: .value(titles.x, \.range.lowerBound), xEnd: .value(titles.x, \.range.upperBound), yStart: .value(titles.y, 0.0), yEnd: .value(titles.y, \.height))
+                .foregroundStyle(color)
+        } else {
+            RectanglePlot(data.bins, xStart: .value(titles.x, \.range.lowerBound), xEnd: .value(titles.x, \.range.upperBound), yStart: .value(titles.y, 0), yEnd: .value(titles.y, \.count))
+                .foregroundStyle(color)
+        }
+        ForEach(guides.enumerated(), id: \.offset) { _, entry in
+            let guide = entry.guide
+            let rule = guide.anchor.isLevel ? RuleMark(y: .value(titles.y, entry.place)) : RuleMark(x: .value(titles.x, entry.place))
+            rule.foregroundStyle(theme.colors[guide.tone]).lineStyle(ChartGuide.stroke(guide, style: style.marks, theme: theme)).annotation(position: .top, alignment: .leading) {
+                guide.label.map { Text($0).font(theme.typography.caption2).foregroundStyle(theme.colors[guide.tone]) }
+            }
+        }
+    }
+}
+
 @MemberwiseInit(.public) public struct Histogram: View {
     @Init(.ignore) @Environment(\.chartDescription) private var description
     @Init(.ignore) @Environment(\.layoutDirection) private var layoutDirection
     @Init(.ignore) @Environment(\.locale) private var locale
-    @Init(.ignore) @Environment(\.theme.colors.accent) private var accent
+    @Init(.ignore) @Environment(\.theme) private var theme
     @Init(.ignore) @Environment(\.chartStyle) private var style
 
     @Init(.ignore) @State private var pinned: Range<Double>? = nil
@@ -147,6 +238,8 @@ public struct HistogramData: Equatable, ExpressibleByArrayLiteral, Sendable {
     @Init(.public, label: "_") private let data: HistogramData
     @Init(.public, default: nil, label: "values") private let stated: ChartDimension<Double>?
     @Init(.public, default: nil, label: "counts") private let counted: ChartDimension<Int>?
+    @Init(.public, default: []) private let guides: [ChartGuide<Double>]
+    @Init(.public, default: nil) private let layers: ChartLayers?
     @Init(.public, default: nil) private let selection: Binding<Range<Double>?>?
 
     public var body: some View {
@@ -172,11 +265,8 @@ public struct HistogramData: Equatable, ExpressibleByArrayLiteral, Sendable {
     }
 
     private var chart: some View {
-        let (valueTitle, countTitle) = (Text(values.title), Text(counts.title))
-        return Chart {
-            BarPlot(data.bins, xStart: .value(valueTitle, \.range.lowerBound), xEnd: .value(valueTitle, \.range.upperBound), y: .value(countTitle, \.count)).foregroundStyle(
-                style.histogramColor ?? accent)
-        }.modifier(ChartAppearance(series: [Int](), category: ChartBand.init, xLabel: values.axisLabel(in: locale), yLabel: counts.axisLabel(in: locale)))
+        ChartLayers.chart(layers) { HistogramMarks(data, values: values.title, counts: counts.title, guides: guides, style: style, theme: theme) }.modifier(
+            ChartAppearance(series: [Int](), category: ChartBand.init, xLabel: values.axisLabel(in: locale), yLabel: counts.axisLabel(in: locale)))
     }
 
     private var table: @Sendable () -> [[String]] {
@@ -207,6 +297,24 @@ public struct HistogramData: Equatable, ExpressibleByArrayLiteral, Sendable {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension GraphicsContext {
+    public func drawHistogram<Bin>(
+        _ bins: some Collection<Bin>, in area: CGRect, domain: ClosedRange<Double>, range: KeyPath<Bin, Range<Double>>, height: KeyPath<Bin, Double>, spacing: CGFloat = 0, from edge: Edge = .bottom,
+        fill: Shading, emphasis: Shading? = nil, highlighted: @escaping (Bin) -> Bool = { _ in false }, project: @escaping (Double) -> CGFloat?
+    ) {
+        func bars(where includes: @escaping (Bin) -> Bool) -> Path {
+            Path { path in
+                bins.lazy.filter(includes).compactMap { bin in
+                    HistogramData.bar(
+                        bin[keyPath: range], height: bin[keyPath: height], in: area, domain: domain, spacing: max(0, spacing), from: edge, direction: environment.layoutDirection, project: project)
+                }.forEach { path.addRect($0) }
+            }
+        }
+        self.fill(bars { _ in true }, with: fill)
+        self.fill(emphasis == nil ? Path() : bars(where: highlighted), with: emphasis ?? fill)
+    }
+}
 
 extension ChartDimension {
     fileprivate func covering(_ measured: ClosedRange<Double>) -> ClosedRange<Double> {

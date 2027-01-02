@@ -1,3 +1,4 @@
+internal import CasePaths
 public import Color
 public import CoreFoundation
 internal import MemberwiseInit
@@ -6,7 +7,7 @@ public import SwiftUI
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @MemberwiseInit(.public) public struct SurfaceStyle: Equatable, Sendable {
-    enum Ground: Hashable, Sendable {
+    @CasePathable @dynamicMemberLookup enum Ground: Hashable, Sendable {
         case canvas
         case visible(PerceptualColor)
         case unknown
@@ -181,7 +182,7 @@ struct SurfaceModifier<Outline: Shape>: ViewModifier {
     func body(content: Content) -> some View {
         let drawing = drawing
         let shadows = levels[elevation ?? drawing.elevation ?? levels.baseLevel].filter(\.isVisible)
-        content.environment(\.surfaceShadowEdges, .all).transformEnvironment(\.self) { environment in environment.stand(on: drawing) }.overlay {
+        content.environment(\.surfaceShadowEdges, .all).transformEnvironment(\.self) { environment in environment = environment.standing(on: drawing) }.overlay {
             drawing.border.map { outline.stroke($0, lineWidth: drawing.borderWidth ?? hairline).allowsHitTesting(false).accessibilityHidden(true) }
         }.glassEffect(drawing.glass, in: outline).background {
             ZStack { ForEach(drawing.paints.enumerated(), id: \.offset) { _, paint in outline.fill(paint.style) } }.allowsHitTesting(false).accessibilityHidden(true)
@@ -264,21 +265,24 @@ extension EnvironmentValues {
     @Entry public var surfaceShadowEdges: Edge.Set = .all
     @Entry var surfaceGround: SurfaceStyle.Ground = .canvas
 
-    fileprivate mutating func stand(on drawing: SurfaceDrawing) {
+    fileprivate func standing(on drawing: SurfaceDrawing) -> Self {
         let ground = drawing.ground(in: self)
-        switch ground {
-        case .visible(let fill) where drawing.adaptsInk && !drawing.paints.isEmpty:
-            let palette = theme.colors.grounded(on: fill, in: self)
-            (theme.colors, themeAccent, colorScheme) = (palette, nil, ColorScheme(on: fill))
-        default: ()
-        }
-        (surfaceGround, isOnGlass) = (ground, isOnGlass || drawing.isGlass)
+        let fill = drawing.adaptsInk && !drawing.paints.isEmpty ? ground.visible : nil
+        var next =
+            fill.map { color in
+                var adapted = self
+                adapted.theme.colors = theme.colors.grounded(on: color, in: self)
+                (adapted.themeAccent, adapted.colorScheme) = (nil, ColorScheme(on: color))
+                return adapted
+            } ?? self
+        (next.surfaceGround, next.isOnGlass) = (ground, isOnGlass || drawing.isGlass)
+        return next
     }
 }
 
 extension View {
     public func grounded(on fill: AdaptiveColor?) -> some View {
-        transformEnvironment(\.self) { environment in fill.map { color in environment.stand(on: SurfaceDrawing(paints: [.solid(color)], adaptsInk: true)) } }
+        transformEnvironment(\.self) { environment in environment = fill.map { environment.standing(on: SurfaceDrawing(paints: [.solid($0)], adaptsInk: true)) } ?? environment }
     }
 
     public func surface(_ tier: SurfaceStyle.Tier?, in outline: some Shape = ConcentricRectangle(), elevation: Elevation.Level? = nil) -> some View {

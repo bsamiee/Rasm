@@ -80,7 +80,7 @@ public import SwiftUI
         func visibleDiameter(_ requested: CGFloat? = nil) -> CGFloat { max(minimumDiameter, requested ?? diameter) }
     }
 
-    @MemberwiseInit(.public) public struct Lane: Hashable, Sendable {
+    @MemberwiseInit(.public) public struct Track: Hashable, Sendable {
         public var width: CGFloat = 14
         public var lineWidth: CGFloat = 1.5
         public var dotDiameter: CGFloat = 8
@@ -109,7 +109,7 @@ public import SwiftUI
     public var node: Node = .init()
     public var edge: Edge = .standard
     public var port: Port = .init()
-    public var lane: Lane = .init()
+    public var track: Track = .init()
     public var overview: Overview = .init()
 }
 

@@ -1,6 +1,5 @@
 public import Color
 public import CoreGraphics
-public import Desktop
 public import Effects
 public import Foundation
 public import Imaging
@@ -36,7 +35,7 @@ public import SwiftUI
     public var wheelPolicy: CanvasWheelPolicy = CanvasWheelPolicy.standard
     public var deceleration: DecelerationCurve = DecelerationCurve()
     public var coastStopThreshold: Double = DecelerationCurve.defaultStopThreshold
-    public var touchReleaseWindow: Duration = VelocityEstimator.Method.window().span
+    public var touchReleaseWindow: Duration = VelocityEstimation.window().span
     public var overscan: CGFloat = 0.5
     public var panDrag: Drag.Configuration? = nil
     public var handleDrag: Drag.Configuration = .init(minimumDistance: 0)

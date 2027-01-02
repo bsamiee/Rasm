@@ -1,46 +1,54 @@
+internal import Algorithms
+internal import CasePaths
 internal import Color
+public import Foundation
 internal import Search
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+@CasePathable private enum OptionAvailability {
+    case offered
+    case locked(@MainActor () -> Void)
+    case disabled
+}
+
 public struct PickerOption<Content: View>: ~Sendable {
     let text: SearchableCandidate
     let icon: SymbolSource?
-    private(set) var isDisabled: Bool
-    private(set) var explain: (@MainActor () -> Void)?
+    private var availability: OptionAvailability
     private let content: (PickerOptionLabel) -> Content
 
     public init(
-        _ title: String, subtitle: String? = nil, keywords: [String] = [], icon: SymbolSource? = nil, isDisabled: Bool = false,
+        _ title: String, subtitle: String? = nil, keywords: [String] = [], icon: SymbolSource? = nil, isDisabled: Bool = false, explain: (@MainActor () -> Void)? = nil,
         @ContentBuilder content: @escaping (_ label: PickerOptionLabel) -> Content = { label in label }
     ) {
         text = SearchableCandidate(title: title, keywords: keywords, subtitle: subtitle)
-        (self.icon, self.isDisabled, self.content) = (icon, isDisabled, content)
+        (self.icon, self.content) = (icon, content)
+        availability = isDisabled ? .disabled : explain.map(OptionAvailability.locked) ?? .offered
     }
 
-    var isOffered: Bool { !isDisabled && explain == nil }
-    var isLocked: Bool { !isDisabled && explain != nil }
+    var isOffered: Bool { availability.is(\.offered) }
+    var isLocked: Bool { availability.is(\.locked) }
+    var isDisabled: Bool { availability.is(\.disabled) }
     @MainActor var view: Content { content(PickerOptionLabel(title: text.title, subtitle: text.subtitle, icon: icon)) }
-
-    public func unavailableOption(_ explain: @escaping @MainActor () -> Void) -> Self {
-        var locked = self
-        locked.explain = explain
-        return locked
-    }
 
     func inheriting(_ parent: Self?) -> Self {
         var option = self
-        option.isDisabled = isDisabled || parent?.isDisabled == true
-        option.explain = explain ?? parent?.explain
+        option.availability =
+            switch (availability, parent?.availability) {
+            case (.disabled, _), (_, .disabled): .disabled
+            case (.locked, _): availability
+            case (.offered, let inherited): inherited ?? .offered
+            }
         return option
     }
 
-    @MainActor func activate(_ choose: () -> Void) {
-        switch (isDisabled, explain) {
-        case (true, _): break
-        case (false, let explain?): explain()
-        case (false, nil): choose()
+    @MainActor func activate(when isActive: Bool = true, _ choose: @MainActor () -> Void) {
+        switch (isActive, availability) {
+        case (true, .offered): choose()
+        case (true, .locked(let explain)): explain()
+        case (false, _), (_, .disabled): return
         }
     }
 }
@@ -61,30 +69,68 @@ public struct PickerOptionLabel: View {
     }
 }
 
-@MainActor struct OptionSelection<ID: Hashable> {
-    let isRequired: Bool
-    private let binding: Binding<Set<ID>>
-    private let limit: Int?
-
-    init(_ id: Binding<ID>) { (binding, isRequired, limit) = (id.onlyMember, true, nil) }
-    init(_ id: Binding<ID?>) { (binding, isRequired, limit) = (id.members, false, nil) }
-    init(_ ids: Binding<Set<ID>>, limit: Int?) { (binding, isRequired, self.limit) = (ids, false, max(0, limit ?? .max)) }
-
-    var allowsSeveral: Bool { limit != nil }
-    var ids: Set<ID> { binding.wrappedValue }
-
-    var canSelect: (ID) -> Bool {
-        let selected = ids
-        let hasRoom = limit.map { selected.count < $0 } ?? true
-        return { hasRoom || selected.contains($0) }
+@MainActor public struct OptionSelection<ID: Hashable> {
+    private enum Mode {
+        case required(Binding<ID>)
+        case optional(Binding<ID?>)
+        case multiple(Binding<Set<ID>>, limit: Int)
+        case command(@MainActor (ID) -> Void, clear: (@MainActor () -> Void)?)
     }
 
-    func toggle(_ id: ID?) { id.map { select(toggling($0)) } }
-    func choose(_ id: ID?) { id.map { select(allowsSeveral ? toggling($0) : [$0]) } }
-    func select(_ ids: Set<ID>) { binding.commit(ids) }
+    private let mode: Mode
+    var didChoose: (@MainActor () -> Void)?
+
+    public init(_ id: Binding<ID>) { mode = .required(id) }
+    public init(_ id: Binding<ID?>) { mode = .optional(id) }
+    public init(_ ids: Binding<Set<ID>>, limit: Int? = nil) { mode = .multiple(ids, limit: max(0, limit ?? .max)) }
+    public init(onSelect: @escaping @MainActor (ID) -> Void, onClear: (@MainActor () -> Void)? = nil) { mode = .command(onSelect, clear: onClear) }
+
+    private var policy: (ids: Set<ID>, required: Bool, limit: Int?) {
+        switch mode {
+        case .required(let id): ([id.wrappedValue], true, nil)
+        case .optional(let id): (id.wrappedValue.map { [$0] } ?? [], false, nil)
+        case .multiple(let ids, let limit): (ids.wrappedValue, false, limit)
+        case .command(_, let clear): ([], clear == nil, nil)
+        }
+    }
+
+    var isRequired: Bool { policy.required }
+    var allowsSeveral: Bool { policy.limit != nil }
+    var ids: Set<ID> { policy.ids }
+
+    var canSelect: (ID) -> Bool {
+        let (selected, _, limit) = policy
+        return selected.count < (limit ?? .max) ? { _ in true } : selected.contains
+    }
+
+    @discardableResult func toggle(_ id: ID?) -> Bool { choose(id, toggling: true) }
+
+    @discardableResult func choose(_ id: ID?, toggling: Bool = false) -> Bool {
+        let (selected, required, limit) = policy
+        return select(
+            id.map { id in
+                switch limit {
+                case .some: selected.symmetricDifference([id])
+                case nil: toggling && !required && selected.contains(id) ? [] : [id]
+                }
+            })
+    }
+
+    @discardableResult func select(_ proposed: Set<ID>?) -> Bool {
+        switch (mode, proposed, proposed?.first) {
+        case (.required(let binding), let ids?, let id?) where ids.count == 1: binding.commit(id)
+        case (.optional(let binding), let ids?, let id) where ids.count <= 1: binding.commit(id)
+        case (.multiple(let binding, let limit), let ids?, _) where ids.count <= limit || ids.isSubset(of: binding.wrappedValue): binding.commit(ids)
+        case (.command(let run, _), let ids?, let id?) where ids.count == 1: run(id)
+        case (.command(_, let clear?), .some, nil): clear()
+        default: return false
+        }
+        didChoose?()
+        return true
+    }
 
     func bulk(over options: @autoclosure () -> [ID]) -> (selects: Bool, ids: Set<ID>)? {
-        limit.flatMap { limit in
+        policy.limit.flatMap { limit in
             let (offered, selected) = (options(), ids)
             let missing = offered.lazy.filter { !selected.contains($0) }
             return switch (offered.isEmpty, missing.isEmpty) {
@@ -94,30 +140,52 @@ public struct PickerOptionLabel: View {
             }
         }
     }
+}
 
-    private func toggling(_ id: ID) -> Set<ID> {
-        let selected = ids
-        return switch limit {
-        case _ where !isRequired && selected.contains(id): selected.subtracting([id])
-        case nil: [id]
-        case let maximum? where selected.count < maximum: selected.union([id])
-        case .some: selected
+public struct InheritedPicker<Value: Hashable>: View {
+    private let title: LocalizedStringResource
+
+    @Binding private var selection: Value?
+
+    private let inherited: Value?
+    private let values: [Value]
+    private let label: (Value) -> Text
+
+    public init(_ title: LocalizedStringResource, selection: Binding<Value?>, inherited: Value? = nil, values: [Value], label: @escaping (Value) -> Text) {
+        (self.title, _selection, self.inherited, self.values, self.label) = (title, selection, inherited, Array(values.uniqued()), label)
+    }
+
+    public var body: some View {
+        Picker(title, selection: $selection) {
+            (inherited.map { value in Text("Inherit (\(label(value)))", bundle: .module) } ?? Text(.inherit)).tag(Value?.none)
+            selection.flatMap { current in values.contains(current) ? nil : label(current).tag(current).disabled(true).accessibilityValue(Text(.unavailable)) }
+            ForEach(values, id: \.self, content: label)
         }
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+public struct PopUpPicker<ID: Hashable, Options: View, Face: View>: View {
+    private let title: LocalizedStringResource
 
-extension Hashable {
-    fileprivate var onlyMember: Set<Self> {
-        get { [self] }
-        set { self = newValue.first ?? self }
+    @Binding private var selection: ID
+
+    private let options: Options
+    private let label: Face
+
+    @FocusState private var isFocused: Bool
+
+    public init(_ title: LocalizedStringResource, selection: Binding<ID>, @ContentBuilder options: () -> Options, @ContentBuilder label: () -> Face) {
+        (self.title, _selection, self.options, self.label) = (title, selection, options(), label())
     }
-}
 
-extension Optional where Wrapped: Hashable {
-    fileprivate var members: Set<Wrapped> {
-        get { map { Set([$0]) } ?? [] }
-        set { self = newValue.first }
+    public var body: some View {
+        let picker = Picker(title, selection: $selection) { options }
+        Menu {
+            picker.pickerStyle(.inline).labelsHidden()
+        } label: {
+            label.contentShape(.rect)
+        }.menuStyle(.accessory(face: .plain, title: .automatic, order: .fixed, fitting: [])).focused($isFocused).focusVisibleRing(isFocused: isFocused).accessibilityRepresentation {
+            picker.pickerStyle(.menu)
+        }
     }
 }

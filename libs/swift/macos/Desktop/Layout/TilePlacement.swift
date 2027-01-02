@@ -48,7 +48,7 @@ private struct TilePlacement<WindowID: Hashable & Sendable>: Sendable {
     private(set) var range = 0..<0
     private var extent = CGRect.null
 
-    init(_ node: TilingNode<WindowID>, window: CGSize, gap: Double) {
+    init(_ node: TilingNode<WindowID>, window: CGSize, gap: CGSize) {
         self.node = node
         switch node {
         case .stack: (minimum, children) = (window, [])
@@ -56,7 +56,7 @@ private struct TilePlacement<WindowID: Hashable & Sendable>: Sendable {
             let measured = container.children.map { child in Self(child.node, window: window, gap: gap) }
             let extent = { (axis: LayoutAxis) -> CGFloat in
                 let lengths = measured.lazy.map { child in child.minimum[keyPath: axis.length] }
-                return container.arrangement.tiledAxis == axis ? lengths.reduce(CGFloat(gap) * CGFloat(max(0, lengths.count - 1)), +) : lengths.max() ?? 0
+                return container.arrangement.tiledAxis == axis ? lengths.reduce(gap[keyPath: axis.length] * CGFloat(max(0, lengths.count - 1)), +) : lengths.max() ?? 0
             }
             (minimum, children) = (CGSize(width: extent(.horizontal), height: extent(.vertical)), measured)
         }
@@ -74,7 +74,7 @@ private struct TilePlacement<WindowID: Hashable & Sendable>: Sendable {
         }
     }
 
-    consuming func filling(_ bounds: CGRect, gap: Double, accordionOffset: Double, ids: inout OrderedSet<WindowID>, frames: inout [WindowID: CGRect]) -> Self {
+    consuming func filling(_ bounds: CGRect, gap: CGSize, accordionOffset: Double, ids: inout OrderedSet<WindowID>, frames: inout [WindowID: CGRect]) -> Self {
         let start = ids.endIndex
         self.bounds = bounds
         switch node {
@@ -102,7 +102,7 @@ private struct TilePlacement<WindowID: Hashable & Sendable>: Sendable {
             let nearest =
                 axis.flatMap { axis -> (pair: Pair, distance: Double)? in
                     let reach = Double(min(placement.bounds.width, placement.bounds.height)) * reachFraction
-                    let coordinate = point.map { Double($0.applying(axis.edges.far.outward).x) }
+                    let coordinate = point.map { Double($0[keyPath: axis.coordinate]) }
                     return placement.pairs(along: axis).reduce(best) { current, pair in
                         let distance = coordinate.map { abs($0 - pair.position) } ?? 0
                         return distance <= reach ? Pair.nearer(current, (pair, distance), tolerance: tolerance) : current
@@ -138,7 +138,6 @@ private struct TilePlacement<WindowID: Hashable & Sendable>: Sendable {
 
 extension TilingNode {
     public struct Divider: Hashable, Sendable {
-        public static var defaultTolerance: Double { 12 }
         public let axis: LayoutAxis
         public let position: Double
         public let before: Set<WindowID>
@@ -170,7 +169,7 @@ extension TilingNode {
         private let root: TilePlacement<WindowID>
         private let ids: OrderedSet<WindowID>
 
-        fileprivate init(_ root: TilePlacement<WindowID>, in bounds: CGRect, gap: Double, accordionOffset: Double) {
+        fileprivate init(_ root: TilePlacement<WindowID>, in bounds: CGRect, gap: CGSize, accordionOffset: Double) {
             var ids: OrderedSet<WindowID> = []
             var frames: [WindowID: CGRect] = [:]
             self.root = root.filling(bounds, gap: gap, accordionOffset: accordionOffset, ids: &ids, frames: &frames)
@@ -178,8 +177,7 @@ extension TilingNode {
         }
 
         public func divider(
-            at point: CGPoint? = nil, tolerance: Double = Divider.defaultTolerance, for window: WindowID? = nil, touching edge: Direction? = nil, windowFrame: CGRect? = nil,
-            reachFraction: Double = 0.1
+            at point: CGPoint? = nil, tolerance: Double = 12, for window: WindowID? = nil, touching edge: Direction? = nil, windowFrame: CGRect? = nil, reachFraction: Double = 0.1
         ) -> Divider? {
             let pair =
                 switch window {
@@ -189,8 +187,7 @@ extension TilingNode {
             return pair.map { Divider($0, ids: ids) }
         }
 
-        public func dividers(for window: WindowID, touching edges: Set<Direction> = [], at point: CGPoint? = nil, tolerance: Double = Divider.defaultTolerance, windowFrame: CGRect? = nil) -> [Divider]
-        {
+        public func dividers(for window: WindowID, touching edges: Set<Direction> = [], at point: CGPoint? = nil, tolerance: Double = 12, windowFrame: CGRect? = nil) -> [Divider] {
             ids.firstIndex(of: window).map { index in
                 let contact = root.contact(at: index)
                 return Direction.allCases.lazy.filter { edges.isEmpty || edges.contains($0) }.compactMap { edge in
@@ -200,43 +197,47 @@ extension TilingNode {
         }
     }
 
-    public func layout(in bounds: CGRect, gap: Double = 0, accordionOffset: Double = 24, minimumSize: CGSize = .zero) -> Layout {
-        let spacing = gap.isFinite ? max(0, gap) : 0
+    public func layout(in bounds: CGRect, gap: CGSize = .zero, accordionOffset: Double = 24, minimumSize: CGSize = .zero) -> Layout {
+        let spacing = gap.nonnegative
         return Layout(
             TilePlacement(self, window: minimumSize, gap: spacing), in: bounds.isFiniteNonEmpty ? bounds : .zero, gap: spacing, accordionOffset: accordionOffset.isFinite ? max(0, accordionOffset) : 0)
     }
 
-    public func requiredSize(perWindow window: CGSize, gap: Double = 0) -> CGSize { TilePlacement(self, window: window, gap: gap.isFinite ? max(0, gap) : 0).minimum }
+    public func requiredSize(perWindow window: CGSize, gap: CGSize = .zero) -> CGSize { TilePlacement(self, window: window, gap: gap.nonnegative).minimum }
 
-    func balanced() -> Self { TilePlacement(self, window: CGSize(width: 1, height: 1), gap: 0).balanced }
+    func balanced() -> Self { TilePlacement(self, window: CGSize(width: 1, height: 1), gap: .zero).balanced }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension TilingNode.Container {
     fileprivate func placing(
-        _ placements: [TilePlacement<WindowID>], in bounds: CGRect, gap: Double, accordionOffset: Double, _ fill: (TilePlacement<WindowID>, CGRect) -> TilePlacement<WindowID>
+        _ placements: [TilePlacement<WindowID>], in bounds: CGRect, gap: CGSize, accordionOffset: Double, _ fill: (TilePlacement<WindowID>, CGRect) -> TilePlacement<WindowID>
     ) -> [TilePlacement<WindowID>] {
         let forward = arrangement.axis.edges.far
         let along = bounds.facing(forward)
-        let (length, last) = (Double(along.width), Double(max(0, children.count - 1)))
-        let tracks: [(start: Double, length: Double)]
+        return tracks(of: placements, in: along.minX..<along.maxX, gap: gap[keyPath: arrangement.axis.length], accordionOffset: accordionOffset).map { tracks in
+            zip(placements, tracks).enumerated().map { index, entry in
+                let (placement, track) = entry
+                let end = index == tracks.count - 1 ? along.maxX : track.start + track.length
+                return fill(placement, CGRect(x: track.start, y: along.minY, width: max(0, end - track.start), height: along.height).facing(forward))
+            }
+        } ?? placements.map { placement in fill(placement, bounds) }
+    }
+
+    private func tracks(of placements: [TilePlacement<WindowID>], in span: Range<CGFloat>, gap: CGFloat, accordionOffset: Double) -> [(start: Double, length: Double)]? {
+        let (length, last) = (Double(span.upperBound - span.lowerBound), Double(max(0, children.count - 1)))
         switch arrangement.style?.kind {
         case nil, .tiles:
             let spacing = min(gap, length / max(1, last))
             let least = placements.lazy.map { placement in Double(placement.minimum[keyPath: arrangement.axis.length]) }
             let fits = least.reduce(spacing * last, +) <= length
             let spans = zip(children, least).map { child, minimum in SpanConstraint(min: fits ? minimum : 0, weight: child.weight) }
-            tracks = spans.spans(in: length, gap: spacing).stacked(from: along.minX, gap: spacing)
+            return spans.spans(in: length, gap: spacing).stacked(from: span.lowerBound, gap: spacing)
         case .accordion:
             let strip = min(accordionOffset, length / (2 * Double(max(1, children.count))))
-            tracks = children.indices.map { index in index == activeIndex ? length - strip * last : strip }.stacked(from: along.minX)
-        case .tabbed, .stacked: return placements.map { fill($0, bounds) }
-        }
-        return tracks.indexed().map { index, track in
-            let end = index == tracks.indices.last ? along.maxX : track.start + track.length
-            let area = CGRect(x: track.start, y: along.minY, width: max(0, end - track.start), height: along.height).facing(forward)
-            return fill(placements[index], area)
+            return children.indices.map { index in index == activeIndex ? length - strip * last : strip }.stacked(from: span.lowerBound)
+        case .tabbed, .stacked: return nil
         }
     }
 }

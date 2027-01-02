@@ -1,3 +1,4 @@
+private import CasePathsCore
 internal import Color
 public import Foundation
 internal import MemberwiseInit
@@ -13,14 +14,11 @@ public import SwiftUI
 }
 
 @MemberwiseInit(.public) public struct BreadcrumbMetrics: Hashable, Sendable {
-    public static let standard = Self()
-
     public var maximumCrumbs: Int = 12
-    public var separatorSymbol: String = "chevron.forward"
-    public var overflowSymbol: String = "ellipsis"
+    public var separatorSymbol: SystemSymbol = SystemSymbol("chevron.forward")
+    public var overflowSymbol: SystemSymbol = SystemSymbol("ellipsis")
     public var currentRole: Typography.Role = .headline
     public var ancestorRole: Typography.Role = .callout
-
     public var truncation: Text.TruncationMode = .middle
     public var lineLimit: Int? = 1
 
@@ -38,7 +36,7 @@ public import SwiftUI
         ViewThatFits(in: .horizontal) { ForEach(metrics.hiddenCounts(for: items.count), id: \.self) { hidden in row(hiding: hidden) } }.accessibilityElement(children: .contain)
     }
 
-    private var separator: some View { SystemSymbol(metrics.separatorSymbol).resolved.image.font(theme.typography.caption2).foregroundStyle(.theme(.muted)).accessibilityHidden(true) }
+    private var separator: some View { metrics.separatorSymbol.resolved.image.font(theme.typography.caption2).foregroundStyle(.theme(.muted)).accessibilityHidden(true) }
 
     private func row(hiding count: Int) -> some View {
         let lastID = items.last?.id
@@ -54,7 +52,7 @@ public import SwiftUI
             Menu {
                 ForEach(hidden) { item in button(item) }
             } label: {
-                SystemSymbol(metrics.overflowSymbol).resolved.image.accessibilityHidden(true)
+                metrics.overflowSymbol.resolved.image.accessibilityHidden(true)
             }.menuStyle(.button).buttonStyle(.borderless).menuIndicator(.hidden).fixedSize().accessibilityLabel(Text("\(hidden.count) more", bundle: .module))
             separator
         }.textRole(metrics.ancestorRole).foregroundStyle(.theme(.secondary))
@@ -62,7 +60,7 @@ public import SwiftUI
 
     private func crumbView(_ item: BreadcrumbItem<ID>, isCurrent: Bool) -> some View {
         let siblings = item.siblings.contains { $0.id == item.id } ? item.siblings : [item] + item.siblings
-
+        let (role, color, traits) = isCurrent ? (metrics.currentRole, theme.colors.primary, AccessibilityTraits.isSelected) : (metrics.ancestorRole, theme.colors.secondary, [])
         return HStack(spacing: theme.spacing.xs) {
             switch siblings.count {
             case 2...:
@@ -79,9 +77,7 @@ public import SwiftUI
             }
 
             isCurrent ? nil : separator
-        }.lineLimit(metrics.lineLimit).truncationMode(metrics.truncation).textRole(isCurrent ? metrics.currentRole : metrics.ancestorRole).foregroundStyle(
-            isCurrent ? theme.colors.primary : theme.colors.secondary
-        ).accessibilityAddTraits(isCurrent ? .isSelected : []).help(Text(item.title))
+        }.lineLimit(metrics.lineLimit).truncationMode(metrics.truncation).textRole(role).foregroundStyle(color).accessibilityAddTraits(traits).help(Text(item.title))
     }
 
     private func button(_ item: BreadcrumbItem<ID>) -> some View {
@@ -95,4 +91,4 @@ public import SwiftUI
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension EnvironmentValues { @Entry public var breadcrumbMetrics: BreadcrumbMetrics = .standard }
+extension EnvironmentValues { @Entry public var breadcrumbMetrics = BreadcrumbMetrics() }

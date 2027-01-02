@@ -236,6 +236,8 @@ struct DomainErrorTests {
     @Test func suggestsWhatTheErrorBehindItSuggests() {
         expectNoDifference(SampleError.failed(["a": offline]).recoverySuggestion, nil)
         expectNoDifference(SampleError.caused(Advice(text: "Sign in again")).recoverySuggestion, "Sign in again")
+        let failed = NSError(domain: "Advice", code: 1, userInfo: [NSLocalizedDescriptionKey: "Offline.", NSLocalizedRecoverySuggestionErrorKey: "Reconnect."])
+        expectNoDifference(failed.userMessage, "Offline. Reconnect.")
     }
 
     @Test func readsTheSuggestionOfACauseOnceHoweverDeepItLies() throws {
@@ -320,7 +322,17 @@ struct ErrorCauseTests {
 
     @Test func statesTheCodingPathOfADecodingFailure() throws {
         let failure = #expect(throws: DecodingError.self) { try decoded([String: [Int]].self, #"{"request":[1,"two"]}"#) }
-        let message = SampleError.caused(try #require(failure)).reason.description
-        #expect(message.contains("request") && message.contains("1"), "\(message)")
+        let error = CodingError.decoding(try #require(failure))
+        expectNoDifference(error.formattedCodingPath, "request/1")
+        #expect(error.errorDescription?.contains("request/1") == true)
+        #expect(SampleError.caused(error.originalError).reason.description.contains("request/1"))
+    }
+
+    @Test func missingKeysArePartOfTheFieldPath() throws {
+        struct Item: Decodable { let title: String }
+        let missing = try #require(throws: DecodingError.self) { try decoded([Item].self, "[{}]") }
+        expectNoDifference(CodingError.decoding(missing).formattedCodingPath, "0/title")
+        #expect(missing.fieldDescription.hasPrefix("0/title · "))
+        expectNoDifference(missing.context?.codingPath.first?.intValue, 0)
     }
 }

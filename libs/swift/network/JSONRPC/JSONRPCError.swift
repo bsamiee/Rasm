@@ -4,7 +4,7 @@ public import Encoding
 public import Foundation
 internal import MemberwiseInit
 internal import NIOCore
-internal import Processes
+public import Processes
 public import Subprocess
 public import System
 
@@ -77,6 +77,7 @@ public import System
             case let failure as DecodingError, CodingError.decoding(let failure): .decoding(failure)
             case let failure as EncodingError, CodingError.encoding(let failure): .encoding(failure)
             case let failure as SubprocessError, ProcessError.subprocess(let failure): .process(failure)
+            case ProcessError.aggregate(let failures): .aggregate(failures.map { Self($0) })
             case CodingError.source(let failure): Self(failure)
             case let failure as IOError: .system(Errno(rawValue: failure.errnoCode))
             case ChannelError.ioOnClosedChannel, ChannelError.alreadyClosed, ChannelError.inputClosed, ChannelError.outputClosed, ChannelError.eof, is NIOAsyncWriterError: .closed
@@ -84,16 +85,13 @@ public import System
             }
     }
 
-    public static func methodNotFound(_ method: String) -> Self { .refused(ErrorObject(code: .methodNotFound, message: "Method not found: \(method)")) }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension Error {
-    var isCancellation: Bool {
-        switch self as any Error {
-        case is CancellationError, JSONRPCError.cancelled, ProcessError.cancelled, CocoaError.userCancelled: true
-        default: false
+    public func underlyingProcessError(for executable: Executable) -> ProcessError? {
+        switch self {
+        case .process(let error): .subprocess(error)
+        case .exited(let status, let diagnostics): .exit(executable, status, standardError: diagnostics)
+        default: nil
         }
     }
+
+    public static func methodNotFound(_ method: String) -> Self { .refused(ErrorObject(code: .methodNotFound, message: "Method not found: \(method)")) }
 }

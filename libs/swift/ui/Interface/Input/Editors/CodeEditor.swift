@@ -2,7 +2,6 @@ internal import Algorithms
 internal import AppKit
 public import Color
 internal import ColorUI
-private import Combine
 public import Foundation
 internal import MemberwiseInit
 public import SwiftUI
@@ -58,15 +57,9 @@ public struct CodeEditorConfiguration: Equatable, Hashable, Sendable {
         showsLineNumbers: Bool = true, wrapsLines: Bool = false, highlightsCurrentLine: Bool = true, isEditable: Bool = true, tabWidth: Int = 4, indentation: Indentation = .automatic,
         fontSize: CGFloat? = nil, assistance: TextAssistance = .source, writingDirection: LayoutDirection? = nil
     ) {
-        self.showsLineNumbers = showsLineNumbers
-        self.wrapsLines = wrapsLines
-        self.highlightsCurrentLine = highlightsCurrentLine
-        self.isEditable = isEditable
-        self.tabWidth = max(1, tabWidth)
-        self.indentation = indentation
-        self.fontSize = fontSize
-        self.assistance = assistance
-        self.writingDirection = writingDirection
+        (self.showsLineNumbers, self.wrapsLines, self.highlightsCurrentLine, self.isEditable) = (showsLineNumbers, wrapsLines, highlightsCurrentLine, isEditable)
+        (self.tabWidth, self.indentation, self.fontSize) = (max(1, tabWidth), indentation, fontSize)
+        (self.assistance, self.writingDirection) = (assistance, writingDirection)
     }
 }
 
@@ -92,7 +85,7 @@ public enum CodeDiffMarker: Hashable, CaseIterable, Sendable {
         case dashes
         case wedge
         case dot
-        case symbol(String)
+        case symbol(SystemSymbol)
         case text(String)
 
         @MainActor func size(font: NSFont, metrics: EditorMetrics) -> CGSize {
@@ -106,11 +99,11 @@ public enum CodeDiffMarker: Hashable, CaseIterable, Sendable {
             }
         }
 
-        @MainActor func draw(in lane: NSRect, lineHeight: CGFloat, color: NSColor, font: NSFont, metrics: EditorMetrics, isRightToLeft: Bool) {
+        @MainActor func draw(in column: NSRect, lineHeight: CGFloat, color: NSColor, font: NSFont, metrics: EditorMetrics, isRightToLeft: Bool) {
             let size = size(font: font, metrics: metrics)
-            let line = NSRect(x: isRightToLeft ? lane.maxX - size.width : lane.minX, y: lane.minY + max(0, (lineHeight - size.height) / 2), width: size.width, height: size.height)
-            let inset = min(metrics.gutterDiffMarkerWidth, lane.height) / 2
-            let edge = NSRect(x: line.minX, y: lane.minY + inset, width: size.width, height: max(0, lane.height - 2 * inset))
+            let line = NSRect(x: isRightToLeft ? column.maxX - size.width : column.minX, y: column.minY + max(0, (lineHeight - size.height) / 2), width: size.width, height: size.height)
+            let inset = min(metrics.gutterDiffMarkerWidth, column.height) / 2
+            let edge = NSRect(x: line.minX, y: column.minY + inset, width: size.width, height: max(0, column.height - 2 * inset))
             color.setFill()
             switch self {
             case .bar: edge.fill()
@@ -125,8 +118,8 @@ public enum CodeDiffMarker: Hashable, CaseIterable, Sendable {
                 path.close()
                 path.fill()
             case .dot: NSBezierPath(ovalIn: line).fill()
-            case .symbol(let name): NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(NSImage.SymbolConfiguration(paletteColors: [color]))?.draw(in: line)
-            case .text(let text): (text as NSString).draw(in: line.intersection(lane), withAttributes: [.font: font, .foregroundColor: color])
+            case .symbol(let symbol): symbol.image?.withSymbolConfiguration(NSImage.SymbolConfiguration(paletteColors: [color]))?.draw(in: line)
+            case .text(let text): (text as NSString).draw(in: line.intersection(column), withAttributes: [.font: font, .foregroundColor: color])
             }
         }
     }
@@ -138,36 +131,27 @@ public enum CodeDiffMarker: Hashable, CaseIterable, Sendable {
 }
 
 final class CodeLineGutterView: NSView, NSViewToolTipOwner {
-    enum Lane: Hashable {
-        case breakpoint
-        case diagnostic
+    enum Column: Hashable {
+        case breakpoint, diagnostic
         case mark(Int)
-        case number
-        case disclosure
-        case change
+        case number, disclosure, change
     }
 
     private struct Layout {
-        let lanes: [(lane: Lane, start: CGFloat, width: CGFloat)]
+        let columns: [(column: Column, start: CGFloat, width: CGFloat)]
         let gap: CGFloat
         let width: CGFloat
 
-        init(_ measured: [(lane: Lane, width: CGFloat)], padding: CGFloat, minimumWidth: CGFloat) {
+        init(_ measured: [(column: Column, width: CGFloat)], padding: CGFloat, minimumWidth: CGFloat) {
             let content = measured.reduce(padding) { sum, entry in sum + entry.width }
             let (extra, gap) = (max(0, minimumWidth - content), padding / CGFloat(measured.count + 1))
-            let widths = measured.map { entry in entry.width + (entry.lane == .number ? extra : 0) }
+            let widths = measured.map { entry in entry.width + (entry.column == .number ? extra : 0) }
             let starts = widths.reductions(gap) { start, width in start + width + gap }
             (width, self.gap) = (content + extra, gap)
-            lanes = zip(measured, zip(starts, widths)).map { entry, slot in (entry.lane, slot.0, slot.1) }
+            columns = zip(measured, zip(starts, widths)).map { entry, slot in (entry.column, slot.0, slot.1) }
         }
 
-        func frame(of lane: Lane, in row: NSRect, isRightToLeft: Bool) -> NSRect? {
-            lanes.first { entry in entry.lane == lane }.map { entry in
-                NSRect(x: isRightToLeft ? row.maxX - entry.start - entry.width : row.minX + entry.start, y: row.minY, width: entry.width, height: row.height)
-            }
-        }
-
-        func lane(at offset: CGFloat) -> Lane? { lanes.first { entry in offset < entry.start + entry.width + gap / 2 }?.lane ?? lanes.last?.lane }
+        func column(at offset: CGFloat) -> Column? { columns.first { entry in offset < entry.start + entry.width + gap / 2 }?.column ?? columns.last?.column }
     }
 
     private let rendering: EditorRendering
@@ -189,11 +173,11 @@ final class CodeLineGutterView: NSView, NSViewToolTipOwner {
     var breakpoints: Set<Int> { host?.behavior.breakpoints?.wrappedValue ?? [] }
     var diffMarkers: [Int: CodeDiffMarker] { host?.behavior.diffMarkers ?? [:] }
     override var isFlipped: Bool { true }
-    override var fittingSize: NSSize { NSSize(width: laneLayout.width, height: NSView.noIntrinsicMetric) }
+    override var fittingSize: NSSize { NSSize(width: columnLayout.width, height: NSView.noIntrinsicMetric) }
 
     private var lines: CodeLineIndex { rendering.contents.lines }
     private var font: NSFont { rendering.style.numbers }
-    private var metrics: EditorMetrics { rendering.look?.metrics ?? .standard }
+    private var metrics: EditorMetrics { rendering.look?.metrics ?? EditorMetrics() }
     private var isRightToLeft: Bool { rendering.look?.isRightToLeft == true }
     private var isEnabled: Bool { host?.isEnabled == true }
     private var hairline: CGFloat { host?.hairline ?? convertFromBacking(CGSize(width: 1, height: 1)).width }
@@ -213,20 +197,20 @@ final class CodeLineGutterView: NSView, NSViewToolTipOwner {
 
     // --- [LAYOUT]
 
-    private var laneLayout: Layout {
+    private var columnLayout: Layout {
         let digits = String(lines.lineCount) as NSString
         let diagnostics = rendering.contents.problems.ordered.isEmpty ? nil : metrics.diagnosticMarks.values.map { shape in shape.size(font: font, metrics: metrics).width }.max()
-        let leading: [(lane: Lane, width: CGFloat?)] = [(.breakpoint, host?.behavior.breakpoints == nil ? nil : metrics.gutterBreakpointDiameter), (.diagnostic, diagnostics)]
-        let marked: [(lane: Lane, width: CGFloat?)] = markWidths.enumerated().map { index, width in (.mark(index), width) }
-        let trailing: [(lane: Lane, width: CGFloat?)] = [
+        let leading: [(column: Column, width: CGFloat?)] = [(.breakpoint, host?.behavior.breakpoints == nil ? nil : metrics.gutterBreakpointDiameter), (.diagnostic, diagnostics)]
+        let marked: [(column: Column, width: CGFloat?)] = markWidths.enumerated().map { index, width in (.mark(index), width) }
+        let trailing: [(column: Column, width: CGFloat?)] = [
             (.number, digits.size(withAttributes: [.font: font]).width.rounded(.up)), (.disclosure, disclosure?.size(font: font, metrics: metrics).width),
             (.change, diffMarkers.isEmpty ? nil : metrics.gutterDiffMarkerWidth * 2)
         ]
-        let shown = [leading, marked, trailing].joined().compactMap { entry in entry.width.map { width in (lane: entry.lane, width: width) } }
+        let shown = [leading, marked, trailing].joined().compactMap { entry in entry.width.map { width in (column: entry.column, width: width) } }
         return Layout(shown, padding: metrics.gutterHorizontalPadding, minimumWidth: metrics.gutterMinimumWidth)
     }
 
-    private var disclosure: CodeGutterMark.Shape? { host.map { host in .symbol(host.behavior.foldSymbol) } }
+    private var disclosure: CodeGutterMark.Shape? { host.map { host in .symbol(host.behavior.foldSymbol ?? host.theme.symbols.forward) } }
 
     func measureMarks() {
         let shown = host?.behavior.gutter == nil ? [] : rows(in: bounds)
@@ -252,12 +236,14 @@ final class CodeLineGutterView: NSView, NSViewToolTipOwner {
     // --- [DRAWING]
 
     override func draw(_ dirtyRect: NSRect) {
-        (rendering.look?.appearance.resolved).map { palette in
+        switch rendering.look?.appearance.resolved {
+        case nil: return
+        case let palette?:
             palette[.codeGutter].nsColor.setFill()
             dirtyRect.fill()
             palette[.borderSubtle].nsColor.setFill()
             NSRect(x: isRightToLeft ? bounds.minX : bounds.maxX - hairline, y: dirtyRect.minY, width: hairline, height: dirtyRect.height).fill()
-            let layout = laneLayout
+            let layout = columnLayout
             rows(in: dirtyRect).forEach { row in draw(row, in: layout, palette: palette) }
         }
     }
@@ -270,27 +256,31 @@ final class CodeLineGutterView: NSView, NSViewToolTipOwner {
         paragraph.alignment = isRightToLeft ? .left : .right
         paragraph.lineBreakMode = .byClipping
         let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: palette[isActive ? SyntaxRole.plain : .lineNumber].nsColor, .paragraphStyle: paragraph]
-        let own: [(shape: CodeGutterMark.Shape, lane: Lane, color: PerceptualColor)?] = [
+        let own: [(shape: CodeGutterMark.Shape, column: Column, color: PerceptualColor)?] = [
             fold(on: row.line).flatMap { _ in disclosure.map { shape in (shape, .disclosure, palette[SyntaxRole.lineNumber]) } },
             rendering.contents.problems.severity[row.line].flatMap { severity in metrics.diagnosticMarks[severity].map { shape in (shape, .diagnostic, palette[severity.token]) } },
             breakpoints.contains(row.line + 1) ? (.dot, .breakpoint, palette[.diagnosticError]) : nil, (diffMarkers[row.line + 1]?.mark).map { mark in (mark.shape, .change, palette[mark.token]) }
         ]
-        let supplied = marks(on: row.line).enumerated().map { index, mark in (shape: mark.shape, lane: Lane.mark(index), color: palette[mark.role]) }
-        func frame(of lane: Lane) -> NSRect? { layout.frame(of: lane, in: row.frame, isRightToLeft: isRightToLeft) }
-
-        frame(of: .number).map { frame in ("\(row.line + 1)" as NSString).draw(in: frame, withAttributes: attributes) }
-        (own.compactMap(\.self) + supplied).forEach { entry in
-            frame(of: entry.lane).map { frame in entry.shape.draw(in: frame, lineHeight: row.lineHeight, color: entry.color.nsColor, font: font, metrics: metrics, isRightToLeft: isRightToLeft) }
+        let supplied = marks(on: row.line).enumerated().map { index, mark in (shape: mark.shape, column: Column.mark(index), color: palette[mark.role]) }
+        let entries = own.compactMap(\.self) + supplied
+        layout.columns.forEach { slot in
+            let x = isRightToLeft ? row.frame.maxX - slot.start - slot.width : row.frame.minX + slot.start
+            let frame = NSRect(x: x, y: row.frame.minY, width: slot.width, height: row.frame.height)
+            switch (slot.column, entries.first { $0.column == slot.column }) {
+            case (.number, _): ("\(row.line + 1)" as NSString).draw(in: frame, withAttributes: attributes)
+            case (_, let mark?): mark.shape.draw(in: frame, lineHeight: row.lineHeight, color: mark.color.nsColor, font: font, metrics: metrics, isRightToLeft: isRightToLeft)
+            case (_, nil): return
+            }
         }
     }
 
     // --- [INPUT]
 
     func view(_: NSView, stringForToolTip _: NSView.ToolTipTag, point: NSPoint, userData _: UnsafeMutableRawPointer?) -> String {
-        hit(at: point).map { line, lane in
+        hit(at: point).map { line, column in
             let range = lines.lineRange(forLine: line)
-            let labels = marks(on: line).enumerated().compactMap { index, mark in mark.label.map { label in (lane: Lane.mark(index), text: label.resolved(in: host?.locale ?? .current)) } }
-            let own = labels.filter { label in label.lane == lane }.map(\.text)
+            let labels = marks(on: line).enumerated().compactMap { index, mark in mark.label.map { label in (column: Column.mark(index), text: label.resolved(in: host?.locale ?? .current)) } }
+            let own = labels.filter { label in label.column == column }.map(\.text)
             let problems = rendering.contents.problems.overlapping(range.lowerBound..<range.upperBound, includesEnd: line == lines.lineCount - 1)
             return (own.isEmpty ? problems.map(\.message) + labels.map(\.text) : own).joined(separator: "\n")
         } ?? ""
@@ -302,39 +292,40 @@ final class CodeLineGutterView: NSView, NSViewToolTipOwner {
     }
 
     override func mouseDown(with event: NSEvent) {
-        let handled = hit(at: convert(event.locationInWindow, from: nil)).flatMap { line, lane in action(on: line, in: lane) }
+        let handled = hit(at: convert(event.locationInWindow, from: nil)).flatMap { line, column in action(on: line, in: column) }
         let forward: @MainActor () -> Void = { super.mouseDown(with: event) }
         (handled ?? forward)()
     }
 
-    private func hit(at point: NSPoint) -> (line: Int, lane: Lane)? {
+    private func hit(at point: NSPoint) -> (line: Int, column: Column)? {
         let row = rows(in: NSRect(x: bounds.minX, y: point.y, width: bounds.width, height: 1)).last { row in row.frame.minY <= point.y }
-        return row.flatMap { row in laneLayout.lane(at: isRightToLeft ? bounds.maxX - point.x : point.x - bounds.minX).map { lane in (row.line, lane) } }
+        return row.flatMap { row in columnLayout.column(at: isRightToLeft ? bounds.maxX - point.x : point.x - bounds.minX).map { column in (row.line, column) } }
     }
 
-    private func action(on line: Int, in lane: Lane) -> (@MainActor () -> Void)? {
-        let toggle: @MainActor () -> Void = { [weak self] in
-            self?.host?.behavior.breakpoints?.wrappedValue.formSymmetricDifference([line + 1])
-            self?.needsDisplay = true
-        }
-        return switch lane {
-        case .disclosure: isEnabled ? fold(on: line).map { [host] fold -> @MainActor () -> Void in { host?.session.unfold(fold) } } : nil
-        case .mark(let index): isEnabled ? marks(on: line).dropFirst(index).first?.action : nil
-        case .breakpoint, .diagnostic, .number: isEnabled && host?.behavior.breakpoints != nil ? toggle : nil
-        case .change: nil
-        }
+    private func action(on line: Int, in column: Column) -> (@MainActor () -> Void)? {
+        let resolved: (@MainActor () -> Void)? =
+            switch column {
+            case .disclosure: fold(on: line).map { [host] fold -> @MainActor () -> Void in { host?.session.unfold(fold) } }
+            case .mark(let index): marks(on: line).dropFirst(index).first?.action
+            case .breakpoint, .diagnostic, .number:
+                host?.behavior.breakpoints.map { _ -> @MainActor () -> Void in
+                    { [weak self] in
+                        self?.host?.behavior.breakpoints?.wrappedValue.formSymmetricDifference([line + 1])
+                        self?.needsDisplay = true
+                    }
+                }
+            case .change: nil
+            }
+        return isEnabled ? resolved : nil
     }
 }
 
 private struct BoundSession<Content: View>: View {
-    @MainActor private final class Source: Combine.ObservableObject {
-        let session: EditorSession
+    @MainActor private final class Source {
         var known: String
+        private(set) lazy var session = EditorSession(document: EditorDocument(known))
 
-        init(_ text: String) {
-            session = EditorSession(document: EditorDocument(text))
-            known = text
-        }
+        init(_ text: String) { known = text }
     }
 
     private struct Exchange: Equatable {
@@ -349,12 +340,12 @@ private struct BoundSession<Content: View>: View {
 
     let content: (EditorSession) -> Content
 
-    @StateObject private var source: Source
+    @State private var source: Source
     @State private var proposed: EditorDocumentVersion?
 
     init(text: Binding<String>, content: @escaping (EditorSession) -> Content) {
         _text = text
-        _source = StateObject(wrappedValue: Source(text.wrappedValue))
+        _source = State(initialValue: Source(text.wrappedValue))
         self.content = content
     }
 

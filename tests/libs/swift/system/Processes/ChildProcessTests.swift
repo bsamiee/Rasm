@@ -103,6 +103,42 @@ private func started(on chunks: ThrowingStream<Data, Errno>) async throws -> Pro
 
     // --- [LAUNCH]
 
+    @Test func replacingAShellCommandEndsItsSessionBeforeTheNextStarts() async throws {
+        let session = Shell()
+        let (ready, hold) = (try OwnedPipe(), try OwnedPipe())
+        defer {
+            ready.close()
+            hold.close()
+        }
+        let (writer, reader) = (ready.writer, hold.reader)
+        let first = Task { await Result { () async throws(ProcessError) in try await session.run("echo $$ >&\(writer.rawValue); read -r hold <&\(reader.rawValue)", inheriting: [writer, reader]) } }
+        defer { first.cancel() }
+        let child = try await started(on: ready.reader.chunks(ofSize: 1))
+        try await session.run(#"! kill -0 "$PREVIOUS" 2>/dev/null && printf '%s\n' "$USER" "$HOME" "$UID" > "$MARK""#, updating: ["MARK": log.string, "PREVIOUS": String(child.pid)])
+        #expect(child.hasExited)
+        let result = await first.value
+        let failure = try #require(result.failure)
+        #expect(failure.is(\.cancelled))
+        expectNoDifference(try String(contentsOf: log.url, encoding: .utf8), "\(NSUserName())\n\(NSHomeDirectory())\n\(geteuid())\n")
+    }
+
+    @Test func anUnobservedExitDoesNotDiscardEarlierShutdownFailures() throws {
+        let session = Configuration.Session(value: true, diagnostics: "stderr", status: nil, handoff: [], cleanup: [.system(.notPermitted), .system(.noChildProcess)], outer: .system(.ioError))
+        let failure = try #require(throws: ProcessError.self) { try session.completed() }
+        expectNoDifference(failure.errors.compactMap { $0[case: \.system] }, [.notPermitted, .noChildProcess, .ioError])
+    }
+
+    @Test func aFailedHandoffStillClosesBothWritersInOrder() async {
+        var attempts: [Errno] = []
+        func close(_ failure: Errno) -> ProcessError {
+            attempts.append(failure)
+            return .system(failure)
+        }
+        let exchange: Result<Void, ProcessError> = await Configuration.handoff(output: close(.brokenPipe), error: close(.ioError)) { Issue.record("Admitted the exchange after both closes failed") }
+        expectNoDifference(attempts, [.brokenPipe, .ioError])
+        expectNoDifference(exchange.failure?.errors.map(\.reason), [ProcessError.system(.brokenPipe).reason, ProcessError.system(.ioError).reason])
+    }
+
     @Test func startsNoChildForACancelledCaller() async throws {
         var command = start
         command.platformOptions.teardownSequence = [.send(signal: .windowSizeChange, allowedDurationToNextStep: .seconds(5))]
@@ -221,16 +257,20 @@ private func started(on chunks: ThrowingStream<Data, Errno>) async throws -> Pro
         expectNoDifference(try String(contentsOf: log.url, encoding: .utf8), "ended\n")
     }
 
-    @Test(arguments: [true, false]) func inputEndsBeforeTheStatusIsAwaited(finished: Bool) async throws {
+    @Test func inputEndsBeforeTheStatusIsAwaited() async throws {
         let command = shell("cat; echo eof")
-        let result = try await command.run(input: .inputWriter, output: .string(limit: 12), error: .discarded) { child async throws(ProcessError) in
-            try await ProcessError.catching {
-                _ = try await child.standardInputWriter.write("text\n")
-                try await (finished ? child.standardInputWriter : nil)?.finish()
+        func send(finishingWith finish: (@Sendable (StandardInputWriter) async throws -> Void)? = nil) async throws {
+            let result = try await command.run(input: .inputWriter, output: .string(limit: 12), error: .discarded) { child async throws(ProcessError) in
+                try await ProcessError.catching {
+                    _ = try await child.standardInputWriter.write("text\n")
+                    try await finish?(child.standardInputWriter)
+                }
             }
+            expectNoDifference(result.standardOutput, "text\neof\n")
+            expectNoDifference(result.terminationStatus, .exited(0))
         }
-        expectNoDifference(result.standardOutput, "text\neof\n")
-        expectNoDifference(result.terminationStatus, .exited(0))
+        try await send()
+        try await send { try await $0.finish() }
         try await command.output(.sequence, input: .inputWriter)
     }
 
@@ -491,7 +531,7 @@ private func started(on chunks: ThrowingStream<Data, Errno>) async throws -> Pro
         options.teardownSequence = [.gracefulShutDown(toProcessGroup: true, allowedDurationToNextStep: .zero)]
         let command = shell("echo $$; read -r hold <&$0", inheriting: [hold.reader], options: options)
         let child = try await Departure.cancelled.read(command) { line in try ProcessInstance(of: #require(pid_t(line))) }
-        expectNoDifference(try child.presence(), .gone)
+        expectNoDifference(try child.presence(), .absent)
     }
 
     @Test func cancellationEndsAChildItsCallerStillHolds() async throws {
@@ -572,7 +612,7 @@ private func started(on chunks: ThrowingStream<Data, Errno>) async throws -> Pro
         expectNoDifference(remaining, nil)
         #expect(error.starts(with: "diagnostic".utf8))
         #expect(writing || error == Data("diagnostic".utf8))
-        expectNoDifference(try descendant.result?.get().presence(), .living)
+        expectNoDifference(try descendant.result?.get().presence(), .running)
     }
 
     @Test func endsItsChildAtTheTimeLimit() async throws {
@@ -587,7 +627,7 @@ private func started(on chunks: ThrowingStream<Data, Errno>) async throws -> Pro
         let failure = await #expect(throws: ProcessError.self) { try await command.output(.fileDescriptor(echoed.writer, closeAfterSpawningProcess: false), within: .seconds(1), clock: clock) }
         expectNoDifference(failure?[case: \.timedOut], .seconds(1))
         let process = try #require(child.result?.get())
-        expectNoDifference(try process.presence(), .gone)
+        expectNoDifference(try process.presence(), .absent)
     }
 
     // --- [SESSIONS]

@@ -1,3 +1,4 @@
+internal import CasePathsCore
 internal import CoreBluetooth
 public import Encoding
 public import Foundation
@@ -6,7 +7,7 @@ public import Foundation
 
 extension BluetoothPeripheral {
     public struct Battery: Hashable, Identifiable, Sendable {
-        public enum ID: Hashable, Sendable {
+        public enum ID: Codable, Comparable, Hashable, Sendable {
             case presentation(peripheral: UUID, namespace: UInt8, description: UInt16)
             case service(UUID)
         }
@@ -39,6 +40,19 @@ extension BluetoothPeripheral {
         public let notifications: Result<Bool, HostError>?
         public let status: Result<Status, HostError>?
         public let statusNotifications: Result<Bool, HostError>?
+
+        var charge: (percentage: UInt8, observedAt: Date)? {
+            let reported = status?.success
+            let power = reported.flatMap { status in status.percentage.map { (percentage: $0, observedAt: status.observedAt) } }
+            let level = percentage.success.map { (percentage: $0, observedAt: observedAt) }
+            return reported?.isPresent == false ? nil : [power, level].compactMap(\.self).max { earlier, later in earlier.observedAt < later.observedAt }
+        }
+
+        var issues: [HostError] {
+            let subscriptions = [notifications?.failure, statusNotifications?.failure].compactMap(\.self).filter { failure in !failure.is(\.unsupported) }
+            let level = status?.success?.isPresent == false ? nil : percentage.failure
+            return subscriptions + [presentation?.failure, status?.failure, level].compactMap(\.self)
+        }
     }
 }
 
@@ -49,13 +63,39 @@ final class BatteryService {
         case reading(CBDescriptor)
         case complete(Result<BluetoothPeripheral.Battery.PresentationFormat, HostError>?)
 
-        init(_ result: Result<CBDescriptor?, HostError>) {
-            self =
-                switch result {
-                case .failure(let failure): .complete(.failure(failure))
-                case .success(nil): .complete(nil)
-                case .success(let format?): .reading(format)
-                }
+        var isComplete: Bool {
+            switch self {
+            case .complete: true
+            case .pending, .discovering, .reading: false
+            }
+        }
+
+        func presentation(missing failure: HostError? = nil) -> Result<BluetoothPeripheral.Battery.PresentationFormat, HostError>? {
+            switch self {
+            case .complete(let result): result
+            case .pending, .discovering, .reading: failure.map(Result.failure)
+            }
+        }
+
+        mutating func discover(_ source: CBCharacteristic?) -> [(CBPeripheral) -> Void] {
+            switch (self, source) {
+            case (.pending, let source?):
+                self = .discovering
+                return [{ $0.discoverDescriptors(for: source) }]
+            case (.pending, nil), (.discovering, _), (.reading, _), (.complete, _): return []
+            }
+        }
+
+        mutating func found(_ result: Result<CBDescriptor?, HostError>) -> (read: ((CBPeripheral) -> Void)?, changed: Bool) {
+            switch (self, result) {
+            case (.discovering, .success(let format?)):
+                self = .reading(format)
+                return ({ $0.readValue(for: format) }, false)
+            case (.discovering, .success(nil)): self = .complete(nil)
+            case (.discovering, .failure(let failure)): self = .complete(.failure(failure))
+            case (.pending, _), (.reading, _), (.complete, _): return (nil, false)
+            }
+            return (nil, true)
         }
     }
 
@@ -73,15 +113,20 @@ final class BatteryService {
             }
         }
 
-        func requested(_ observing: Bool, for source: CBCharacteristic, query: HostQuery) -> Self {
+        mutating func request(_ observing: Bool, for source: CBCharacteristic, query: HostQuery) -> [(CBPeripheral) -> Void] {
             switch self {
-            case .enabled(true) where !observing && source.isNotifying: .changing(false)
-            case .idle where source.isNotifying: .enabled(owned: false)
-            case .idle where observing && source.properties.isDisjoint(with: [.notify, .indicate]): .refused(.unsupported(query))
-            case .idle where observing: .changing(true)
-            case .refused where !observing: .idle
-            default: self
+            case .enabled(true) where !observing && source.isNotifying:
+                self = .changing(false)
+                return [{ $0.setNotifyValue(false, for: source) }]
+            case .idle where source.isNotifying: self = .enabled(owned: false)
+            case .idle where observing && source.properties.isDisjoint(with: [.notify, .indicate]): self = .refused(.unsupported(query))
+            case .idle where observing:
+                self = .changing(true)
+                return [{ $0.setNotifyValue(true, for: source) }]
+            case .refused where !observing: self = .idle
+            case .idle, .changing, .enabled, .refused: return []
             }
+            return []
         }
 
         func reported(_ notifying: Bool, failure: HostError?) -> Self {
@@ -143,23 +188,26 @@ final class BatteryService {
             reading?.remove(id)
         }
 
-        mutating func update(on device: CBPeripheral, requests: [UUID: BatteryConnection.Request]) {
+        mutating func update(requests: [UUID: BatteryConnection.Request], polling: Bool) -> [(CBPeripheral) -> Void] {
             switch (source, subscription) {
-            case (nil, _), (_, .changing): return
+            case (nil, _), (_, .changing): return []
             case (let source?, _):
-                let readers = Set(requests.values.compactMap { sample(for: $0) == nil ? $0.id : nil })
+                let readers = Set(
+                    requests.values.filter { request in
+                        let refresh = polling && request.state == .observing && (!isNotifying || latest?.value.failure != nil)
+                        return sample(for: request) == nil || refresh
+                    }.map(\.id))
+                let commands: [(CBPeripheral) -> Void]
                 switch reading {
-                case let pending? where !pending.isEmpty: reading?.formUnion(readers)
+                case let pending? where !pending.isEmpty:
+                    reading = pending.union(readers)
+                    commands = []
                 case nil where source.properties.contains(.read) && !readers.isEmpty:
                     reading = readers
-                    device.readValue(for: source)
-                default: break
+                    commands = [{ $0.readValue(for: source) }]
+                case .some, nil: commands = []
                 }
-                subscription = subscription.requested(requests.values.contains(where: \.wantsNotifications), for: source, query: query)
-                switch subscription {
-                case .changing(let enabled): device.setNotifyValue(enabled, for: source)
-                default: break
-                }
+                return commands + subscription.request(requests.values.contains(where: \.wantsNotifications), for: source, query: query)
             }
         }
 
@@ -210,18 +258,11 @@ final class BatteryService {
 
     private var query: HostQuery { .bluetoothBattery(peripheral, instance) }
 
-    var hasPresentation: Bool {
-        switch descriptor {
-        case .complete: true
-        default: false
-        }
-    }
+    var hasPresentation: Bool { descriptor.isComplete }
 
     var presentationID: BluetoothPeripheral.Battery.ID? {
-        switch descriptor {
-        case .complete(.success(let format)?) where format.namespace == 1 && format.description != 0:
-            .presentation(peripheral: peripheral, namespace: format.namespace, description: format.description)
-        default: nil
+        descriptor.presentation()?.success.flatMap { format in
+            format.namespace == 1 && format.description != 0 ? .presentation(peripheral: peripheral, namespace: format.namespace, description: format.description) : nil
         }
     }
 
@@ -258,16 +299,10 @@ final class BatteryService {
     }
 
     func discoverFormat(on device: CBPeripheral, error: (any Error)?) -> Bool {
-        switch descriptor {
-        case .discovering: descriptor = Descriptor(attribute(CBUUID(string: CBUUIDCharacteristicFormatString), in: level?.source?.descriptors, error: error))
-        default: return false
-        }
-        switch descriptor {
-        case .reading(let format):
-            device.readValue(for: format)
-            return false
-        default: return true
-        }
+        let found = attribute(CBUUID(string: CBUUIDCharacteristicFormatString), in: level?.source?.descriptors, error: error)
+        let result = descriptor.found(found)
+        result.read?(device)
+        return result.changed
     }
 
     func received(_ format: CBDescriptor, error: (any Error)?) -> Bool {
@@ -277,15 +312,10 @@ final class BatteryService {
 
     // --- [DELIVERY] --------------------------------------------------------------------
 
-    func update(on device: CBPeripheral, requests: [UUID: BatteryConnection.Request]) {
-        level?.update(on: device, requests: requests)
-        status?.update(on: device, requests: requests)
-        switch (descriptor, level?.source) {
-        case (.pending, let source?):
-            descriptor = .discovering
-            device.discoverDescriptors(for: source)
-        default: break
-        }
+    func update(on device: CBPeripheral, requests: [UUID: BatteryConnection.Request], polling: Bool = false) {
+        let reads = (level?.update(requests: requests, polling: polling) ?? []) + (status?.update(requests: requests, polling: polling) ?? [])
+        let commands = reads + descriptor.discover(level?.source)
+        commands.forEach { $0(device) }
     }
 
     func withdraw(_ id: UUID) {
@@ -318,11 +348,7 @@ final class BatteryService {
         let missing = failure ?? (discovered <= request.deadline && request.deadline <= .now ? HostError.timedOut(query) : nil)
         let reading = level?.sample(for: request)
         let power: Result<BluetoothPeripheral.Battery.Status, HostError>? = status?.sample(for: request)?.value ?? (status == nil ? nil : missing.map(Result.failure))
-        let presentation: Result<BluetoothPeripheral.Battery.PresentationFormat, HostError>? =
-            switch descriptor {
-            case .complete(let format): format
-            default: missing.map(Result.failure)
-            }
+        let presentation = descriptor.presentation(missing: missing)
         let recognized = presentationID.flatMap { identities[$0] == 1 ? $0 : nil }
         let id = identity ?? recognized ?? .service(UUID())
         identity = id
@@ -335,5 +361,34 @@ final class BatteryService {
         return BluetoothPeripheral.Battery(
             id: id, instance: instance, percentage: percentage, observedAt: reading?.observedAt ?? .now, position: position, presentation: presentation,
             notifications: level?.notifications(for: request, missing: missing), status: power, statusNotifications: status?.notifications(for: request, missing: missing))
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Collection<BluetoothPeripheral.Battery> {
+    var batteries: [BatteryLevel] {
+        let parts = map { BatteryLevel.Part($0.position ?? $0.status?.success?.position, isOnly: count == 1) }
+        let counts = Dictionary(grouping: parts, by: \.self)
+        return zip(self, parts).compactMap { battery, part in
+            let status = battery.status?.success
+            let unique = part.flatMap { counts[$0]?.count == 1 ? $0 : nil }
+            return battery.charge.flatMap { charge in
+                BatteryLevel(
+                    part: unique ?? .service(battery.id), level: Double(charge.percentage), isCharging: status?.isCharging, observedAt: charge.observedAt, status: .init(reportedLevel: status?.level))
+            }
+        }
+    }
+}
+
+extension BatteryLevel.Part {
+    init?(_ position: OpenEnum<BluetoothPeripheral.Battery.Position>?, isOnly: Bool) {
+        switch position {
+        case .known(.left)?: self = .left
+        case .known(.right)?: self = .right
+        case let position?: self = .position(position.rawValue)
+        case nil where isOnly: self = .single
+        case nil: return nil
+        }
     }
 }

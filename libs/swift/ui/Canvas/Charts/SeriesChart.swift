@@ -13,6 +13,26 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+@MainActor public struct ChartLayers {
+    private let underlay: AnyChartContent
+    private let overlay: AnyChartContent
+    private let backdrop: ((inout GraphicsContext, CGRect, ChartProxy) -> Void)?
+
+    public init(
+        @ChartContentBuilder underlay: () -> some ChartContent = { ChartContentBuilder.buildBlock() }, @ChartContentBuilder overlay: () -> some ChartContent = { ChartContentBuilder.buildBlock() },
+        backdrop: ((inout GraphicsContext, CGRect, ChartProxy) -> Void)? = nil
+    ) { (self.underlay, self.overlay, self.backdrop) = (AnyChartContent(erasing: underlay()), AnyChartContent(erasing: overlay()), backdrop) }
+
+    @ContentBuilder static func chart(_ layers: Self?, @ChartContentBuilder marks: () -> some ChartContent) -> some View {
+        let plot = Chart {
+            layers?.underlay
+            marks()
+            layers?.overlay
+        }
+        if let draw = layers?.backdrop { plot.chartPlotBackground(draw: draw) } else { plot }
+    }
+}
+
 @MemberwiseInit(.public) public struct SeriesChart<Position: Plottable & Sendable>: View where Position.PrimitivePlottable: Comparable & Hashable & Sendable {
     private struct Plot: Equatable {
         var frames: ChartPlotFrames?
@@ -70,6 +90,7 @@ public import SwiftUI
     @Init(.public, default: nil) private let series: LocalizedStringResource?
     @Init(.public, default: SeriesPlotStyle.line()) private let style: SeriesPlotStyle
     @Init(.public, default: []) private let guides: [ChartGuide<Position>]
+    @Init(.public, default: nil) private let layers: ChartLayers?
     @Init(.public, default: ChartScale<Position.PrimitivePlottable>()) private let positionScale: ChartScale<Position.PrimitivePlottable>
     @Init(.public, default: ChartScale<Double>()) private let valueScale: ChartScale<Double>
     @Init(.public, default: nil) private let positionDomain: ClosedRange<Position.PrimitivePlottable>?
@@ -95,7 +116,7 @@ public import SwiftUI
                 if plotted.positions.isEmpty {
                     empty
                 } else {
-                    let shown = style.lineOptions?.spacing == nil || plotted.origin == nil ? plotted : plotted.relative(to: lead?.key ?? plotted.origin)
+                    let shown = style.layout.line?.spacing == nil || plotted.origin == nil ? plotted : plotted.relative(to: lead?.key ?? plotted.origin)
                     let screen = shown.origin == plotted.origin ? axes : shown.axes(for: style, positions: positionScale, values: valueScale)
                     chart(of: shown, axes: screen)
                 }
@@ -112,8 +133,8 @@ public import SwiftUI
     }
 
     private func chart(of data: ChartData<Position>, axes: ChartAxes) -> some View {
-        let domain = data.offsetRange(of: positionDomain, along: style.positionAxis, on: axes.position)
-        let viewport = style.lineOptions?.spacing != nil && plot.origin == data.origin && plot.projection == axes.position.projection ? plot.visible : nil
+        let domain = data.offsetRange(of: positionDomain, along: style.layout.position, on: axes.position)
+        let viewport = style.layout.line?.spacing != nil && plot.origin == data.origin && plot.projection == axes.position.projection ? plot.visible : nil
         let visible = viewport.map { window in domain.map { window.clamped(to: $0) } ?? window } ?? domain
         let cached = picture?.input
         let reusable =
@@ -121,10 +142,10 @@ public import SwiftUI
             && cached?.data == data
         let (marks, bounds) = marks(of: data, on: axes, in: visible, size: plot.size, scale: displayScale, scrolling: true, reusing: reusable ? cached?.drawing.rows : nil)
         let readings = SeriesReadings(
-            data, positions: positions, values: values, style: style, domain: domain == nil ? nil : positionDomain, calendar: calendar, visible: plot.frames?.interval(on: style.positionAxis),
+            data, positions: positions, values: values, style: style, domain: domain == nil ? nil : positionDomain, calendar: calendar, visible: plot.frames?.interval(on: style.layout.position),
             direction: direction, rows: marks.rows)
         let margin = margin(within: bounds)
-        let drawable = axes.isLinear && isDrawable(marks.rows)
+        let drawable = layers == nil && axes.isLinear && isDrawable(marks.rows)
         let input: Input? =
             drawable && plot.bounds == bounds && plot.origin == data.origin
             ? plot.frame.map { frame in
@@ -136,8 +157,8 @@ public import SwiftUI
         let graph = ChartAudioGraph(data: data, positions: positions, values: values, style: style, axes: axes, ranges: ranges(in: bounds))
         let part: SeriesMarks<Position>.Part = current?.isPresented == true ? .captions : .drawn
         let move = movement(on: data)
-        let screen = presented(Chart { marks.content(part) }, of: data, axes: axes, within: bounds, onScroll: move)
-        let accessible = screen.accessibilityRepresentation { presented(Chart { marks.content(.printed) }, of: data, axes: axes, within: bounds).modifier(graph) }
+        let screen = presented(ChartLayers.chart(layers) { marks.content(part) }, of: data, axes: axes, within: bounds, onScroll: move)
+        let accessible = screen.accessibilityRepresentation { presented(ChartLayers.chart(layers) { marks.content(.printed) }, of: data, axes: axes, within: bounds).modifier(graph) }
         let inspected = accessible.chartInspection(
             readings, selection: selected,
             drawing: { proxy, frames in
@@ -160,9 +181,9 @@ public import SwiftUI
 
     private func picture(of data: ChartData<Position>, axes: ChartAxes) -> some View {
         let export = chartStyle.export ?? ChartStyle.Export()
-        let domain = data.offsetRange(of: positionDomain, along: style.positionAxis, on: axes.position)
+        let domain = data.offsetRange(of: positionDomain, along: style.layout.position, on: axes.position)
         let (marks, bounds) = marks(of: data, on: axes, in: domain, size: CGSize(width: export.width, height: export.height), scale: export.scale, scrolling: false)
-        return presented(Chart { marks }, of: data, axes: axes, within: bounds)
+        return presented(ChartLayers.chart(layers) { marks }, of: data, axes: axes, within: bounds)
     }
 
     private func marks(
@@ -193,7 +214,7 @@ public import SwiftUI
     ) -> some View {
         let range = ranges(in: bounds)
         let appearance = ChartAppearance(
-            for: data, positions: positions, values: values, positionAxis: style.positionAxis, positionTicks: axes.position.ticks(in: range.position), valueTicks: axes.value.ticks(in: range.value))
+            for: data, positions: positions, values: values, positionAxis: style.layout.position, positionTicks: axes.position.ticks(in: range.position), valueTicks: axes.value.ticks(in: range.value))
         return scrolling(domained(chart, of: data, axes: axes, within: bounds), over: data, within: bounds, onScroll: onScroll).modifier(appearance)
     }
 
@@ -201,14 +222,16 @@ public import SwiftUI
 
     private func margin(within bounds: ChartDomains.Bounds) -> CGFloat { bounds.length == nil && positionDomain == nil && valueDomain == nil ? chartStyle.marks.margin : 0 }
 
-    private func ranges(in bounds: ChartDomains.Bounds) -> (position: ClosedRange<Double>, value: ClosedRange<Double>) { style.positionAxis == .vertical ? (bounds.y, bounds.x) : (bounds.x, bounds.y) }
+    private func ranges(in bounds: ChartDomains.Bounds) -> (position: ClosedRange<Double>, value: ClosedRange<Double>) {
+        style.layout.position == .vertical ? (bounds.y, bounds.x) : (bounds.x, bounds.y)
+    }
 
     private func bounds(of data: ChartData<Position>, axes: ChartAxes, scrolling: Bool, bars: ClosedRange<Double>? = nil) -> ChartDomains.Bounds {
         let (position, value) = data.ranges(
             on: axes, style: style, positions: positions, values: values, positionDomain: positionDomain, valueDomain: valueDomain, guides: guides, bars: bars, limits: domains?.limits)
-        let spacing = scrolling ? style.lineOptions?.spacing : nil
+        let spacing = scrolling ? style.layout.line?.spacing : nil
         let length = spacing.flatMap { data.scrollLength(in: position, on: axes.position, spacing: $0, width: plot.size.width, limit: chartStyle.maximumScrollWidth) }
-        let isLevel = style.positionAxis == .vertical
+        let isLevel = style.layout.position == .vertical
         let leading = length.map { _ in leading(on: data, within: position) }
         return ChartDomains.Bounds(x: isLevel ? value : position, y: isLevel ? position : value, length: length, leading: leading)
     }
@@ -216,7 +239,7 @@ public import SwiftUI
     @ContentBuilder private func domained(_ chart: some View, of data: ChartData<Position>, axes: ChartAxes, within bounds: ChartDomains.Bounds) -> some View {
         let domains = ranges(in: bounds)
         let range = PlotDimensionScaleRange.plotDimension(padding: margin(within: bounds) / 2)
-        let isInferred = style.usesNativeStack && valueDomain == nil
+        let isInferred = style.layout.usesNativeStack && valueDomain == nil
         let levels = leveled(chart, within: isInferred ? nil : domains.value, over: range, type: axes.value.type)
         let plot = positioned(levels, of: data, within: domains.position, over: range, type: axes.position.type)
         switch (positionDomain, valueDomain) {
@@ -226,7 +249,7 @@ public import SwiftUI
     }
 
     @ContentBuilder private func leveled(_ chart: some View, within domain: ClosedRange<Double>?, over range: PlotDimensionScaleRange, type: ScaleType) -> some View {
-        switch (style.positionAxis, domain) {
+        switch (style.layout.position, domain) {
         case (.horizontal, let domain?): chart.chartYScale(domain: domain, range: range, type: type)
         case (.vertical, let domain?): chart.chartXScale(domain: domain, range: range, type: type)
         case (.horizontal, nil): chart.chartYScale(range: range, type: type)
@@ -235,7 +258,7 @@ public import SwiftUI
     }
 
     @ContentBuilder private func positioned(_ chart: some View, of data: ChartData<Position>, within domain: ClosedRange<Double>, over range: PlotDimensionScaleRange, type: ScaleType) -> some View {
-        switch (style.positionAxis, ChartData<Position>.isCategorical, ChartData<Position>.isDated) {
+        switch (style.layout.position, ChartData<Position>.isCategorical, ChartData<Position>.isDated) {
         case (.vertical, false, _): chart.chartYScale(domain: data.supplied.indices.reversed().map(ChartBand.init), range: range)
         case (.vertical, true, _): chart.chartYScale(domain: Array(data.supplied.reversed()), range: range)
         case (.horizontal, true, _): chart.chartXScale(domain: data.supplied.elements, range: range)
@@ -249,7 +272,7 @@ public import SwiftUI
 
     private func isDrawable(_ rows: SeriesMarks<Position>.Slice) -> Bool {
         switch style {
-        case .bars: !style.usesNativeStack
+        case .bars: !style.layout.usesNativeStack
         case .points: rows.points.count > max(0, chartStyle.marks.maximumVisibleMarks ?? chartStyle.marks.defaultMarkBudget)
         case .line: data.isOrdered
         }
@@ -275,7 +298,7 @@ public import SwiftUI
     private func present(_ result: Result<Void, RenderingError>?, of id: UUID) {
         let presented = result?.success != nil
         switch picture {
-        case let current? where current.id == id && current.isPresented != presented: withTransaction(Transaction(animation: nil)) { picture?.isPresented = presented }
+        case let current? where current.id == id && current.isPresented != presented: withTransaction(\.animation, nil) { picture?.isPresented = presented }
         default: ()
         }
     }
@@ -298,7 +321,7 @@ public import SwiftUI
     }
 
     private func frame(of data: ChartData<Position>, in frames: ChartPlotFrames, on proxy: ChartProxy) -> ChartFrame? {
-        let (axis, shown) = (style.positionAxis, frames.visible)
+        let (axis, shown) = (style.layout.position, frames.visible)
         let (across, up) = ([shown.minX, shown.maxX], [shown.maxY, shown.minY])
         let isBanded = data.isBanded(on: axis)
         let band = isBanded ? data.supplied.first.flatMap { key in data.band(for: key, on: axis, direction: direction, in: proxy) } : nil
@@ -314,9 +337,11 @@ public import SwiftUI
             case .some, nil: return nil
             }
         }
-        let positions = scale(axis == .vertical ? up : across, place)
-        let values = scale(axis == .vertical ? across : up) { point in proxy.value(at: point, on: axis == .vertical ? .horizontal : .vertical, as: Double.self) }
-        return positions.flatMap { positions in values.map { values in axis == .vertical ? ChartFrame(across: values, up: positions) : ChartFrame(across: positions, up: values) } }
+        let (location, magnitude) = axis.oriented(across, up)
+        let positions = scale(location, place)
+        let values = scale(magnitude) { point in proxy.value(at: point, on: axis.dimensions.cross, as: Double.self) }
+        let (x, y) = axis.oriented(positions, values)
+        return x.flatMap { x in y.map { ChartFrame(across: x, up: $0) } }
     }
 
     private func surface(
@@ -406,7 +431,7 @@ public struct SeriesReadings<Position: Plottable & Sendable>: ChartReadings, Sen
         calendar: Calendar = .autoupdatingCurrent
     ) {
         let (plotted, axes) = data.projected(for: style, positions: positionScale, values: valueScale, within: positionDomain)
-        let domain = plotted.offsetRange(of: positionDomain, along: style.positionAxis, on: axes.position)
+        let domain = plotted.offsetRange(of: positionDomain, along: style.layout.position, on: axes.position)
         self.init(plotted, positions: positions, values: values, style: style, domain: domain == nil ? nil : positionDomain, calendar: calendar)
     }
 
@@ -415,7 +440,7 @@ public struct SeriesReadings<Position: Plottable & Sendable>: ChartReadings, Sen
         visible: ClosedRange<CGFloat>? = nil, direction: LayoutDirection = .leftToRight, rows: SeriesMarks<Position>.Slice? = nil
     ) {
         (self.data, dimensions, self.style, self.calendar) = (data, (positions, values), style, calendar)
-        let ordered = style.positionAxis == .vertical ? data.supplied : data.positions
+        let ordered = style.layout.position == .vertical ? data.supplied : data.positions
         self.positions =
             domain.map { range in
                 let first = ordered.partitioningIndex { $0 >= range.lowerBound }
@@ -425,10 +450,10 @@ public struct SeriesReadings<Position: Plottable & Sendable>: ChartReadings, Sen
         (self.visible, self.direction, segments) = (visible, direction, rows?.segments ?? [:])
     }
 
-    public var axes: Axis.Set { style.positionAxis == .vertical ? .vertical : .horizontal }
+    public var axes: Axis.Set { style.layout.position.dimensions.axes }
 
     public func position(at point: CGPoint, in proxy: ChartProxy) -> Position.PrimitivePlottable? {
-        let axis = style.positionAxis
+        let axis = style.layout.position
         let along = axis == .vertical ? point.y : point.x
         func hit(_ key: Position.PrimitivePlottable) -> Position.PrimitivePlottable? {
             data.interval(of: key, on: axis, in: proxy)?.contains(along) == true && coordinate(of: key, in: proxy) != nil ? key : nil
@@ -441,10 +466,10 @@ public struct SeriesReadings<Position: Plottable & Sendable>: ChartReadings, Sen
     }
 
     public func coordinate(of position: Position.PrimitivePlottable, in proxy: ChartProxy) -> CGFloat? {
-        let axis = style.positionAxis
+        let axis = style.layout.position
         let window: ClosedRange<CGFloat> = visible ?? -CGFloat.infinity...CGFloat.infinity
         func extent(of key: Position.PrimitivePlottable) -> ClosedRange<CGFloat>? {
-            let bars = style.usesNativeStack ? nil : segments[key]
+            let bars = style.layout.usesNativeStack ? nil : segments[key]
             switch bars {
             case let bars?:
                 let spans = bars.compactMap { bar in data.interval(of: bar, on: axis, direction: direction, in: proxy) }.filter { window.overlaps($0) }

@@ -5,12 +5,6 @@ internal import Encoding
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct WindowHistory: Hashable, Codable, Sendable {
-    private enum CodingKeys: String, CodingKey {
-        case initialFrame, initialBounds, depth, appliedFrame
-        case undoFrames = "undoStack"
-        case redoFrames = "redoStack"
-    }
-
     public let initialFrame: CGRect
     public let initialBounds: CGRect
     public let depth: Int
@@ -21,7 +15,6 @@ public struct WindowHistory: Hashable, Codable, Sendable {
     public var undoStack: [CGRect] { Array(undoFrames) }
     public var redoStack: [CGRect] { Array(redoFrames) }
     public var undoFrame: CGRect? { undoFrames.last }
-    public var redoFrame: CGRect? { redoFrames.last }
 
     public init(from frame: CGRect, in bounds: CGRect, depth: Int = 128) { (initialFrame, initialBounds, self.depth, appliedFrame) = (frame, bounds, max(0, depth), frame) }
 
@@ -43,13 +36,9 @@ public struct WindowHistory: Hashable, Codable, Sendable {
     public mutating func record(_ frame: CGRect, after previous: CGRect? = nil) {
         let departed = previous ?? appliedFrame
         appliedFrame = frame
-        switch frame {
-        case departed: return
-        case _ where depth == 0: return
-        default:
-            redoFrames.removeAll(keepingCapacity: true)
-            undoFrames.push(departed, depth: depth)
-        }
+        let records = frame != departed && depth > 0
+        redoFrames = records ? [] : redoFrames
+        undoFrames = records ? undoFrames.pushing(departed, depth: depth) : undoFrames
     }
 
     public mutating func undo() -> CGRect? { redoFrames.step(to: undoFrames.popLast(), current: &appliedFrame, depth: depth) }
@@ -61,14 +50,15 @@ public struct WindowHistory: Hashable, Codable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Deque<CGRect> {
-    fileprivate mutating func push(_ frame: CGRect, depth: Int) {
+    fileprivate consuming func pushing(_ frame: CGRect, depth: Int) -> Self {
         removeFirst(Swift.max(0, count + 1 - depth))
         append(frame)
+        return self
     }
 
     fileprivate mutating func step(to next: CGRect?, current: inout CGRect, depth: Int) -> CGRect? {
         next.map { frame in
-            push(exchange(&current, with: frame), depth: depth)
+            self = pushing(exchange(&current, with: frame), depth: depth)
             return frame
         }
     }

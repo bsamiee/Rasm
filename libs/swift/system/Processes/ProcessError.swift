@@ -27,7 +27,7 @@ public import System
     public init(classifying error: any Error) {
         self =
             switch error {
-            case is CancellationError: .cancelled
+            case _ where error.isCancellation: .cancelled
             case let value as SubprocessError: .subprocess(value)
             case let value as CodingError: .coding(value)
             case let value as FileError: .file(value)

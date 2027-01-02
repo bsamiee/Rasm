@@ -32,7 +32,7 @@ internal import Foundation
     var onChange: (@MainActor () -> Void)?
     private var shown: Display?
     private var damage = Damage()
-    private var scheduled: (request: Request, work: Work.ID?)?
+    private var scheduled: (request: Request, pending: Work.ID?)?
     private var cache = BoundedCache<Request, SourceRendering>()
     private var parsed: (provider: CodeHighlighter.ID, blocks: [MarkdownBlock: SourceRendering])?
     private var worker: Worker<Work>?
@@ -53,36 +53,43 @@ internal import Foundation
         cache.capacity = behavior.highlightCacheCapacity
         let next = mode.provider.map { provider in Request(version: document.version, provider: provider) }
         let isKept = next.map { next in shown?.request.provider == next.provider && shown?.request.version.isSameLineage(as: next.version) == true } ?? false
-        (isKept ? nil : shown).map { _ in publish(nil) }
         parsed = parsed?.provider == mode.provider ? parsed : nil
+        let display = isKept ? shown : nil
         switch (isParked, next) {
-        case (true, _), (_, nil): scheduled = nil
-        case (false, scheduled?.request): ()
+        case (true, _), (_, nil):
+            scheduled = nil
+            publish(display)
+        case (false, scheduled?.request): return
         case (false, let request?):
-            let held = cache[request]
-            let work = held == nil ? Work(request: request, source: document.text, mode: mode) : nil
-            scheduled = (request, work?.id)
-            held.map { highlight in publish(Display(highlight: highlight, request: request)) }
-            work.map(schedule)
+            switch cache[request] {
+            case let held?:
+                scheduled = (request, nil)
+                publish(Display(highlight: held, request: request))
+            case nil:
+                let work = Work(request: request, source: document.text, mode: mode)
+                scheduled = (request, work.id)
+                publish(display)
+                let active = worker ?? Worker(name: String(reflecting: Self.self), bufferingPolicy: .bufferingNewest(1)) { [weak self] work in await self?.render(work) }
+                worker = active
+                active.yield(work)
+            }
         }
     }
 
-    private func schedule(_ work: Work) {
-        let active = worker ?? Worker(name: "Editor highlighting", bufferingPolicy: .bufferingNewest(1)) { [weak self] work in await self?.render(work) }
-        worker = active
-        active.yield(work)
-    }
-
     private func render(_ work: Work) async {
-        let outcome = scheduled?.work == work.id ? await highlight(work) : nil
-        switch outcome {
-        case (let highlight, let blocks)? where scheduled?.work == work.id:
-            scheduled?.work = nil
-            parsed = blocks.map { blocks in (work.request.provider, blocks) }
-            cache[work.request] = highlight
-            publish(highlight.map { highlight in Display(highlight: highlight, request: work.request) })
-            onChange?()
-        case .some, nil: ()
+        switch scheduled?.pending {
+        case work.id?:
+            let (highlight, blocks) = await self.highlight(work)
+            switch scheduled?.pending {
+            case work.id?:
+                scheduled = (work.request, nil)
+                parsed = blocks.map { (work.request.provider, $0) }
+                cache[work.request] = highlight
+                publish(highlight.map { Display(highlight: $0, request: work.request) })
+                onChange?()
+            default: return
+            }
+        default: return
         }
     }
 

@@ -170,12 +170,63 @@ const watch = Effect.fnUntraced(function* ({ client, peer }: Pick<Connected, 'cl
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe('AutomationRpcs', () => {
-    const responses = messages.responses.map(({ method, result }) => {
+    const reference = { session: SESSION, slot: 0 };
+    const marker = { _tag: 'textMarker', bytes: 'AQI=' };
+    const range = { _tag: 'textMarkerRange', start: 'AA==', end: 'AQ==' };
+    const parameter = {
+        _tag: 'list',
+        values: [
+            { _tag: 'scalar', value: false },
+            marker,
+            range,
+            {
+                _tag: 'list',
+                values: [
+                    { _tag: 'element', ref: reference },
+                    { _tag: 'element', ref: 7 },
+                ],
+            },
+        ],
+    };
+    const source = { _tag: 'windows', numbers: [101] };
+    const presentation = { hides: true, hidesOthers: false, isForPrinting: false, promptsUserIfNeeded: true, addsToRecentItems: false, requiresUniversalLinks: true, restoresState: false };
+    const stylus = { pointingDevice: 'eraser', deviceID: 1, pointingDeviceID: 2, tabletID: 3, systemTabletID: 4, vendorID: 5, vendorPointingDeviceType: 6, pointingDeviceSerialNumber: 7, uniqueID: 8 };
+    const steps = [
+        { _tag: 'pointer', pointer: { at: [11, 22], pressure: 0.5, tilt: [-1, 1], rotation: 40, tangentialPressure: -0.5, absoluteZ: 7 }, path: [{ at: [13, 24], rotation: 0 }], stylus, count: 2, button: 'none', modifiers: [] },
+        { _tag: 'pointer', pointer: [13, 24], by: [0, 0, -2], modifiers: [] },
+        { _tag: 'press', at: 7, action: 'AXRaise' },
+    ];
+    const requests = [
+        ...messages.requests,
+        { method: 'launch', params: { url: APP.url, documents: [], arguments: [], environment: {}, new: false, openParameters: {}, presentation, within: 0 } },
+        { method: 'act', params: { instance: INSTANCE_42, steps, observe: ['foreground'], record: { source, keyFrameLimit: 2, maxFrameRate: 29.97 } } },
+        { method: 'capture', params: { instance: INSTANCE_42, source, mode: { _tag: 'recording', keyFrameLimit: 2, duration: 500, maxFrameRate: 24 } } },
+        { method: 'capture', params: { instance: INSTANCE_42, source, mode: { _tag: 'still', annotations: [], names: true, labelPolicy: { maxWords: 3 } } } },
+        { method: 'query', params: { instance: INSTANCE_42, query: { matching: { subrole: 'AXDialog', attributes: { AXModal: true, AXTitle: 'Save' } } } } },
+        { method: 'query', params: { instance: INSTANCE_42, query: { parameterized: { _tag: 'attribute', name: 'AXTextOperation', parameter } } } },
+    ];
+    const color = { _tag: 'color', value: { kCGColorSpace: 15, kCGColorContentHeadroom: 1, kCGColorComponents: [1, 0.5, 0.25, 1] } };
+    const path = { _tag: 'path', elements: [{ move: { _0: [1, 2] } }, { line: { _0: [3, 4] } }, { quadratic: { control: [5, 6], end: [7, 8] } }, { cubic: { first: [9, 10], second: [11, 12], end: [13, 14] } }, { close: {} }] };
+    const observation = { _tag: 'value', value: { _tag: 'list', values: [color, path, marker, range] } };
+    const spaces = [{ id: '5', shown: true, name: 'Desktop', owners: [42], level: -1, compatibilityID: 17 }];
+    const windows = [
+        {
+            number: 101,
+            frame: [
+                [10, 20],
+                [300, 400],
+            ],
+            onScreen: true,
+            presented: true,
+            spaces,
+        },
+    ];
+    const responses = [...messages.responses, { method: 'query', result: { matches: [], visited: 1, limits: [], parameterized: { reference, observation } } }, { method: 'watch', result: { ...WATCHED, state: { ...RUNNING, windows } } }].map(({ method, result }) => {
         const { successSchema } = Option.getOrThrow(Option.fromUndefinedOr(AutomationRpcs.requests.get(method)));
         return { method, result, schema: RpcSchema.isStreamSchema(successSchema) ? successSchema.success : successSchema };
     });
 
-    it.each(messages.requests)('writes a $method request as the server reads it', ({ method, params }) => {
+    it.each(requests)('writes a $method request as the server reads it', ({ method, params }) => {
         const rpc = AutomationRpcs.requests.get(method);
         assertDefined(rpc);
         assert.deepStrictEqual<unknown>(rewritten(rpc.payloadSchema, params), params);

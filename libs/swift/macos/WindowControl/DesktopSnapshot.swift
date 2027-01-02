@@ -4,7 +4,7 @@ public import Desktop
 public import Foundation
 internal import Processes
 public import Tagged
-internal import WindowServer
+public import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -31,7 +31,7 @@ public struct WindowSnapshot: Editable, Identifiable, Hashable, Codable, Sendabl
     public internal(set) var mruRank = 0
     public internal(set) var stackingOrder = Int.max
     public internal(set) var creationRank = 0
-    public internal(set) var tabGroupID: String?
+    public internal(set) var tabGroupID: WindowIdentity.TabGroupID?
     var process: ProcessInstance?
     var ownerConnection: Int32?
     public internal(set) var documentURL: URL?
@@ -79,7 +79,7 @@ public struct DesktopSnapshot: Codable, Equatable, Sendable {
     public let windows: [WindowSnapshot]
     public let focusedWindowID: WindowSnapshot.ID?
     public let zones: ZoneStore
-    public let stashed: [StashedWindow<WindowSnapshot.ID>]
+    public let edgeHidden: [EdgeHiddenWindow<WindowSnapshot.ID>]
     public let workspaces: [WorkspaceSnapshot]
     public let workspaceLayouts: [WorkspaceLayoutSnapshot]
     public let activeWorkspace: LogicalWorkspaceKey?
@@ -94,28 +94,13 @@ extension DesktopSnapshot {
     init(_ state: DesktopState) {
         let windows = state.orderedWindows
         let members = Dictionary(grouping: windows, by: { window in state.workspaceKey(for: window) })
-        let workspaces = state.workspaceKeys.sorted { lhs, rhs in
-            (lhs.surface.displayUUID.uuidString, lhs.surface.spaceID, lhs.slot) < (rhs.surface.displayUUID.uuidString, rhs.surface.spaceID, rhs.slot)
-        }.map { key in WorkspaceSnapshot(id: key, mode: state.layoutMode(for: key), windowIDs: members[key, default: []].map(\.id), isVisible: state.isWorkspaceVisible(key)) }
+        let workspaces = state.workspaceKeys.sorted { lhs, rhs in (lhs.surface.displayUUID, lhs.surface.spaceID, lhs.slot) < (rhs.surface.displayUUID, rhs.surface.spaceID, rhs.slot) }.map { key in
+            WorkspaceSnapshot(id: key, mode: state.layoutMode(for: key), windowIDs: members[key, default: []].map(\.id), isVisible: state.isWorkspaceVisible(key))
+        }
         self.init(
             displays: state.displays, activeDisplayID: state.activeDisplayID, activeSpaceID: state.activeSpaceID, windows: windows, focusedWindowID: state.focusedWindowID, zones: state.zones,
-            stashed: state.stash.sorted { lhs, rhs in lhs.id < rhs.id }, workspaces: workspaces,
+            edgeHidden: state.edgeHidden.sorted { lhs, rhs in lhs.id < rhs.id }, workspaces: workspaces,
             workspaceLayouts: state.workspaceLayouts.values.sorted { lhs, rhs in (lhs.name, lhs.id) < (rhs.name, rhs.id) }, activeWorkspace: state.activeWorkspace,
-            placement: state.pendingWorkspacePlacement?.progress, projectedWindowIDs: state.projectedWindowIDs(in: members), mode: Mode(state.interactionMode))
-    }
-}
-
-extension DesktopSnapshot.Mode {
-    fileprivate init(_ mode: InteractionMode) {
-        self =
-            switch mode {
-            case .idle: .idle
-            case .radial: .radial
-            case .dragging: .dragging
-            case .switcher: .switcher
-            case .zoneEditing: .zoneEditing
-            case .capturingWorkspace: .capturingWorkspace
-            case .swiping: .swiping
-            }
+            placement: state.pendingWorkspacePlacement?.progress, projectedWindowIDs: state.projectedWindowIDs(in: members), mode: state.interactionMode.kind)
     }
 }

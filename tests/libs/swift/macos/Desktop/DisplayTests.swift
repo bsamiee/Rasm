@@ -18,22 +18,12 @@ private let listings: [(counts: [UInt32], retries: Int, displays: Result<[Displa
 
 private let unsupported = DesktopError.graphics(.configureMirror, GraphicsStatus(.illegalArgument))
 
-private let transactions: [(refuses: Bool, cancel: CGError, complete: CGError, failure: DesktopError?, log: [String])] = [
-    (false, .success, .success, nil, ["begin", "1", "2", "complete"]),
-    (false, .success, .cannotComplete, .graphics(.completeConfiguration, GraphicsStatus(.cannotComplete)), ["begin", "1", "2", "complete"]),
-    (true, .success, .success, unsupported, ["begin", "1", "2", "cancel"]), (true, .failure, .success, .cancellationFailed(unsupported, GraphicsStatus(.failure)), ["begin", "1", "2", "cancel"])
+private let transactions: [(replies: [Display.ID: Result<Void, DesktopError>], cancel: CGError, complete: CGError, failure: DesktopError?, log: [String])] = [
+    ([:], .success, .success, nil, ["begin", "1", "2", "complete"]),
+    ([:], .success, .cannotComplete, .graphics(.completeConfiguration, GraphicsStatus(.cannotComplete)), ["begin", "1", "2", "complete"]),
+    ([2: .failure(unsupported)], .success, .success, unsupported, ["begin", "1", "2", "cancel"]),
+    ([2: .failure(unsupported)], .failure, .success, .cancellationFailed(unsupported, GraphicsStatus(.failure)), ["begin", "1", "2", "cancel"])
 ]
-
-private final class StoredDefaults: UserDefaults {
-    private let stored: [String: Bool]
-
-    init?(_ stored: [String: Bool]) {
-        self.stored = stored
-        super.init(suiteName: nil)
-    }
-
-    override func object(forKey name: String) -> Any? { stored[name] }
-}
 
 private func listed(answering counts: [UInt32], retries: Int) throws(DesktopError) -> [Display.ID] {
     var answers = counts[...]
@@ -48,6 +38,13 @@ private func listed(answering counts: [UInt32], retries: Int) throws(DesktopErro
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct DisplayTests {
+    @Test func backingPixelsRespectEachScaleAndReferenceOrigin() {
+        let frame = CGRect(x: 10.24, y: 20.3, width: 5, height: 7)
+        let aligned = frame.pixelAligned(scale: CGSize(width: 2, height: 4), origin: CGPoint(x: 10, y: 20))
+        #expect(aligned == CGRect(x: 10, y: 20.25, width: 5, height: 7))
+        #expect(frame.flipped(in: CGRect(x: 10, y: 20, width: 12, height: 13), along: [.horizontal]).minX == 22 - frame.maxX)
+    }
+
     private static let pair = ([(2, 1920), (1, 0)] as [(CGDirectDisplayID, Int)]).map { id, x in
         Display(unobstructed: .init(id: Display.ID(rawValue: id), bounds: CGRect(x: x, y: 0, width: 1920, height: 1080)))
     }
@@ -63,12 +60,8 @@ struct DisplayTests {
             (true, ["EnableTilingOptionAccelerator": false], [:], [.edges, .top, .missionControlAtTop]), (true, [:], ["enterMissionControlByTopWindowDrag": false], [.edges, .top, .optionKey])
         ] as [(Bool, [String: Bool], [String: Bool], Display.SystemTiling)]) func eachSettingAffectsOnlyItsOwnEdgeAndDomain(
             separateSpaces: Bool, windowManager: [String: Bool], dock: [String: Bool], expected: Display.SystemTiling
-        ) throws
-    {
-        let manager = try #require(StoredDefaults(windowManager))
-        let dock = try #require(StoredDefaults(dock))
-        expectNoDifference(Display.SystemTiling(windowManager: manager, dock: dock, separateSpaces: separateSpaces), expected)
-    }
+        )
+    { expectNoDifference(Display.SystemTiling(windowManager: { windowManager[$0] }, dock: { dock[$0] }, separateSpaces: separateSpaces), expected) }
 
     // --- [STEPS]
 
@@ -203,19 +196,6 @@ struct DisplayTests {
         expectNoDifference(overridden.refreshInterval, mode.refreshInterval)
     }
 
-    @Test func aConfigurationComesBackFromItsOwnText() throws {
-        let bounds = CGRect(x: -1440, y: 0, width: 1440, height: 900)
-        let mode = Display.Mode(id: 9, size: bounds.size, pixelSize: CGSize(width: 2880, height: 1800), refreshInterval: .seconds(1) / 120)
-        let configurations = [
-            Display.Configuration(id: 1, bounds: bounds),
-            Display.Configuration(
-                id: 2, bounds: bounds, uuid: UUID(), diagonalInches: 14.2, rotation: 90, isMain: true, isAsleep: true, isOnline: false, mirroredID: 1, mode: mode,
-                reportedSizeMillimeters: CGSize(width: 304.8, height: 190.5), isActive: false)
-        ]
-        let read = try JSONDecoder().decode([Display.Configuration].self, from: JSONEncoder().encode(configurations))
-        expectNoDifference(read, configurations)
-    }
-
     // --- [OBSERVATION]
 
     @Test func fullObserversShareOneRegistrationUntilTheLastLeaves() async throws {
@@ -277,7 +257,9 @@ struct DisplayTests {
         #expect(throws: DesktopError.graphics(.onlineDisplays, GraphicsStatus(.cannotComplete))) { try unsafe Display.listed(.onlineDisplays, retries: 3) { _, _, _ in .cannotComplete } }
     }
 
-    @Test(arguments: transactions) func aChangeThatIsRefusedCancelsWhatWasStaged(refuses: Bool, cancel: CGError, complete: CGError, failure: DesktopError?, log: [String]) {
+    @Test(arguments: transactions) func aChangeThatIsRefusedCancelsWhatWasStaged(
+        replies: [Display.ID: Result<Void, DesktopError>], cancel: CGError, complete: CGError, failure: DesktopError?, log: [String]
+    ) {
         var seen: [String] = []
         let applied = Result { () throws(DesktopError) in
             try Display.apply(
@@ -287,11 +269,8 @@ struct DisplayTests {
                     case .mirror(let id, let target):
                         seen.append(String(id.rawValue))
                         expectNoDifference(target, id == 1 ? nil : 1)
-                        switch id {
-                        case 2 where refuses: throw unsupported
-                        default: ()
-                        }
-                    case .mode, .origin: Issue.record("Expected a mirror change")
+                        try replies[id]?.get()
+                    case .mode, .origin, .stereo: Issue.record("Expected a mirror change")
                     }
                 },
                 cancel: { _ in

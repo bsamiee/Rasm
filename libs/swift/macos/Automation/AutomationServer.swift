@@ -7,7 +7,7 @@ internal import Concurrency
 internal import Darwin
 internal import Desktop
 internal import Encoding
-internal import Foundation
+public import Foundation
 internal import Host
 internal import Hosting
 public import JSONRPC
@@ -17,6 +17,7 @@ internal import Processes
 internal import Search
 internal import ServiceLifecycle
 internal import System
+internal import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -27,7 +28,7 @@ private struct ServerClaim: Codable, Sendable {
     let server: String
     let scope: String
 
-    static func declared(by installation: Installation) throws(ApplicationError) -> Self? { try installation.infoPlistValue(Self.self, forKey: "AutomationServerClaim") }
+    static func declared(by installation: Installation, under key: String) throws(ApplicationError) -> Self? { try installation.infoPlistValue(Self.self, forKey: key) }
 
     func covers(_ bundleIdentifier: String?) -> Bool { bundleIdentifier.map { identifier in prefixes.contains(where: identifier.hasPrefix) } ?? false }
 }
@@ -35,20 +36,21 @@ private struct ServerClaim: Codable, Sendable {
 struct ClaimedInstallation: Encodable, Sendable {
     private enum CodingKeys: CodingKey { case claim }
 
+    static let readMetadata: @Sendable (Installation, Bool) async throws(ApplicationError) -> Installation.Metadata = { installation, includesAppIntents async throws(ApplicationError) in
+        try await installation.metadata(includingAppIntents: includesAppIntents)
+    }
+
     let metadata: Installation.Metadata
     private let claim: ServerClaim?
     private let refresh: UInt64?
 
     init(
-        _ installation: Installation, includingAppIntents: Bool = false, refresh: UInt64? = nil, read: (@Sendable (Installation, Bool) async throws(ApplicationError) -> Installation.Metadata)? = nil
+        _ installation: Installation, includingAppIntents: Bool = false, claimedUnder key: String = AutomationServer.Configuration().claimKey, refresh: UInt64? = nil,
+        read: @Sendable (Installation, Bool) async throws(ApplicationError) -> Installation.Metadata = Self.readMetadata
     ) async throws(ApplicationError) {
-        claim = try ServerClaim.declared(by: installation)
+        claim = try ServerClaim.declared(by: installation, under: key)
         self.refresh = refresh
-        metadata =
-            switch read {
-            case let read?: try await read(installation, includingAppIntents)
-            case nil: try await installation.metadata(includingAppIntents: includingAppIntents)
-            }
+        metadata = try await read(installation, includingAppIntents)
     }
 
     private var isComplete: Bool { metadata.scriptable.failure == nil && metadata.quarantine.failure == nil }
@@ -60,14 +62,14 @@ struct ClaimedInstallation: Encodable, Sendable {
     }
 
     static func summaries(
-        _ listing: Installation.Listing, defaultURL: URL? = nil, reusing previous: [URL: Self] = [:],
-        read: (@Sendable (Installation, Bool) async throws(ApplicationError) -> Installation.Metadata)? = nil
+        _ listing: Installation.Listing, defaultURL: URL? = nil, claimedUnder key: String = AutomationServer.Configuration().claimKey, reusing previous: [URL: Self] = [:],
+        read: @escaping @Sendable (Installation, Bool) async throws(ApplicationError) -> Installation.Metadata = Self.readMetadata
     ) async throws(ApplicationError) -> ClaimedListing {
         let refreshes = listing.refreshes
         let reads: [Result<Self, ApplicationError>] = await listing.installations.concurrentMap(
             reusing: { installation in
                 previous[installation.url].flatMap { row in row.isComplete && row.refresh == refreshes[installation.url] && row.metadata.installation == installation ? .success(row) : nil }
-            }, { installation in await Result { () async throws(ApplicationError) in try await Self(installation, refresh: refreshes[installation.url], read: read) } })
+            }, { installation in await Result { () async throws(ApplicationError) in try await Self(installation, claimedUnder: key, refresh: refreshes[installation.url], read: read) } })
         try ApplicationError.checkCancellation()
         let installations = reads.compactMap(\.success)
         let preferred = defaultURL.flatMap { url in installations.contains { $0.metadata.installation.url == url } ? url : nil }
@@ -97,15 +99,19 @@ enum AutomationRequest: Decodable, Sendable {
         let instance: ProcessInstance?
     }
 
-    struct Milliseconds: Decodable, Sendable {
-        let duration: Duration
-
-        init(from decoder: any Decoder) throws(any Error) { duration = .milliseconds(try decoder.decode(within: Double.leastNonzeroMagnitude...(Duration.seconds(Int64.max) / .milliseconds(1)))) }
+    struct LaunchPresentation: Decodable, Sendable {
+        let hides: Bool?
+        let hidesOthers: Bool?
+        let isForPrinting: Bool?
+        let promptsUserIfNeeded: Bool?
+        let addsToRecentItems: Bool?
+        let requiresUniversalLinks: Bool?
+        let restoresState: Bool?
     }
 
     @TaggedDecodable enum CaptureMode: Sendable {
         case still(annotations: [Capture.Annotation], text: Bool?, names: Bool?, annotationStyle: Capture.AnnotationStyle?, labelPolicy: GeneratedLabel.Policy?)
-        case recording(keyFrameLimit: PositiveInteger, duration: AutomationRequest.Milliseconds, movie: URL?, showsCursor: Bool?, showMouseClicks: Bool?)
+        case recording(keyFrameLimit: PositiveInteger, duration: Milliseconds, movie: URL?, showsCursor: Bool?, showMouseClicks: Bool?, maxFrameRate: Double?)
     }
 
     case subscribe
@@ -121,7 +127,7 @@ enum AutomationRequest: Decodable, Sendable {
 
     case launch(
         url: URL, documents: [URL], arguments: [String], environment: [String: String], new: Bool, openParameters: [String: AppleEventValue], instance: ProcessInstance?, activate: Bool?,
-        within: Milliseconds?)
+        within: Milliseconds?, presentation: LaunchPresentation?)
 
     case act(instance: ProcessInstance, steps: [ActionStep], record: Recording.Options?, observe: Set<ActionPolicy.Observation>?, through: InputRoute.Kind?, batch: ActionPolicy.Batch?)
     case activate(instance: ProcessInstance)
@@ -131,7 +137,7 @@ enum AutomationRequest: Decodable, Sendable {
     case capture(instance: ProcessInstance, source: Capture.Source, longestSide: PositiveInteger?, mode: CaptureMode)
     case screen(longestSide: PositiveInteger?)
     case scale(image: Data, longestSide: PositiveInteger)
-    case diagnostics(application: Application?, folders: [LogLine.Folder], since: Milliseconds?, limit: UInt, find: String?)
+    case diagnostics(application: Application?, folders: [FileLogLine.Folder], since: Milliseconds?, limit: UInt, find: String?)
 }
 
 extension AutomationRequest {
@@ -149,9 +155,10 @@ extension AutomationRequest {
             _ process: ProcessInstance, retaining: Bool = false, _ value: (ApplicationSession) async throws(AutomationError) -> any Encodable & Sendable
         ) async throws(AutomationError) -> JSONRPC::Server.Response { try await .value(sessions.withSession(for: process, matching: matching, retaining: retaining, value)) }
         switch self {
-        case .subscribe: return await Self.subscribe(matching: matching, sessions: sessions, listeningPortLifetime: configuration.listeningPortLifetime, clock: clock)
-        case .installations(let name): return try await .value(AutomationError.catching { try await ClaimedInstallation.summaries(Installation.listing(named: name).filter(isClaimed)) })
-        case .installation(let url): return try await .value(AutomationError.catching { try await ClaimedInstallation(claimed(url), includingAppIntents: true) })
+        case .subscribe: return await Self.subscribe(matching: matching, sessions: sessions, configuration: configuration, clock: clock)
+        case .installations(let name):
+            return try await .value(AutomationError.catching { try await ClaimedInstallation.summaries(Installation.listing(named: name).filter(isClaimed), claimedUnder: configuration.claimKey) })
+        case .installation(let url): return try await .value(AutomationError.catching { try await ClaimedInstallation(claimed(url), includingAppIntents: true, claimedUnder: configuration.claimKey) })
         case .pasteboard(let content): return try await .value(Pasteboard(reading: content, policy: configuration.sessionPolicy.pasteboard))
         case .watch(let process, let mode):
             func snapshot() async throws(AutomationError) -> RunningApplication.Snapshot {
@@ -178,16 +185,22 @@ extension AutomationRequest {
         case .query(let process, let query): return try await respond(process, retaining: true) { session async throws(AutomationError) in try await session.query(query) }
         case .intern(let process, let locators): return try await respond(process, retaining: true) { session in await session.intern(locators) }
         case .installationsOpening(let document):
-            let openers = try await AutomationError.catching { try await Installation.opening(document) }
-            let opening = try await AutomationError.catching { try await ClaimedInstallation.summaries(openers.listing.filter(isClaimed), defaultURL: openers.defaultURL) }
+            let openers = try await AutomationError.catching { try await Installation.opening(.url(document)) }
+            let opening = try await AutomationError.catching {
+                try await ClaimedInstallation.summaries(openers.listing.filter(isClaimed), defaultURL: openers.defaultURL, claimedUnder: configuration.claimKey)
+            }
             try AutomationError.require(
                 !opening.installations.isEmpty, .unmatched(SearchError(subject: "application opening \(document.absoluteString)", candidates: openers.listing.installations.map(\.name))))
             return .value(opening)
-        case .launch(let url, let documents, let arguments, let environment, let new, let openParameters, let instance, let activate, let within):
+        case .launch(let url, let documents, let arguments, let environment, let new, let openParameters, let instance, let activate, let within, let presentation):
             return try await .stream(
                 sessions.launch(
-                    claimed(url), instance: instance, within: within?.duration, opening: documents, with: openParameters, arguments: arguments, environment: environment, newInstance: new,
-                    activate: activate))
+                    claimed(url), instance: instance, within: within?.duration, opening: documents, with: openParameters,
+                    options: LaunchOptions(
+                        arguments: arguments, environment: environment, createsNewInstance: new, activates: activate ?? false, hides: presentation?.hides ?? false,
+                        hidesOthers: presentation?.hidesOthers ?? false, isForPrinting: presentation?.isForPrinting ?? false, promptsUserIfNeeded: presentation?.promptsUserIfNeeded ?? false,
+                        addsToRecentItems: presentation?.addsToRecentItems ?? false, requiresUniversalLinks: presentation?.requiresUniversalLinks ?? false,
+                        stateRestoration: presentation?.restoresState == true ? .restore : .discard)))
         case .act(let process, let steps, let record, let observe, let through, let batch):
             var policy = configuration.actionPolicy
             (policy.observations, policy.through, policy.batch) = (observe ?? policy.observations, through ?? policy.through, batch ?? policy.batch)
@@ -197,24 +210,27 @@ extension AutomationRequest {
         case .dictionary(let url, let instance, let prompting, let within):
             return try await .value(sessions.scriptingDictionary(of: claimed(url), instance: instance, prompting: prompting ?? false, within: within?.duration))
         case .execute(let process, let command, let arguments, let within):
-            return try await respond(process) { session async throws(AutomationError) in try await ExecuteResult(session.execute(command: command, arguments: arguments, within: within?.duration)) }
+            let query = try command.map { code throws(AutomationError) in try AutomationError.require(ScriptingDictionary.Command.Query(eventCode: code), or: .event(.invalidData)) }
+            return try await respond(process) { session async throws(AutomationError) in try await ExecuteResult(session.execute(query ?? .script, arguments: arguments, within: within?.duration)) }
         case .capture(let process, let source, let longestSide, let mode):
             return try await respond(process) { session async throws(AutomationError) -> any Encodable & Sendable in
                 switch mode {
                 case .still(let annotations, let text, let names, let annotationStyle, let labelPolicy):
                     return try await CaptureResult(
                         session.capture(
-                            source, longestSide: longestSide, annotations: annotations, annotationStyle: annotationStyle ?? .standard, recognizeText: text ?? false, nameControls: names ?? false,
-                            labelPolicy: labelPolicy ?? .standard))
-                case .recording(let keyFrameLimit, let duration, let movie, let showsCursor, let showMouseClicks):
-                    let options = Recording.Options(source: source, keyFrameLimit: keyFrameLimit, longestSide: longestSide, movie: movie, showsCursor: showsCursor, showMouseClicks: showMouseClicks)
+                            source, options: CaptureOptions(longestSide: longestSide?.rawValue), annotations: annotations, annotationStyle: annotationStyle ?? .standard, recognizeText: text ?? false,
+                            nameControls: names ?? false, labelPolicy: labelPolicy ?? .standard))
+                case .recording(let keyFrameLimit, let duration, let movie, let showsCursor, let showMouseClicks, let maxFrameRate):
+                    let options = Recording.Options(
+                        source: source, keyFrameLimit: keyFrameLimit, longestSide: longestSide, movie: movie, showsCursor: showsCursor, showMouseClicks: showMouseClicks, maxFrameRate: maxFrameRate)
                     return try await CaptureResult(
                         session.record(options) { (_: @escaping @Sendable (Int) -> Void) async throws(AutomationError) in
                             try await AutomationError.catching { try await clock.sleep(for: duration.duration) }
                         })
                 }
             }
-        case .screen(let longestSide): return try await .value(CaptureResult((frames: Capture.screen(longestSide: longestSide), activation: nil, restored: nil)))
+        case .screen(let longestSide):
+            return try await .value(CaptureResult((frames: Capture.screen(CaptureOptions(longestSide: longestSide?.rawValue, ignoresShadows: false)), activation: nil, restored: nil)))
         case .scale(let image, let longestSide): return try await .value(Capture.Image(Capture.scale(image, longestSide: longestSide)))
         case .diagnostics(let application, let folders, let since, let limit, let find):
             return try await .value(
@@ -223,15 +239,14 @@ extension AutomationRequest {
     }
 
     private static func subscribe<Timing: Clock<Duration> & Sendable>(
-        matching: @escaping @Sendable (String?) -> Bool, sessions: SessionRegistry, listeningPortLifetime: Duration, clock: Timing
+        matching: @escaping @Sendable (String?) -> Bool, sessions: SessionRegistry, configuration: AutomationServer.Configuration, clock: Timing
     ) async -> JSONRPC::Server.Response {
         let claimed: @Sendable (NSRunningApplication) -> Bool = { application in matching(application.bundleIdentifier) }
-        let directories = FileManager.default.urls(for: .applicationDirectory, in: .allDomainsMask)
-        let found = await Installation.search(in: .directories(directories), configuration: .init(includesRepeatedListings: true))
+        let found = await Installation.search(in: .directories(configuration.applicationDirectories), configuration: .init(includesRepeatedListings: true))
         let listings = found.reductions((complete: Installation.Listing?.none, reusable: [URL: ClaimedInstallation](), event: ServerEvent?.none)) { previous, catalog in
             let listing = catalog.filter { installation in matching(installation.identifier) }
             do throws(ApplicationError) {
-                let update = previous.complete == listing ? nil : try await ClaimedInstallation.summaries(listing, reusing: previous.reusable)
+                let update = previous.complete == listing ? nil : try await ClaimedInstallation.summaries(listing, claimedUnder: configuration.claimKey, reusing: previous.reusable)
                 let reusable = update?.reusable ?? previous.reusable
                 return (reusable.count == listing.installations.count ? listing : nil, reusable, update.map(ServerEvent.installations))
             } catch .cancelled { return (nil, previous.reusable, nil) } catch {
@@ -249,11 +264,10 @@ extension AutomationRequest {
                         entries.compactMap { instance, tracked in
                             tracked.state.running.map { activity in
                                 let process = instance.process
-                                let sample =
-                                    switch previous.ports[process] {
-                                    case let cached? where cached.status == activity.status && cached.at.duration(to: now) < listeningPortLifetime: cached
-                                    default: (at: now, status: activity.status, read: Result { () throws(Errno) in try process.listeningPorts() })
-                                    }
+                                let cached = previous.ports[process].flatMap { sample in
+                                    sample.status == activity.status && sample.at.duration(to: now) < configuration.listeningPortLifetime ? sample : nil
+                                }
+                                let sample = cached ?? (at: now, status: activity.status, read: Result { () throws(Errno) in try process.listeningPorts() })
                                 return (process, sample)
                             }
                         }
@@ -367,19 +381,22 @@ extension SessionRegistry.Reports {
 public enum AutomationServer: Sendable {
     @MemberwiseInit(.public) public struct Configuration: Sendable {
         public var listeningPortLifetime: Duration = .seconds(2)
-        public var sessionPolicy: SessionPolicy = defaultSessionPolicy()
+        public var applicationDirectories: [URL] = FileManager.default.urls(for: .applicationDirectory, in: .allDomainsMask)
+        public var claimKey: String = "AutomationServerClaim"
+        public var recoveryArgument: String = "--recover-foreground"
+        public var sessionPolicy: SessionPolicy = SessionPolicy(accessibility: .allApplications)
         public var actionPolicy: ActionPolicy = ActionPolicy()
         public var server: JSONRPC::Server.Configuration = JSONRPC::Server.Configuration()
 
-        public static func defaultSessionPolicy() -> SessionPolicy {
-            SessionPolicy(
-                accessibility: .allApplications, foregroundRecovery: Bundle.main.executableURL.flatMap { executable in FilePath(executable) }.map { executable in (executable, [recoveryArgument]) })
+        fileprivate var recoverablePolicy: SessionPolicy {
+            let executable = Bundle.main.executableURL.flatMap { executable in FilePath(executable) }
+            var policy = sessionPolicy
+            policy.foregroundRecovery = policy.foregroundRecovery ?? executable.map { executable in (executable, [recoveryArgument]) }
+            return policy
         }
     }
 
-    private static let recoveryArgument = "--recover-foreground"
-
-    @MainActor public static func main(configuration: Configuration = Configuration()) -> Never { CommandLine.arguments.contains(recoveryArgument) ? recover() : serve(configuration) }
+    @MainActor public static func main(configuration: Configuration = Configuration()) -> Never { CommandLine.arguments.contains(configuration.recoveryArgument) ? recover() : serve(configuration) }
 
     private static func recover() -> Never {
         switch Result(catching: SessionRegistry.recoverForeground) {
@@ -393,12 +410,12 @@ public enum AutomationServer: Sendable {
     @MainActor private static func serve(_ configuration: Configuration) -> Never {
         let serving = Result { () throws(Errno) in try FileDescriptor.standardInput.stat() }.map { stat in [FileType.fifo, .socket].contains(stat.type) } == .success(true)
         let service = ClosureService {
-            let claim = try await ServerClaim.declared(by: Installation.read(at: Bundle.main.bundleURL))
+            let claim = try await ServerClaim.declared(by: Installation.read(at: Bundle.main.bundleURL), under: configuration.claimKey)
             let watching = AsyncLock(keyedBy: ProcessInstance.self)
             let label = String(reflecting: AutomationRequest.self)
             let logger = Logger(label: label)
             let onDrop: @Sendable (JSONRPCError) -> Void = { failure in logger.debug("dropped", error: failure) }
-            try await SessionRegistry.withSessions(policy: configuration.sessionPolicy) { sessions throws(JSONRPCError) in
+            try await SessionRegistry.withSessions(policy: configuration.recoverablePolicy) { sessions throws(JSONRPCError) in
                 try await JSONRPC::Server(on: .standardStreams, configuration: configuration.server, onDrop: onDrop) { (request: AutomationRequest) async throws(AutomationError) in
                     try AutomationError.checkCancellation()
                     return try await ProcessInfo.processInfo.withActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: label) { () async throws(AutomationError) in
@@ -409,7 +426,7 @@ public enum AutomationServer: Sendable {
         }
         var app = AppLifecycle(scopes: [AutomationRequest.self]) { serving ? [service] : [] }
         app.loginItems = serving ? nil : { @MainActor @Sendable services in services }
-        app.disclaimsResponsibility = serving
+        app.prepareProcess = serving ? { @MainActor @Sendable () throws(any Error) in try ProcessInstance.disclaimResponsibility() } : nil
         app.main()
     }
 }

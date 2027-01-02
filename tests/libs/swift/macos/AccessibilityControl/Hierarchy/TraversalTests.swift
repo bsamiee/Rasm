@@ -216,7 +216,7 @@ struct TraversalTests {
         let found = await Result { () async throws(AccessibilityError) in
             try await control.firstAncestor(reading: .init(attributes: [.role]), budget: budget) { ancestor in ancestor.role == role ? ancestor.id : nil }
         }
-        expectNoDifference(found.map { ancestor in ancestor.map { AXElementHandle($0.rawValue) } }.mapError(\.cause), expected.map { index in index.map { chain[$0] } })
+        expectNoDifference(found.map { ancestor in ancestor.map { AXElementHandle($0.rawValue) } }, expected.map { index in index.map { chain[$0] } })
     }
 
     // --- [XML_EXPORT]
@@ -242,21 +242,19 @@ struct TraversalTests {
                 ], metadata: .init(actions: .success([.press, custom]), descriptions: [.press: .success(title), custom: .success(title)], parameterizedAttributeNames: .failure(.unanswered))),
             depth: 0, source: .bulk, relationships: [.children], error: .accessibility(failure), limits: [.array])
         let graph = Hierarchy(root: node.id, nodes: [protected, node], limits: [.array])
-        func export(_ content: Hierarchy<Int>.XMLContent) throws -> XMLDocument {
-            var output = ""
-            try graph.writeXML(to: &output, content: content)
-            return try XMLDocument(xmlString: output)
+        func export(_ content: Hierarchy<Int>.XMLContent, redaction: Hierarchy<Int>.Redaction = .protected) throws -> XMLDocument {
+            try XMLDocument(xmlString: graph.xml(content: content, redaction: redaction))
         }
         func values(_ path: String, in document: XMLDocument) throws -> [String] { try document.nodes(forXPath: path).compactMap(\.stringValue) }
         let full = try export(.all)
         expectNoDifference(try values("//element[@depth='0']/attribute/@state", in: full), ["value", "missing", "value"])
         expectNoDifference(try values("//action", in: full), [title, title])
         #expect(!full.xmlString.contains(privateText))
-        let unprotected = try export(.unprotected)
+        let unprotected = try export(.all, redaction: .unconfirmed)
         #expect(try values("//reference/@id", in: unprotected).isEmpty)
         #expect(!unprotected.xmlString.contains("Olivia"))
         #expect(!unprotected.xmlString.contains(privateText))
-        let metadata = try export(.metadata)
+        let metadata = try export(.metadata(.init(relationships: [.children], flags: [.containsProtectedContent], actions: [.press])))
         let ids = try values("//element/@id", in: metadata)
         #expect(ids.count == 2)
         #expect(ids.first != ids.last)

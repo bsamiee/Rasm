@@ -47,15 +47,13 @@ private let silences: [(timeout: Duration, elapsed: Duration, age: Duration?, re
         let hosted = try client.element(hostedRaw)
         let transferred = Element(element: bound.rawValue, client: client, process: current, owner: previous)
         expectNoDifference([bound.process, hosted.process, hosted.applicationProcess], [current, current, host])
-        expectNoDifference(Set([bound, try client.element(erased: bound.rawValue), try client.application(pid: current.pid)]), [bound])
+        expectNoDifference(Set([bound, try client.element(bound.rawValue), try client.application(pid: current.pid)]), [bound])
         expectNoDifference(Set([bound, independent, transferred]).count, 3)
-        let role = NSAccessibility.Role.button.rawValue as CFString
-        #expect(throws: AccessibilityError.at(file: #fileID, line: #line, cause: .malformed)) { try client.element(erased: role) }
-        #expect(throws: AccessibilityError.at(file: #fileID, line: #line, cause: .noSuchProcess)) { try client.application(previous) }
-        await #expect(throws: AccessibilityError.at(file: #fileID, line: #line, cause: .notOpen)) { try await bound.search(.init(start: independent)) }
-        await #expect(throws: AccessibilityError.at(file: #fileID, line: #line, cause: .noSuchProcess)) { try await transferred.title() }
+        #expect(throws: AccessibilityError.noSuchProcess) { try client.application(previous) }
+        await #expect(throws: AccessibilityError.notOpen) { try await bound.uiElementsForSearchPredicate(.init(start: independent)) }
+        await #expect(throws: AccessibilityError.noSuchProcess) { try await transferred.title() }
         await client.finish()
-        await #expect(throws: AccessibilityError.at(file: #fileID, line: #line, cause: .cancelled)) { try await bound.title() }
+        await #expect(throws: AccessibilityError.cancelled) { try await bound.title() }
     }
 
     @Test(arguments: refusals) func aRefusalKeepsWhetherItsRequestCouldHaveRun(status: AXError, call: AccessibilityCall, expected: AccessibilityError) {
@@ -66,7 +64,7 @@ private let silences: [(timeout: Duration, elapsed: Duration, age: Duration?, re
 
     @Test func opensOnRepeatedStallsAndRecoversAfterCooldown() async throws {
         let clock = HeldClock.stopped
-        let policy = AccessibilityClient.Policy(circuitBreakerFailureThreshold: 2)
+        let policy = AccessibilityClient.Policy(unresponsiveStallThreshold: .seconds(1), circuitBreakerFailureThreshold: 2, circuitBreakerCooldown: .seconds(5))
         let stall = Mutex<Duration?>(.milliseconds(1_500))
         let worker = ProcessRequests(pid: .max, policy: policy, stall: { stall.withLock(\.self) }, clock: clock)
         let answers = (0..<3).map { index in worker.performSync { index } }
@@ -84,7 +82,8 @@ private let silences: [(timeout: Duration, elapsed: Duration, age: Duration?, re
     ) async {
         let clock = HeldClock.stopped
         let stall = Mutex<Duration?>(nil)
-        let worker = ProcessRequests(pid: .max, policy: .init(unresponsiveStallThreshold: .seconds(1), circuitBreakerFailureThreshold: 1), stall: { stall.withLock(\.self) }, clock: clock)
+        let worker = ProcessRequests(
+            pid: .max, policy: .init(unresponsiveStallThreshold: .seconds(1), circuitBreakerFailureThreshold: 1, circuitBreakerCooldown: .seconds(5)), stall: { stall.withLock(\.self) }, clock: clock)
         await #expect(throws: request.failure) {
             try await worker.perform(call: request.call, timeout: silence.timeout) { () throws(AccessibilityError) in
                 clock.advance(by: silence.elapsed)
@@ -98,35 +97,52 @@ private let silences: [(timeout: Duration, elapsed: Duration, age: Duration?, re
         expectNoDifference(worker.performSync { 99 }, .success(99))
     }
 
-    @Test func anOlderSuccessCannotClearANewerFailure() {
-        let now = ContinuousClock().systemEpoch
-        var breaker = CircuitBreaker(threshold: 2, cooldown: .seconds(5))
-        let older = breaker.revision
-        breaker.fail(at: now)
-        breaker.recover(since: older)
-        breaker.fail(at: now)
-        expectNoDifference(breaker.refusal(at: now), .circuitOpen(retryAfter: .seconds(5)))
-        breaker.recover(since: breaker.revision)
-        breaker.fail(at: now)
-        expectNoDifference(breaker.refusal(at: now), nil)
+    @Test func anOlderSuccessCannotClearANewerFailure() async throws(any Error) {
+        var policy = AccessibilityClient.Policy(maxConcurrentRequests: 2)
+        policy.messagingTimeout = .zero
+        policy.unresponsiveStallThreshold = .seconds(1)
+        policy.circuitBreakerFailureThreshold = 2
+        policy.circuitBreakerCooldown = .seconds(5)
+        let stall = Mutex<Duration?>(nil)
+        let worker = ProcessRequests(pid: .max, policy: policy, stall: { stall.withLock(\.self) }, clock: HeldClock.stopped)
+        let (entered, release) = (Deferred<Void, Never>(), Deferred<Void, Never>())
+        let older = Task {
+            try await worker.perform {
+                entered.resolve()
+                _ = release.wait()
+                ProcessRequests.replied(.success, slow: false)
+                return 42
+            }
+        }
+        _ = await entered.outcome()
+        let age = policy.unresponsiveStallThreshold + .seconds(1)
+        stall.withLock { $0 = age }
+        expectNoDifference(worker.performSync { 1 }, .failure(.unresponsive(stall: age)))
+        release.resolve()
+        let answer = try await older.value
+        expectNoDifference(answer, 42)
+        expectNoDifference(worker.performSync { 2 }, .failure(.unresponsive(stall: age)))
+        stall.withLock { $0 = nil }
+        expectNoDifference(worker.performSync { 3 }, .failure(.circuitOpen(retryAfter: policy.circuitBreakerCooldown)))
     }
 
     // --- [ADMISSION]
 
-    @Test func aLaterUrgentRequestRaisesTheOneQueuedBeforeIt() throws {
-        let worker = ProcessRequests(pid: .max, policy: .init(maxConcurrentRequests: 1), clock: HeldClock.stopped)
-        let priorities: [AccessibilityClient.Priority] = [.medium, .low, .high, .high]
-        let requests = priorities.map { priority in RequestSchedule.Request(on: worker, precedence: priority, until: nil) }
-        var schedule = RequestSchedule()
-        let admitted = requests.map { request in schedule.submit(request, waiting: true) != nil }
-        expectNoDifference(admitted, [true, false, false, false])
-        let served = Array(
-            sequence(state: (schedule, requests[0].id)) { state -> ObjectIdentifier? in
-                let next = state.0.release(state.1).settled.first?.request.id
-                state.1 = next ?? state.1
-                return next
-            })
-        expectNoDifference(served.compactMap { id in requests.firstIndex { $0.id == id } }, [2, 1, 3])
+    @Test func aLaterUrgentRequestRaisesTheOneQueuedBeforeIt() async throws(any Error) {
+        let worker = ProcessRequests(pid: .max, policy: .init(messagingTimeout: .zero, maxConcurrentRequests: 1), clock: HeldClock.stopped)
+        let (admission, work) = (ManualExecutor(), ManualExecutor())
+        let order = Recorded<Int>()
+        let priorities: [TaskPriority] = [.medium, .low, .high, .high]
+        let calls = priorities.enumerated().map { index, priority in Task(executorPreference: admission) { try await worker.perform(priority: priority, executor: work) { order.append(index) } } }
+        admission.runUntilIdle()
+        calls.forEach { _ in
+            work.runUntilIdle()
+            admission.runUntilIdle()
+        }
+        work.release()
+        admission.release()
+        try await calls.async.forEach { try await $0.value }
+        expectNoDifference(order.elements, [0, 2, 1, 3])
     }
 
     @Test func anExpiredRequestGivesItsPlaceBackAndNeverRuns() async throws {
@@ -179,7 +195,7 @@ private let silences: [(timeout: Duration, elapsed: Duration, age: Duration?, re
     func onlyAnotherProcessIsAskedAboutAStall(pid: pid_t, expected: Result<Bool, AccessibilityError>) async {
         var calls = HostCalls.synthetic(process)
         calls.localPID = 701
-        let worker = ProcessRequests(pid: pid, policy: .init(), stall: { .seconds(9) }, clock: HeldClock.stopped, identity: nil, calls: calls)
+        let worker = ProcessRequests(pid: pid, policy: .init(unresponsiveStallThreshold: .seconds(1)), stall: { .seconds(9) }, clock: HeldClock.stopped, identity: nil, calls: calls)
         let ranOnMain = await Result { () async throws(AccessibilityError) in try await worker.perform { Thread.isMainThread } }
         expectNoDifference(ranOnMain, expected)
     }
@@ -256,7 +272,7 @@ private let silences: [(timeout: Duration, elapsed: Duration, age: Duration?, re
         let answers = await client.snapshots(
             binding: [(.success(element), title), (.failure(.notOpen), title), (.success(element), role), (.success(element), title)], maxConcurrent: 1, startingAt: client.currentInstant())
         expectNoDifference(reads.elements, [[.title], [.role]])
-        let names = answers.map { answer in answer.map { snapshot in Array(snapshot.values.keys) }.mapError(\.cause) }
+        let names = answers.map { answer in answer.map { snapshot in Array(snapshot.values.keys) } }
         expectNoDifference(names, [.success([.title]), .failure(.notOpen), .success([.role]), .success([.title])])
     }
 
@@ -274,9 +290,9 @@ private let silences: [(timeout: Duration, elapsed: Duration, age: Duration?, re
         let request = ElementSnapshotRequest(attributes: [.role])
         let asked = client.currentInstant()
         clock.advance(by: .milliseconds(80))
-        let limits = [Duration.milliseconds(80), .milliseconds(100)].map { limit in (Result<Element, AccessibilityError>.success(element.withMessagingTimeout(limit)), request) }
+        let limits = [Duration.milliseconds(80), .milliseconds(100)].map { limit in (Result<Element, AccessibilityError>.success(element.requesting(timeout: limit)), request) }
         let answers = await client.snapshots(binding: limits, maxConcurrent: 1, startingAt: asked)
-        expectNoDifference(answers.map { answer in answer.map(\.values).mapError(\.cause) }, [.failure(.system(.timedOut)), .success([.role: .text(value: NSAccessibility.Attribute.role.rawValue)])])
+        expectNoDifference(answers.map { answer in answer.map(\.values) }, [.failure(.system(.timedOut)), .success([.role: .text(value: NSAccessibility.Attribute.role.rawValue)])])
         expectNoDifference(timeouts.elements, [0.02, 0])
     }
 
@@ -306,18 +322,29 @@ private let silences: [(timeout: Duration, elapsed: Duration, age: Duration?, re
         expectNoDifference(borrowed, 2)
     }
 
-    @Test func aRoleReadBeforeAWriteCannotReplaceTheOneReadAfterIt() {
-        let keys = [ProcessRequests(pid: 701), ProcessRequests(pid: 702)].map { worker in RoleCache.Key(handle: AXElementHandle(worker.application), owner: nil) }
-        var cache = RoleCache(capacity: 1)
-        let old = cache.begin(keys[0])
-        cache.forget([keys[0].handle])
-        let fresh = cache.begin(keys[0])
-        _ = cache.publish(.some(.some(.button)), for: keys[0], revision: fresh.revision)
-        _ = cache.publish(.some(.some(.textField)), for: keys[0], revision: old.revision)
-        expectNoDifference(cache.begin(keys[0]).role, .button)
-        let other = cache.begin(keys[1])
-        _ = cache.publish(.some(.some(.slider)), for: keys[1], revision: other.revision)
-        _ = cache.publish(.some(.some(.textField)), for: keys[0], revision: old.revision)
-        expectNoDifference(keys.map { cache.begin($0).role }, [nil, .slider])
+    @Test func aRoleReadBeforeAWriteCannotNarrowTheReadAfterIt() async throws(any Error) {
+        let (entered, release) = (Deferred<Void, Never>(), Deferred<Void, Never>())
+        let reads = Recorded<[NSAccessibility.Attribute]>()
+        let calls = HostCalls.synthetic(process) { _, names in
+            let opening = reads.elements.isEmpty
+            reads.append(names)
+            entered.resolve()
+            _ = release.wait()
+            let role: NSAccessibility.Role = opening ? .button : .textField
+            return names.map { name in (name == .role ? role.rawValue : "typed") as NSString }
+        }
+        let client = AccessibilityClient(policy: .init(roleCacheCapacity: 1), clock: HeldClock.stopped, calls: calls)
+        defer { await client.finish() }
+        let worker = try client.worker(for: process)
+        let element = try client.application(process)
+        let request = ElementSnapshotRequest(attributes: [.role, .selectedText], rolesByAttribute: [.selectedText: [.textField]])
+        let older = Task { try await element.snapshot(request) }
+        _ = await entered.outcome()
+        worker.forget([element.element])
+        release.resolve()
+        _ = try await older.value
+        let fresh = try await element.snapshot(request)
+        expectNoDifference(fresh.values[.selectedText], .text(value: "typed"))
+        expectNoDifference(reads.elements, [[.role, .selectedText], [.role, .selectedText]])
     }
 }

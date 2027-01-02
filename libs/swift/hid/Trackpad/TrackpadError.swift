@@ -24,6 +24,8 @@ public import Encoding
     case systemActuationsWriteFailed(enabled: Bool, status: Int32)
     case systemActuationsUnconfirmed(enabled: Bool)
     case systemActuationsUnreadable(UInt64)
+    case systemForceResponseFailed(Int32)
+    case systemForceResponseUnconfirmed(isEnabled: Bool)
 
     case missingPreferenceDomain
     case staleSnapshot

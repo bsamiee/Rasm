@@ -5,15 +5,17 @@
 #include <exception>
 #include <functional>
 #include <iterator>
+#include <new>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
 
 #import <Foundation/NSMethodSignature.h>
 #import <Foundation/NSObject.h>
-#import <Foundation/NSString.h>
-#import <objc/objc.h>
+#import <Foundation/NSValue.h>
+#include <objc/objc.h>
 #include <os/log.h>
 
 #pragma clang assume_nonnull begin
@@ -22,30 +24,36 @@ namespace spi {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-template <typename Operation, typename... Arguments>
-    requires std::invocable<Operation, Arguments...>
-auto invoke_or(std::invocable auto fallback, Operation&& operation, Arguments&&... arguments) noexcept -> std::invoke_result_t<Operation, Arguments...> try {
-    @autoreleasepool {
-        try {
-            return std::invoke(std::forward<Operation>(operation), std::forward<Arguments>(arguments)...);
-        } catch (id __unsafe_unretained exception) {
-            os_log_fault(OS_LOG_DEFAULT, "%{public}@", exception);
-        } catch (const std::exception& exception) {
-            os_log_fault(OS_LOG_DEFAULT, "%{public}@", @(exception.what()));
-        } catch (...) {
-            os_log_fault(OS_LOG_DEFAULT, "Unknown native exception");
+// --- [CONTAINMENT]
+
+template <typename Failure, typename Operation, typename... Arguments>
+    requires std::invocable<Operation, Arguments...> && std::is_nothrow_invocable_r_v<std::invoke_result_t<Operation, Arguments...>, Failure&>
+auto invoke_or(Failure fallback, Operation&& operation, Arguments&&... arguments) noexcept -> std::invoke_result_t<Operation, Arguments...> {
+    try {
+        @autoreleasepool {
+            try {
+                return std::invoke(std::forward<Operation>(operation), std::forward<Arguments>(arguments)...);
+            } catch (const std::bad_alloc&) {
+                os_log_fault(OS_LOG_DEFAULT, "Native allocation failed");
+            } catch (id __unsafe_unretained exception) {
+                os_log_fault(OS_LOG_DEFAULT, "%{public}@", exception);
+            } catch (const std::exception& exception) {
+                const std::string reason{exception.what()};
+                os_log_fault(OS_LOG_DEFAULT, "%{public}s", reason.c_str());
+            } catch (...) {
+                os_log_fault(OS_LOG_DEFAULT, "Unknown native exception");
+            }
         }
-        return fallback();
+    } catch (...) {
+        os_log_fault(OS_LOG_DEFAULT, "Native exception during cleanup");
     }
-} catch (...) {
-    os_log_fault(OS_LOG_DEFAULT, "Native exception during cleanup");
     return fallback();
 }
 
 template <typename Operation, typename... Arguments>
     requires std::invocable<Operation, Arguments...>
 auto contain(const std::invoke_result_t<Operation, Arguments...> fallback, Operation&& operation, Arguments&&... arguments) noexcept -> std::invoke_result_t<Operation, Arguments...> {
-    return invoke_or([&fallback] { return fallback; }, std::forward<Operation>(operation), std::forward<Arguments>(arguments)...);
+    return invoke_or([&fallback] noexcept { return fallback; }, std::forward<Operation>(operation), std::forward<Arguments>(arguments)...);
 }
 
 template <typename Operation, typename... Arguments>
@@ -54,39 +62,63 @@ auto contain(Operation&& operation, Arguments&&... arguments) noexcept -> void {
     invoke_or([] static noexcept {}, std::forward<Operation>(operation), std::forward<Arguments>(arguments)...);
 }
 
+// --- [SIGNATURES]
+
 template <typename Value>
 auto encoding() -> std::string_view {
     return std::data(@encode(Value));
 }
 
-template <typename Result, typename Argument = void>
+template <typename Result>
+inline constexpr std::size_t result_width = sizeof(Result);
+
+template <>
+inline constexpr std::size_t result_width<void> = 0;
+
+template <typename Result, typename... Arguments>
 auto matches(NSMethodSignature* const _Nullable method) -> bool {
     constexpr std::size_t first = 2;
-    constexpr auto count = std::is_void_v<Argument> ? first : first + 1;
-    return method.numberOfArguments == count && method.methodReturnType == encoding<Result>() && (std::is_void_v<Argument> || [method getArgumentTypeAtIndex:first] == encoding<Argument>());
+    return [method]<std::size_t... Index>(std::index_sequence<Index...>) {
+        return method.numberOfArguments == first + sizeof...(Arguments) && (std::is_void_v<Result> || method.methodReturnLength == result_width<Result>)
+               && method.methodReturnType == encoding<Result>() && (([method getArgumentTypeAtIndex:first + Index] == encoding<Arguments>()) && ...);
+    }(std::index_sequence_for<Arguments...>{});
 }
 
-auto signature(const auto receiver, const SEL selector) -> NSMethodSignature* _Nullable { return [receiver respondsToSelector:selector] ? [receiver methodSignatureForSelector:selector] : nil; }
+template <typename Result, typename... Arguments>
+auto answering(const id _Nullable candidate, const SEL selector) -> id _Nullable {
+    NSObject* const _Nullable receiver = candidate;
+    return matches<Result, Arguments...>([receiver respondsToSelector:selector] ? [receiver methodSignatureForSelector:selector] : nil) ? receiver : nil;
+}
+
+template <typename Result, typename... Arguments>
+auto implements(const Class _Nullable type, const SEL selector) -> bool {
+    return [type instancesRespondToSelector:selector] && matches<Result, Arguments...>([type instanceMethodSignatureForSelector:selector]);
+}
 
 template <typename Value>
-auto returns_value(NSMethodSignature* const _Nullable method) -> bool {
-    return matches<Value>(method) && method.methodReturnLength == sizeof(Value);
+auto has_property(const Class _Nullable type, const SEL getter, const SEL setter) -> bool {
+    return implements<Value>(type, getter) && implements<void, Value>(type, setter);
 }
 
-template <std::integral Value>
-auto read_value(Value& result, std::invocable auto read) noexcept -> bool {
-    return contain(std::nullopt, std::move(read))
-        .transform([&result](const Value value) {
-            result = value;
-            return true;
-        })
-        .value_or(false);
+// --- [REPLIES]
+
+template <typename... Arguments, std::invocable<id> Read>
+auto reply(const id _Nullable receiver, const SEL selector, Read read) -> std::optional<std::invoke_result_t<Read, id>> {
+    const id target = answering<std::invoke_result_t<Read, id>, Arguments...>(receiver, selector);
+    return target != nil ? std::optional{read(target)} : std::nullopt;
 }
 
-template <std::integral Value, std::invocable Read>
-    requires std::same_as<Value, std::invoke_result_t<Read>>
-auto read_value(Value& result, NSObject* const receiver, const SEL getter, Read read) noexcept -> bool {
-    return read_value(result, [&] { return returns_value<Value>(signature(receiver, getter)) ? std::optional{read()} : std::nullopt; });
+template <typename... Arguments, std::invocable<id> Read>
+auto boxed(const id _Nullable receiver, const SEL selector, Read read) noexcept -> NSNumber* _Nullable {
+    return contain(nil, [&] {
+        const auto value = reply<Arguments...>(receiver, selector, read);
+        return value ? @(*value) : nil;
+    });
+}
+
+template <typename Kind>
+auto checked(NSObject* const _Nullable value) -> Kind* _Nullable {
+    return static_cast<Kind*>([value isKindOfClass:[Kind class]] ? value : nil);
 }
 
 }

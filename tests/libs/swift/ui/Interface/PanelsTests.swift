@@ -203,18 +203,18 @@ struct PanelsTests {
 
     @Test(
         arguments: [
-            (SurfaceSleepState(), .active), (SurfaceSleepState(requestedThrottleHz: 30), .throttled(hz: 30)), (SurfaceSleepState(isWindowOccluded: true), .paused),
-            (SurfaceSleepState(isWindowMiniaturized: true), .paused), (SurfaceSleepState(session: session(asleep: true)), .paused), (SurfaceSleepState(session: session(locked: true)), .paused),
-            (SurfaceSleepState(session: session(locked: true), staysAboveLockScreen: true), .active),
-            (SurfaceSleepState(session: session(locked: true, asleep: true), staysAboveLockScreen: true), .paused),
-            (SurfaceSleepState(session: session(onConsole: false), staysAboveLockScreen: true), .paused)
-        ] as [(SurfaceSleepState, RenderActivity)]) func aPanelDrawsWhileSomebodyCanSeeIt(state: SurfaceSleepState, activity: RenderActivity)
+            (RenderActivityState(), .active), (RenderActivityState(requestedThrottleHz: 30), .throttled(hz: 30)), (RenderActivityState(isWindowOccluded: true), .paused),
+            (RenderActivityState(isWindowMiniaturized: true), .paused), (RenderActivityState(session: session(asleep: true)), .paused), (RenderActivityState(session: session(locked: true)), .paused),
+            (RenderActivityState(session: session(locked: true), staysAboveLockScreen: true), .active),
+            (RenderActivityState(session: session(locked: true, asleep: true), staysAboveLockScreen: true), .paused),
+            (RenderActivityState(session: session(onConsole: false), staysAboveLockScreen: true), .paused)
+        ] as [(RenderActivityState, RenderActivity)]) func aPanelDrawsWhileSomebodyCanSeeIt(state: RenderActivityState, activity: RenderActivity)
     { expectNoDifference(state.activity, activity) }
 
     @MainActor @Test func aPanelOnScreenTakesTheRateAndTheLockScreenRuleOfItsNewProfile() {
         var profile = PanelProfile.hud
         (profile.renderThrottleHz, profile.staysAboveLockScreen) = (30, true)
-        let gate = SurfaceSleepGate(initialState: SurfaceSleepState(session: session(locked: true)))
+        let gate = RenderActivityMonitor(initialState: RenderActivityState(session: session(locked: true)))
         gate.follow(profile)
         expectNoDifference(gate.activity, .throttled(hz: 30))
     }
@@ -227,18 +227,22 @@ struct PanelsTests {
 
     // --- [PRESENTATION]
 
-    @MainActor final class Presentation {
-        private var shown: [PanelProfile] = []
-        private var hidden = 0
-        private var activations = 0
+    @MainActor struct Presentation {
+        @MainActor private final class Screen {
+            var shown: [PanelProfile] = []
+            var hidden = 0
+            var activations = 0
+        }
+
+        private let desk = Screen()
 
         private func panel(_ profile: PanelProfile = .popover, screen: WindowState = .detached) -> SurfacePanel<SwiftUI.Color> {
             let host = PanelHost(
                 offscreen: screen,
-                activateApplication: {
-                    self.activations += 1
+                activateApplication: { [desk] in
+                    desk.activations += 1
                     return nil
-                }, present: { _, profile in self.shown.append(profile) }, dismiss: { _ in self.hidden += 1 })
+                }, present: { [desk] _, profile in desk.shown.append(profile) }, dismiss: { [desk] _ in desk.hidden += 1 })
             return SurfacePanel(profile: profile, host: host, content: { SwiftUI.Color.black })
         }
 
@@ -246,7 +250,7 @@ struct PanelsTests {
             let panel = self.panel()
             panel.show(at: .screen())
             #expect(!panel.isPresented)
-            #expect(shown.isEmpty)
+            #expect(desk.shown.isEmpty)
         }
 
         @Test(arguments: [(.launcher, 1), (.popover, 0)] as [(PanelProfile, Int)]) func onlyALauncherActivatesTheAppOffscreen(profile: PanelProfile, activations: Int) {
@@ -255,8 +259,8 @@ struct PanelsTests {
             #expect(panel.isPresented)
             expectNoDifference(panel.frame, place)
             #expect(panel.panelWindow == nil)
-            expectNoDifference(shown, [profile])
-            expectNoDifference(self.activations, activations)
+            expectNoDifference(desk.shown, [profile])
+            expectNoDifference(desk.activations, activations)
         }
 
         @Test(arguments: [(.popover, 30, true), (.popover, 170, false), (.hud, 30, false)] as [(PanelProfile, CGFloat, Bool)]) func aPanelTakesClicksInItsRegionUnlessItsProfileIgnoresThem(
@@ -278,7 +282,25 @@ struct PanelsTests {
             #expect(!panel.isPresented)
             expectNoDifference(panel.frame, frame)
             expectNoDifference(reasons, [reason])
-            expectNoDifference(hidden, 1)
+            expectNoDifference(desk.hidden, 1)
+        }
+
+        @Test func bindingChangesPresentOnceAndStopOpeningAfterDismissal() {
+            let panel = self.panel()
+            var openings = 0
+            panel.onPresented = { openings += 1 }
+            panel.onPresentationChanged = { [weak panel] shown in (shown ? panel : nil)?.dismiss(animated: false) }
+            panel.prepare(at: .frame(place))
+            panel.isPresented = true
+            panel.isPresented = false
+            #expect(!panel.isPresented)
+            #expect(openings == 0)
+            #expect(desk.hidden == 1)
+            panel.onPresentationChanged = nil
+            panel.isPresented = true
+            panel.isPresented = true
+            #expect(panel.isPresented)
+            #expect(desk.shown.count == 2)
         }
 
         @Test func aPanelClosedWhileItLeavesEndsOnceWithItsFirstReason() {
@@ -290,17 +312,30 @@ struct PanelsTests {
             panel.dismiss(reason: .outsideClick)
             panel.dismiss(reason: .closed, animated: false)
             expectNoDifference(reasons, [.outsideClick])
-            expectNoDifference(hidden, 1)
+            expectNoDifference(desk.hidden, 1)
+        }
+
+        @Test func aDismissCallbackCanReplaceOrCancelAPendingOpening() {
+            let panel = self.panel()
+            panel.show(at: .frame(place))
+            panel.onDismiss = { [weak panel] _ in
+                panel?.show(at: .frame(place))
+                panel?.isPresented = false
+            }
+            panel.dismiss(animated: false)
+            #expect(!panel.isPresented)
+            #expect(desk.shown.count == 1)
+            #expect(desk.hidden == 1)
         }
 
         @Test func aCommandOfAPanelRunsOnceThePanelIsGone() {
             let panel = self.panel()
             var hiddenBefore: [Int] = []
             panel.show(at: .frame(place))
-            panel.dismiss { hiddenBefore.append(self.hidden) }
+            panel.dismiss { hiddenBefore.append(desk.hidden) }
             panel.dismiss(animated: false)
             expectNoDifference(hiddenBefore, [1])
-            panel.dismiss { hiddenBefore.append(self.hidden) }
+            panel.dismiss { hiddenBefore.append(desk.hidden) }
             expectNoDifference(hiddenBefore, [1, 1])
         }
     }

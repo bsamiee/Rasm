@@ -40,19 +40,25 @@ public struct CodeSyntaxSnapshot: Equatable, Sendable {
         private var place = 0
         private(set) var runs: [CodeSyntaxSpan] = []
 
-        mutating func advance(to end: Int, opening next: CodeSyntaxSpan? = nil) {
+        mutating func open(_ span: CodeSyntaxSpan) {
+            advance(to: span.range.location)
+            active.append(span)
+        }
+
+        mutating func advance(to end: Int) {
             let expired = active.suffix { span in span.range.upperBound <= end }.count
             active.suffix(expired + 1).reversed().forEach { span in extend(span.role, to: min(span.range.upperBound, end)) }
             active.removeLast(expired)
             place = end
-            next.map { span in active.append(span) }
         }
 
         private mutating func extend(_ role: SyntaxRole, to end: Int) {
-            let start = runs.last.flatMap { run in run.role == role && run.range.upperBound == place ? run.range.location : nil }
-            let shown = end > place ? [CodeSyntaxSpan(range: NSRange((start ?? place)..<end), role: role)] : []
-            runs.replaceSubrange((runs.endIndex - (start == nil || shown.isEmpty ? 0 : 1))..., with: shown)
-            place = max(place, end)
+            switch runs.last {
+            case _ where end <= place: return
+            case let run? where run.role == role && run.range.upperBound == place: runs[runs.endIndex - 1] = CodeSyntaxSpan(range: NSRange(run.range.location..<end), role: role)
+            case .some, nil: runs.append(CodeSyntaxSpan(range: NSRange(place..<end), role: role))
+            }
+            place = end
         }
     }
 
@@ -65,7 +71,7 @@ public struct CodeSyntaxSnapshot: Equatable, Sendable {
             span.range.length > 0 && span.range.clamped(in: text.length) == span.range && [span.range.lowerBound, span.range.upperBound].allSatisfy(text.isScalarBoundary)
         }.sorted { first, second in first.range.location < second.range.location }
         var resolution = Resolution()
-        ordered.forEach { span in resolution.advance(to: span.range.location, opening: span) }
+        ordered.forEach { span in resolution.open(span) }
         resolution.advance(to: text.length)
         self.source = source
         renderingSpans = resolution.runs
@@ -103,7 +109,7 @@ private actor HighlightScript {
     private lazy var context = JSContext()
 
     private lazy var walk: JSValue? = {
-        let library = script.flatMap { url in FileManager.default.contents(atPath: url.path(percentEncoded: false)) }.map { data in String(decoding: data, as: UTF8.self) }
+        let library = script.flatMap { url in try? String(contentsOf: url, encoding: .utf8) }
         return library.flatMap { source in answer { context in context.evaluateScript(source) } }.flatMap { _ in answer { context in context.evaluateScript(Self.walk) } }
     }()
 
@@ -126,34 +132,25 @@ private actor HighlightScript {
 
     private static func spans(in fields: [Any]) -> [CodeSyntaxSpan]? {
         let nodes = fields.chunks(ofCount: 3).map { node -> (scope: String, range: NSRange)? in
-            switch (node.first as? String, node.dropFirst().first as? Int, node.dropFirst(2).first as? Int) {
-            case (let scope?, let start?, let length?): (scope, NSRange(location: start, length: length))
-            case (nil, _, _), (_, nil, _), (_, _, nil): nil
+            (node.first as? String).flatMap { scope in
+                (node.dropFirst().first as? Int).flatMap { start in (node.dropFirst(2).first as? Int).map { length in (scope, NSRange(location: start, length: length)) } }
             }
         }
         let complete = nodes.compactMap(\.self)
-        return complete.count == nodes.count ? complete.compactMap { node in SyntaxRole(scope: node.scope).map { role in CodeSyntaxSpan(range: node.range, role: role) } } : nil
+        return complete.count == nodes.count ? complete.compactMap { node in SyntaxRole.byScope[node.scope].map { role in CodeSyntaxSpan(range: node.range, role: role) } } : nil
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension SyntaxRole {
-    fileprivate init?(scope: String) {
-        switch scope {
-        case "keyword", "literal", "name", "section": self = .keyword
-        case "built_in", "title.function", "title.function.invoke": self = .function
-        case "title", "title.class", "title.class.inherited", "type": self = .type
-        case "variable", "params", "template-variable", "property", "variable.language", "variable.constant": self = .variable
-        case "string", "regexp", "char.escape", "link", "addition": self = .string
-        case "number", "symbol", "bullet": self = .number
-        case "comment", "quote", "doctag", "deletion": self = .comment
-        case "operator": self = .operator
-        case "punctuation", "tag", "template-tag": self = .punctuation
-        case "attr", "attribute", "selector-class", "selector-id", "selector-attr", "selector-pseudo", "selector-tag": self = .attribute
-        case "meta", "meta.prompt": self = .macro
-        case "subst", "code", "emphasis", "strong", "formula": self = .plain
-        default: return nil
-        }
-    }
+    fileprivate static let byScope: [String: Self] = Dictionary(
+        uniqueKeysWithValues: [
+            (Self.keyword, ["keyword", "literal", "name", "section"]), (.function, ["built_in", "title.function", "title.function.invoke"]),
+            (.type, ["title", "title.class", "title.class.inherited", "type"]), (.variable, ["variable", "params", "template-variable", "property", "variable.language", "variable.constant"]),
+            (.string, ["string", "regexp", "char.escape", "link", "addition"]), (.number, ["number", "symbol", "bullet"]), (.comment, ["comment", "quote", "doctag", "deletion"]),
+            (.operator, ["operator"]), (.punctuation, ["punctuation", "tag", "template-tag"]),
+            (.attribute, ["attr", "attribute", "selector-class", "selector-id", "selector-attr", "selector-pseudo", "selector-tag"]), (.macro, ["meta", "meta.prompt"]),
+            (.plain, ["subst", "code", "emphasis", "strong", "formula"])
+        ].flatMap { role, scopes in scopes.map { ($0, role) } })
 }

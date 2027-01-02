@@ -157,7 +157,7 @@ private final class ReadingClock: Clock {
         let failure = await #expect(throws: FileError.self) {
             try await Lockfile.withLocks([Lockfile(path)], within: .seconds(20), clock: HeldClock { _ in throw CancellationError() }, wallClock: { .testEpoch }, {})
         }
-        expectNoDifference(failure?.is(\.cancelled), true)
+        #expect(failure?.isCancellation == true)
     }
 
     @Test func anAcquisitionCancelledOnItsWayLeavesNoLock() async throws {
@@ -170,7 +170,7 @@ private final class ReadingClock: Clock {
             _ = try await Lockfile.withLocks([Lockfile(path)], clock: HeldClock.stopped, wallClock: wallClock) { Issue.record("Entered after its cancellation") }
         }
         let failure = await #expect(throws: FileError.self) { try await claimant.value }
-        expectNoDifference(failure?.is(\.cancelled), true)
+        #expect(failure?.isCancellation == true)
         #expect(try path.url.status() == nil)
     }
 
@@ -295,11 +295,17 @@ private final class ReadingClock: Clock {
     func aReleaseWaitsOneRenewalForACompetitorAndTriesOnceMore(leaves: Result<Bool, Errno>, refusal: Errno?) async throws {
         let path = folder.appending("work.lock")
         let (parked, finish) = (Deferred<Void, Never>(), Deferred<Void, Never>())
-        let (competitor, bound) = (Deferred<FileDescriptor, Never>(), Deferred<Duration, Never>())
+        let (competitor, bound) = (Deferred<Result<FileDescriptor?, Errno>, Never>(), Deferred<Duration, Never>())
+        let renewal = Mutex<Deferred<Void, Never>?>(parked)
         let clock = HeldClock { pause in
-            try await (parked.resolve() ? Deferred<Void, Never>() : nil)?.value()
-            bound.resolve(pause)
-            try await (leaves.get() ? competitor : nil)?.value().unlock()
+            switch renewal.withLock({ $0.take() }) {
+            case let waiting?:
+                waiting.resolve()
+                try await Task.waitForCancellation()
+            case nil:
+                bound.resolve(pause)
+                try await competitor.value().get()?.unlock()
+            }
         }
         let holder = Task {
             try await Lockfile.withLocks([Lockfile(path, policy: .init(stale: .seconds(10), update: .seconds(2)))], clock: clock) {
@@ -316,7 +322,7 @@ private final class ReadingClock: Clock {
         let owner = OwnedFileDescriptor(try FileDescriptor.open(path, .readOnly, options: [.directory, .closeOnExec]))
         defer { extendLifetime(owner) }
         try #require(try owner.descriptor.tryLock(.exclusive))
-        competitor.resolve(owner.descriptor)
+        competitor.resolve(leaves.map { $0 ? owner.descriptor : nil })
         finish.resolve()
         let failure = await holder.result[case: \.failure] as? FileError
         expectNoDifference(failure?[case: \.system]?.0, refusal)

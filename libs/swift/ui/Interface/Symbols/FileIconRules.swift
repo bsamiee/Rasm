@@ -53,6 +53,14 @@ public enum SymbolSource: Equatable, Sendable {
     public enum Representation: Hashable, Sendable {
         case icon
         case preview
+
+        @MainActor fileprivate func request(for file: URL, type: UTType?, size: CGSize, scale: CGFloat) -> QLThumbnailGenerator.Request {
+            let icon = self == .icon
+            let request = QLThumbnailGenerator.Request(fileAt: file, size: size, scale: scale, representationTypes: icon ? .icon : .all)
+            request.iconMode = icon
+            request.contentType = type
+            return request
+        }
     }
 
     case artwork(Artwork)
@@ -94,9 +102,7 @@ public enum SymbolSource: Equatable, Sendable {
     private static func namedType(of url: URL) -> UTType { url.hasDirectoryPath ? .folder : UTType(filenameExtension: url.pathExtension) ?? .item }
 
     @MainActor private static func thumbnail(of url: URL, type: UTType?, as representation: Representation, size: CGFloat, scale: CGFloat) async -> CGImage? {
-        let request = QLThumbnailGenerator.Request(fileAt: url, size: CGSize(width: size, height: size), scale: scale, representationTypes: representation == .icon ? .icon : .all)
-        request.iconMode = representation == .icon
-        request.contentType = type
+        let request = representation.request(for: url, type: type, size: CGSize(width: size, height: size), scale: scale)
         let drawn = request.image()
         do { return try await drawn.value() } catch {
             QLThumbnailGenerator.shared.cancel(request)

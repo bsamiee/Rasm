@@ -1,5 +1,5 @@
 public import AccessibilityControl
-internal import AppKit
+public import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import Applications
 internal import AsyncAlgorithms
@@ -13,12 +13,19 @@ public enum InterfaceCondition: Sendable {
     case focused
     case selected(Bool)
     case value(AttributeScalar)
+    case attribute(NSAccessibility.Attribute, equals: AttributeScalar)
 
-    fileprivate var notifications: [NSAccessibility.Notification] {
+    private static let notifications: [NSAccessibility.Attribute: Set<NSAccessibility.Notification>] = [
+        .value: [.valueChanged], .title: [.titleChanged], .expanded: [.expandedChanged, .rowExpanded, .rowCollapsed], .selectedText: [.selectedTextChanged], .selectedTextRange: [.selectedTextChanged],
+        .position: [.moved, .windowMoved], .size: [.resized, .windowResized], .minimized: [.windowMiniaturized, .windowDeminiaturized], .rowCount: [.rowCountChanged], .units: [.unitsChanged]
+    ]
+
+    fileprivate var notifications: (names: Set<NSAccessibility.Notification>, sentByApplication: Bool, sentByHost: Bool) {
         switch self {
-        case .focused: [.focusedUIElementChanged]
-        case .selected: [.selectedChildrenChanged, .selectedRowsChanged, .selectedCellsChanged, .selectedColumnsChanged]
-        case .value: [.valueChanged]
+        case .focused: ([.focusedUIElementChanged], true, true)
+        case .selected: (.changesSelection, true, false)
+        case .value: ([.valueChanged], false, false)
+        case .attribute(let name, _): (Self.notifications[name] ?? [.layoutChanged], false, false)
         }
     }
 
@@ -26,7 +33,8 @@ public enum InterfaceCondition: Sendable {
         switch self {
         case .focused: try element.requiredFlag(.focused)
         case .selected(let selected): try element.requiredFlag(.selected) == selected
-        case .value(let expected): try element.unprotected { () throws(AccessibilityError) in try element.value(.value)?.scalar == expected }
+        case .value(let expected): try Self.attribute(.value, equals: expected).matches(element)
+        case .attribute(let name, let expected): try element.unprotected { () throws(AccessibilityError) in try element.value(name)?.scalar == expected }
         }
     }
 }
@@ -71,16 +79,13 @@ extension ApplicationSession {
         let expires = clock.now.advanced(by: deadline)
         try requireOpen()
         let target = try scopedElement(reference)
-        let (client, process, timeout) = (accessibility, instance.process, policy.timing.messaging)
+        let (client, process, timeout) = (accessibility, instance.process, policy.requests.messagingTimeout)
         let element = target.bound(to: client)
         let id = try AutomationError.require(elementReferences.identities[target.element], or: .notOpen(nearest: nil))
         let cadence = interval ?? policy.timing.conditionPolling ?? min(timeout > .zero ? timeout : deadline, deadline / 4)
         try AutomationError.require(deadline > .zero && cadence > .zero, .unanswered)
-        let host: [AsyncStream<Void>] =
-            switch condition {
-            case .focused where target.receiver != process: [channels.notices(of: .focusedUIElementChanged)]
-            default: []
-            }
+        let (names, sentByApplication, sentByHost) = condition.notifications
+        let host = sentByHost && target.receiver != process ? names.map(channels.signals(of:)) : []
         let stopped = channels.stopping.stream()
         try await InterfaceCondition.wait(
             on: self, until: expires, clock: clock, timeout: timeout, stopped: stopped,
@@ -89,12 +94,8 @@ extension ApplicationSession {
                 _ = try session.scopedElement(reference, matching: (id, element))
             }, reading: { limit async throws(AutomationError) in try await AutomationError.catching { try await target.read(in: process, via: client, timeout: limit, condition.matches) } },
             observing: { limit, check async throws(AutomationError) in
-                let subject =
-                    switch condition {
-                    case .value: element
-                    case .focused, .selected: try AutomationError.catching { try client.application(target.receiver) }
-                    }
-                return try await subject.withMessagingTimeout(limit).withNotifications(condition.notifications, bufferingPolicy: .bufferingNewest(1), mapping: AutomationError.init) {
+                let subject = try sentByApplication ? AutomationError.catching { try client.application(target.receiver) } : element
+                return try await subject.requesting(timeout: limit).withNotifications(Array(names), bufferingPolicy: .bufferingNewest(1), mapping: AutomationError.init) {
                     updates async throws(AutomationError) in
                     let polling = AsyncTimerSequence(interval: max(clock.minimumResolution, cadence), clock: clock).map { _ in () }
                     let changes = merge(updates.map { _ in () }, host.async.flatMap { $0 }, polling)

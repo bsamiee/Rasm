@@ -1,6 +1,8 @@
 internal import CasePathsCore
+internal import CoreGraphics
 internal import CoreHID
 internal import CustomDump
+internal import Encoding
 internal import Foundation
 internal import IOKit.hid
 internal import Tagged
@@ -89,6 +91,21 @@ private let standards: [(standard: Int?, layout: Int?, type: KeyboardReport.Stan
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct KeyboardReportTests {
+    @Test func multilevelKeysRetainTheirFirstNonzeroValueUntilRelease() throws {
+        var decoder = try KeyboardReport.Decoder("05 01 09 06 A1 01 85 01 05 07 09 04 15 00 25 03 75 02 95 01 81 02 75 06 95 01 81 01 C0")
+        let values = try ["02", "03", "00"].map { payload in try decoder.receive(packet(payload)).flatMap { $0.edges ?? [] }.map(\.press.integerValue) }
+        expectNoDifference(values, [[2], [], [2]])
+    }
+
+    @Test func aReleasedSideIsNeverResurrectedWhenTheMaskEnds() {
+        var held = HeldKeys<Int>()
+        let shift = HIDUsage.keyboardOrKeypad(.keyboardRightShift)
+        _ = held.replace([shift], for: 1)
+        let mask = Modifier.flags(for: shift) ?? []
+        expectNoDifference(held.replace([keyA], for: 2, suppressing: mask), [.released(shift), .pressed(keyA)])
+        expectNoDifference(held.release(1), [])
+        expectNoDifference(held.release(2), [.released(keyA)])
+    }
 
     // --- [PACKETS]
 
@@ -158,6 +175,77 @@ struct KeyboardReportTests {
         expectNoDifference(held.releaseAll(), [])
     }
 
+    @Test func aStickyModifierStaysDownUntilTheNextKeyLifts() {
+        let shift = key(0xE1)
+        var held = HeldKeys<String>()
+        expectNoDifference(held.latch([shift], .toggle) { _ in "sticky" }, [.pressed(shift)])
+        #expect(held.flags.contains(.maskShift))
+        expectNoDifference(held.replace([leftControl], for: "modifier"), [.pressed(leftControl)])
+        expectNoDifference(held.replace([keyA], for: "letter"), [.pressed(keyA)])
+        expectNoDifference(held.release("modifier"), [.released(leftControl)])
+        expectNoDifference(held.release("letter"), [.released(keyA), .released(shift)])
+        #expect(held.flags.isEmpty)
+    }
+
+    @Test func aStickyModifierToggledAgainLifts() {
+        let shift = key(0xE1)
+        var held = HeldKeys<String>()
+        expectNoDifference(held.latch([shift], .toggle) { _ in "first" }, [.pressed(shift)])
+        expectNoDifference(held.latch([shift], .toggle) { _ in "second" }, [.released(shift)])
+        expectNoDifference(held.replace([keyA], for: "letter"), [.pressed(keyA)])
+        expectNoDifference(held.release("letter"), [.released(keyA)])
+    }
+
+    @Test func stickyOnAndOffAreIndependentOfTheBindingThatSentThem() {
+        let shift = key(0xE1)
+        var held = HeldKeys<String>()
+        expectNoDifference(held.latch([shift], .off) { _ in "a" }, [])
+        expectNoDifference(held.latch([shift], .on) { _ in "a" }, [.pressed(shift)])
+        expectNoDifference(held.latch([shift], .on) { _ in "b" }, [])
+        expectNoDifference(held.latch([shift], .off) { _ in "c" }, [.released(shift)])
+    }
+
+    @Test func accompanyingModifiersLiftBeforeTheNextKeyAndTheirKeyStays() {
+        let shift = key(0xE1)
+        var held = HeldKeys<String>()
+        expectNoDifference(held.replace([keyA], for: "remapped", accompaniedBy: [shift]), [.pressed(shift), .pressed(keyA)])
+        expectNoDifference(held.replace([leftControl], for: "modifier"), [.pressed(leftControl)])
+        expectNoDifference(held.replace([keyB], for: "other"), [.released(shift), .pressed(keyB)])
+        expectNoDifference(held.release("remapped"), [.released(keyA)])
+    }
+
+    @Test func theKeyWithNoEventReleasesNothingAndPressesNothing() {
+        var held = HeldKeys<String>()
+        _ = held.replace([keyA], for: "held")
+        expectNoDifference(held.replace([key(0)], for: "none"), [])
+        expectNoDifference(held.release("held"), [.released(keyA)])
+    }
+
+    @Test func aTimedHoldLiftsAtItsExpiryAndNoSooner() {
+        var held = HeldKeys<String>()
+        expectNoDifference(held.replace([keyA], for: "timed", until: .milliseconds(80)), [.pressed(keyA)])
+        expectNoDifference(held.replace([leftControl], for: "plain"), [.pressed(leftControl)])
+        #expect(held.expires("timed"))
+        #expect(!held.expires("plain"))
+        expectNoDifference(held.deadline, .milliseconds(80))
+        expectNoDifference(held.expire(at: .milliseconds(79)), [])
+        expectNoDifference(held.expire(at: .milliseconds(80)), [.released(keyA)])
+        expectNoDifference(held.deadline, nil)
+        expectNoDifference(held.releaseAll(), [.released(leftControl)])
+    }
+
+    @Test func releasingAnOwnerAlsoLiftsWhatItLatched() {
+        let shift = key(0xE1)
+        var held = HeldKeys<String>()
+        expectNoDifference(held.latch([shift], .toggle) { _ in "sticky" }, [.pressed(shift)])
+        expectNoDifference(held.replace([keyA], for: "keyboard one"), [.pressed(keyA)])
+        expectNoDifference(held.replace([leftControl], for: "keyboard two", until: .seconds(1)), [.pressed(leftControl)])
+        expectNoDifference(held.release { $0 == "keyboard one" }, [.released(keyA), .released(shift)])
+        expectNoDifference(held.deadline, .seconds(1))
+        expectNoDifference(held.release { $0 == "keyboard two" }, [.released(leftControl)])
+        expectNoDifference(held.deadline, nil)
+    }
+
     @Test func aKeyHeldOnTwoKeyboardsLiftsWithTheLast() throws {
         let (keyboards, down, up) = ([connection, HIDConnection.ID(UUID())], "00 00 04 00 00 00 00 00", "00 00 00 00 00 00 00 00")
         var (decoders, held) = (try keyboards.map { _ in try KeyboardReport.Decoder(bootKeyboard) }, HeldKeys<KeyboardReport.Press>())
@@ -171,12 +259,12 @@ struct KeyboardReportTests {
     // --- [HARDWARE]
 
     @Test(arguments: standards) func aStandardTypeNeedsItsEvidenceToAgree(standard: Int?, layout: Int?, type: KeyboardReport.StandardType?) throws {
-        let descriptor = HIDConnection.Descriptor(bytes: bytes(bootKeyboard), standardType: standard, keyboardLayoutValue: layout)
+        let descriptor = HIDConnection.Descriptor(bytes: bytes(bootKeyboard), .init(standardType: standard, keyboardLayoutValue: layout))
         expectNoDifference(try KeyboardReport.Decoder(descriptor, elements: []).standardType, type)
     }
 
     @Test func aCapsLockWriteNamesOneOfEquallyLabeledLEDs() throws {
-        let root = HIDConnection.Descriptor.Collection(id: 0, parent: nil, usage: .genericDesktop(.keyboard), type: 1)
+        let root = HIDConnection.Descriptor.Collection(id: 0, parent: nil, usage: .genericDesktop(.keyboard), type: .known(.application))
         let leds = (0..<2).map { _ in
             HIDConnection.Element(type: .output, usage: .led(.capsLock), reportID: HIDReportID(rawValue: 1), reportSize: 1, logicalMinimum: 0, logicalMaximum: 1, ancestry: [root])
         }

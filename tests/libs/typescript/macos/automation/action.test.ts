@@ -14,7 +14,8 @@ const { validate } = Schema.toStandardSchemaV1(Action.Step, { parseOptions: { er
 
 const KEY = { _tag: 'key', key: 'tab' } as const;
 const POINTER = { _tag: 'pointer', pointer: [13, -29] } as const;
-const TRAVEL = 'by of 1 or more, within 32 bits, or [0, 0] to lift one pixel scroll';
+const POINT = { _tag: 'pointer', pointer: { at: [13, -29] }, modifiers: [] } as const;
+const TRAVEL = 'by of 1 or more, within 32 bits, or all zeros to lift one pixel scroll';
 const UNREAD = { _tag: 'AutomationError', reason: 'refused', values: [], message: 'free memory refused' } as const;
 
 const loaded = (load: unknown) => ({ outcomes: [], state: { _tag: 'running', active: true, status: { _tag: 'responding' }, windows: [] }, released: [], diagnosis: { usage: { $error: UNREAD }, powerAssertions: {}, load, faults: [] } });
@@ -27,13 +28,13 @@ describe('Action.Step', () => {
         { raw: { ...KEY, hold: 30_000, every: 45_000, count: 3, jitter: 15_000 }, decoded: { ...KEY, modifiers: [], hold: Duration.seconds(30), every: Duration.seconds(45), count: 3, jitter: Duration.seconds(15) } },
         { raw: { _tag: 'key', text: 'a\u0308', hold: 8, edge: 'down', modifiers: ['command'] }, decoded: { _tag: 'key', text: 'a\u0308', hold: Duration.millis(8), edge: 'down', modifiers: ['command'] } },
         { raw: { _tag: 'key', text: 'draw a circle', hold: 0, modifiers: ['shift', 'option'] }, decoded: { _tag: 'key', text: 'draw a circle', hold: Duration.zero, modifiers: ['shift', 'option'] } },
-        { raw: { ...POINTER, pointer: [-2_147_483_647, 2_147_483_647], by: [0.5, 0], unit: 'line' }, decoded: { ...POINTER, pointer: [-2_147_483_647, 2_147_483_647], by: [0.5, 0], unit: 'line', modifiers: [] } },
-        { raw: { ...POINTER, by: [2_147_483_646, 0] }, decoded: { ...POINTER, by: [2_147_483_646, 0], modifiers: [] } },
-        { raw: { ...POINTER, by: [0, -1] }, decoded: { ...POINTER, by: [0, -1], modifiers: [] } },
-        { raw: { ...POINTER, by: [0, 0], edge: 'up' }, decoded: { ...POINTER, by: [0, 0], edge: 'up', modifiers: [] } },
-        { raw: { ...POINTER, by: [0, 0], edge: 'up', unit: 'pixel', count: 1 }, decoded: { ...POINTER, by: [0, 0], edge: 'up', unit: 'pixel', count: 1, modifiers: [] } },
+        { raw: { ...POINTER, pointer: [-2_147_483_647, 2_147_483_647], by: [0.5, 0], unit: 'line' }, decoded: { ...POINT, pointer: { at: [-2_147_483_647, 2_147_483_647] }, by: [0.5, 0], unit: 'line' } },
+        { raw: { ...POINTER, by: [2_147_483_646, 0] }, decoded: { ...POINT, by: [2_147_483_646, 0] } },
+        { raw: { ...POINTER, by: [0, -1] }, decoded: { ...POINT, by: [0, -1] } },
+        { raw: { ...POINTER, by: [0, 0], edge: 'up' }, decoded: { ...POINT, by: [0, 0], edge: 'up' } },
+        { raw: { ...POINTER, by: [0, 0, 0], edge: 'up', unit: 'pixel', count: 1 }, decoded: { ...POINT, by: [0, 0, 0], edge: 'up', unit: 'pixel', count: 1 } },
         { raw: { _tag: 'key', key: 65_534, edge: 'up' }, decoded: { _tag: 'key', key: 65_534, edge: 'up', modifiers: [] } },
-        { raw: { ...POINTER, pointer: [13, -29, 1, -1, 1], path: [[17, -20, 0]] }, decoded: { ...POINTER, pointer: [13, -29, 1, -1, 1], path: [[17, -20, 0]], modifiers: [] } },
+        { raw: { ...POINTER, pointer: [13, -29, 1, -1, 1], path: [[17, -20, 0]], count: 2, button: 'right' }, decoded: { ...POINT, pointer: { at: [13, -29], pressure: 1, tilt: [-1, 1] }, path: [{ at: [17, -20], pressure: 0 }], count: 2, button: 'right' } },
         { raw: { ...POINTER, pointer: 17, path: [19] }, decoded: { ...POINTER, pointer: 17, path: [19], modifiers: [] } },
         { raw: { _tag: 'press', at: 5, to: 'text', range: { location: 1, length: 2 } }, decoded: { _tag: 'press', at: 5, to: 'text', range: { location: 1, length: 2 } } },
         { raw: { _tag: 'press', at: 5, range: 'selection' }, decoded: { _tag: 'press', at: 5, range: 'selection' } },
@@ -61,12 +62,11 @@ describe('Action.Step', () => {
         { raw: { ...POINTER, by: [0, 0], edge: 'up', unit: 'line' }, expected: TRAVEL },
         { raw: { ...POINTER, by: [0, 0], edge: 'up', count: 2 }, expected: TRAVEL },
         { raw: { ...POINTER, by: [0, 0.49], edge: 'up' }, expected: TRAVEL },
-        { raw: { ...POINTER, path: [[15, 32]], count: 2 }, expected: 'path without by or count' },
-        { raw: { ...POINTER, path: [[15, 32]], by: [0, 2] }, expected: 'path without by or count' },
-        { raw: { ...POINTER, pointer: [13, -29, 0.5], path: [[15, 32]] }, expected: 'pen data on every point of a left press without by' },
-        { raw: { ...POINTER, pointer: 5, path: [[15, 32, 0.5]] }, expected: 'pen data on every point of a left press without by' },
-        { raw: { ...POINTER, pointer: [13, -29, 0.5], button: 'right' }, expected: 'pen data on every point of a left press without by' },
-        { raw: { ...POINTER, pointer: [13, -29, 0.5], by: [2, 1] }, expected: 'pen data on every point of a left press without by' },
+        { raw: { ...POINTER, by: [1, 0, 2_147_483_647] }, expected: TRAVEL },
+        { raw: { ...POINTER, path: [[15, 32]], by: [0, 2] }, expected: 'path without by' },
+        { raw: { ...POINTER, pointer: [13, -29, 0.5], path: [[15, 32]] }, expected: 'pen data on every point without by' },
+        { raw: { ...POINTER, pointer: 5, path: [[15, 32, 0.5]] }, expected: 'pen data on every point without by' },
+        { raw: { ...POINTER, pointer: { at: [13, -29], rotation: 0 }, by: [2, 1] }, expected: 'pen data on every point without by' },
         { raw: { _tag: 'press', at: 5, to: false, range: { location: 1, length: 2 } }, expected: 'to as text beside range' },
     ])('refuses $raw, expecting $expected', ({ raw, expected }) => {
         assert.strictEqual(readStep(raw).pipe(Result.flip, Result.getOrThrow).message, `Expected ${expected}`);

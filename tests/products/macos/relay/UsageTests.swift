@@ -1,6 +1,7 @@
 internal import CasePathsCore
 internal import CustomDump
 internal import Encoding
+internal import Files
 internal import Fixtures
 internal import Foundation
 internal import IdentifiedCollections
@@ -154,9 +155,10 @@ struct UsageTests {
         expectNoDifference(previous.reading(at: nil, in: .testPOSIX, timeZone: .gmt), "62%")
     }
 
-    @Test(.temporaryFolder) func widgetReadsAFileOfAnEarlierReleaseAndNothingBeforeTheFirst() throws {
+    @Test(.temporaryFolder) func theWidgetShowsOnlyTheLastPublishedEntryAndFutureTransitions() throws {
         let url = try TemporaryFolder.current.url.appending(path: "usage.json")
-        expectNoDifference(try UsageFile(url).entries(), [])
+        let file = CodableFile<[UsageEntry]>(url)
+        #expect(try file.read() == nil)
         let stored = #"""
             [{"date":100,"accounts":[{"id":"6F0A2C5E-0B6B-4B7E-9C55-0C6E1B3B7A10","service":"Claude","needsSignIn":false,
               "meters":[{"id":"w","name":"Weekly","fraction":0.5,"isCurrent":true},{"id":"p","name":"Prior","fraction":0.99,"resetsAt":110,"isCurrent":false}]},
@@ -168,7 +170,7 @@ struct UsageTests {
               "meters":[{"id":"w","name":"Weekly","fraction":0,"isCurrent":true}]}]}]
             """#
         try Data(stored.utf8).write(to: url)
-        let entries = try UsageFile(url).entries()
+        let entries = try #require(try file.read())
         let start = Date(timeIntervalSinceReferenceDate: 100)
         let prior = try #require(entries.first?.accounts.first?.meters.last)
         expectNoDifference([prior.state(at: start + 9), prior.state(at: start + 10)], [.previous, .reset])

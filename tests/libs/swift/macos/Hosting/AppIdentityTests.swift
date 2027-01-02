@@ -13,6 +13,17 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct AppIdentityTests {
+    @Test(.temporaryFolder) func applicationStateRoundTripsOutsidePreferences() throws {
+        let directory = try TemporaryFolder.current.url
+        let identity = AppIdentity(configuration: .init(identifier: "com.example.editor", defaultStateDirectory: directory), preferences: [:], environment: [:])
+        let file = "jobs"
+        let jobs = [LaunchdService.Kind.mainApp: Data([1])]
+        try identity.save(jobs, to: file)
+        let restored = try identity.read([LaunchdService.Kind: Data].self, from: file)
+        expectNoDifference(restored, jobs)
+        #expect(identity.preferences.isEmpty)
+    }
+
     @Test func theEnvironmentAnswersAheadOfPreferencesAndPreferencesAheadOfDefaults() {
         let base = URL(filePath: "/tmp/identity", directoryHint: .isDirectory)
         func identity(_ environment: [String: String]) -> AppIdentity {

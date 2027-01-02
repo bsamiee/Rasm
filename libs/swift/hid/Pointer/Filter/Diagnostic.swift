@@ -1,11 +1,94 @@
-internal import Algorithms
 internal import CasePathsCore
 internal import Encoding
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+extension PointerFilter {
+    struct Plugin: Equatable, Sendable {
+        private enum Key: String {
+            case acceleratorClass = "Class"
+            case accelerationIndex = "AccelIndex"
+            case algorithm = "Accelerator"
+            case minimum = "PointerAccelerationMinimum"
+            case multiplier = "Multiplier"
+            case plugin
+            case pointerAccelerator = "Pointer Accelerator"
+            case pointerIndex = "PointerAccelerationValue"
+            case rate = "Rate"
+            case resolution = "Resolution"
+            case scrollIndex = "ScrollAccelerationValue"
+            case submitted = "Property"
+        }
+
+        private enum Name: String {
+            case filter = "IOHIDPointerScrollFilter"
+            case linear = "IOHIDSimpleAccelerator"
+            case parametric = "IOHIDParametricAcceleration"
+            case table = "IOHIDTableAcceleration"
+        }
+
+        struct Accelerator: Equatable, Sendable {
+            let name: String?
+            let resolution: Double?
+            let rate: Double?
+            let multiplier: Double?
+            let algorithmName: String?
+            let algorithm: Snapshot.Algorithm?
+            let index: Double?
+            let words: [ParametricCurve.Term: Value]
+
+            fileprivate init(_ fields: [String: Value]) {
+                let running = fields[Key.algorithm]?.dictionary
+                name = fields[Key.acceleratorClass]?.string
+                algorithmName = running?[Key.acceleratorClass]?.string
+                algorithm =
+                    switch (name.flatMap(Name.init(rawValue:)), algorithmName.flatMap(Name.init(rawValue:))) {
+                    case (.linear?, _): .linear
+                    case (_, .parametric?): .parametric
+                    case (_, .table?): .table
+                    default: nil
+                    }
+                (resolution, rate, multiplier) = (fields[Key.resolution]?.fixed, fields[Key.rate]?.fixed, fields[Key.multiplier]?.fixed)
+                index = running?[Key.accelerationIndex]?.fixed
+                words = ParametricCurve.Term.diagnosticKeys.compactMapValues { key in running?[key] }
+            }
+        }
+
+        private let fields: [String: Value]
+
+        init?(_ value: Value) {
+            switch value {
+            case .dictionary(let fields) where fields[Key.acceleratorClass]?.string == Name.filter.rawValue: self.fields = fields
+            case .dictionary(let fields):
+                switch fields[Key.plugin].flatMap(Self.init) {
+                case let nested?: self = nested
+                case nil: return nil
+                }
+            case .array(let records):
+                switch records.lazy.compactMap(Self.init).first {
+                case let nested?: self = nested
+                case nil: return nil
+                }
+            default: return nil
+            }
+        }
+
+        var submitted: [String: Value]? { fields[Key.submitted]?.dictionary }
+        var minimum: Double? { fields[Key.minimum]?.fixed }
+
+        func property(_ key: String) -> Observation { (submitted?[key] ?? fields[key]).map(Observation.value) ?? .unavailable(nil) }
+
+        func selectedIndex(for subject: Subject) -> Double? { fields[subject == .tracking ? Key.pointerIndex : .scrollIndex]?.fixed }
+
+        func accelerator(for subject: Subject, along axis: WheelEvent.Axis) -> Accelerator? {
+            let name = subject == .tracking ? Key.pointerAccelerator.rawValue : "Scroll Accelerator ( axis: \(axis.keys.coordinate))"
+            return fields[name]?.dictionary.map(Accelerator.init)
+        }
+    }
+}
+
 extension PointerFilter.Snapshot {
-    public enum Algorithm: Equatable, Sendable {
+    public enum Algorithm: String, Codable, Sendable {
         case linear
         case parametric
         case table
@@ -14,22 +97,28 @@ extension PointerFilter.Snapshot {
     public struct Diagnostic: Equatable, Sendable {
         public let submitted: [String: PointerFilter.Value]?
         public let selectedIndex: Double?
-        public let accelerator: String?
-        public let resolution: Double?
-        public let rate: Double?
-        public let multiplier: Double?
-        public let algorithm: String?
-        public let observed: Algorithm?
-        public let index: Double?
-        public let terms: [ParametricCurve.Term: Double]
-        fileprivate let malformed: PointerError?
-        fileprivate let source: PointerFilter.Observation
+        private let accelerator: PointerFilter.Plugin.Accelerator?
+        private let source: PointerFilter.Observation
+
+        fileprivate init(_ plugin: PointerFilter.Plugin, for subject: PointerFilter.Subject, along axis: WheelEvent.Axis, source: PointerFilter.Observation) {
+            (submitted, selectedIndex, accelerator) = (plugin.submitted, plugin.selectedIndex(for: subject), plugin.accelerator(for: subject, along: axis))
+            self.source = source
+        }
+
+        public var acceleratorName: String? { accelerator?.name }
+        public var resolution: Double? { accelerator?.resolution }
+        public var rate: Double? { accelerator?.rate }
+        public var multiplier: Double? { accelerator?.multiplier }
+        public var algorithmName: String? { accelerator?.algorithmName }
+        public var algorithm: Algorithm? { accelerator?.algorithm }
+        public var index: Double? { accelerator?.index }
+        public var terms: [ParametricCurve.Term: Double] { accelerator?.words.compactMapValues(\.fixed) ?? [:] }
 
         public var parameters: ParametricCurve? {
             get throws(PointerError) {
                 try malformed?.raise()
-                return switch (observed, selectedIndex ?? index) {
-                case (.parametric, _) where complete: try ParametricCurve(coefficients: ParametricCurve.Term.allCases.compactMap { terms[$0] })
+                return switch (algorithm, selectedIndex ?? index) {
+                case (.parametric, _) where isComplete: try ParametricCurve(coefficients: ParametricCurve.Term.allCases.map { terms[$0] ?? 0 })
                 case (.parametric, let speed?) where lacksOnlyQuartic:
                     try source.rows.flatMap { rows throws(PointerError) in
                         let parameters = try ParametricCurve(interpolating: rows, at: speed)
@@ -40,8 +129,12 @@ extension PointerFilter.Snapshot {
             }
         }
 
-        fileprivate var complete: Bool { terms.count == ParametricCurve.Term.allCases.count }
-        fileprivate var lacksOnlyQuartic: Bool { terms[.quartic] == nil && terms.count == ParametricCurve.Term.allCases.count - 1 }
+        fileprivate var malformed: PointerError? { accelerator?.words.first { _, word in word.fixed == nil }.map { term, _ in .malformedCurve(row: nil, term) } }
+        private var core: ArraySlice<ParametricCurve.Term> { ParametricCurve.Term.allCases.prefix(through: ParametricCurve.Term.rollOff.rawValue) }
+        fileprivate var isComplete: Bool { core.allSatisfy { terms[$0] != nil } }
+        fileprivate var lacksOnlyQuartic: Bool { terms[.quartic] == nil && core.allSatisfy { $0 == .quartic || terms[$0] != nil } }
+
+        fileprivate func reportsRoots(of curve: ParametricCurve) -> Bool { ParametricCurve.Term.allCases.dropFirst(core.count).allSatisfy { terms[$0] != nil || curve[$0] == 0 } }
 
         fileprivate func agrees(with parameters: ParametricCurve) -> Bool { terms.allSatisfy { term, value in value == parameters[term].serialized } }
 
@@ -49,38 +142,24 @@ extension PointerFilter.Snapshot {
             switch (selectedIndex, index) {
             case (nil, nil): nil
             case (let selected?, _) where selected != speed: false
-            case (_?, let index?) where index != speed && observed == .parametric: try source.rows.map { rows in index == (rows[0].index...rows[rows.count - 1].index).clamping(speed).serialized }
+            case (_?, let index?) where index != speed && algorithm == .parametric: try source.rows.map { rows in index == (rows[0].index...rows[rows.count - 1].index).clamping(speed).serialized }
             case (_, let value?): value == speed
             case (_?, nil): true
             }
         }
     }
 
-    var selectedIndex: Double? { plugin?[subject == .tracking ? "PointerAccelerationValue" : "ScrollAccelerationValue"]?.fixed }
+    public func diagnostic(along axis: WheelEvent.Axis = .vertical) -> Diagnostic? { plugin.map { plugin in Diagnostic(plugin, for: subject, along: axis, source: source) } }
 
-    func accelerator(along axis: Axis) -> [String: PointerFilter.Value]? { plugin?[subject == .tracking ? "Pointer Accelerator" : "Scroll Accelerator ( axis: \(axis.keys.coordinate))"]?.dictionary }
+    // --- [CONFIRMATION]
 
-    public func diagnostic(along axis: Axis) -> Diagnostic? {
-        plugin.map { fields in
-            let accelerator = accelerator(along: axis)
-            let algorithm = accelerator?["Accelerator"]?.dictionary
-            let words = ParametricCurve.Term.diagnosticKeys.compactMapValues { algorithm?[$0] }
-            let terms = words.compactMapValues(\.fixed)
-            let invalid = ParametricCurve.Term.allCases.first { words[$0] != nil && terms[$0] == nil }
-            return Diagnostic(
-                submitted: fields["Property"]?.dictionary, selectedIndex: selectedIndex, accelerator: accelerator?["Class"]?.string, resolution: accelerator?["Resolution"]?.fixed,
-                rate: accelerator?["Rate"]?.fixed, multiplier: accelerator?["Multiplier"]?.fixed, algorithm: algorithm?["Class"]?.string, observed: accelerator?.observed,
-                index: algorithm?["AccelIndex"]?.fixed, terms: terms, malformed: invalid.map { .malformedCurve(row: nil, $0) }, source: source)
-        }
-    }
-
-    public func confirms(_ algorithm: Algorithm, at index: Double, along axis: Axis = .vertical, parameters: ParametricCurve? = nil) throws(PointerError) -> Bool? {
+    public func confirms(_ algorithm: Algorithm, at index: Double, along axis: WheelEvent.Axis = .vertical, parameters: ParametricCurve? = nil) throws(PointerError) -> Bool? {
         let word = try PointerError.require(index.fixedPointWord, or: .unrepresentable(index))
         let expected = word == 0 && algorithm == .linear ? minimum?.serialized : Double(word) / Double.fixedPointScale
         return try diagnostic(along: axis).flatMap { result throws(PointerError) in
-            switch (result.observed, expected) {
+            switch (result.algorithm, expected) {
             case (nil, _), (_, nil): return nil
-            case (let observed?, _) where observed != algorithm: return false
+            case (let running?, _) where running != algorithm: return false
             case (_, let speed?):
                 return try result.matches(speed).flatMap { matches throws(PointerError) in
                     switch (algorithm, parameters) {
@@ -98,14 +177,14 @@ extension PointerFilter.Snapshot {
     private func confirms(_ parameters: ParametricCurve, at index: Double, in result: Diagnostic) throws(PointerError) -> Bool? {
         try result.malformed?.raise()
         switch registryCurves {
-        case .absent, .unavailable(nil), .value(.array([])): return result.agrees(with: parameters) ? (result.complete ? true : nil) : false
+        case .absent, .unavailable(nil), .value(.array([])): return result.agrees(with: parameters) ? (result.isComplete && result.reportsRoots(of: parameters) ? true : nil) : false
         case let registry:
             let rows = try PointerError.require(registry.rows, or: .malformedCurve(row: nil, nil))
             let installed = try ParametricCurve(interpolating: rows, at: index)
             let expected = try installed == parameters ? parameters : parameters.encoded()
             let matches = installed == expected && result.agrees(with: installed)
-            let complete = result.complete || result.lacksOnlyQuartic && registry.value?.array?.allSatisfy { $0.dictionary?[ParametricCurve.Term.quartic.key]?.word != nil } == true
-            return complete || !matches ? matches : nil
+            let statesQuartic = registry.value?.array?.allSatisfy { row in row.dictionary?[ParametricCurve.Term.quartic.keys.property]?.word != nil } == true
+            return (result.isComplete || result.lacksOnlyQuartic && statesQuartic) && result.reportsRoots(of: parameters) || !matches ? matches : nil
         }
     }
 }
@@ -114,30 +193,6 @@ extension PointerFilter.Snapshot {
 
 extension Double { fileprivate var serialized: Self { Swift.max(0, self).fixedPoint(.towardZero) } }
 
-extension ParametricCurve.Term { fileprivate static let diagnosticKeys = Dictionary(uniqueKeysWithValues: allCases.map { ($0, String($0.key.dropFirst("HIDAccel".count))) }) }
+extension ParametricCurve.Term { fileprivate static let diagnosticKeys = Dictionary(uniqueKeysWithValues: allCases.map { term in (term, term.keys.diagnostic) }) }
 
-extension Dictionary where Key == String, Value == PointerFilter.Value {
-    var observed: PointerFilter.Snapshot.Algorithm? {
-        switch (self["Class"]?.string, self["Accelerator"]?.dictionary?["Class"]?.string) {
-        case ("IOHIDSimpleAccelerator", _): .linear
-        case (_, "IOHIDParametricAcceleration"): .parametric
-        case (_, "IOHIDTableAcceleration"): .table
-        default: nil
-        }
-    }
-
-    func property(_ key: String) -> PointerFilter.Observation { (self["Property"]?.dictionary?[key] ?? self[key]).map(PointerFilter.Observation.value) ?? .unavailable(nil) }
-}
-
-extension PointerFilter.Value {
-    static let filterClass = "IOHIDPointerScrollFilter"
-
-    var plugin: [String: Self]? {
-        switch self {
-        case .dictionary(let fields) where fields["Class"]?.string == Self.filterClass: fields
-        case .dictionary(let fields): fields["plugin"]?.plugin
-        case .array(let records): records.firstNonNil(\.plugin)
-        default: nil
-        }
-    }
-}
+extension [String: PointerFilter.Value] { fileprivate subscript<Property: RawRepresentable<String>>(key: Property) -> PointerFilter.Value? { self[key.rawValue] } }

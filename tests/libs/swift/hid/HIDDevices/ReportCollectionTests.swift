@@ -14,9 +14,9 @@ private let invalidCallbacks: [(status: Int32, type: HIDReportType?, rawID: UInt
     (0, .input, 0x111, 20, 20, .inputLost), (0, .input, 0x11, -1, 20, .inputLost), (0, .input, 0x11, 20, 19, .inputLost)
 ]
 
-private let ancestries: [(parents: [HIDDiscovery.ReportCollection.USBNode]?, number: UInt8?)] = [
-    ([.interface(id: 1, number: 2)], 2), ([.service(parents: [.interface(id: 1, number: 0)]), .interface(id: 1, number: 0)], 0), (nil, nil), ([.device], nil),
-    ([.interface(id: 1, number: 2), .interface(id: 2, number: 2)], nil), ([.interface(id: 1, number: 2), .service(parents: nil)], nil)
+private let ancestries: [(parents: [HIDConnection.Descriptor.USBNode], number: UInt8?)] = [
+    ([.interface(id: 1, number: 2)], 2), ([.init(parents: [.interface(id: 1, number: 0)]), .interface(id: 1, number: 0)], 0), ([], nil), ([.device], nil),
+    ([.interface(id: 1, number: 2), .interface(id: 2, number: 2)], nil), ([.interface(id: 1, number: 2), .init(parents: [])], nil)
 ]
 
 private func received(_ packet: String, rawID: UInt32 = 0x11, count: Int, capacity: Int = 64, on descriptor: HIDConnection.Descriptor = numbered) throws(DeviceError) -> HIDReport {
@@ -31,8 +31,8 @@ struct ReportCollectionTests {
         await #expect(throws: DeviceError.unsupportedReport) { try await HIDDiscovery(reportCollections: collections) }
     }
 
-    @Test(arguments: ancestries) func aUSBInterfaceNumberNeedsOneInterfaceAlongEveryPath(parents: [HIDDiscovery.ReportCollection.USBNode]?, number: UInt8?) {
-        #expect(HIDDiscovery.ReportCollection.USBNode.service(parents: parents).interfaceNumber == number)
+    @Test(arguments: ancestries) func aUSBInterfaceNumberNeedsOneInterfaceAlongEveryPath(parents: [HIDConnection.Descriptor.USBNode], number: UInt8?) {
+        #expect(HIDConnection.Descriptor.USBNode(parents: parents).interfaceNumber == number)
     }
 
     @Test(arguments: invalidCallbacks) func invalidCallbackMetadataIsRefusedBeforeABorrowedByteIsRead(status: Int32, type: HIDReportType?, rawID: UInt32, count: Int, capacity: Int, error: DeviceError)

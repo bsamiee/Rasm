@@ -207,7 +207,9 @@ extension Disk {
     fileprivate func requireMedia(_ property: (String) -> Any?) throws(Errno) {
         let name = try Errno.require(property(kIOBSDNameKey) as? String, or: .noSuchAddressOrDevice)
         try Errno.require(!name.isEmpty && id == .device(name) && name == media.deviceNode, .noSuchAddressOrDevice)
-        func number(_ key: String) throws(Errno) -> Int { try Errno.require(property(key).flatMap(Fields.integer), or: .noSuchAddressOrDevice) }
+        func number(_ key: String) throws(Errno) -> Int {
+            try Errno.require(property(key).flatMap { decodedProperty($0, as: Int.self, allowingFloatingPointIntegers: false) }, or: .noSuchAddressOrDevice)
+        }
         let numbers = try (number(kIOBSDMajorKey), number(kIOBSDMinorKey))
         try Errno.require(numbers.0 == media.major && numbers.1 == media.minor, .noSuchAddressOrDevice)
         try Errno.require(media.uuid == nil || (property(kIOMediaUUIDKey) as? String).flatMap(UUID.init(uuidString:)) == media.uuid, .noSuchAddressOrDevice)

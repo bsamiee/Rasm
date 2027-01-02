@@ -1,5 +1,6 @@
 internal import CasePathsCore
 internal import CustomDump
+internal import Darwin
 internal import Foundation
 internal import System
 internal import TestSupport
@@ -29,6 +30,12 @@ internal import Testing
         expectNoDifference(try String(contentsOf: copy.url, encoding: .utf8), "text")
     }
 
+    @Test func aFoldersContentsAreNamedByItsExactBytesAndASeparator() {
+        func bytes(of path: FilePath) -> [UInt8] { unsafe path.withContentsPlatformString { name in unsafe UnsafeBufferPointer(start: name, count: strlen(name) + 1).map(UInt8.init(bitPattern:)) } }
+        let folder = FilePath(platformString: [0x2F, 0x61, CChar(bitPattern: 0xFF), 0])
+        expectNoDifference([bytes(of: folder), bytes(of: "/")], [[0x2F, 0x61, 0xFF, 0x2F, 0], [0x2F, 0]])
+    }
+
     @Test func aTreeCopiedTwiceArrivesAtItsDestinationBothTimes() async throws {
         try source.appending("inner").url.createDirectory()
         try Data("text".utf8).write(to: source.appending("inner/file").url)
@@ -42,13 +49,11 @@ internal import Testing
         try Data("text".utf8).write(to: source.appending("file").url)
         let file = OwnedFileDescriptor(try FileDescriptor.open(source.appending("file"), .readOnly))
         try file.descriptor.setExtendedAttribute("user.note", to: Data("value".utf8))
+        let actions: [String: @Sendable () -> Void] = ["user.note": Task.cancelCurrent]
         let copying = Task {
             await Result { () async throws(FileError) in
                 try await source.copy(to: copy, options: [.data, .extendedAttributes, .recursive]) { name in
-                    switch name {
-                    case "user.note": Task.cancelCurrent()
-                    default: ()
-                    }
+                    actions[name]?()
                     return false
                 }
             }
@@ -94,14 +99,14 @@ internal import Testing
             try file.descriptor.setExtendedAttribute("user.note", to: Data("value".utf8))
         }
         let progress = ProgressManager(totalCount: 1)
-        let seen = Recorded<Double>()
+        let seen = Recorded<(name: String, progress: Double)>()
         try await source.copy(
             to: copy, options: [.data, .extendedAttributes, .recursive],
             ignoringExtendedAttributes: { name in
-                (name == "user.note" ? seen : nil)?.append(progress.fractionCompleted)
+                seen.append((name, progress.fractionCompleted))
                 return false
             }, subprogress: progress.subprogress(assigningCount: 1))
-        expectNoDifference(seen.elements, [0, 0.5])
+        expectNoDifference(seen.elements.filter { $0.name == "user.note" }.map(\.progress), [0, 0.5])
     }
 
     @Test func progressFollowsTheLargestSampleOfAFileAndEndsOnSuccessAlone() {

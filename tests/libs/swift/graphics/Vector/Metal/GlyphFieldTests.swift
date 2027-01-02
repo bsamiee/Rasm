@@ -1,3 +1,4 @@
+internal import CoreGraphics
 internal import CoreText
 internal import Fixtures
 internal import Foundation
@@ -63,6 +64,31 @@ private func page(shifted shift: SIMD2<Float> = .zero) -> simd_float4x4 {
         let field = try GlyphField(in: [(line: line, clipTransform: page(shifted: SIMD2(2, 4)))], source: text, color: SIMD4(1, 0, 0, 1), on: device)
         try #require(field.letters.map(\.rank) == [0, 1, 2])
         try await expectOrder(field, differingFrom: [field.letters[0], field.letters[2]])
+    }
+
+    @Test(arguments: ["x\u{301}", "🖤"]) func changingOnlyTheTransformKeepsTheTextAtItsCoreTextPosition(_ text: String) async throws {
+        let font = try #require(CTFontCreateUIFontForLanguage(.system, CGFloat(side) / 2, nil))
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): font]))
+        var field = try GlyphField(in: [(line: line, clipTransform: page())], source: text, color: .one, on: device)
+        let target = try device.output(.rgba16, side, side)
+        func center(_ alpha: [Double]) throws -> Double {
+            let weight = alpha.reduce(0, +)
+            try #require(weight > 0)
+            return alpha.enumerated().reduce(0) { sum, pixel in sum + Double(pixel.offset % side) * pixel.element } / weight
+        }
+        func compare(at shift: Int) async throws {
+            let reference = try CGImage.drawn(width: side, height: side) { context in
+                context.textPosition = CGPoint(x: CGFloat(shift), y: 4)
+                CTLineDraw(line, context)
+            }
+            let expected = try center(Raster<SIMD4<UInt8>>(reference).values.map { Double($0.w) })
+            field.letters.indices.forEach { index in field.letters[index].transform = page(shifted: SIMD2(Float(shift), 4)) }
+            _ = try await Renderer.shared(for: device).run([field.pass(into: target, load: .clear)])
+            let drawn = try center(target.raster(.rgba16).values.map { Double($0.w) })
+            #expect(abs(expected - drawn) < 1)
+        }
+        try await compare(at: 1)
+        try await compare(at: 4)
     }
 
     // --- [ATLASES]

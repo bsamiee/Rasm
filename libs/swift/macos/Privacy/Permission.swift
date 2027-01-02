@@ -7,49 +7,130 @@ internal import Concurrency
 internal import CoreBluetooth
 internal import CoreFoundation
 internal import CoreGraphics
-public import Darwin
 internal import Dispatch
 internal import Encoding
 internal import ExecutionPolicy
 public import Foundation
-internal import Host
 internal import IOKit.hidsystem
-internal import MacOSSPI
-public import Network
-public import Processes
-internal import Subprocess
-internal import System
+internal import MemberwiseInit
+internal import Network
+internal import Processes
+internal import ServiceManagement
+internal import Synchronization
+internal import UniformTypeIdentifiers
+public import UserNotifications
 internal import dnssd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+package struct LocalizedResourceFormat: FormatStyle {
+    private var locale = Locale.current
+
+    package init() {}
+
+    package func locale(_ locale: Locale) -> Self {
+        var format = self
+        format.locale = locale
+        return format
+    }
+
+    package func format(_ value: LocalizedStringResource) -> String {
+        var resource = value
+        resource.locale = locale
+        return String(localized: resource)
+    }
+}
+
+extension FormatStyle where Self == LocalizedResourceFormat { package static var localized: Self { Self() } }
+
 public struct Permission: CustomStringConvertible, Identifiable, Sendable {
+    public enum ID: Hashable, Codable, Sendable {
+        case accessibility(Set<String>)
+        case appleEvents(String?)
+        case bluetooth
+        case camera
+        case developerTool
+        case launchdJob(String)
+        case listenEvent
+        case eventTap
+        case localNetwork(String?)
+        case microphone
+        case notifications(UInt)
+        case pasteboard
+        case postEvent
+        case screenCapture
+        case timeSensitiveNotifications
+        case other(String)
+    }
+
     public enum Status: Hashable, Sendable {
         case granted
+        case limited
+        case indeterminate
         case denied
         case notDetermined
+        case awaitingApproval
         case restricted
         case unavailable
+
+        public var allowsUse: Bool { self == .granted || self == .limited }
+        public var canAdvanceSetup: Bool { self == .granted || self == .indeterminate }
+    }
+
+    public enum Reading: Sendable {
+        case immediate(@Sendable () -> Status)
+        case awaited(@Sendable () async -> Status)
+    }
+
+    public struct SettingsPage: Sendable {
+        package static let systemSettings = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.systempreferences")
+
+        public let title: LocalizedStringResource
+        public let path: LocalizedStringResource
+        public let url: URL?
+        package let open: (@MainActor @Sendable () -> Void)?
+
+        public init(_ title: LocalizedStringResource, path: LocalizedStringResource, url: URL?, open: (@MainActor @Sendable () -> Void)? = nil) {
+            (self.title, self.path, self.url, self.open) = (title, path, url, open)
+        }
+
+        private enum Pane: String {
+            case privacy = "com.apple.settings.PrivacySecurity.extension"
+            case notifications = "com.apple.Notifications-Settings.extension"
+            case loginItems = "com.apple.LoginItems-Settings.extension"
+        }
+
+        private init(_ title: LocalizedStringResource, path: LocalizedStringResource, pane: Pane, query: URLQueryItem? = nil, open: (@MainActor @Sendable () -> Void)? = nil) {
+            var components = URLComponents()
+            (components.scheme, components.path, components.queryItems) = ("x-apple.systempreferences", pane.rawValue, query.map { query in [query] })
+            let destination = components.url ?? Self.systemSettings
+            self.init(title, path: path, url: destination, open: open)
+        }
+
+        public static func privacy(_ title: LocalizedStringResource, anchor: String) -> Self {
+            Self(title, path: .init("System Settings › Privacy & Security › \(title, format: .localized)", bundle: .module), pane: .privacy, query: URLQueryItem(name: anchor, value: nil))
+        }
+
+        public static func notifications(for bundleIdentifier: String? = Bundle.main.bundleIdentifier) -> Self {
+            let name =
+                bundleIdentifier == Bundle.main.bundleIdentifier
+                ? NSRunningApplication.current.localizedName
+                : bundleIdentifier.flatMap { identifier in
+                    NSWorkspace.shared.urlForApplication(withBundleIdentifier: identifier).map { url in FileManager.default.displayName(atPath: url.path(percentEncoded: false)) }
+                }
+            return Self(
+                .init("Notifications", bundle: .module),
+                path: name.map { name in .init("System Settings › Notifications › \(name)", bundle: .module) } ?? .init("System Settings › Notifications", bundle: .module), pane: .notifications,
+                query: bundleIdentifier.map { identifier in URLQueryItem(name: "id", value: identifier) })
+        }
+
+        public static let loginItems = Self(
+            .init("Login Items & Extensions", bundle: .module), path: .init("System Settings › General › Login Items & Extensions", bundle: .module), pane: .loginItems,
+            open: { SMAppService.openSystemSettingsLoginItems() })
     }
 
     private final class BluetoothRequest: NSObject, CBCentralManagerDelegate, Sendable {
         private let states = AsyncStream<CBManagerState>.makeStream(bufferingPolicy: .bufferingNewest(1))
-
-        static var pending: BluetoothRequest? {
-            let key = "NSBluetoothAlwaysUsageDescription"
-            let purpose: String? =
-                switch Permission.responsible {
-                case (getpid(), _)?: Bundle.main.object(forInfoDictionaryKey: key) as? String
-                case (_, let process?)?:
-                    try? process.read {
-                        let app = NSRunningApplication(processIdentifier: process.pid)
-                        let owner = app?.bundleURL ?? app?.executableURL ?? (try? URL(filePath: process.executable(), directoryHint: .notDirectory))
-                        return owner.flatMap { CFBundleCopyInfoDictionaryForURL($0 as CFURL) as? [String: Any] }?[key] as? String
-                    }
-                default: nil
-                }
-            return purpose?.isEmpty == false && CBManager.authorization == .notDetermined && !Task.isCancelled ? BluetoothRequest() : nil
-        }
 
         func run() async {
             let manager = CBCentralManager(delegate: self, queue: Permission.promptQueue, options: [CBCentralManagerOptionShowPowerAlertKey: false])
@@ -58,39 +139,49 @@ public struct Permission: CustomStringConvertible, Identifiable, Sendable {
                 states.continuation.finish()
                 extendLifetime(self)
             }
-            _ = await states.stream.first { state in state != .unknown && state != .resetting || CBManager.authorization != .notDetermined }
+            _ = await states.stream.first { state in state == .unsupported || CBManager.authorization != .notDetermined }
         }
 
         func centralManagerDidUpdateState(_ central: CBCentralManager) { states.continuation.yield(central.state) }
     }
 
-    public static let privacySettingsURL =
-        URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension") ?? URL(filePath: "/System/Applications/System Settings.app", directoryHint: .isDirectory)
+    private struct Declarations: Sendable {
+        static let current = Self(bundle: .main)
 
-    public let id: String
+        let purposes: Set<String>
+        let services: [String: Browse]
+        let isNotificationHost: Bool
+
+        init(bundle: Bundle) {
+            let keys = (bundle.infoDictionary ?? [:]).keys
+            purposes = Set(keys.filter { key in (bundle.object(forInfoDictionaryKey: key) as? String)?.contains(where: { !$0.isWhitespace }) == true })
+            let names = Set((bundle.object(forInfoDictionaryKey: "NSBonjourServices") as? [String] ?? []).filter { service in service.contains { !$0.isWhitespace } })
+            services = Dictionary(uniqueKeysWithValues: names.map { name in (name, Browse(name)) })
+            let type = try? bundle.bundleURL.resourceValues(forKeys: [.contentTypeKey]).contentType
+            isNotificationHost = bundle.bundleIdentifier?.isEmpty == false && (type == .applicationBundle || type == .applicationExtension)
+        }
+    }
+
+    public let id: ID
     public let title: LocalizedStringResource
-    public let settingsURL: URL
+    public let settings: SettingsPage
+    public let requiresAdministrator: Bool
+    private let changes: (@Sendable () -> AsyncStream<Void>)?
+    private let refresh: (@Sendable () -> Void)?
+    private let reading: Reading
+    private let ask: (@Sendable () async throws(PrivacyError) -> Void)?
 
-    private let service: String?
-    private var isNamed = false
-    private let read: @Sendable () -> Status
-    private let ask: (@Sendable () async -> Void)?
-
-    public init(_ id: String, title: LocalizedStringResource, pane: String, service: String? = nil, status: @escaping @Sendable () -> Status, request: (@Sendable () async -> Void)? = nil) {
-        (self.id, self.title, self.service, read, ask) = (id, title, service, status, request)
-        settingsURL = Self.privacySettingsURL.appending(queryItems: [URLQueryItem(name: pane, value: nil)])
-    }
-
-    private init(
-        _ id: String, _ service: tcc_service_identifier, title: LocalizedStringResource, pane: String, isNamed: Bool = false, status: @escaping @Sendable (String?) -> Status? = { _ in nil },
-        request: (@Sendable () async -> Void)? = nil
+    public init(
+        _ id: ID, title: LocalizedStringResource? = nil, settings: SettingsPage, usageDescription: String? = nil, requiresAdministrator: Bool = false,
+        changes: (@Sendable () -> AsyncStream<Void>)? = nil, refresh: (@Sendable () -> Void)? = nil, reading: Reading, request: (@Sendable () async throws(PrivacyError) -> Void)? = nil
     ) {
-        let name = service.name as String?
-        self.init(id, title: title, pane: pane, service: name, status: { status(name) ?? Status(preflighting: name) }, request: request)
-        self.isNamed = isNamed
+        let isDeclared = usageDescription.map(Declarations.current.purposes.contains) != false
+        (self.id, self.title, self.settings) = (id, title ?? settings.title, settings)
+        self.requiresAdministrator = requiresAdministrator
+        (self.reading, ask, self.changes, self.refresh) = isDeclared ? (reading, request, changes, refresh) : (.immediate { .unavailable }, nil, nil, nil)
     }
 
-    public var description: String { id }
+    public var description: String { String(localized: title) }
     public var isRequestable: Bool { ask != nil }
 }
 
@@ -100,314 +191,305 @@ extension Permission: Hashable {
 }
 
 extension Permission.Status {
-    init(preflighting service: String?) { self.init(preflight: service.flatMap { TCCAccessPreflight?($0 as CFString, nil) }) }
+    public init<Access: Hashable>(_ access: Access, as statuses: [Access: Self]) { self = statuses[access] ?? .unavailable }
 
-    init(preflight access: tcc_access_preflight_result?) {
-        self =
-            switch access {
-            case .granted?: .granted
-            case .denied?: .denied
-            case .unknown?: .notDetermined
-            case nil: .unavailable
-            @unknown default: .unavailable
-            }
-    }
+    public init(granted: Bool) { self = granted ? .granted : .notDetermined }
 
-    init(screenCapture isGranted: Bool, stored: @autoclosure () -> Self) { self = isGranted ? .granted : stored().contradicted(as: .unavailable) }
-
-    init(_ access: AVAuthorizationStatus) {
-        self =
-            switch access {
-            case .authorized: .granted
-            case .denied: .denied
-            case .restricted: .restricted
-            case .notDetermined: .notDetermined
-            @unknown default: .unavailable
-            }
-    }
-
-    init(_ access: CBManagerAuthorization) {
-        self =
-            switch access {
-            case .allowedAlways: .granted
-            case .denied: .denied
-            case .restricted: .restricted
-            case .notDetermined: .notDetermined
-            @unknown default: .unavailable
-            }
-    }
-
-    init(_ access: EPDeveloperToolStatus) {
-        self =
-            switch access {
-            case .authorized: .granted
-            case .denied: .denied
-            case .restricted: .restricted
-            case .notDetermined: .notDetermined
-            @unknown default: .unavailable
-            }
-    }
-
-    init?(_ access: IOHIDAccessType) {
-        switch access {
-        case kIOHIDAccessTypeGranted: self = .granted
-        case kIOHIDAccessTypeDenied: self = .denied
-        case kIOHIDAccessTypeUnknown: return nil
-        default: self = .unavailable
-        }
-    }
-
-    init(_ access: NSPasteboard.AccessBehavior) {
-        self =
-            switch access {
-            case .alwaysAllow: .granted
-            case .alwaysDeny: .denied
-            case .default, .ask: .notDetermined
-            @unknown default: .unavailable
-            }
-    }
-
-    func contradicted(as answer: Self) -> Self { self == .granted ? answer : self }
-    func restricting(if isRestricted: @autoclosure () -> Bool) -> Self { (self == .denied || self == .notDetermined) && isRestricted() ? .restricted : self }
+    init(networkRefusal error: NWError) { self = error == .dns(DNSServiceErrorType(kDNSServiceErr_PolicyDenied)) ? .denied : .indeterminate }
 }
 
 extension Permission {
-    public static let all: [Self] = [
-        .accessibility, .screenCapture, .postEvent, .listenEvent, .appleEvents, .camera, .microphone, .pasteboard, .developerTool, .fullDiskAccess, .desktopFolder, .documentsFolder, .downloadsFolder,
-        .networkVolumes, .removableVolumes, .bluetooth
-    ]
+    private static func responsibleName() -> String? {
+        do {
+            let current = try ProcessInstance.current()
+            let owner = try current.responsible()
+            return owner == current ? nil : try owner.name()
+        } catch { return nil }
+    }
 
-    private static let responsible = (try? ProcessInstance.responsible(for: getpid())).map { pid in (pid: pid, instance: try? ProcessInstance(of: pid)) }
+    private static let prompting = AsyncLock()
+    private static let promptQueue = DispatchSerialQueue(label: "\(String(reflecting: Permission.self)).prompts")
+    private static let readingQueue = DispatchSerialQueue(label: "\(String(reflecting: Permission.self)).readings")
 
-    static let prompting = AsyncLock()
-    private static let promptQueue = DispatchSerialQueue(label: String(reflecting: Permission.self))
+    // --- [CONTROL]
 
-    // --- [INPUT]
+    private static let requests = SharedTasks<ID, PrivacyError?, Never>()
+    private static let controlSettings = {
+        let title: LocalizedStringResource = if #available(macOS 27.3, *) { .init("System & App Protection Override", bundle: .module) } else { .init("Accessibility", bundle: .module) }
+        return SettingsPage.privacy(title, anchor: "Privacy_Accessibility")
+    }()
 
     public static let accessibility = accessibility(of: [])
 
-    public static let postEvent = input("postEvent", .post_event, kIOHIDRequestTypePostEvent, title: .init("Accessibility", bundle: .module), pane: "Privacy_Accessibility")
-    public static let listenEvent = input("listenEvent", .listen_event, kIOHIDRequestTypeListenEvent, title: .init("Input Monitoring", bundle: .module), pane: "Privacy_ListenEvent")
-
-    private static func input(_ id: String, _ service: tcc_service_identifier, _ event: IOHIDRequestType, title: LocalizedStringResource, pane: String) -> Self {
-        Self(id, service, title: title, pane: pane, status: { _ in Status(IOHIDCheckAccess(event)) }, request: { _ = IOHIDRequestAccess(event) })
-    }
-
-    public static func accessibility(of applications: [String]) -> Self {
-        let targets = Set(applications).sorted()
-        let isNamed = !targets.isEmpty
-        let all: String? = if #available(macOS 27.3, *) { kAXTrustedCheckTargetAllApplications as String } else { nil }
-        let malformed = targets.contains { target in target.isEmpty || target == all || target.unicodeScalars.contains { $0 == "," || $0 == "\0" || $0.properties.isWhitespace } }
-        let trust: (@Sendable (Bool) -> Bool)? = if #available(macOS 27.3, *), !malformed { { @Sendable prompting in isTrusted(for: targets, prompting: prompting) } } else { nil }
-        let id =
-            if malformed { "invalid accessibility " + targets.map { target in "\(target.utf8.count):\(target)" }.joined() } else if isNamed {
-                "accessibility of \(targets.joined(separator: ", "))"
-            } else { "accessibility" }
+    public static func accessibility(of bundleIdentifiers: some Sequence<String>) -> Self {
+        let applications = Set(bundleIdentifiers)
+        let id = ID.accessibility(applications)
+        let isReadable = if #available(macOS 27.3, *) { true } else { applications.isEmpty }
         return Self(
-            id, .accessibility, title: LocalizedStringResource("Accessibility", bundle: .module), pane: "Privacy_Accessibility", isNamed: isNamed,
-            status: { service in trust.map { check in accessibilityStatus(isTrusted: check(false), isNamed: isNamed, stored: Status(preflighting: service)) } ?? .unavailable },
-            request: trust.map { check in { @Sendable () async -> Void in _ = check(true) } })
+            id, settings: controlSettings, reading: .immediate { isReadable ? Status(granted: isTrusted(for: applications)) : .unavailable },
+            request: { _ = isTrusted(for: applications, prompting: true) })
     }
 
-    static func accessibilityStatus(isTrusted: Bool, isNamed: Bool, stored: @autoclosure () -> Status) -> Status {
-        isTrusted ? .granted : isNamed ? .notDetermined : stored().contradicted(as: .notDetermined)
-    }
-
-    @available(macOS 27.3, *) static func isTrusted(for targets: [String], prompting: Bool = false, check: (CFDictionary?) -> Bool = AXIsProcessTrustedWithOptions) -> Bool {
-        let target: Any =
-            switch targets.count {
-            case 0: kAXTrustedCheckTargetAllApplications
-            case 1: targets[0]
-            default: targets
-            }
-        let options: [CFString: Any] = unsafe [kAXTrustedCheckOptionPrompt.takeUnretainedValue(): prompting, kAXTrustedCheckOptionTargetBundleIdentifier: target]
+    static func isTrusted(for applications: Set<String>, prompting: Bool = false, check: (CFDictionary?) -> Bool = AXIsProcessTrustedWithOptions) -> Bool {
+        var options: [CFString: Any] = unsafe [kAXTrustedCheckOptionPrompt.takeUnretainedValue(): prompting]
+        if #available(macOS 27.3, *) { options[kAXTrustedCheckOptionTargetBundleIdentifier] = applications.isEmpty ? [kAXTrustedCheckTargetAllApplications as String] : applications.sorted() }
         return check(options as CFDictionary)
+    }
+
+    public static let postEvent = Self(.postEvent, settings: controlSettings, reading: .immediate { Status(granted: CGPreflightPostEventAccess()) }, request: { _ = CGRequestPostEventAccess() })
+
+    // --- [INPUT]
+
+    public static let listenEvent = Self(
+        .listenEvent, settings: .privacy(.init("Input Monitoring", bundle: .module), anchor: "Privacy_ListenEvent"),
+        reading: .immediate {
+            Status(IOHIDCheckAccess(kIOHIDRequestTypeListenEvent), as: [kIOHIDAccessTypeGranted: .granted, kIOHIDAccessTypeDenied: .denied, kIOHIDAccessTypeUnknown: .notDetermined])
+        }, request: { _ = IOHIDRequestAccess(kIOHIDRequestTypeListenEvent) })
+
+    public static let eventTap = Self(
+        .eventTap, title: .init("Listen for input events", bundle: .module), settings: listenEvent.settings, reading: .immediate { Status(granted: CGPreflightListenEventAccess()) },
+        request: { _ = CGRequestListenEventAccess() })
+
+    public static let bluetooth = Self(
+        .bluetooth, settings: .privacy(.init("Bluetooth", bundle: .module), anchor: "Privacy_Bluetooth"), usageDescription: "NSBluetoothAlwaysUsageDescription",
+        reading: .immediate { Status(CBManager.authorization, as: [.allowedAlways: .granted, .denied: .denied, .restricted: .restricted, .notDetermined: .notDetermined]) },
+        request: { await BluetoothRequest().run() })
+
+    // --- [LOCAL_NETWORK]
+
+    private final class Browse: Sendable {
+        let service: String
+        private let changes = Broadcast<Void>()
+        private let starts = Broadcast<Signal>()
+        private enum Signal { case request, refresh }
+        private let sessions = SharedTasks<String, Void, Never>()
+        private let reading = Mutex(Status.notDetermined)
+
+        init(_ service: String) { self.service = service }
+
+        var status: Status { reading.withLock(\.self) }
+        private static let requested = "localNetwork.requested"
+        private static let choices = Mutex(())
+
+        private var requests: Set<String> { Set(UserDefaults.standard.stringArray(forKey: Self.requested) ?? []) }
+
+        func request() {
+            Self.choices.withLock { _ in UserDefaults.standard.set(Array(requests.union([service])), forKey: Self.requested) }
+            publish(.indeterminate)
+            starts.yield(.request)
+        }
+
+        func refresh() { starts.yield(.refresh) }
+
+        private func publish(_ status: Status) {
+            reading.withLock { $0 = status }
+            changes.yield(())
+        }
+
+        func updates() -> AsyncStream<Void> {
+            AsyncStream(bufferingPolicy: .bufferingNewest(1)) { signal in
+                let events = changes.stream(bufferingPolicy: .bufferingNewest(1))
+                let requests = starts.stream(initial: self.requests.contains(self.service) ? [.request] : [], bufferingPolicy: .bufferingNewest(1))
+                let task = Task { [self] in
+                    let pending = requests.filter { [self] event in event == .request || (self.requests.contains(service) && status != .granted) }
+                    async let _: Void = pending.forEachLatest { _ in _ = await self.sessions.outcome(for: self.service) { await self.browse() } }
+                    await events.forEach { _ in signal.yield() }
+                }
+                signal.onTermination = { _ in task.cancel() }
+            }
+        }
+
+        private func browse() async {
+            let browser = NetworkBrowser(for: .bonjour(service)).onStateUpdate { [self] _, state in
+                let next: Status =
+                    switch state {
+                    case .ready: .indeterminate
+                    case .waiting(let error), .failed(let error): Status(networkRefusal: error)
+                    case .setup, .cancelled: status
+                    @unknown default: .indeterminate
+                    }
+                publish(next)
+            }
+            do { try await browser.run { [self] endpoints in publish(endpoints.isEmpty ? .indeterminate : .granted) } } catch where Task.isCancelled { return } catch {
+                publish((error as? NWError).map(Status.init(networkRefusal:)) ?? .indeterminate)
+            }
+        }
+    }
+
+    public static func localNetwork(browsing service: String? = nil) -> Self {
+        let services = Declarations.current.services
+        let name = service ?? (services.count == 1 ? services.keys.first : nil)
+        let browse = name.flatMap { name in services[name] }
+        let request: (@Sendable () async throws(PrivacyError) -> Void)? = browse.map { browse in { @Sendable in browse.request() } }
+        return Self(
+            .localNetwork(name), settings: .privacy(.init("Local Network", bundle: .module), anchor: "Privacy_LocalNetwork"), usageDescription: "NSLocalNetworkUsageDescription",
+            changes: browse.map { browse in { @Sendable in browse.updates() } }, refresh: browse.map { browse in { @Sendable in browse.refresh() } },
+            reading: .immediate { browse?.status ?? .unavailable }, request: request)
+    }
+
+    // --- [NOTIFICATIONS]
+
+    @MemberwiseInit(.package) package struct Delivery: Sendable {
+        package let authorization: UNAuthorizationStatus
+        package let alert: UNNotificationSetting
+        package let sound: UNNotificationSetting
+        package let badge: UNNotificationSetting
+        package let center: UNNotificationSetting
+        @Init(default: UNNotificationSetting.notSupported) package let lockScreen: UNNotificationSetting
+        @Init(default: UNNotificationSetting.notSupported) package let priority: UNNotificationSetting
+        @Init(default: UNNotificationSetting.notSupported) package let critical: UNNotificationSetting
+        @Init(default: false) package let providesSettings: Bool
+
+        package var canDeliver: Bool { [UNAuthorizationStatus.authorized, .provisional].contains(authorization) && [alert, center, lockScreen, sound, badge, critical].contains(.enabled) }
+
+        func status(for options: UNAuthorizationOptions) -> Status {
+            let required: [(UNAuthorizationOptions, UNNotificationSetting)] = [(.alert, alert), (.badge, badge), (.sound, sound), (.criticalAlert, critical)]
+            let routesSettings = !options.contains(.providesAppNotificationSettings) || providesSettings
+            return switch authorization {
+            case .authorized: routesSettings && required.allSatisfy { option, setting in !options.contains(option) || setting == .enabled } ? .granted : .limited
+            case .provisional: routesSettings && options.contains(.provisional) && (!options.contains(.criticalAlert) || critical == .enabled) ? .granted : .limited
+            case .denied: .denied
+            case .notDetermined: .notDetermined
+            @unknown default: .unavailable
+            }
+        }
+    }
+
+    private static let deliveries = SharedTasks<URL, Delivery?, Never>()
+
+    package static func delivery() async -> Delivery? {
+        await deliveries.outcome(for: Bundle.main.bundleURL) {
+            await notificationSettings { settings in
+                Delivery(
+                    authorization: settings.authorizationStatus, alert: settings.alertSetting, sound: settings.soundSetting, badge: settings.badgeSetting, center: settings.notificationCenterSetting,
+                    lockScreen: settings.lockScreenSetting, priority: settings.timeSensitiveSetting, critical: settings.criticalAlertSetting, providesSettings: settings.providesAppNotificationSettings
+                )
+            }
+        }?.success ?? nil
+    }
+
+    public static let timeSensitiveNotifications = Self(
+        .timeSensitiveNotifications, title: .init("Time Sensitive Notifications", bundle: .module), settings: .notifications(),
+        reading: .awaited { await delivery().map { settings in Status(settings.priority, as: [.enabled: .granted, .disabled: .denied]) } ?? .unavailable })
+
+    public static func notifications(_ options: UNAuthorizationOptions = [.alert, .sound]) -> Self {
+        Self(
+            .notifications(options.rawValue), settings: .notifications(), reading: .awaited { await delivery()?.status(for: options) ?? .unavailable },
+            request: { () async throws(PrivacyError) in do { _ = try await UNUserNotificationCenter.current().requestAuthorization(options: options) } catch { throw .request(error as NSError) } })
+    }
+
+    @concurrent public static func notificationSettings<Value: Sendable>(_ read: @Sendable (UNNotificationSettings) -> Value) async -> Value? {
+        let settings = !Task.isCancelled && Declarations.current.isNotificationHost ? await UNUserNotificationCenter.current().notificationSettings() : nil
+        return Task.isCancelled ? nil : settings.map(read)
     }
 
     // --- [CAPTURE]
 
     public static let screenCapture = Self(
-        "screenCapture", .screen_capture, title: LocalizedStringResource("Screen & System Audio Recording", bundle: .module), pane: "Privacy_ScreenCapture",
-        status: { service in Status(screenCapture: CGPreflightScreenCaptureAccess(), stored: Status(preflighting: service)) }, request: { _ = CGRequestScreenCaptureAccess() })
+        .screenCapture, settings: .privacy(.init("Screen & System Audio Recording", bundle: .module), anchor: "Privacy_ScreenCapture"),
+        reading: .immediate { Status(granted: CGPreflightScreenCaptureAccess()) }, request: { _ = CGRequestScreenCaptureAccess() })
 
-    public static let camera = capture("camera", .camera, .video, title: .init("Camera", bundle: .module), pane: "Privacy_Camera")
-    public static let microphone = capture("microphone", .microphone, .audio, title: .init("Microphone", bundle: .module), pane: "Privacy_Microphone")
+    public static let camera = capture(.camera, .video, .init("Camera", bundle: .module), anchor: "Privacy_Camera", usageDescription: "NSCameraUsageDescription")
+    public static let microphone = capture(.microphone, .audio, .init("Microphone", bundle: .module), anchor: "Privacy_Microphone", usageDescription: "NSMicrophoneUsageDescription")
 
-    private static func capture(_ id: String, _ service: tcc_service_identifier, _ media: AVMediaType, title: LocalizedStringResource, pane: String) -> Self {
-        Self(id, service, title: title, pane: pane, status: { _ in Status(AVCaptureDevice.authorizationStatus(for: media)) }, request: { _ = await AVCaptureDevice.requestAccess(for: media) })
-    }
-
-    // --- [CONNECTIVITY]
-
-    public static let bluetooth = Self(
-        "bluetooth", .bluetooth_always, title: .init("Bluetooth", bundle: .module), pane: "Privacy_Bluetooth", status: { _ in Status(CBManager.authorization) },
-        request: { await BluetoothRequest.pending?.run() })
-
-    public static func localNetworkStatus(error: NWError? = nil, unsatisfiedReason: NWPath.UnsatisfiedReason? = nil) -> Status? {
-        switch (error, unsatisfiedReason) {
-        case (_, .localNetworkDenied?), (.dns(DNSServiceErrorType(kDNSServiceErr_PolicyDenied))?, _): .denied
-        case (.dns(DNSServiceErrorType(kDNSServiceErr_NoAuth))?, _): .unavailable
-        default: nil
-        }
+    private static func capture(_ id: ID, _ media: AVMediaType, _ title: LocalizedStringResource, anchor: String, usageDescription: String) -> Self {
+        Self(
+            id, settings: .privacy(title, anchor: anchor), usageDescription: usageDescription,
+            reading: .immediate { Status(AVCaptureDevice.authorizationStatus(for: media), as: [.authorized: .granted, .denied: .denied, .restricted: .restricted, .notDetermined: .notDetermined]) },
+            request: { _ = await AVCaptureDevice.requestAccess(for: media) })
     }
 
     // --- [APPLICATIONS]
 
-    public static let appleEvents = Self("appleEvents", .apple_events, title: LocalizedStringResource("Automation", bundle: .module), pane: "Privacy_Automation")
+    public static let appleEvents = appleEvents(to: nil, reading: .immediate { .unavailable })
+
+    public static func appleEvents(to application: String?, reading: Reading, request: (@Sendable () async throws(PrivacyError) -> Void)? = nil) -> Self {
+        Self(
+            .appleEvents(application), settings: .privacy(.init("Automation", bundle: .module), anchor: "Privacy_Automation"), usageDescription: "NSAppleEventsUsageDescription", reading: reading,
+            request: request)
+    }
 
     public static let pasteboard = Self(
-        "pasteboard", .pasteboard, title: LocalizedStringResource("Paste from Other Apps", bundle: .module), pane: "Privacy_Pasteboard", status: { _ in Status(NSPasteboard.general.accessBehavior) },
-        request: {
-            let pasteboard = NSPasteboard.general
-            requestPaste(pasteboard.accessBehavior, firstType: pasteboard.types?.first, read: pasteboard.data(forType:))
-        })
+        .pasteboard, settings: .privacy(.init("Paste from Other Apps", bundle: .module), anchor: "Privacy_Pasteboard"),
+        reading: .immediate { Status(NSPasteboard.general.accessBehavior, as: [.alwaysAllow: .granted, .alwaysDeny: .denied, .default: .notDetermined, .ask: .notDetermined]) })
 
     public static let developerTool = Self(
-        "developerTool", .developer_tool, title: LocalizedStringResource("Developer Tools", bundle: .module), pane: "Privacy_DevTools", status: { _ in Status(EPDeveloperTool().authorizationStatus) },
+        .developerTool, settings: .privacy(.init("Developer Tools", bundle: .module), anchor: "Privacy_DevTools"),
+        reading: .immediate { Status(EPDeveloperTool().authorizationStatus, as: [.authorized: .granted, .denied: .denied, .restricted: .restricted, .notDetermined: .notDetermined]) },
         request: {
             let tool = EPDeveloperTool()
             _ = await tool.requestAccess()
             extendLifetime(tool)
         })
 
-    @discardableResult static func requestPaste(
-        _ behavior: NSPasteboard.AccessBehavior, firstType: @autoclosure () -> NSPasteboard.PasteboardType?, read: (NSPasteboard.PasteboardType) -> Data?
-    ) -> Data? { behavior == .default ? firstType().flatMap(read) : nil }
-
-    // --- [FILES]
-
-    public static let fullDiskAccess = Self("fullDiskAccess", .system_policy_all_files, title: LocalizedStringResource("Full Disk Access", bundle: .module), pane: "Privacy_AllFiles")
-    public static let desktopFolder = folder("desktopFolder", .system_policy_desktop_folder, .desktopDirectory)
-    public static let documentsFolder = folder("documentsFolder", .system_policy_documents_folder, .documentsDirectory)
-    public static let downloadsFolder = folder("downloadsFolder", .system_policy_downloads_folder, .downloadsDirectory)
-    public static let networkVolumes = folder("networkVolumes", .system_policy_network_volumes)
-    public static let removableVolumes = folder("removableVolumes", .system_policy_removable_volumes)
-
-    private static func folder(_ id: String, _ service: tcc_service_identifier, _ folder: URL? = nil) -> Self {
-        Self(
-            id, service, title: LocalizedStringResource("Files & Folders", bundle: .module), pane: "Privacy_FilesAndFolders",
-            request: folder.map { folder in
-                { @Sendable () async -> Void in
-                    _ = FileManager.default.enumerator(at: folder.resolvingSymlinksInPath(), includingPropertiesForKeys: [], options: .skipsSubdirectoryDescendants)?.nextObject()
-                }
-            })
-    }
-
     // --- [STATUS]
 
-    public var isRestricted: Bool { service.flatMap { TCCAccessRestricted?($0 as CFString) } == true }
-    public var missing: PrivacyError? { missing(when: status()) }
+    package var missing: PrivacyError? { preflight.flatMap(missing(when:)) }
 
-    public func status(for process: audit_token_t? = nil) -> Status { status(for: process, restricted: isRestricted) }
-
-    func status(
-        for process: audit_token_t?, preflight: (String, audit_token_t) -> tcc_access_preflight_result? = { service, token in TCCAccessPreflightWithAuditToken?(service as CFString, token, nil) },
-        restricted: @autoclosure () -> Bool
-    ) -> Status {
-        let decision: Status =
-            switch (process, service) {
-            case (nil, _): read()
-            case (let token?, let name?) where !isNamed: Status(preflight: preflight(name, token))
-            case (.some, _): .unavailable
-            }
-        return decision.restricting(if: restricted())
+    package var preflight: Status? {
+        switch reading {
+        case .immediate(let read): read()
+        case .awaited: nil
+        }
     }
 
-    package func restricting(_ status: Status) -> Status { status.restricting(if: isRestricted) }
+    @concurrent public func currentStatus() async -> Status {
+        switch reading {
+        case .immediate(let read): await withTaskExecutorPreference(Self.readingQueue) { read() }
+        case .awaited(let read): await read()
+        }
+    }
+
+    public func statuses<Events: AsyncSequence<Void, Never> & Sendable>(refreshingOn events: Events = AsyncStream<Void> { _ in }) -> some AsyncSequence<Status, Never> & Sendable {
+        readings(after: chain(CollectionOfOne(()).async, events)).removeDuplicates()
+    }
+
+    package func readings(after events: some AsyncSequence<Void, Never> & Sendable) -> some AsyncSequence<Status, Never> & Sendable {
+        let invalidations = events.map { _ in self.refresh }
+        let updates = (changes?() ?? AsyncStream { _ in }).map { _ -> (@Sendable () -> Void)? in nil }
+        return merge(invalidations, updates).prefix { _ in !Task.isCancelled }.map { restart in
+            restart?()
+            return await currentStatus()
+        }
+    }
 
     public func missing(when status: Status) -> PrivacyError? { missing(when: status, to: Self.responsibleName()) }
 
-    func missing(when reading: Status? = nil, to name: @autoclosure () -> String?) -> PrivacyError? {
-        switch reading ?? status() {
+    func missing(when status: Status, to name: @autoclosure () -> String?) -> PrivacyError? {
+        switch status {
         case .granted: nil
         case .denied: .denied(self, to: name())
-        case .notDetermined: .notDetermined(self, to: name())
+        case .notDetermined, .awaitingApproval, .indeterminate, .limited: .notDetermined(self, to: name())
         case .restricted: .restricted(self)
         case .unavailable: .unavailable(self)
         }
     }
 
-    private static func responsibleName() -> String? { try? responsible?.instance?.name() }
-
-    // --- [OBSERVATION]
-
-    public static func observe(_ permissions: Set<Self>, requiringAll: Bool = false) throws(PrivacyError) -> (changes: some AsyncSequence<[Self: Status], Never> & Sendable, unobserved: Set<Self>) {
-        try observe(permissions, requiringAll: requiringAll, name: notificationName(for:), readings: DarwinNotification.readings(after:_:))
-    }
-
-    public static func observe(
-        _ permissions: Set<Self>, requiringAll: Bool = false, refreshingOn events: some AsyncSequence<Void, Never> & Sendable
-    ) throws(PrivacyError) -> (changes: some AsyncSequence<[Self: Status], Never> & Sendable, unobserved: Set<Self>) {
-        try observe(permissions, requiringAll: requiringAll, name: notificationName(for:)) { names, read throws(HostError) in
-            let notifications = try DarwinNotification.deliveries(of: names)
-            let refreshes = merge(notifications.map { _ in false }, events.map { _ in true })
-            let snapshots = chain(CollectionOfOne(true).async, refreshes).map { requested in (requested: requested, values: read()) }.prefix { _ in !Task.isCancelled }
-            return snapshots.removeDuplicates { previous, next in !next.requested && previous.values == next.values }.map(\.values).singleReader()
-        }
-    }
-
-    static func observe<Changes: AsyncSequence<[Self: Status], Never> & Sendable>(
-        _ permissions: Set<Self>, requiringAll: Bool, name: (String) -> String?, restricted: @escaping @Sendable (Self) -> Bool = \.isRestricted,
-        readings: (Set<String>, @escaping @Sendable () -> [Self: Status]) throws(HostError) -> Changes
-    ) throws(PrivacyError) -> (changes: Changes, unobserved: Set<Self>) {
-        let names = Dictionary(uniqueKeysWithValues: Set(permissions.lazy.compactMap(\.service)).compactMap { service in name(service).map { name in (service, name) } })
-        let unobserved = permissions.filter { permission in permission.service.flatMap { service in names[service] } == nil }
-        try (requiringAll ? unobserved.first : nil).map(PrivacyError.notificationUnavailable)?.raise()
-        let changes = try PrivacyError.catching(
-            readings(Set(names.values)) {
-                let pending = permissions.lazy.filter { _ in !Task.isCancelled }
-                return Dictionary(uniqueKeysWithValues: pending.map { permission in (permission, permission.status(for: nil, restricted: restricted(permission))) })
-            }, as: PrivacyError.host)
-        return (changes, unobserved)
-    }
-
-    static func notificationName(length count: Int32, fill: (inout [CChar], Int) -> Int32) -> String? {
-        let length = Int(count)
-        var bytes = [CChar](repeating: 0, count: (1..<512).contains(length) ? length + 1 : 0)
-        let capacity = bytes.count
-        let isWhole = capacity > 0 && fill(&bytes, capacity) == count && bytes.firstIndex(of: 0) == length
-        return isWhole ? String(validating: bytes.prefix(length), as: UTF8.self) : nil
-    }
-
-    private static func notificationName(for service: String) -> String? {
-        switch unsafe (tcc_service_singleton_for_CF_name, tcc_authorization_changed_for_service_notification_name) {
-        case (let lookup?, let read?):
-            unsafe lookup(service as CFString).flatMap { singleton in notificationName(length: unsafe read(singleton, nil, 0)) { bytes, capacity in unsafe read(singleton, &bytes, capacity) } }
-        default: nil
-        }
-    }
-
     // --- [REQUESTS]
 
-    @concurrent @discardableResult public static func request(_ permissions: [Self], forResponsibleProcess: Bool = false) async -> [PrivacyError] {
-        await request(permissions, forResponsibleProcess: forResponsibleProcess, caller: getpid(), responsiblePID: { responsible?.pid }, responsibleName: responsibleName)
-    }
+    @concurrent @discardableResult public static func request(_ permissions: [Self]) async -> [PrivacyError] { await request(permissions, responsibleName: responsibleName) }
 
-    static func request(_ permissions: [Self], forResponsibleProcess: Bool, caller: pid_t, responsiblePID: () -> pid_t?, responsibleName: () -> String?) async -> [PrivacyError] {
+    static func request(_ permissions: [Self], responsibleName: () -> String?) async -> [PrivacyError] {
         let ordered = permissions.uniqued(on: \.id)
-        let turn = !Task.isCancelled && ordered.contains(where: \.isRequestable) && (forResponsibleProcess || responsiblePID() == caller) ? prompting : nil
-        _ = try? await turn?.withLock {
-            await withTaskExecutorPreference(promptQueue) {
-                await ordered.lazy.filter(\.isRequestable).async.forEach { permission in
-                    let ask = permission.status() == .notDetermined && !Task.isCancelled ? permission.ask : nil
-                    await ask?()
-                }
+        var failures: [Self: PrivacyError] = [:]
+        let requested = ordered.filter(\.isRequestable)
+        await requested.async.prefix { _ in !Task.isCancelled }.forEach { permission in
+            let outcome = await requests.outcome(for: permission.id) {
+                do { return try await prompting.withLock { await withTaskExecutorPreference(promptQueue) { await permission.prompted() } } } catch { return .cancelled }
             }
+            failures[permission] = outcome?.success ?? nil
         }
+        let readings = await ordered.concurrentMap { permission in (permission, await permission.currentStatus()) }
         lazy var name = responsibleName()
-        return ordered.compactMap { permission in permission.missing(to: name) }
+        return readings.compactMap { permission, status in permission.missing(when: status, to: name).map { missing in failures[permission] ?? missing } }
     }
 
-    // --- [RESETTING]
-
-    public func reset(for application: String, within limit: Duration = .seconds(5)) async throws(ProcessError) {
-        try await Configuration(executable: .path("/usr/bin/tccutil"), arguments: Arguments(resetArguments(for: application))).output(within: limit)
-    }
-
-    func resetArguments(for application: String) throws(ProcessError) -> [String] {
-        let raw = try ProcessError.require(service, or: .system(.notSupported))
-        let name = String(raw.trimmingPrefix("kTCCService"))
-        try ProcessError.require(name != "All" && [name, application].allSatisfy { operand in !operand.isEmpty && !operand.utf8.contains(0) }, .system(.invalidArgument))
-        return ["reset", name, application]
+    private func prompted() async -> PrivacyError? {
+        let state = await currentStatus()
+        let prompt = (state == .notDetermined || state == .indeterminate) && !Task.isCancelled ? ask : nil
+        do throws(PrivacyError) {
+            try await prompt?()
+            return nil
+        } catch .cancelled { return nil } catch { return error }
     }
 }

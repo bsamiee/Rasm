@@ -3,10 +3,12 @@ internal import CasePathsCore
 internal import Color
 internal import DeveloperToolsSupport
 internal import Foundation
+internal import Hosting
 internal import IdentifiedCollections
 internal import Interface
+internal import PrivacyUI
 internal import RelayWidget
-internal import ServiceManagement
+private import Sparkle
 internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -20,10 +22,15 @@ struct RelayMenuItems: View {
             !store.canAddAccount)
         Divider()
         Button("Check All Usage Now") { store.checkUsage() }.keyboardShortcut("r", modifiers: .command).disabled(!store.canCheckUsage)
-        switch menuBar.loginStatus {
-        case .requiresApproval: Button("Allow Relay to Open at Login…") { Task { await menuBar.openAtLogin(true) } }
-        default: Toggle("Open at Login", isOn: Binding(get: { menuBar.loginStatus == .enabled }, set: { isOn in Task { await menuBar.openAtLogin(isOn) } }))
+        LoginItemControls(menuBar.login, title: "Open at Login")
+        let updates = menuBar.updates
+        switch updates.phase {
+        case .replaced(let reopen): Button("Reopen to Use the New Version", action: reopen)
+        case .unconfigured: Text("This build has no update feed.")
+        case .failed(let failure, _): Text(failure.advice)
+        case .idle, .checking, .available, .downloading, .extracting, .permission, .installing, .installed, .notFound: EmptyView()
         }
+        Button("Check for Updates…") { updates.updater?.checkForUpdates() }.disabled(updates.updater?.canCheckForUpdates != true)
         Button("Quit Relay") { NSApplication.shared.terminate(nil) }.keyboardShortcut("q", modifiers: .command)
     }
 }
@@ -33,19 +40,19 @@ struct MenuBarExtraContent: View {
     @Environment(\.panelAvailableSize) private var available
     @Environment(\.panelPresentation) private var presentation
     @ScaledMetric(relativeTo: .body) private var width: CGFloat = 384
-    @AppStorage(MenuBar.selectionKey) private var provider = Provider.claude
     @State private var scrollPosition = ScrollPosition(edge: .top)
 
-    let menuBar: MenuBar
+    @Bindable var menuBar: MenuBar
 
     var body: some View {
-        let store = menuBar.store
+        let (store, provider) = (menuBar.store, menuBar.provider)
         let shown = store.accounts.filter { $0.provider == provider }
         ScrollView(.vertical) {
+            DisclosureGroup("Account Alerts", isExpanded: $menuBar.showsAlerts) { PermissionList(menuBar.permissions) }.padding(.horizontal, theme.spacing.lg)
             accounts(shown).padding(.horizontal, theme.spacing.lg).padding(.top, theme.spacing.lg).padding(.bottom, theme.spacing.xs).frame(maxWidth: .infinity, alignment: .leading)
         }.scrollPosition($scrollPosition).refreshable { await store.checkUsage(of: provider) }.scrollIndicatorsFlash(trigger: presentation?.wrappedValue).scrollEdgeEffectStyle(.soft, for: .all)
             .safeAreaBar(edge: .top, spacing: 0) {
-                TabRow("Providers", Provider.allCases, selection: $provider) { provider in PickerOption(provider.name, icon: provider.icon) }.labelStyle(.iconOnly).padding(
+                TabRow("Providers", Provider.allCases, selection: .init($menuBar.provider)) { provider in PickerOption(provider.name, icon: provider.icon) }.labelStyle(.iconOnly).padding(
                     [.horizontal, .top], theme.spacing.sm)
             }.safeAreaBar(edge: .bottom, spacing: 0) {
                 StatusRow(provider: provider, accounts: shown, store: store).padding(.horizontal, theme.spacing.lg).padding(.top, theme.spacing.item).padding(.bottom, theme.spacing.lg)
@@ -55,7 +62,7 @@ struct MenuBarExtraContent: View {
     }
 
     @ContentBuilder private func accounts(_ shown: IdentifiedArrayOf<AccountModel>) -> some View {
-        let store = menuBar.store
+        let (store, provider) = (menuBar.store, menuBar.provider)
         switch (store.phase, shown.isEmpty) {
         case (.unavailable(let error), _): ContentUnavailableView("Relay Could Not Start", systemImage: "exclamationmark.triangle", description: Text(error.presentation))
         case (_, true):
@@ -67,9 +74,9 @@ struct MenuBarExtraContent: View {
                 Button("Add Account") { store.addAccount(provider) }.disabled(!store.canAddAccount)
             }
         case (_, false):
-            let source = provider
-            ActivityTimelineView(.everyMinute) { context in AccountCards(accounts: shown, menuBar: menuBar, now: context.date) }.reorders(shown, isEnabled: store.phase.is(\.ready) && shown.count > 1)
-            { ids, destination in store.moveAccounts(provider == source ? ids : [], to: destination, in: source) }.id(source)
+            ActivityTimelineView(.everyMinute) { context in AccountCards(accounts: shown, menuBar: menuBar, now: context.date) }.reorders(
+                shown, id: \.id, isEnabled: store.phase.is(\.ready) && shown.count > 1
+            ) { ids, destination in store.moveAccounts(menuBar.provider == provider ? ids : [], to: destination, in: provider) }.id(provider)
         }
     }
 }
@@ -119,10 +126,10 @@ private struct StatusRow: View {
     private func description(of attempt: SignInAttempt) -> String {
         let name = store.accounts[id: attempt.id]?.account.identifyingName
         return switch (attempt.phase, name) {
-        case (.pending, _): "Sign in to \(name ?? attempt.provider.name) in your browser"
-        case (.cancelling, _): "Canceling sign-in"
-        case (.connected, _): "Connected \(name ?? attempt.provider.name)"
-        case (.refused(.signedInToOtherAccount(let actual)), let expected?): "Signed in to \(actual). Choose \(expected) when signing in."
+        case (.pending, _): String(localized: "Sign in to \(name ?? attempt.provider.name) in your browser")
+        case (.cancelling, _): String(localized: "Canceling sign-in")
+        case (.connected, _): String(localized: "Connected \(name ?? attempt.provider.name)")
+        case (.refused(.signedInToOtherAccount(let actual)), let expected?): String(localized: "Signed in to \(actual). Choose \(expected) when signing in.")
         case (.refused(let error), _): error.presentation
         }
     }
@@ -169,10 +176,10 @@ struct AccountCard: View {
     let remove: () -> Void
 
     var body: some View {
-        let role = MeterStyle.labelRole(for: controlSize)
+        let role = theme.progress.labelRole(for: controlSize)
         let signIn = model.signInPresentation(at: now)
-        let plan = [model.provider.name, model.account.planLabel].compactMap(\.self).joined(separator: readingSeparator)
-        let label = Text([model.account.identifyingName, plan].joined(separator: readingSeparator))
+        let plan = model.account.planLabel.map { name in String(localized: "\(model.provider.name) · \(name)", locale: locale) } ?? model.provider.name
+        let label = Text("\(model.account.identifyingName), \(plan)")
         VStack(alignment: .leading, spacing: theme.spacing.item) {
             header(plan, label: label, expiresAt: signIn.expiresAt)
             HStack(alignment: .firstTextMidline, spacing: theme.spacing.md) {
@@ -183,8 +190,9 @@ struct AccountCard: View {
                     default: model.usage?.balance.map { balance in balanceRow(balance, role: role) }
                     }
                     let notes = notes(for: signIn.cause)
-                    (notes.isEmpty ? nil : JoinedText(notes.map { Text(verbatim: $0) }))?.font(theme.typography.font(for: role)).foregroundStyle(theme.colors.secondary).fixedSize(
-                        horizontal: false, vertical: true)
+                    ForEach(notes.enumerated(), id: \.offset) { _, note in
+                        Text(verbatim: note).font(theme.typography.font(for: role)).foregroundStyle(theme.colors.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
                 }.firstTextMidlineGuide(role: role).frame(maxWidth: .infinity, alignment: .leading)
             }
         }.contentShape(.interaction, .rect).contextMenu { actions }.accessibilityElement(children: .contain)
@@ -227,11 +235,11 @@ struct AccountCard: View {
     private func notes(for signIn: SignInCause?) -> [String] {
         let parts: [String?] =
             switch (signIn, model.usage) {
-            case (.expired(let expiry), _): ["Sign-in expired \(expiry.formatted(.monthDay))"]
-            case (.missing, _) where model.provider == .openAI && !model.isActive: ["Sign in here to refresh this account"]
-            case (.missing, _): ["Signed out"]
-            case (.ended, _): ["Signed out by \(model.provider.tool)"]
-            case (.otherAccount, _): ["Signed in to another account"]
+            case (.expired(let expiry), _): [String(localized: "Sign-in expired \(expiry.formatted(.monthDay))", locale: locale)]
+            case (.missing, _) where model.provider == .openAI && !model.isActive: [String(localized: "Sign in here to refresh this account", locale: locale)]
+            case (.missing, _): [String(localized: "Signed out", locale: locale)]
+            case (.ended, _): [String(localized: "Signed out by \(model.provider.tool)", locale: locale)]
+            case (.otherAccount, _): [String(localized: "Signed in to another account", locale: locale)]
             case (nil, _) where model.failure?.operation == .activate: [model.failure?.cause.presentation]
             case (nil, nil): refreshNotes
             case (nil, let reading?): usageNotes(reading) + (model.usageIsStale || model.lastFailure?.operation == .refresh ? refreshNotes : [])
@@ -241,13 +249,15 @@ struct AccountCard: View {
 
     private var refreshNotes: [String?] {
         switch (model.running?.kind, model.lastFailure) {
-        case (.refresh, _): return ["Checking usage…"]
+        case (.refresh, _): return [String(localized: "Checking usage…", locale: locale)]
         case (_, let failure?) where failure.operation == .refresh:
             let error = failure.cause
-            let reason = error.cause.is(\.usageUnavailable) ? "No new data" : error.presentation
-            let retry = model.pendingUsage.retry.flatMap { date in date > now ? "Retry at \(date.formatted(Date.FormatStyle(locale: locale, timeZone: timeZone).hour().minute()))" : nil }
+            let reason = error.cause.is(\.usageUnavailable) ? String(localized: "No new data", locale: locale) : error.presentation
+            let retry = model.pendingUsage.retry.flatMap { date in
+                date > now ? String(localized: "Retry at \(date.formatted(Date.FormatStyle(locale: locale, timeZone: timeZone).hour().minute()))", locale: locale) : nil
+            }
             return [reason, retry]
-        default: return [model.usage == nil ? model.failure?.cause.presentation ?? "Usage unavailable" : nil]
+        default: return [model.usage == nil ? model.failure?.cause.presentation ?? String(localized: "Usage unavailable", locale: locale) : nil]
         }
     }
 
@@ -255,12 +265,15 @@ struct AccountCard: View {
         let stale = model.usageIsStale
         let block = reading.reportedRestriction?.label
         let previous = (stale ? block : nil) ?? reading.retainedRestriction?.label
-        let spend = reading.unlimitedSpend.map { stale ? "Last reported spend \($0.formattedAmount)" : "Spent \($0.formattedAmount)" }
+        let spend = reading.unlimitedSpend.map {
+            stale ? String(localized: "Last reported spend \($0.formattedAmount)", locale: locale) : String(localized: "Spent \($0.formattedAmount)", locale: locale)
+        }
         let hasReading = block != nil || spend != nil || reading.balance != nil || reading.windows.contains(where: reading.isCurrent)
         let activity: [String?] = reading.balance?.activityNotes(in: locale) ?? []
-        return [stale ? nil : block, previous.map { "Last report showed \($0.lowercased())" }, spend] + activity + [
-            stale || hasReading ? nil : "Usage unavailable", reading.windows.allSatisfy(reading.isCurrent) ? nil : "Previous meters shown",
-            stale ? "Last read \(reading.observedAt.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated).locale(locale)))" : nil
+        return [stale ? nil : block, previous.map { String(localized: "Last reported status was \($0)", locale: locale) }, spend] + activity + [
+            stale || hasReading ? nil : String(localized: "Usage unavailable", locale: locale),
+            reading.windows.allSatisfy(reading.isCurrent) ? nil : String(localized: "Previous meters shown", locale: locale),
+            stale ? String(localized: "Last read \(reading.observedAt.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated).locale(locale)))", locale: locale) : nil
         ]
     }
 
@@ -310,14 +323,14 @@ struct AccountCard: View {
             switch (isFresh, window.resetsAt) {
             case (false, _): Text("Read \(window.observedAt, format: .relative(presentation: .named))")
             case (true, nil): Text("No reset scheduled")
-            case (true, let time?): Text("\(Text(hasReset ? "Reset" : "Resets")) \(time, format: .detail)")
+            case (true, let time?): hasReset ? Text("Reset \(time, format: .detail)") : Text("Resets \(time, format: .detail)")
             }
         return Gauge(value: hasReset ? 0 : window.fraction) {
             Text(window.name).foregroundStyle(isCurrent ? theme.colors.primary : theme.colors.secondary).fixedSize(horizontal: false, vertical: true)
         } currentValueLabel: {
             Text(window.reading(at: readAt, in: locale, timeZone: timeZone)).foregroundStyle(isCurrent ? theme.colors.secondary : theme.colors.muted).fixedSize(horizontal: false, vertical: true)
                 .layoutPriority(1)
-        }.gaugeStyle(.meter(.init(tint: tint, currency: isFresh ? .live : .previous))).frame(maxWidth: .infinity, alignment: .leading).help(reset).accessibilityHint(reset)
+        }.gaugeStyle(.meter(.init(tint: tint, freshness: isFresh ? .live : .previous))).frame(maxWidth: .infinity, alignment: .leading).help(reset).accessibilityHint(reset)
     }
 }
 

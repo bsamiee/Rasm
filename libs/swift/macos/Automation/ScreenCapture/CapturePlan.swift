@@ -31,18 +31,18 @@ struct CapturePlan: Sendable {
     let ownerPID: pid_t
 
     static func shareable(onScreenWindowsOnly: Bool = true) async throws(AutomationError) -> SCShareableContent {
-        do throws(WindowServerError) { return try await CaptureTurns.shared.shareableContent(excludingDesktopWindows: true, onScreenWindowsOnly: onScreenWindowsOnly) } catch .foundation(let cause) {
-            try await AutomationError.catching { try await CaptureTurns.shared.requireAccess() }
+        do throws(WindowServerError) { return try await CaptureScheduler.shared.shareableContent(excludingDesktopWindows: true, onScreenWindowsOnly: onScreenWindowsOnly) } catch .foundation(let cause)
+        {
+            try await AutomationError.catching { try await CaptureScheduler.shared.requireAccess() }
             try AutomationError.checkCancellation()
             throw .foundation(cause)
         } catch { throw AutomationError(error) }
     }
 
-    @concurrent func capture(longestSide: PositiveInteger?) async throws(AutomationError) -> (image: CGImage, frame: CGRect, backingStore: Bool) {
-        let options = CaptureOptions(longestSide: longestSide?.rawValue)
+    @concurrent func capture(_ options: CaptureOptions = .init()) async throws(AutomationError) -> (image: CGImage, frame: CGRect, backingStore: Bool) {
         func window(_ number: CGWindowID, through method: CaptureMethod) async throws(WindowServerError) -> (image: CGImage, frame: CGRect, backingStore: Bool) {
             let presence = try WindowServerError.catching(try application.process.presence(), as: WindowServerError.system)
-            try WindowServerError.require(presence == .living, .noSuchProcess)
+            try WindowServerError.require(presence == .running, .noSuchProcess)
             let service = CaptureService(connection: connection, method: method, includesChildWindows: false)
             let captured = try await service.captureWindow(number, region: frame, options: options, ownerPID: ownerPID)
             return (captured.image, captured.bounds, method == .backingStore)
@@ -96,6 +96,11 @@ extension ApplicationSession {
                 return menu.window.map { number in lineage.compactMap(\.window).filter { $0 != number }.map { ($0, number) } } ?? []
             } : []
         let children = Dictionary(grouping: ancestry + presentedMenus, by: \.0).mapValues { $0.map(\.1) }
+        func served(_ number: CGWindowID) throws(AutomationError) -> InstanceState.Window? {
+            try InstanceState.Window.described(number, in: connection).flatMap { found throws(AutomationError) in
+                try InstanceState.Window.servers(among: [found], for: pid).contains(found.owner) ? found : nil
+            }
+        }
         func target(_ number: CGWindowID, crop: CGRect? = nil) -> Result<(row: InstanceState.Window?, crop: CGRect?), AutomationError> {
             rows[number].map { .success(($0, crop)) } ?? .failure(.absent)
         }
@@ -108,15 +113,8 @@ extension ApplicationSession {
                 [
                     await Result { () async throws(AutomationError) in
                         let placed = try await frame(of: ref)
-                        let row: InstanceState.Window? = try placed.window.flatMap { number throws(AutomationError) in
-                            switch rows[number] {
-                            case let owned?: owned
-                            case nil:
-                                try InstanceState.Window.described(number, in: connection).flatMap { found throws(AutomationError) in
-                                    try InstanceState.Window.servers(among: [found], for: pid).contains(found.owner) ? found : nil
-                                }
-                            }
-                        }
+                        let owned = placed.window.flatMap { number in rows[number] }
+                        let row = try owned == nil ? placed.window.flatMap(served) : owned
                         try AutomationError.require(placed.window == nil || row != nil, .absent)
                         return (row: row, crop: placed.frame)
                     }

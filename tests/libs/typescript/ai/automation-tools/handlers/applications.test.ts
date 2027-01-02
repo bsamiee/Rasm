@@ -196,11 +196,12 @@ it.effect('launches with the open parameters a call states, and quits in the mod
     Effect.gen(function* () {
         const requests = yield* Ref.make<readonly unknown[]>([]);
         const { call } = yield* open({
-            client: { launch: (request) => Stream.unwrap(Ref.update(requests, Array.append(Struct.pick(request, ['instance', 'openParameters']))).pipe(Effect.as(launching(instance)))), quit: ({ mode }) => Ref.update(requests, Array.append(mode)).pipe(Effect.as({ state: instance.state })) },
+            client: { launch: (request) => Stream.unwrap(Ref.update(requests, Array.append(Struct.pick(request, ['instance', 'openParameters', 'presentation', 'within']))).pipe(Effect.as(launching(instance)))), quit: ({ mode }) => Ref.update(requests, Array.append(mode)).pipe(Effect.as({ state: instance.state })) },
         });
         yield* call('applications', { action: 'open', application: instance.instance, openParameters: { template: 'board', visible: false } });
+        yield* call('applications', { action: 'open', application: instance.instance, presentation: { hides: true, restoresState: false }, within: 0 });
         yield* call('applications', { action: 'close', quitMode: 'discarding' });
-        assert.deepStrictEqual(yield* Ref.get(requests), [{ instance: instance.instance, openParameters: { template: 'board', visible: false } }, 'discarding']);
+        assert.deepStrictEqual(yield* Ref.get(requests), [{ instance: instance.instance, openParameters: { template: 'board', visible: false } }, { instance: instance.instance, openParameters: {}, presentation: { hides: true, restoresState: false }, within: Duration.zero }, 'discarding']);
     }),
 );
 

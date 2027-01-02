@@ -251,6 +251,7 @@ public struct ImageUpscaler: Sendable {
     private actor Session {
         private let queue = DispatchSerialQueue(label: "Imaging.Upscaler", qos: .userInitiated)
         private let schedule: FrameSchedule
+        private let limit: Duration
         private let input: VTFrameProcessorFrame
         private let outputs: [VTFrameProcessorFrame]
         private let grant: Reservation
@@ -262,6 +263,7 @@ public struct ImageUpscaler: Sendable {
             self.outputs = outputs
             self.grant = grant
             self.mode = mode
+            self.limit = limit
             schedule = FrameSchedule(depth: 1, limit: limit, returnsOnCancellation: true)
         }
 
@@ -291,19 +293,13 @@ public struct ImageUpscaler: Sendable {
                     }
                 }
             }
-            try await schedule.value { [self] (answer: @escaping @Sendable (Result<Void, RenderingError>) -> Void) in
-                queue.async { [self] in assumeIsolated { session in session.submit(index, answer) } }
-            }
+            try await Task.withDeadline(in: limit, or: RenderingError.renderTimedOut(limit)) { [self] () async throws(RenderingError) in try await process(index) }
         }
 
-        private func submit(_ index: Int, _ answer: @escaping @Sendable (Result<Void, RenderingError>) -> Void) {
-            do throws(RenderingError) {
-                let processor = try RenderingError.require(processor, or: .unmet(.requiredInput))
-                let parameters = try mode.parameters(from: input, to: outputs[index])
-                processor.process(parameters: parameters) { @Sendable [self] completed, error in
-                    withExtendedLifetime((self, completed)) { answer(error.map { error in .failure(.renderFailed(error as NSError)) } ?? .success(())) }
-                }
-            } catch { answer(.failure(error)) }
+        private func process(_ index: Int) async throws(RenderingError) {
+            let processor = try RenderingError.require(processor, or: .unmet(.requiredInput))
+            let parameters = try mode.parameters(from: input, to: outputs[index])
+            try await RenderingError.bridging(as: RenderingError.renderFailed) { try await processor.process(parameters: parameters).forEach { _ in try RenderingError.checkCancellation() } }
         }
 
         nonisolated func finish(in space: CGColorSpace?) async throws(RenderingError) -> [CIImage] {

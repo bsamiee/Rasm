@@ -5,7 +5,7 @@ internal import Encoding
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@CasePathable public enum AttributeObservation<Reference: Hashable & Sendable>: Hashable, Sendable {
+@CasePathable @dynamicMemberLookup public enum AttributeObservation<Reference: Hashable & Sendable>: Hashable, Sendable {
     case value(AttributeValue<Reference>)
     case refused(AXError)
     case unanswered
@@ -15,13 +15,13 @@ internal import Encoding
 
     package init(_ failure: AccessibilityError) {
         self =
-            switch failure.cause {
+            switch failure {
             case .accessibility(let status): Self(refusal: status.code)
             case .notOpen: .refused(.invalidUIElement)
             case .missing, .absent: .missing
             case .null: .null
             case .malformed: .malformed
-            default: .unanswered
+            case .privacy, .system, .foundation, .unsupported, .incomplete, .invalidValue, .unanswered, .unansweredMayHaveRun, .noSuchProcess, .unresponsive, .circuitOpen, .cancelled: .unanswered
             }
     }
 
@@ -36,46 +36,27 @@ internal import Encoding
 
     // --- [PROJECTIONS]
 
-    package var projected: AttributeValue<Reference>? {
+    private var outcome: Result<AttributeValue<Reference>, AccessibilityError> {
         switch self {
-        case .value(let value): value
-        case .refused(let status) where !status.isAbsent: .refused(error: .known(status))
-        default: nil
+        case .value(let value): .success(value)
+        case .refused(let status): .failure(status.responseError())
+        case .unanswered: .failure(AXError.cannotComplete.responseError())
+        case .null: .failure(.null)
+        case .missing: .failure(.missing)
+        case .malformed: .failure(.malformed)
         }
     }
 
-    var failure: AccessibilityError? { Result(catching: requiredValue).failure }
-    var isOmitted: Bool {
-        switch self {
-        case .null, .missing, .refused(.noValue): true
-        default: false
-        }
-    }
+    package var projected: AttributeValue<Reference>? { self[case: \.value] ?? self[case: \.refused].flatMap { $0.isAbsent ? nil : .refused(error: .known($0)) } }
 
-    package func value() throws(AccessibilityError) -> AttributeValue<Reference>? {
-        switch self {
-        case .null, .refused(.noValue), .refused(.attributeUnsupported): nil
-        default: try requiredValue()
-        }
-    }
+    var failure: AccessibilityError? { outcome.failure }
+    var isOmitted: Bool { self == .null || self == .missing || self == .refused(.noValue) }
 
-    package func requiredValue() throws(AccessibilityError) -> AttributeValue<Reference> {
-        switch self {
-        case .value(let value): value
-        case .refused(let status): throw status.responseError()
-        case .unanswered: throw AXError.cannotComplete.responseError()
-        case .null: throw .null
-        case .missing: throw .missing
-        case .malformed: throw .malformed
-        }
-    }
+    package func value() throws(AccessibilityError) -> AttributeValue<Reference>? { self == .null || self == .refused(.noValue) || self == .refused(.attributeUnsupported) ? nil : try outcome.get() }
 
-    func offeredValue() throws(AccessibilityError) -> AttributeValue<Reference>? {
-        switch self {
-        case .refused(let status) where status.isAbsent: nil
-        default: try requiredValue()
-        }
-    }
+    package func requiredValue() throws(AccessibilityError) -> AttributeValue<Reference> { try outcome.get() }
+
+    func offeredValue() throws(AccessibilityError) -> AttributeValue<Reference>? { self[case: \.refused]?.isAbsent == true ? nil : try outcome.get() }
 
     // --- [REFERENCES]
 

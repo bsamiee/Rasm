@@ -23,9 +23,7 @@ private enum Presence: Equatable, Sendable {
     }
 }
 
-private struct MonitorFailure: Error, Equatable {}
-
-private func history(of devices: HIDDiscovery) async -> (changes: [Presence], failure: (any Error)?) {
+private func history(of devices: HIDDiscovery) async -> (changes: [Presence], failure: DeviceError?) {
     let results = await Array(devices.results().map { $0.map(Presence.init) })
     return (results.compactMap(\.success), results.last?.failure)
 }
@@ -96,7 +94,7 @@ private func history(of devices: HIDDiscovery) async -> (changes: [Presence], fa
         #expect(devices.revision == nil)
         let (changes, failure) = await history(of: devices)
         expectNoDifference(changes, [.matched(original.id), .removed(original.id)])
-        #expect(failure as? DeviceError == .inputLost)
+        #expect(failure == .inputLost)
     }
 
     @Test func callbackObjectsSharingAServiceStayDistinctAndUnopenableUntilOneLeaves() async throws {
@@ -111,6 +109,18 @@ private func history(of devices: HIDDiscovery) async -> (changes: [Presence], fa
         #expect(await history(of: devices).changes == [.matched(departing.id), .matched(remaining.id), .removed(departing.id)])
     }
 
+    @Test func onlyAcceptedEventServicesHaveTheirIdentifierRead() {
+        let read = Recorded<String>()
+        let services = ["rejected", "accepted", "unidentified"].accepted(
+            by: { service in service != "rejected" },
+            reading: { service in
+                read.append(service)
+                return service == "accepted" ? 7 : 0
+            })
+        expectNoDifference(read.elements, ["accepted", "unidentified"])
+        expectNoDifference(services.map(\.id), [7, nil])
+    }
+
     // --- [ENDING]
 
     @Test func aMonitorFailureFollowsPublishedChangesWithoutOpeningAClient() async throws {
@@ -123,23 +133,23 @@ private func history(of devices: HIDDiscovery) async -> (changes: [Presence], fa
         let first = try devices.attach(open: open)
         devices.watch.remove(deviceID: 41)
         let second = try devices.attach(open: open)
-        devices.watch.finish(MonitorFailure())
+        devices.watch.finish(.conflict)
         #expect(devices.revision == nil)
         let (changes, failure) = await history(of: devices)
         expectNoDifference(changes, [.matched(first.id), .removed(first.id), .matched(second.id)])
-        #expect(failure as? MonitorFailure == MonitorFailure())
+        #expect(failure == .conflict)
         expectNoDifference(opened.elements, [])
     }
 
     @Test func cancellationDiscardsUnreadChangesAndKeepsAnEarlierFailure() async throws {
         let (cancelled, failed) = (fixture.discovery(), DeviceFixture().discovery())
         try [cancelled, failed].forEach { devices in try devices.attach() }
-        failed.watch.finish(MonitorFailure())
+        failed.watch.finish(.conflict)
         [cancelled, failed].forEach { devices in devices.cancel() }
         let (ended, lost) = (await history(of: cancelled), await history(of: failed))
         expectNoDifference(ended.changes + lost.changes, [])
         #expect(ended.failure == nil)
-        #expect(lost.failure as? MonitorFailure == MonitorFailure())
+        #expect(lost.failure == .conflict)
     }
 
     @Test func anUnreadWatchAndAnEarlyExitEachReleaseTheRegistrationOnce() async throws {
@@ -188,7 +198,7 @@ private func history(of devices: HIDDiscovery) async -> (changes: [Presence], fa
         executor.runUntilIdle()
         pull.cancel()
         executor.release()
-        await #expect(throws: CancellationError.self) { try await pull.value }
+        await #expect(throws: DeviceError.cancelled) { try await pull.value }
         #expect(devices.revision == nil)
         #expect(stops.load(ordering: .relaxed) == 1)
     }

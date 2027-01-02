@@ -1,9 +1,33 @@
 internal import AppKit
+private import CasePathsCore
 internal import Color
 public import Foundation
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+public struct NumberFields<Format: ParseableFormatStyle>: View where Format.FormatOutput == String {
+    private let fields: [(LocalizedStringResource, Binding<Format.FormatInput>)]
+    private let format: Format
+
+    @Environment(\.configuredTheme) private var theme
+
+    public init(_ fields: (LocalizedStringResource, Binding<Format.FormatInput>)..., format: Format) { (self.fields, self.format) = (fields, format) }
+
+    public var body: some View {
+        let spacing = theme.field.spacing ?? theme.spacing.xs
+        LayoutThatFits(in: .horizontal, HStackLayout(alignment: .firstTextBaseline, spacing: spacing), VStackLayout(alignment: .leading, spacing: spacing)) {
+            ForEach(fields, id: \.0.key) { title, binding in
+                LabeledContent {
+                    TextField(title, value: binding, format: format).labelsHidden().textFieldStyle(.plain).multilineTextAlignment(.trailing).monospacedDigit().autocorrectionDisabled()
+                        .writingToolsBehavior(.disabled).fieldFrame()
+                } label: {
+                    Text(title)
+                }
+            }
+        }
+    }
+}
 
 public struct NumberField: View {
     private struct Target: Equatable {
@@ -22,6 +46,15 @@ public struct NumberField: View {
 
     private enum Exit { case submit, blur, cancel }
 
+    private struct Lifecycle: Equatable {
+        let request: Bool?
+        let isAvailable: Bool
+        let isFocused: Bool
+        let isUsable: Bool
+        let hasHold: Bool
+        let canBegin: Bool
+    }
+
     private let title: Text
     private let scale: NumericScale
     private let format: any NumericFormatStyle
@@ -30,6 +63,7 @@ public struct NumberField: View {
     private let allowsEmpty: Bool
     private let prompt: Text?
     private var request: Binding<Bool>?
+    private let showsStepper: Bool
     private let onDismiss: (() -> Void)?
     private let display: (@MainActor (Double) -> Text)?
 
@@ -49,24 +83,29 @@ public struct NumberField: View {
 
     public init(
         _ title: LocalizedStringResource, value: some EditSource<Double>, scale: NumericScale = NumericScale(), format: some NumericFormatStyle = FloatingPointFormatStyle<Double>.number,
-        unit: Text? = nil, scrubbing: Axis? = .horizontal
-    ) { self.init(Text(title), value: Edited(value), scale: scale, format: format, unit: unit, scrubbing: scrubbing) }
+        unit: Text? = nil, scrubbing: Axis? = .horizontal, showsStepper: Bool = false
+    ) { self.init(Text(title), value: Edited(value), scale: scale, format: format, unit: unit, scrubbing: scrubbing, showsStepper: showsStepper) }
 
     public init(
         _ title: LocalizedStringResource, value: some EditSource<Double?>, scale: NumericScale = NumericScale(), format: some NumericFormatStyle = FloatingPointFormatStyle<Double>.number,
-        unit: Text? = nil, prompt: Text? = nil, scrubbing: Axis? = .horizontal
-    ) { self.init(Text(title), source: Edited(value), scale: scale, format: format, unit: unit, scrubbing: scrubbing, allowsEmpty: true, prompt: prompt) }
+        unit: Text? = nil, prompt: Text? = nil, scrubbing: Axis? = .horizontal, showsStepper: Bool = false
+    ) { self.init(Text(title), source: Edited(value), scale: scale, format: format, unit: unit, scrubbing: scrubbing, allowsEmpty: true, showsStepper: showsStepper, prompt: prompt) }
 
     init(
-        _ title: Text, value: Edited<Double>, scale: NumericScale, format: any NumericFormatStyle, unit: Text?, scrubbing: Axis?, display: (@MainActor (Double) -> Text)? = nil,
-        request: Binding<Bool>? = nil, onDismiss: (() -> Void)? = nil
-    ) { self.init(title, source: value.part(\.entered), scale: scale, format: format, unit: unit, scrubbing: scrubbing, allowsEmpty: false, display: display, request: request, onDismiss: onDismiss) }
+        _ title: Text, value: Edited<Double>, scale: NumericScale, format: any NumericFormatStyle, unit: Text?, scrubbing: Axis?, showsStepper: Bool = false,
+        display: (@MainActor (Double) -> Text)? = nil, request: Binding<Bool>? = nil, onDismiss: (() -> Void)? = nil
+    ) {
+        self.init(
+            title, source: value.part(\.entered), scale: scale, format: format, unit: unit, scrubbing: scrubbing, allowsEmpty: false, showsStepper: showsStepper, display: display, request: request,
+            onDismiss: onDismiss)
+    }
 
     private init(
-        _ title: Text, source: Edited<Double?>, scale: NumericScale, format: any NumericFormatStyle, unit: Text?, scrubbing: Axis?, allowsEmpty: Bool, prompt: Text? = nil,
+        _ title: Text, source: Edited<Double?>, scale: NumericScale, format: any NumericFormatStyle, unit: Text?, scrubbing: Axis?, allowsEmpty: Bool, showsStepper: Bool, prompt: Text? = nil,
         display: (@MainActor (Double) -> Text)? = nil, request: Binding<Bool>? = nil, onDismiss: (() -> Void)? = nil
     ) {
         (self.title, _value, self.scale, self.format, self.unit, self.scrubbing) = (title, source, scale, format, unit, scrubbing)
+        self.showsStepper = showsStepper
         (self.allowsEmpty, self.prompt, self.display, self.request, self.onDismiss) = (allowsEmpty, prompt, display, request, onDismiss)
     }
 
@@ -108,40 +147,38 @@ public struct NumberField: View {
         ).focused($isFocused).onSubmit { finish(.submit) }.onFieldKey([.upArrow, .downArrow, .escape], perform: receive).accessibilityAdjustableAction { direction in
             commit(adding: direction == .increment ? 1 : -1)
         }
+        let lifecycle = Lifecycle(
+            request: request?.wrappedValue, isAvailable: isAvailable, isFocused: isFocused, isUsable: isAvailable && (hold == nil || ownsEdit) && (draft == nil || current != nil),
+            hasHold: hold != nil, canBegin: isAvailable && !$value.isActive)
+        let tones: (value: SolvedColorScheme.Role, unit: SolvedColorScheme.Role) = isAvailable ? (.primary, .secondary) : (.disabled, .disabled)
         return HStack(spacing: theme.field.spacing ?? theme.spacing.xs) {
             ZStack(alignment: .trailing) {
-                field.foregroundStyle(.theme(isEnabled ? .primary : .disabled).opacity(resting == nil ? 1 : 0)).accessibilityValue(
-                    reading, isEnabled: !isFocused && current?.text == nil && value != nil)
+                field.foregroundStyle(.theme(tones.value).opacity(resting == nil ? 1 : 0)).accessibilityValue(reading, isEnabled: !isFocused && current?.text == nil && value != nil)
                 resting.allowsHitTesting(false).accessibilityHidden(true)
             }.monospacedDigit().frame(minWidth: width, alignment: .trailing).fixedSize(horizontal: scale.isBounded, vertical: false)
-            handle(unit: resting == nil ? unit : nil).font(theme.typography.caption).foregroundStyle(.theme(isEnabled ? .secondary : .disabled)).accessibilityHidden(true)
-        }.fieldFrame().fieldValidation(validation).preference(key: FieldDraftKey.self, value: validation).disabled(!isAvailable).onChange(of: request?.wrappedValue, initial: true) { _, requested in
-            switch (requested, isAvailable, isFocused) {
-            case (true?, true, false):
+            handle(unit: resting == nil ? unit : nil).font(theme.typography.caption).foregroundStyle(.theme(tones.unit)).accessibilityHidden(true)
+            showsStepper ? Stepper(onIncrement: { commit(adding: 1) }, onDecrement: { commit(adding: -1) }) { title }.labelsHidden().disabled(!scale.canMove) : nil
+        }.fieldFrame().fieldValidation(validation).preference(key: FieldDraftKey.self, value: validation).disabled(!isAvailable).onChange(of: lifecycle, initial: true) { old, new in
+            switch (new.request, new.isFocused, new.hasHold) {
+            case _ where !new.isUsable && old.isUsable: finish(.cancel)
+            case (_, false, true), (false?, true, _): finish(.blur)
+            case (_, false, false) where old.isFocused, (true?, _, _) where !new.isAvailable: request?.wrappedValue = false
+            case (true?, false, false):
                 let text = entry?.text ?? shown
                 (isFocused, selection) = (true, TextSelection(range: text.startIndex..<text.endIndex))
-            case (true?, false, _): request?.wrappedValue = false
-            case (false?, _, true): finish(.blur)
-            default: ()
+            case (_, true, false) where new.canBegin: begin()
+            default: return
             }
         }.onChange(of: isFocused && validation.isInvalid) { _, refused in
-            let announcement = refused ? AccessibilityNotification.Announcement(String(localized: invalid)) : nil
+            let announcement = refused ? AccessibilityNotification.Announcement(invalid.resolved(in: locale)) : nil
             announcement?.post()
-        }.onChange(of: isAvailable && (hold == nil || ownsEdit) && (draft == nil || current != nil)) { _, usable in (usable ? nil : finish)?(.cancel) }.onChange(
-            of: isFocused && isAvailable && hold == nil && !$value.isActive
-        ) { _, ready in (ready && isFocused && hold == nil ? begin : nil)?() }.onChange(of: isFocused) { _, focused in
-            switch hold {
-            case .some where !focused: finish(.blur)
-            case nil where !focused: request?.wrappedValue = false
-            default: ()
-            }
         }.onDisappear { finish(.cancel) }
     }
 
     @ContentBuilder private func handle(unit: Text?) -> some View {
         switch scrubbing {
         case let axis?:
-            Group { unit ?? Text(Image(systemName: axis == .horizontal ? "arrow.left.and.right" : "arrow.up.and.down")) }.modifier(
+            Group { unit ?? Text(Image(systemName: theme.symbols.adjustment(along: axis))) }.modifier(
                 Adjusting(
                     session: $value.map({ ($0 ?? baseline).paired }, { next, _ in next.x }), parts: [AdjustableAxis(title, on: scale, format: format, unit: unit).along(axis)], pointer: .steps(),
                     feedback: theme.slider.feedback))
@@ -151,22 +188,18 @@ public struct NumberField: View {
 
     private func caption(from lower: String?, to upper: String?) -> Text? {
         switch (lower, upper) {
-        case (let low?, let high?): Text(verbatim: "\(low) – \(high)")
-        case (let low?, nil): Text(verbatim: "≥ \(low)")
-        case (nil, let high?): Text(verbatim: "≤ \(high)")
+        case (let low?, let high?): Text("\(low) – \(high)", bundle: .module)
+        case (let low?, nil): Text("≥ \(low)", bundle: .module)
+        case (nil, let high?): Text("≤ \(high)", bundle: .module)
         case (nil, nil): nil
         }
     }
 
     private func receive(_ press: KeyPress) -> Bool {
-        let metrics = theme.adjustment
-        let (steps, bypass) = metrics.response(to: press.modifiers)
-        let shortcuts = press.modifiers.intersection([.command, .control])
-        switch press.key {
-        case _ where !shortcuts.isEmpty && !(bypass && metrics.bypass.isSuperset(of: shortcuts)): return false
-        case .upArrow: return commit(adding: steps, bypassingAttraction: bypass)
-        case .downArrow: return commit(adding: -steps, bypassingAttraction: bypass)
-        case .escape where press.heldModifiers.isEmpty:
+        switch (press.key, theme.adjustment.response(for: press)) {
+        case (.upArrow, let response?): return commit(adding: response.factor, bypassingAttraction: response.bypassesAttraction)
+        case (.downArrow, let response?): return commit(adding: -response.factor, bypassingAttraction: response.bypassesAttraction)
+        case (.escape, _) where press.heldModifiers.isEmpty:
             finish(.cancel)
             onDismiss?()
             return true
@@ -176,7 +209,7 @@ public struct NumberField: View {
 
     private func begin() {
         let current = entry
-        switch isAvailable ? $value.claim() : nil {
+        switch $value.claim() {
         case let session?:
             (hold, draft) = (session, Entry(target: target, text: current?.text, status: current?.status ?? .valid))
             request?.wrappedValue = true
@@ -202,13 +235,16 @@ public struct NumberField: View {
                 case (true, _, _): Entry(target: target, text: current?.text, status: .invalid)
                 case (false, true, _): Entry(target: target, status: .warning)
                 case (false, false, let pending?) where pending.status != .valid: Entry(target: target, text: pending.text, status: pending.status)
-                default: nil
+                case (false, false, _): nil
                 }
             let retry = refused && exit == .submit
             (isFocused, selection) = (retry, retry ? selection : nil)
             request?.wrappedValue = retry
-            (retry ? begin : nil)?()
-            (exit == .submit && committed ? onDismiss : nil)?()
+            switch (exit, committed, refused) {
+            case (.submit, false, true): begin()
+            case (.submit, true, _): onDismiss?()
+            default: return
+            }
         }
     }
 
@@ -219,7 +255,7 @@ public struct NumberField: View {
             case _ where !isAvailable || NSTextInputContext.isComposing || current?.status == .invalid: nil
             case let claim? where ownsEdit && current != nil: claim
             case nil where !isFocused && !$value.isActive: $value
-            default: nil
+            case .some, nil: nil
             }
         let text = writer == nil ? nil : current?.text
         let clears = allowsEmpty && steps == 0 && text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == true
@@ -237,13 +273,13 @@ public struct NumberField: View {
                 switch (refused, text) {
                 case (true, let text?): Entry(target: target, text: text, status: .invalid)
                 case (false, .some) where limited || !Edit.matches(next, accepted): Entry(target: target, status: .warning)
-                default: hold.map { _ in Entry(target: target) }
+                case (_, nil), (false, .some): hold.map { _ in Entry(target: target) }
                 }
             return !refused
         case (.some, false, nil) where text != nil:
             draft?.status = .invalid
             return false
-        default: return false
+        case (nil, _, _), (.some, false, nil): return false
         }
     }
 }

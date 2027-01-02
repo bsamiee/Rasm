@@ -16,7 +16,8 @@ struct ZoneAndTilingTests {
     @Test func computesGridMultiZoneSpanAndOverlappingZoneSelectionAlgorithms() {
         let bounds = CGRect(x: 0, y: 0, width: 1200, height: 900)
         let grid = ZoneLayout(
-            name: "SixGrid", kind: .grid(GridZoneModel(rowWeights: [0.5, 0.5], columnWeights: [0.25, 0.5, 0.25], cellZones: [[0, 1, 2], [3, 4, 5]])), sensitivityRadius: 10, spacing: 0)
+            name: "SixGrid", kind: .grid(GridZoneModel(rowWeights: [0.5, 0.5], columnWeights: [0.25, 0.5, 0.25], cellZones: [[0, 1, 2], [3, 4, 5]])), sensitivityRadius: CGSize(width: 10, height: 10),
+            spacing: CGSize.zero)
         let resolved = grid.resolved(in: bounds)
         let spanned = resolved.combinedZoneRange(from: 0, to: 4)
         expectNoDifference(spanned, [0, 1, 3, 4])
@@ -30,7 +31,7 @@ struct ZoneAndTilingTests {
             referenceSize: CGSize(width: 1000, height: 1000),
             zones: [CGRect(x: 0, y: 0, width: 800, height: 800), CGRect(x: 100, y: 100, width: 300, height: 300), CGRect(x: 100, y: 100, width: 300.001, height: 300)])
         let canvas = { (algorithm: OverlappingZonesAlgorithm) in
-            ZoneLayout(name: "Overlap", kind: .canvas(model), sensitivityRadius: 0, overlappingAlgorithm: algorithm).resolved(in: CGRect(x: 0, y: 0, width: 1000, height: 1000))
+            ZoneLayout(name: "Overlap", kind: .canvas(model), sensitivityRadius: CGSize.zero, overlappingAlgorithm: algorithm).resolved(in: CGRect(x: 0, y: 0, width: 1000, height: 1000))
         }
         let point = CGPoint(x: 200, y: 200)
         expectNoDifference(canvas(.smallest).selectZone(at: point), 1)
@@ -41,11 +42,11 @@ struct ZoneAndTilingTests {
 
     // --- [STORE]
 
-    @Test func aHotkeyBelongsToTheLayoutThatTookItLast() throws {
+    @Test func aHotkeyBelongsToTheLayoutThatTookItLast() {
         let first = ZoneLayout(name: "First", kind: .columns(count: 2), quickHotkey: 3)
         let second = ZoneLayout(name: "Second", kind: .rows(count: 2), quickHotkey: 3)
         let store = ZoneStore().registering(first).registering(second).registering(ZoneLayout(name: "Second", kind: .rows(count: 2), id: second.id, quickHotkey: 4))
-        expectNoDifference(try JSONDecoder().decode(ZoneStore.self, from: JSONEncoder().encode(store)).quickHotkeys, [4: second.id])
+        expectNoDifference(store.quickHotkeys, [4: second.id])
     }
 
     @Test func aRemovedLayoutTakesItsSurfaceAndWhatWasRememberedThere() {

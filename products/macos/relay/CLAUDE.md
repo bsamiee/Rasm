@@ -160,7 +160,7 @@ Relay spawns one login shell at launch and drives each provider through its nati
 - Every child except `codex app-server` runs under a timeout, and the server puts one on each request
 - Later children and file locations take the login shell's exports in place of the launch environment
 - Failed login shell reads stop launch and show in the menu bar extra
-- Launch registers Relay as a login item while `SMAppService` reports it unregistered and defaults key `login.open` is on
+- `Open at Login` registers or unregisters Relay through `SMAppService`, which alone holds the choice. Launch changes nothing
 - Open at Login in the menus registers and unregisters it and sets that key
 - Items waiting for approval show as Allow Relay to Open at Login. Selecting it opens Login Items in System Settings and keeps the key on
 
@@ -227,7 +227,7 @@ Relay logs through swift-log to `~/Library/Logs/app.rasm.relay/Relay.log`, or `<
 - `codex app-server` standard error logs at `debug` under `Relay.CodexClient`, drained after the connection ends to keep a failing server's last lines
 - Account state sits in `Application Support/app.rasm.relay`, named by the bundle identifier
 - Logging defaults keys set `log.level`, `log.filter`, `log.target`, `output.dir`, `log.size`, `log.age`, and `log.backups`
-- App defaults keys set `state.dir`, `login.open`, and `usage.alert`
+- App defaults keys set `state.dir` and `usage.alert`
 - `defaults write app.rasm.relay <key> <value>` sets a key, or environment variable `RELAY_<KEY>` (`RELAY_LOG_LEVEL`) sets it
 - `log.size`, `log.age`, and `log.backups` values take `-int`, and `log.filter` values take `-array`
 - `log.level` and `log.filter` apply while Relay runs

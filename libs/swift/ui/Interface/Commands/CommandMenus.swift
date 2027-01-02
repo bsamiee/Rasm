@@ -1,4 +1,5 @@
 internal import Algorithms
+internal import AppKit
 internal import CasePathsCore
 internal import Concurrency
 internal import Foundation
@@ -70,7 +71,7 @@ public struct CommandMenus: Commands {
         let further = offered.map { section in
             Menu(title: section.title, placement: section.placement, entries: section.entries.filter { entry in declared[entry.id] == nil && !searched.contains(entry.id) })
         }
-        return (standing + further).groupedByFirst { first, other in first.placement.isMenu && other.placement.isMenu && first.title == other.title }.compactMap { sections in
+        return (standing + further).groupedByFirst { first, other in first.placement.is(\.menu) && other.placement.is(\.menu) && first.title == other.title }.compactMap { sections in
             let entries = sections.flatMap(\.entries).uniqued(on: \.id)
             return entries.isEmpty ? nil : Menu(title: sections[0].title, placement: sections[0].placement, entries: entries)
         }
@@ -117,11 +118,8 @@ private struct StandingItem: View {
         Button(role: command.role) {
             run.start { _ async throws(any Error) in
                 try await command.perform()
-            } onCompletion: { outcome in
-                switch outcome {
-                case .failure(let failure)?: commandLogger.error("\(String(localized: command.title)) failed: \(failure.localizedDescription)")
-                case .success?, nil: ()
-                }
+            } onFailure: { failure in
+                commandLogger.error("\(String(localized: command.title)) failed: \(failure.localizedDescription)")
             }
         } label: {
             Text(command.title).labeled(with: command.icon)
@@ -145,7 +143,8 @@ public struct CommandButton: View {
         case (let center?, let command?):
             CommandControl(command: command, center: center).disabled(scopeDepth == nil && (center.routes[id]?.scopeDepth ?? 0) > 0).shortcutHint(id, alignment: hintAlignment)
         case (let center?, nil) where center.inventory.commands.isEmpty: EmptyView()
-        default: Button(id.rawValue) {}.disabled(true).onAppear { commandLogger.warning("\(center == nil ? "No WindowRoot stands above the button of" : "No view offers") the command \(id.rawValue)") }
+        case (.some, nil), (nil, _):
+            Button(id.rawValue) {}.disabled(true).onAppear { commandLogger.warning("\(center == nil ? "No WindowRoot stands above the button of" : "No view offers") the command \(id.rawValue)") }
         }
     }
 }
@@ -162,7 +161,7 @@ private struct CommandControl: View {
         let canSubmit = center.canSubmit(id) && center.allowsWindowRoute(id)
         let execution = center.execution(for: id)
         let value = execution.is(\.running) ? Text(.inProgress) : nil
-        let shortcut = center.inventory.shortcuts(running: command).first.map { ShortcutDisplayFormatter.format($0) }
+        let shortcut = center.inventory.shortcuts(running: command).first.map { ShortcutDisplayFormatter.display($0).printed }
         let button = Button(role: presentation.role) {
             center.run(id, along: isMenu && KeyWindowCommands.shared.owner(of: id) !== center ? nil : route)
         } label: {
@@ -177,6 +176,61 @@ private struct CommandControl: View {
     }
 }
 
+private final class FindResponder: NSObject {
+    var perform: (@MainActor () -> Void)?
+
+    @objc @MainActor func performTextFinderAction(_: Any?) { perform?() }
+}
+
+private struct FindCommand: ViewModifier {
+    let perform: (@MainActor () -> Void)?
+
+    @Environment(\.findShortcut) private var shortcut
+
+    @State private var responder = FindResponder()
+
+    func body(content: Content) -> some View {
+        content.onFieldKey(Set([shortcut?.key].compactMap(\.self)), phases: .down) { press in
+            switch perform {
+            case let find? where press.heldModifiers == shortcut?.modifiers:
+                find()
+                return true
+            case .some, nil: return false
+            }
+        }.supplementalCommandTarget { [responder, perform] action, sender in
+            let isFind = action == #selector(FindResponder.performTextFinderAction(_:)) && (sender as? any NSValidatedUserInterfaceItem)?.tag == NSTextFinder.Action.showFindInterface.rawValue
+            responder.perform = perform
+            return isFind && perform != nil ? responder : nil
+        }
+    }
+}
+
+public struct ReloadCommand: Commands {
+    @FocusedValue(\.reload) private var reload
+
+    private let placement: CommandPlacement
+    private let shortcut: KeyboardShortcut?
+
+    public init(placement: CommandPlacement = .before(.toolbar), shortcut: KeyboardShortcut? = KeyboardShortcut("r")) { (self.placement, self.shortcut) = (placement, shortcut) }
+
+    public var body: some Commands {
+        placement.commands(LocalizedStringResource.reload) { Button(LocalizedStringResource.reload) { reload?.value() }.keyboardShortcut(shortcut).disabled(reload == nil) }
+    }
+}
+
+private struct ReloadTarget: ViewModifier {
+    @Environment(\.refresh) private var refresh
+
+    @State private var run = ActionRun()
+
+    func body(content: Content) -> some View {
+        let start: (@MainActor () -> Void)? = run.isRunning ? nil : refresh.map { refresh in { @MainActor in run.start(action: { _ in await refresh() }) } }
+        return content.focusedValue(\.reload, start.map(Reference.init)).onDisappear { run.cancel() }
+    }
+}
+
+extension FocusedValues { @Entry fileprivate var reload: Reference<@MainActor () -> Void>? }
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension CommandPlacement {
@@ -189,3 +243,9 @@ extension CommandPlacement {
         }
     }
 }
+
+extension EnvironmentValues { @Entry public var findShortcut: KeyboardShortcut? = KeyboardShortcut("f") }
+
+extension View { func onFindCommand(perform: (@MainActor () -> Void)?) -> some View { modifier(FindCommand(perform: perform)) } }
+
+extension View { public func offersReload() -> some View { modifier(ReloadTarget()) } }

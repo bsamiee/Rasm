@@ -19,10 +19,8 @@ public struct SelectionModel<ID: Hashable & Sendable>: Equatable, Sendable {
     }
 
     init(_ selected: Set<ID>, in order: some Collection<ID>, anchor: ID?, focus: ID?, count: ClosedRange<Int>) {
-        switch selected.count {
-        case 0...1: self.init(selected.filter(order.contains), anchor: anchor, focus: focus, count: count)
-        default: self.init(order.lazy.filter(selected.contains), anchor: anchor, focus: focus, count: count)
-        }
+        let held = selected.count < 2 ? Array(selected.filter(order.contains)) : order.filter(selected.contains)
+        self.init(held, anchor: anchor, focus: focus, count: count)
         ids = Self.adding(order, to: ids, upTo: self.count.lowerBound)
         self.anchor = self.anchor.flatMap { anchor in ids.contains(anchor) ? anchor : nil } ?? (ids.count <= 1 ? ids.first : order.first(where: ids.contains))
         self.focus = self.focus.flatMap { focus in order.contains(focus) ? focus : nil } ?? (ids.count == 1 ? ids.first : nil)
@@ -82,12 +80,9 @@ extension Binding {
             get: { SelectionModel(wrappedValue, in: order, anchor: anchor.wrappedValue, focus: focus.wrappedValue, count: count) },
             set: { model, transaction in
                 self.transaction(transaction).commit(model.ids)
-                switch wrappedValue {
-                case model.ids:
-                    anchor.transaction(transaction).commit(model.anchor)
-                    focus.transaction(transaction).commit(model.focus)
-                default: break
-                }
+                let isAccepted = wrappedValue == model.ids
+                anchor.transaction(transaction).commit(isAccepted ? model.anchor : anchor.wrappedValue)
+                focus.transaction(transaction).commit(isAccepted ? model.focus : focus.wrappedValue)
             })
     }
 }

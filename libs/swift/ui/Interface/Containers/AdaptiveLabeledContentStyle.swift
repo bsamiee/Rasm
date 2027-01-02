@@ -1,7 +1,52 @@
+private import Color
 public import CoreGraphics
+public import Foundation
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+public struct SettingLabelStyle: LabelStyle {
+    @Environment(\.reservesDisclosure) private var reservesDisclosure
+
+    public func makeBody(configuration: Configuration) -> some View {
+        HStack {
+            configuration.icon.alignedColumn(0)
+            configuration.title
+        }.disclosureInset(reservesDisclosure ?? false)
+    }
+}
+
+public struct SettingRow<Content: View>: View {
+    private let title: LocalizedStringResource
+    private let symbol: String
+    private let needsAttention: Bool
+    private let detail: LocalizedStringResource?
+    private let issue: NSError?
+    private let content: Content
+
+    public init(
+        _ title: LocalizedStringResource, symbol: String, needsAttention: Bool = false, detail: LocalizedStringResource? = nil, issue: (any Error)? = nil, @ContentBuilder content: () -> Content
+    ) { (self.title, self.symbol, self.needsAttention, self.detail, self.issue, self.content) = (title, symbol, needsAttention || issue != nil, detail, issue.map { $0 as NSError }, content()) }
+
+    public var body: some View {
+        LabeledContent {
+            content
+        } label: {
+            Label {
+                VStack(alignment: .leading) {
+                    Text(title)
+                    Group {
+                        detail.map { Text($0) }
+                        issue.map { Text(verbatim: $0.localizedDescription) }
+                        (issue?.localizedRecoverySuggestion).map { Text(verbatim: $0) }
+                    }.textRole(.callout).foregroundStyle(.theme(.secondary)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                }
+            } icon: {
+                Glyph(.system(symbol)).foregroundStyle(.theme(needsAttention ? .info : .secondary))
+            }.labelStyle(.setting)
+        }
+    }
+}
 
 public struct AdaptiveLabeledContentStyle: LabeledContentStyle {
     let contentLimit: CGFloat?
@@ -89,8 +134,6 @@ private struct LabeledRowLayout: Layout {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension LabeledContentStyle where Self == AdaptiveLabeledContentStyle {
-    public static var adaptive: Self { adaptive() }
+extension LabelStyle where Self == SettingLabelStyle { public static var setting: Self { Self() } }
 
-    public static func adaptive(contentLimit: CGFloat? = nil) -> Self { Self(contentLimit: contentLimit) }
-}
+extension LabeledContentStyle where Self == AdaptiveLabeledContentStyle { public static func adaptive(contentLimit: CGFloat? = nil) -> Self { Self(contentLimit: contentLimit) } }

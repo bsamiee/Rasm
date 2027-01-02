@@ -33,15 +33,15 @@ struct WindowFocusTests {
     ]
 
     @Test(arguments: Self.applications) func anAppRunningThroughWineIsToldByItsFileAndByItsNameOnlyWithoutOne(path: String?, name: String?, isWine: Bool) {
-        let wine = ApplicationSigns(executables: ["wine"], folders: ["winetemp-"], names: ["wine"])
+        let wine = ApplicationMatcher(executables: ["wine"], folders: ["winetemp-"], names: ["wine"])
         expectNoDifference(wine.match(executable: path.map { URL(filePath: $0) }, name: name), isWine)
     }
 
     @Test(arguments: Self.handoffs) func theKeyboardIsHandedOverBeforeTheWindowComesForward(handoff: Duration?, raises: Bool, steps: [FocusStep]) async throws {
         let taken = Recorded<FocusStep>()
-        let driver = FocusDriver(
+        let driver = FocusTransfer(
             serial: { pid in pid == .max ? Self.owner : nil }, postKeyFocus: { serial, windowID, isGained in taken.append(.keyFocus(serial, windowID, isGained: isGained)) },
-            focusKeyWindow: { serial, windowID, _, _ in taken.append(.front(serial, windowID)) })
+            setFront: { serial, windowID, _ in taken.append(.front(serial, windowID)) }, click: { _, _ in })
         let access = WindowAccess(
             frame: { _, _ in nil }, isSettable: { _, _, _ in false }, send: { action, id, pid in taken.append(.send(action, id, pid)) }, enhancedUserInterface: { _ in false },
             setEnhancedUserInterface: { _, _ in })

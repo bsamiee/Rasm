@@ -1,5 +1,9 @@
 public import AppKit
+internal import AsyncAlgorithms
+private import CasePathsCore
 internal import Color
+internal import Concurrency
+internal import DequeModule
 public import Foundation
 public import SwiftUI
 
@@ -13,6 +17,94 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
     }
 
     public var body: some View { console.id(ObjectIdentifier(console.output)) }
+}
+
+public struct LogTable<Source: AsyncSequence & Sendable, Row: Identifiable, Controls: View, Columns: TableColumnContent<Row, Never>, Detail: View>: View
+where Source.Element: Sendable, Source.Failure == Never {
+    private struct Feed: Equatable {
+        let id: UUID
+        let capacity: Int
+        let interval: Duration
+    }
+
+    @Environment(\.theme.spacing) private var spacing
+    @Environment(\.theme.symbols) private var symbols
+    @State private var log = LogBuffer<Row>()
+    @State private var subscription: UUID? = UUID()
+
+    private let capacity: Int
+    private let interval: Duration
+    private let empty: Text
+    private let lineLimit: Int?
+    private let showsControls: Bool
+    private let stream: @MainActor (Int) -> Source
+    private let rows: @MainActor ([Source.Element]) -> [Row]
+    private let includes: @MainActor (Row) -> Bool
+    private let controls: Controls
+    private let columns: @MainActor () -> Columns
+    private let detail: @MainActor (Row) -> Detail
+
+    public init(
+        capacity: Int, interval: Duration, empty: Text, lineLimit: Int? = 1, showsControls: Bool = true, stream: @escaping @MainActor (Int) -> Source,
+        rows: @escaping @MainActor ([Source.Element]) -> [Row], including: @escaping @MainActor (Row) -> Bool = { _ in true }, @ContentBuilder controls: () -> Controls = { EmptyView() },
+        @TableColumnBuilder<Row, Never> columns: @escaping @MainActor () -> Columns, @ContentBuilder detail: @escaping @MainActor (Row) -> Detail
+    ) {
+        (self.capacity, self.interval, self.empty, self.stream, self.rows) = (max(1, capacity), interval, empty, stream, rows)
+        (self.lineLimit, self.showsControls) = (lineLimit, showsControls)
+        (includes, self.controls, self.columns, self.detail) = (including, controls(), columns, detail)
+    }
+
+    public init(
+        capacity: Int, interval: Duration, empty: Text, lineLimit: Int? = 1, showsControls: Bool = true, stream: @escaping @MainActor (Int) -> Source,
+        rows: @escaping @MainActor ([Source.Element]) -> [Row], including: @escaping @MainActor (Row) -> Bool = { _ in true }, @ContentBuilder controls: () -> Controls = { EmptyView() },
+        @TableColumnBuilder<Row, Never> columns: @escaping @MainActor () -> Columns
+    ) where Detail == EmptyView {
+        self.init(
+            capacity: capacity, interval: interval, empty: empty, lineLimit: lineLimit, showsControls: showsControls, stream: stream, rows: rows, including: including, controls: controls,
+            columns: columns, detail: { _ in EmptyView() })
+    }
+
+    public var body: some View {
+        let feed = subscription.map { Feed(id: $0, capacity: capacity, interval: interval) }
+        let visible: [Row] = log.rows.filter(includes)
+        let (toggle, symbol, notice, next): (Text, SystemSymbol, Text, UUID?) =
+            feed == nil ? (Text("Resume", bundle: .module), symbols.play, Text("Paused", bundle: .module), UUID()) : (Text("Pause", bundle: .module), symbols.pause, empty, nil)
+        let clear = Text("Clear", bundle: .module)
+        VStack(alignment: .leading, spacing: spacing.item) {
+            HStack {
+                controls
+                Spacer()
+                showsControls
+                    ? Group {
+                        Button {
+                            subscription = next
+                        } label: {
+                            Label {
+                                toggle
+                            } icon: {
+                                symbol.resolved.image
+                            }
+                        }.help(toggle)
+                        Button {
+                            log.clear()
+                            subscription = feed.map { _ in UUID() }
+                        } label: {
+                            Label {
+                                clear
+                            } icon: {
+                                symbols.delete.resolved.image
+                            }
+                        }.help(clear)
+                    }.labelStyle(.iconOnly) : nil
+            }
+            Table(visible, selection: $log.selection, columns: columns).lineLimit(lineLimit).overlay { visible.isEmpty ? notice.foregroundStyle(.theme(.secondary)).allowsHitTesting(false) : nil }
+            log.selection.flatMap { selected in visible.first { $0.id == selected } }.map(detail)
+        }.task(id: feed) {
+            await feed.map { stream($0.capacity).chunks(ofCount: $0.capacity, or: .repeating(every: max(.nanoseconds(1), $0.interval))) }?.forEach { batch in
+                log.receive(Task.isCancelled || subscription != feed?.id ? [] : rows(batch), capacity: capacity)
+            }
+        }.onDisappear { log.clear() }
+    }
 }
 
 private struct LogConsole<ID: Hashable & Sendable>: View {
@@ -95,15 +187,16 @@ private struct LogConsole<ID: Hashable & Sendable>: View {
                     return true
                 } : nil
             Text(output.matchCount, format: .number).font(theme.typography.caption).monospacedDigit().foregroundStyle(theme.colors.secondary).accessibilityLabel(
-                Text("\(output.matchCount) lines", bundle: .module))
+                Text("^[\(output.matchCount) line](inflect: true)", bundle: .module))
             Spacer(minLength: 0)
             let copied: LocalizedStringResource = output.transcript.selection == nil ? .copyAll : .copy
-            let (title, symbol, toggle) = isSearching ? (LocalizedStringResource.dismiss, "xmark", closeSearch) : (.find, "magnifyingglass", openSearch)
+            let (title, symbol, toggle) = isSearching ? (LocalizedStringResource.dismiss, theme.symbols.close, closeSearch) : (.find, theme.symbols.search, openSearch)
             Group {
-                Button(title, systemImage: symbol, action: toggle).help(Text(title))
-                place == .bottom ? nil : Button(.followOutput, systemImage: "arrow.down.to.line") { place = .bottom }.help(Text(.followOutput))
-                Button(copied, systemImage: "doc.on.doc") { copy(output.transcript.selection == nil ? output.transcript.blocks.map(\.lines) : output.selectedRows, time) }.disabled(output.isEmpty)
-                    .help(Text(copied))
+                Button(title, systemImage: symbol.name, action: toggle).help(Text(title))
+                place == .bottom ? nil : Button(.followOutput, systemImage: theme.symbols.follow.name) { place = .bottom }.help(Text(.followOutput))
+                Button(copied, systemImage: theme.symbols.copy.name) { copy(output.transcript.selection == nil ? output.transcript.blocks.map(\.lines) : output.selectedRows, time) }.disabled(
+                    output.isEmpty
+                ).help(Text(copied))
             }.labelStyle(.iconOnly).buttonStyle(.borderless)
         }
     }
@@ -144,23 +237,16 @@ private struct LogConsole<ID: Hashable & Sendable>: View {
 
     private func drag(_ transition: Drag.Transition) {
         let lines = transition.sample.flatMap { sample in line(at: sample.location.y).map { end in (start: dragged ?? line(at: sample.startLocation.y) ?? end, end: end) } }
-        dragged = transition.phase == .active ? lines?.start ?? dragged : nil
-        switch (transition.phase, lines) {
-        case (.active, let lines?) where isShown(lines.start), (.ended, let lines?) where isShown(lines.start):
-            pressed = lines.start
-            select(from: lines.start, to: lines.start == lines.end ? nil : lines.end)
-        default: ()
-        }
+        let isDragging = transition.phase == .active
+        let marked = lines.flatMap { lines in (isDragging || transition.phase == .ended) && isShown(lines.start) ? lines : nil }
+        (dragged, pressed) = (isDragging ? lines?.start ?? dragged : nil, marked?.start ?? pressed)
+        select(from: marked?.start, to: marked.flatMap { lines in lines.start == lines.end ? nil : lines.end }, isMarked: marked != nil)
     }
 
-    private func select(from anchor: Int?, to focus: Int?) {
-        switch (anchor, focus) {
-        case (let anchor?, let focus?):
-            place = .held
-            output.select(from: anchor, to: focus)
-            isFocused = true
-        case (nil, _), (_, nil): output.deselectAll()
-        }
+    private func select(from anchor: Int?, to focus: Int?, isMarked: Bool = true) {
+        let next = anchor.flatMap { anchor in focus.map { focus in LogOutput<ID>.Selection(anchor: anchor, focus: focus) } }
+        output.select(isMarked ? next : output.transcript.selection)
+        (place, isFocused) = next == nil ? (place, isFocused) : (.held, true)
     }
 
     private func step(_ press: KeyPress) -> Bool {
@@ -193,12 +279,10 @@ private struct LogConsole<ID: Hashable & Sendable>: View {
     private func copy(_ rows: [[LogOutput<ID>.Row]], _ time: Date.FormatStyle) { copying = TranscriptCopy(rows, time: time) }
 
     private func deliver(_ copy: TranscriptCopy<ID>?) async {
-        switch await copy?.text() {
-        case let text? where !Task.isCancelled && copying?.id == copy?.id:
-            copying = nil
-            copy?.write(text)
-        case .some, nil: ()
-        }
+        let text = await copy?.text()
+        let isCurrent = !Task.isCancelled && copying?.id == copy?.id
+        copying = isCurrent ? nil : copying
+        copy?.write(isCurrent ? text : nil)
     }
 }
 
@@ -218,9 +302,9 @@ struct TranscriptCopy<ID: Hashable & Sendable>: Identifiable, Sendable {
         rows.lazy.prefix { _ in !Task.isCancelled }.joined().map { row in row.line.timestamp.map { date in "\(date.formatted(time)) \(row.line.text)" } ?? row.line.text }.joined(separator: "\n")
     }
 
-    @discardableResult @MainActor func write(_ text: String) -> Bool {
+    @discardableResult @MainActor func write(_ text: String?) -> Bool {
         let board = NSPasteboard(name: board)
-        return board.changeCount == revision && board.replaceText(text) != nil
+        return text.map { text in board.changeCount == revision && board.replaceText(text) != nil } ?? false
     }
 }
 
@@ -247,11 +331,11 @@ private struct LogBlock<ID: Hashable & Sendable>: View, Equatable {
     var body: some View {
         ForEach(block.matches) { row in
             let line = row.line
-            let traits = line.level.traits
+            let traits = line.level.traits(theme.symbols)
             let (fill, selection): (SwiftUI.Color, AccessibilityTraits) = selected?.contains(row.number) == true ? (theme.colors[.selected].swiftUIColor, .isSelected) : (.clear, [])
             HStack(alignment: .firstTextBaseline, spacing: theme.spacing.sm) {
                 line.timestamp.map { date in Text(date, format: time).monospacedDigit().foregroundStyle(theme.colors.muted) }
-                traits.symbol.map { symbol in Image(systemName: symbol).accessibilityLabel(Text(.error)) }
+                traits.symbol.map { symbol in symbol.resolved.image.accessibilityLabel(Text(.error)) }
                 Text(verbatim: line.text).accessibilityTextContentType(.console).fixedSize(horizontal: !wrapsLines, vertical: true)
             }.foregroundStyle(theme.colors[traits.role]).padding(.vertical, theme.spacing.xxs / 2).frame(maxWidth: .infinity, alignment: .leading).background(fill).accessibilityAddTraits(selection)
                 .onGeometryChange(for: CGRect.self) { [column] proxy in
@@ -271,10 +355,10 @@ private struct LogBlock<ID: Hashable & Sendable>: View, Equatable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension LogLine.Level {
-    fileprivate var traits: (role: SolvedColorScheme.Role, symbol: String?) {
+    fileprivate func traits(_ symbols: ControlSymbols) -> (role: SolvedColorScheme.Role, symbol: SystemSymbol?) {
         switch self {
         case .output: (.primary, nil)
-        case .error: (.destructive, "exclamationmark.triangle")
+        case .error: (.destructive, symbols.warning)
         case .system: (.secondary, nil)
         }
     }

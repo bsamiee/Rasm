@@ -35,18 +35,21 @@ public enum WindowEvent: Equatable, Sendable {
     case screenParametersChanged
     case activeSpaceChanged
 
-    fileprivate var reachesEveryWindow: Bool {
-        switch self {
-        case .applicationActivated, .willResignActive, .applicationDeactivated, .screenParametersChanged, .activeSpaceChanged: true
-        default: false
-        }
-    }
-
-    func reveals(_ state: WindowState) -> Bool {
-        switch self {
-        case .becameKey, .becameMain: true
-        case .changedOcclusion, .deminiaturized, .stateChanged: state.visibility.isEffectivelyVisible
-        default: false
+    @MainActor func effects(in state: WindowState, window: NSWindow? = nil) -> (global: Bool, reveals: Bool, hover: [HoverPlace], interruptions: [WindowInputInterruption]) {
+        let visible = state.visibility.isEffectivelyVisible
+        return switch self {
+        case .becameKey, .becameMain: (false, true, [], [])
+        case .stateChanged, .deminiaturized: (false, visible, [], [])
+        case .changedOcclusion: state.isOccluded ? (false, visible, [.refused], [.visibility]) : (false, visible, [], [])
+        case .willClose, .willBeginSheet: (false, false, [.refused], [.window])
+        case .willMiniaturize: (false, false, [.refused], [.visibility])
+        case .resignedKey, .willEnterFullScreen, .liveResizeBegan: (false, false, [], [.window])
+        case .activeSpaceChanged: (true, false, [.refused], window?.isOnActiveSpace == true ? [] : [.visibility])
+        case .screenParametersChanged: (true, false, [], [.display])
+        case .willResignActive: (true, false, [], window?.styleMask.contains(.nonactivatingPanel) == true && window?.hidesOnDeactivate != true && visible ? [] : [.application])
+        case .applicationActivated, .applicationDeactivated: (true, false, [], [])
+        case .resignedMain, .willMove, .moved, .resized, .liveResizeEnded, .changedScreen, .changedBackingProperties, .miniaturized, .enteredFullScreen, .exitedFullScreen, .didEndSheet:
+            (false, false, [], [])
         }
     }
 }
@@ -56,15 +59,14 @@ public enum WindowEvent: Equatable, Sendable {
         case open
         case closed
 
-        func admitting(_ event: WindowEvent?, from current: WindowState, to updated: WindowState) -> Self? {
+        @MainActor func step(_ event: WindowEvent?, from current: WindowState, to updated: WindowState) -> (phase: Self, state: WindowState, events: [WindowEvent]) {
+            let effects = event?.effects(in: updated)
+            let change: WindowEvent? = current == updated ? nil : .stateChanged(updated)
             switch (self, event) {
-            case (_, nil) where current == updated: nil
-            case (_, let event?) where event.reachesEveryWindow && current.isParked && updated.isParked: nil
-            case (.open, .willClose?): .closed
-            case (.open, _): .open
-            case (.closed, let event?) where event.reveals(updated): .open
-            case (.closed, nil) where updated.isVisible: .open
-            case (.closed, _): nil
+            case (_, nil) where change == nil, (_, .some) where effects?.global == true && current.isParked && updated.isParked: return (self, current, [])
+            case (.open, .willClose): return (.closed, updated, [.willClose])
+            case (.closed, _) where !(effects?.reveals ?? updated.isVisible): return (self, current, [])
+            case (.open, _), (.closed, _): return (.open, updated, [event, change].compactMap { $0 })
             }
         }
     }
@@ -78,7 +80,7 @@ public enum WindowEvent: Equatable, Sendable {
 
     public private(set) weak var window: NSWindow?
     @ObservationIgnored public private(set) var currentState: WindowState
-    @ObservationIgnored private var reports: [PartialKeyPath<WindowState>: @MainActor (WindowObserver, WindowState, WindowState) -> Void] = [:]
+    @ObservationIgnored private var reports: [PartialKeyPath<WindowState>: @MainActor (WindowState, WindowState) -> (@MainActor (WindowObserver) -> Void)?] = [:]
     @ObservationIgnored private var observations: [NotificationCenter.ObservationToken] = []
     @ObservationIgnored private var contentFrame: ContentFrame?
     @ObservationIgnored fileprivate var handlers: OrderedDictionary<UUID, @MainActor (WindowEvent, WindowState) -> Void> = [:]
@@ -90,16 +92,11 @@ public enum WindowEvent: Equatable, Sendable {
     public var state: WindowState { self[dynamicMember: \.self] }
 
     public subscript<Value: Equatable & SendableMetatype>(dynamicMember fact: KeyPath<WindowState, Value>) -> Value {
-        switch reports[fact] {
-        case .some: ()
-        case nil:
-            reports[fact] = { observer, previous, next in
-                switch previous[keyPath: fact] {
-                case next[keyPath: fact]: ()
-                default: observer.withMutation(keyPath: \.[dynamicMember: fact]) {}
-                }
+        reports[fact] =
+            reports[fact] ?? { @MainActor previous, next in
+                let notify: @MainActor (WindowObserver) -> Void = { observer in observer.withMutation(keyPath: \.[dynamicMember: fact]) {} }
+                return previous[keyPath: fact] == next[keyPath: fact] ? nil : notify
             }
-        }
         access(keyPath: \.[dynamicMember: fact])
         return currentState[keyPath: fact]
     }
@@ -124,12 +121,14 @@ public enum WindowEvent: Equatable, Sendable {
     }
 
     func receive(_ event: WindowEvent?, state updated: WindowState) {
-        switch phase.admitting(event, from: currentState, to: updated) {
-        case let next?:
-            phase = next
-            deliver(event, updated)
-        case nil: ()
-        }
+        let step = phase.step(event, from: currentState, to: updated)
+        phase = step.phase
+        delivery &+= step.events.isEmpty ? 0 : 1
+        let turn = delivery
+        let listeners = handlers.keys
+        apply(step.state)
+        product(step.events, listeners).lazy.prefix { _ in self.delivery == turn }.forEach { event, id in handlers[id]?(event, step.state) }
+        apply(phase == .closed && delivery == turn && !step.events.isEmpty ? .detached : currentState)
     }
 
     private func installObservers(on window: NSWindow, workspace: NSWorkspace) {
@@ -156,33 +155,14 @@ public enum WindowEvent: Equatable, Sendable {
     }
 
     private func trackContentView(of window: NSWindow) {
-        switch window.contentView {
-        case nil: contentFrame = nil
-        case let view? where contentFrame?.view !== view: contentFrame = ContentFrame(view: view, token: view.observeFrame { [weak self] in self?.synchronize() })
-        case .some: ()
-        }
-    }
-
-    private func deliver(_ event: WindowEvent?, _ updated: WindowState) {
-        delivery &+= 1
-        let turn = delivery
-        let change: WindowEvent? = currentState == updated || event == .willClose ? nil : .stateChanged(updated)
-        let listeners = handlers.keys
-        apply(updated)
-        product([event, change].compacted(), listeners).lazy.prefix { _ in self.delivery == turn }.forEach { event, id in handlers[id]?(event, updated) }
-        switch phase {
-        case .closed where delivery == turn: apply(.detached)
-        case .open, .closed: ()
+        contentFrame = window.contentView.map { view in
+            contentFrame.flatMap { $0.view === view ? $0 : nil } ?? ContentFrame(view: view, token: view.observeFrame { [weak self] in self?.synchronize() })
         }
     }
 
     private func apply(_ updated: WindowState) {
-        switch updated {
-        case currentState: ()
-        default:
-            let previous = exchange(&currentState, with: updated)
-            reports.values.forEach { $0(self, previous, updated) }
-        }
+        let previous = exchange(&currentState, with: updated)
+        reports.values.compactMap { $0(previous, updated) }.forEach { $0(self) }
     }
 }
 

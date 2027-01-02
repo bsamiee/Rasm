@@ -1,4 +1,5 @@
 internal import Algorithms
+public import CoreGraphics
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -48,14 +49,7 @@ enum FittedContent: Layout, Equatable {
 
     private func fitted(_ subviews: Subviews, in room: ProposedViewSize) -> Measurement {
         let content = subviews.first
-        let ideal: CGSize? =
-            switch self {
-            case .scrollHeight: nil
-            case .bounded(let width, let height) where width != .content && height != .content: nil
-            case .report where subviews.count < 2: nil
-            default: content?.sizeThatFits(.unspecified)
-            }
-        func fit(_ proposal: ProposedViewSize) -> Measurement {
+        func fit(_ proposal: ProposedViewSize, ideal: CGSize? = nil) -> Measurement {
             let size = (proposal == .unspecified ? ideal : nil) ?? content?.sizeThatFits(proposal) ?? .zero
             return Measurement(layout: self, room: room, proposal: proposal, size: size, idealWidth: ideal?.width.nonnegativeFinite ?? 0)
         }
@@ -66,7 +60,7 @@ enum FittedContent: Layout, Equatable {
             let height = min(natural.height.nonnegativeFinite ?? 0, limit?.nonnegativeFinite ?? .infinity, room.height?.nonnegativeFinite ?? .infinity)
             let size = content == nil ? .zero : CGSize(width: width ?? natural.width.nonnegativeFinite ?? 0, height: height)
             return Measurement(layout: self, room: room, proposal: nil, size: size, idealWidth: 0)
-        case .report: return fit(room)
+        case .report: return fit(room, ideal: subviews.count < 2 ? nil : content?.sizeThatFits(.unspecified))
         case .bounded(let width, let height):
             func bound(_ available: CGFloat?, by extent: Extent?, ideal: CGFloat?) -> CGFloat? {
                 switch extent {
@@ -75,22 +69,25 @@ enum FittedContent: Layout, Equatable {
                 case nil: available
                 }
             }
+            let ideal = width == .content || height == .content ? content?.sizeThatFits(.unspecified) : nil
             let proposal = ProposedViewSize(width: bound(room.width, by: width, ideal: ideal?.width), height: bound(room.height, by: height, ideal: ideal?.height))
-            return Measurement(layout: self, room: room, proposal: nil, size: fit(proposal).size, idealWidth: 0)
-        case .limited(let limit): return fit(ProposedViewSize(width: min(ideal?.width ?? 0, room.width?.nonnegativeFinite ?? limit, limit), height: room.height))
+            return Measurement(layout: self, room: room, proposal: nil, size: fit(proposal, ideal: ideal).size, idealWidth: 0)
+        case .limited(let limit):
+            let ideal = content?.sizeThatFits(.unspecified)
+            return fit(ProposedViewSize(width: min(ideal?.width ?? 0, room.width?.nonnegativeFinite ?? limit, limit), height: room.height), ideal: ideal)
         case .balanced(let precision):
-            let wrapped = fit(ProposedViewSize(width: room.width?.nonnegativeFinite, height: nil))
+            let ideal = content?.sizeThatFits(.unspecified)
+            let wrapped = fit(ProposedViewSize(width: room.width?.nonnegativeFinite, height: nil), ideal: ideal)
             let lines = ideal?.height.positiveFinite.map { (wrapped.size.height / $0).rounded() } ?? 1
             let first = Int(exactly: (wrapped.idealWidth / lines / precision).rounded(.down))
             let last = Int(exactly: (wrapped.size.width / precision).rounded(.up))
-            switch (first, last) {
-            case (let first?, let last?) where lines > 1 && lines.isFinite && first >= 0 && first < last:
-                func candidate(_ step: Int) -> Measurement { fit(ProposedViewSize(width: CGFloat(step) * precision, height: nil)) }
-                let step = (first..<last).partitioningIndex { candidate($0).size.height <= wrapped.size.height }
-                let chosen = step == last ? wrapped : candidate(step)
+            let range = first.flatMap { lower in last.flatMap { lines > 1 && lines.isFinite && lower >= 0 && lower < $0 ? lower..<$0 : nil } }
+            return range.map { range in
+                func candidate(_ step: Int) -> Measurement { fit(ProposedViewSize(width: CGFloat(step) * precision, height: nil), ideal: ideal) }
+                let step = range.partitioningIndex { candidate($0).size.height <= wrapped.size.height }
+                let chosen = step == range.endIndex ? wrapped : candidate(step)
                 return chosen.size.height <= wrapped.size.height ? chosen : wrapped
-            default: return wrapped
-            }
+            } ?? wrapped
         }
     }
 }
@@ -102,6 +99,22 @@ private struct TruncationHelp: ViewModifier {
     func body(content: Content) -> some View {
         content.onPreferenceChange(Text.LayoutKey.self) { layouts in isCut = layouts.contains { $0.layout.isTruncated } }.background { isCut ? Color.clear.help(text).accessibilityHidden(true) : nil }
             .accessibilityHint(text, isEnabled: isCut)
+    }
+}
+
+public enum Extent: Hashable, Sendable {
+    case points(CGFloat)
+    case fraction(CGFloat)
+    case content
+
+    public func resolve(in limit: CGFloat, content: CGFloat? = nil) -> CGFloat? {
+        let length: CGFloat? =
+            switch self {
+            case .points(let length): length
+            case .fraction(let share): share <= 1 ? share * limit : nil
+            case .content: content
+            }
+        return limit.positiveFinite.flatMap { limit in length?.positiveFinite.map { min($0, limit) } }
     }
 }
 

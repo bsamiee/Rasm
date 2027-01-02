@@ -6,7 +6,6 @@ internal import Darwin
 internal import Encoding
 internal import Files
 internal import Foundation
-internal import JSONRPC
 internal import NIOCore
 internal import NIOPosix
 internal import Subprocess
@@ -14,6 +13,8 @@ internal import Synchronization
 internal import System
 internal import TestSupport
 internal import Testing
+
+@testable internal import JSONRPC
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -94,6 +95,34 @@ private struct Host: Sendable {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.socketFolder, .timeLimit(.minutes(1))) struct StoppedPeerTests {
+    @Test(arguments: [Result<Void, JSONRPCError>.success(()), .failure(.closed), .failure(.system(.brokenPipe)), .failure(.system(.connectionReset))]) func aChildExitExplainsSuccessOrDisconnection(
+        exchange: Result<Void, JSONRPCError>
+    ) {
+        let failure = JSONRPCError.childFailure(exchange, status: .exited(9), diagnostics: ("diagnostic", []), handoff: [], writer: nil, cleanup: [], outer: nil)
+        expectNoDifference(failure?.reason, JSONRPCError.exited(.exited(9), standardError: "diagnostic").reason)
+    }
+
+    @Test func aFailedExchangeKeepsEveryIndependentFailureBeforeLateCancellation() async {
+        let result = await Task {
+            Task.cancelCurrent()
+            return JSONRPCError.childFailure(
+                .failure(.unexpected(.result)), status: .exited(2), diagnostics: (tail: "error", failures: [.overflow(limit: 4)]), handoff: [], writer: .system(.brokenPipe),
+                cleanup: [.system(.notPermitted), .system(.noChildProcess)], outer: .transport(Errno.ioError))
+        }.value
+        expectNoDifference(result?.errors.map(\.reason.name), ["unexpected", "system", "system", "system", "overflow", "transport"])
+        expectNoDifference(result?.errors.compactMap { $0[case: \.system] }, [.brokenPipe, .notPermitted, .noChildProcess])
+    }
+
+    @Test func aRefusedHandoffPreventsExchangeAndAWonCancellationSurvives() async {
+        let failures = JSONRPCError.childFailure(
+            nil, status: nil, diagnostics: ("", [.closed]), handoff: [.system(.brokenPipe), .system(.ioError)], writer: .alreadyRunning, cleanup: [], outer: .atCapacity)
+        expectNoDifference(failures?.errors.map(\.reason.name), ["system", "system", "alreadyRunning", "closed", "atCapacity"])
+        let cancelled = await Task {
+            Task.cancelCurrent()
+            return JSONRPCError.childFailure(.failure(.cancelled), status: .exited(1), diagnostics: ("", []), handoff: [], writer: nil, cleanup: [.closed], outer: nil)
+        }.value
+        expectNoDifference(cancelled?.errors.map(\.reason.name), ["cancelled", "closed"])
+    }
 
     // --- [DEADLINES]
 

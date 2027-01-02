@@ -6,6 +6,7 @@ internal import CoreGraphics
 internal import CustomDump
 internal import Encoding
 internal import Foundation
+internal import MacOSSPI
 internal import Synchronization
 internal import Tagged
 internal import TestSupport
@@ -35,7 +36,7 @@ private final class Server: Sendable {
         var submissions: [Submission] = []
         var watches: [[CGWindowID]] = []
         var refused: [CGWindowID] = []
-        var subscribers: [UUID: @Sendable (WindowServerEvent) -> Void] = [:]
+        var subscribers: [UUID: @Sendable (WindowServerNotification, WindowServerEvent?) -> Void] = [:]
         var showsMissionControl = false
         var missionControlReads = 0
     }
@@ -60,7 +61,7 @@ private final class Server: Sendable {
                 }
                 try WindowServerError.require(!isRefused, .refused)
             },
-            subscribeNotifications: { [self] _, _, _, deliver in
+            subscribeNotifications: { [self] _, _, deliver in
                 let id = UUID()
                 state.withLock { $0.subscribers[id] = deliver }
                 return { [self] in
@@ -77,12 +78,28 @@ private final class Server: Sendable {
         }
     }
 
-    func emit(_ event: WindowServerEvent) { state.withLock { Array($0.subscribers.values) }.forEach { deliver in deliver(event) } }
+    func emit(_ event: WindowServerEvent?, as kind: WindowServerNotification = .windowMoved) { state.withLock { Array($0.subscribers.values) }.forEach { deliver in deliver(kind, event) } }
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct ServerConnectionTests {
+    @Test func onlyEnabledGlobalFiltersSharingAnEventOverlap() throws(any Error) {
+        func tap(_ owner: pid_t, _ mask: CGEventMask, at stage: CGEventTapLocation = .cghidEventTap) -> CGEventTapInformation {
+            var tap = CGEventTapInformation()
+            (tap.enabled, tap.tappingProcess, tap.eventsOfInterest, tap.tapPoint) = (true, owner, mask, stage)
+            return tap
+        }
+        var (disabled, passive, scoped) = (tap(3, 1), tap(4, 1), tap(5, 1))
+        (disabled.enabled, passive.options, scoped.processBeingTapped) = (false, .listenOnly, 1)
+        let taps = [tap(1, 1), tap(1, 2), tap(2, 2, at: .cgSessionEventTap), tap(2, 1), disabled, passive, scoped, tap(6, 4)]
+        let found = try EventTap.overlapping(processID: 1) { taps }
+        expectNoDifference(found?.mapValues { $0.map(\.eventsOfInterest) }, [2: [2, 1]])
+        let targeted = try EventTap.overlapping(processID: 1, locations: [.cghidEventTap], options: [.defaultTap, .listenOnly], includeProcessSpecific: true) { taps }
+        expectNoDifference(Set(try #require(targeted).keys), [2, 4, 5])
+        #expect(try EventTap.overlapping(processID: 4) { taps } == nil)
+    }
+
     private let server = Server()
 
     // --- [CONNECTIONS]
@@ -98,7 +115,7 @@ private final class Server: Sendable {
         expectNoDifference(server.state.withLock(\.released).sorted(), [100, 101, 102])
         #expect(throws: WindowServerError.notOpen) { try owned.withCaptureConnection { id in id } }
         let closed = #expect(throws: AccessibilityError.self) { try owned.accessibility.requireOpen() }
-        expectNoDifference(closed?.cause, .cancelled)
+        expectNoDifference(closed, .cancelled)
         await borrowed.finish()
         expectNoDifference(server.state.withLock(\.released).sorted(), [100, 101, 102, 103, 104, 105])
         try client.requireOpen()
@@ -165,7 +182,7 @@ private final class Server: Sendable {
     @Test func aSubscriptionStopsOnceWhetherCancelledOrDropped() async throws {
         let stops = Recorded<Void>()
         var transport = server.transport
-        transport.subscribeNotifications = { _, _, _, _ in
+        transport.subscribeNotifications = { _, _, _ in
             {
                 stops.append(())
                 return nil
@@ -184,7 +201,7 @@ private final class Server: Sendable {
         let answers = Mutex<ArraySlice<WindowServerError?>>([nil, .refused, .absent])
         var transport = server.transport
         transport.requestWindowNotifications = { _, _ throws(WindowServerError) in try answers.withLock { $0.popFirst() ?? nil }?.raise() }
-        transport.subscribeNotifications = { _, _, _, _ in { .unanswered } }
+        transport.subscribeNotifications = { _, _, _ in { .unanswered } }
         let connection = try ServerConnection(transport: transport)
         let kept = try connection.notifications(for: [.windowMoved], windows: [10])
         defer { kept.cancel() }
@@ -242,10 +259,12 @@ private final class Server: Sendable {
         server.emit(.activeSpaceChanged)
         _ = try await events.requireNext()
         expectNoDifference(connection.isMissionControlActive, false)
-        server.emit(.missionControlChanged(active: true))
+        server.state.withLock { $0.showsMissionControl = true }
+        server.emit(nil, as: .missionControlStateChanged)
         _ = try await events.requireNext()
         expectNoDifference(connection.isMissionControlActive, true)
-        expectNoDifference(server.state.withLock(\.missionControlReads), 2)
+        expectNoDifference(server.state.withLock(\.missionControlReads), 3)
+        server.state.withLock { $0.showsMissionControl = false }
         changes.cancel()
         expectNoDifference(connection.isMissionControlActive, false)
     }

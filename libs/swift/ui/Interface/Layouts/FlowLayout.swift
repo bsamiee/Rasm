@@ -47,13 +47,11 @@ public import SwiftUI
     public var lineBreaking: LineBreaking = .greedy
     public var lineSizing: LineSizing = .natural
 
-    private var breadthKey: KeyPath<CGSize, CGFloat> { axis == .horizontal ? \.width : \.height }
+    private var breadthKey: KeyPath<CGSize, CGFloat> { axis.oriented(\CGSize.width, \CGSize.height).0 }
 
     private var alignment: Alignment {
-        switch axis {
-        case .horizontal: Alignment(horizontal: horizontalAlignment ?? .leading, vertical: verticalAlignment ?? .center)
-        case .vertical: Alignment(horizontal: horizontalAlignment ?? .center, vertical: verticalAlignment ?? .top)
-        }
+        let start = axis.dimensions.start
+        return Alignment(horizontal: horizontalAlignment ?? start.horizontal, vertical: verticalAlignment ?? start.vertical)
     }
 
     // --- [LAYOUT]
@@ -159,14 +157,14 @@ public import SwiftUI
             let origin = starts.first ?? 0
             let breadth = used + extraGap * CGFloat(lineGaps.count)
             let guides = zip(starts, items).lazy.map { start, item in item.breadthGuide.map { start - origin + $0 } }
-            let guide = alignedPosition(in: breadth) ?? (axis == .horizontal ? alignment.horizontal.combineExplicit(guides) : alignment.vertical.combineExplicit(guides)) ?? 0
+            let guide = alignedPosition(in: breadth) ?? axis.oriented(alignment.horizontal.combineExplicit(guides), alignment.vertical.combineExplicit(guides)).0 ?? 0
             let lineEdges = lineSpacing == nil && spacing == nil ? indices.reduce(.zero) { aggregate, index in aggregate.union(subviews[subviews.startIndex + index].spacing) } : ViewSpacing.zero
             return (ascent + descent, ascent, guide, breadth, starts, lineEdges, items)
         }
 
         let leading = rows.lazy.map(\.guide).max() ?? 0
         let trailing = rows.lazy.map { row in row.breadth - row.guide }.max() ?? 0
-        let crossAxis: Axis = axis == .horizontal ? .vertical : .horizontal
+        let crossAxis: Axis = axis.dimensions.cross
         let tops = rows.adjacentPairs().reductions(CGFloat.zero) { offset, pair in
             offset + pair.0.depth + max(0, lineSpacing ?? spacing ?? pair.0.spacing.distance(to: pair.1.spacing, along: crossAxis))
         }
@@ -208,12 +206,10 @@ public import SwiftUI
 
     private func measure(_ view: LayoutSubview, in proposal: ProposedViewSize) -> Measurement {
         let dimensions = view.dimensions(in: proposal)
-        return switch axis {
-        case .horizontal:
-            Measurement(breadth: dimensions.width, depth: dimensions.height, breadthGuide: dimensions[explicit: alignment.horizontal], depthGuide: dimensions[alignment.vertical], proposal: proposal)
-        case .vertical:
-            Measurement(breadth: dimensions.height, depth: dimensions.width, breadthGuide: dimensions[explicit: alignment.vertical], depthGuide: dimensions[alignment.horizontal], proposal: proposal)
-        }
+        let (breadth, depth) = axis.oriented(dimensions.width, dimensions.height)
+        let guide = axis.oriented(dimensions[explicit: alignment.horizontal], dimensions[explicit: alignment.vertical]).0
+        let cross = axis.oriented(dimensions[alignment.horizontal], dimensions[alignment.vertical]).1
+        return Measurement(breadth: breadth, depth: depth, breadthGuide: guide, depthGuide: cross, proposal: proposal)
     }
 
     private func proposed(breadth: CGFloat?, depth: CGFloat?) -> ProposedViewSize {

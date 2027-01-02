@@ -1,12 +1,30 @@
 internal import Algorithms
-private import Encoding
+private import CasePathsCore
+public import Encoding
 public import Foundation
+public import Host
+private import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 extension HIDPP {
+    public struct Configuration: FeatureReading {
+        public let reading: Reading
+
+        public var cookie: UInt16 { reading.word(0) }
+
+        func reread(on transaction: HIDConnection.Transaction) async throws(DeviceError) -> Self { Self(reading: try await transaction.query(reading.feature, 0)) }
+    }
+
     public struct Identity: Sendable {
-        fileprivate static let featureID: UInt16 = 0x0003
+        @MemberwiseInit(.public) public struct Transports: OptionSet, Hashable, Sendable {
+            public static let bluetooth = Self(rawValue: 1 << 0)
+            public static let bluetoothLowEnergy = Self(rawValue: 1 << 1)
+            public static let eQuad = Self(rawValue: 1 << 2)
+            public static let usb = Self(rawValue: 1 << 3)
+
+            public let rawValue: UInt16
+        }
 
         public struct Unit: Codable, Hashable, Sendable {
             public let vendorID: UInt32
@@ -17,9 +35,10 @@ extension HIDPP {
         public let reading: Reading
         public let serial: Result<Data, DeviceError>?
 
+        public var serialNumber: Result<Data?, DeviceError>? { serial?.map { $0.isIdentifying ? $0 : nil } }
         public var entityCount: UInt8 { reading[0] }
-        public var transportMask: UInt16? { reading.feature.revision >= 1 ? reading.word(5) : nil }
-        public var productIDs: [UInt16] { (0..<min(3, transportMask?.nonzeroBitCount ?? 0)).map { offset in reading.word(7 + offset * 2) } }
+        public var transports: Transports? { reading.feature.revision >= 1 ? Transports(rawValue: reading.word(5)) : nil }
+        public var productIDs: [UInt16] { (0..<min(3, transports?.rawValue.nonzeroBitCount ?? 0)).map { offset in reading.word(7 + offset * 2) } }
         public var extensionByte: UInt8? { reading.feature.revision >= 2 ? reading[13] : nil }
 
         public var unit: Unit? {
@@ -29,14 +48,36 @@ extension HIDPP {
     }
 
     public struct Firmware: Sendable {
+        public struct Revision: Hashable, Sendable, CustomStringConvertible {
+            public let major: UInt8
+            public let minor: UInt8
+            public let build: UInt16
+
+            public var description: String { "\(major).\(minor).\(build)" }
+        }
+
+        public enum Kind: UInt8, Sendable {
+            case application
+            case bootloader
+            case hardware
+            case touchpad
+            case opticalSensor
+            case softDevice
+            case companion
+            case factory
+            case lightingEffect
+            case motorDrive
+        }
+
         public let reading: Reading
         public let index: UInt8
 
-        public var type: UInt8 { reading[0] }
+        public var type: OpenEnum<Kind> { OpenEnum(rawValue: reading[0]) }
         public var prefix: Data { reading.bytes(1..<4) }
+        public var revision: Revision? { major.flatMap { major in minor.map { Revision(major: major, minor: $0, build: build) } } }
         public var rawVersion: UInt16 { reading.word(4) }
         public var rawBuild: UInt16 { reading.word(6) }
-        public var active: Bool { reading[8] & 1 != 0 }
+        public var isActive: Bool { reading[8] & 1 != 0 }
         public var transport: Data { reading.bytes(9..<Frame.long.capacity) }
         public var major: UInt8? { Self.decimal(reading[4]) }
         public var minor: UInt8? { Self.decimal(reading[5]) }
@@ -52,8 +93,6 @@ extension HIDPP {
     }
 
     public struct Battery: Sendable {
-        static let featureID: UInt16 = 0x1004
-
         public enum Charge: UInt8, Sendable {
             case discharging
             case charging
@@ -65,12 +104,26 @@ extension HIDPP {
             case chargingError
         }
 
+        public enum Power: UInt8, Sendable {
+            case wired = 1
+            case wireless
+        }
+
+        @MemberwiseInit(.public) public struct Level: OptionSet, Hashable, Sendable {
+            public static let critical = Self(rawValue: 1 << 0)
+            public static let low = Self(rawValue: 1 << 1)
+            public static let good = Self(rawValue: 1 << 2)
+            public static let full = Self(rawValue: 1 << 3)
+
+            public let rawValue: UInt8
+        }
+
         public struct Capabilities: Sendable {
             public let reading: Reading
 
             public var bands: UInt8 { reading[0] }
             public var flags: UInt8 { reading[1] }
-            public var rechargeable: Bool { flags & 1 != 0 }
+            public var isRechargeable: Bool { flags & 1 != 0 }
             public var reportsPercentage: Bool { flags & 2 != 0 }
         }
 
@@ -81,15 +134,16 @@ extension HIDPP {
 
             public var rawPercentage: UInt8 { report[Frame.headerLength] }
             public var percentage: UInt8? { isGauged && rawPercentage <= 100 ? rawPercentage : nil }
-            public var level: UInt8 { report[Frame.headerLength + 1] }
-            public var chargingStatus: UInt8 { report[Frame.headerLength + 2] }
-            public var charge: Charge? { Charge(rawValue: chargingStatus) }
-            public var externalPower: UInt8? { report[ifPresent: Frame.headerLength + 3] }
+            public var level: Level { Level(rawValue: report[Frame.headerLength + 1]) }
+            public var charge: OpenEnum<Charge> { OpenEnum(rawValue: report[Frame.headerLength + 2]) }
+            public var externalPower: OpenEnum<Power>? { report[ifPresent: Frame.headerLength + 3].flatMap { source in source == 0 ? nil : OpenEnum(rawValue: source) } }
             public var fastCharging: UInt8? { revision >= 4 ? report[ifPresent: Frame.headerLength + 4] : nil }
             public var removable: UInt8? { revision >= 5 ? report[ifPresent: Frame.headerLength + 5] : nil }
 
+            public func reading(for part: BatteryLevel.Part = .single) -> BatteryLevel? { percentage.flatMap { BatteryLevel(part: part, level: Double($0), isCharging: isCharging) } }
+
             public var isCharging: Bool? {
-                switch charge {
+                switch charge.known {
                 case .charging, .nearlyFull, .slowCharging: true
                 case .discharging, .full: false
                 case .invalidBattery, .thermalError, .chargingError, nil: nil
@@ -104,9 +158,6 @@ extension HIDPP {
     }
 
     public struct Names: HIDConnection.Observation {
-        fileprivate static let marketingFeatureID: UInt16 = 0x0005
-        static let friendlyFeatureID: UInt16 = 0x0007
-
         public enum Kind: UInt8, Sendable {
             case keyboard
             case remoteControl
@@ -132,60 +183,61 @@ extension HIDPP {
 
         public let target: HIDConnection.Target
         public let marketing: Result<String, DeviceError>
-        public let type: Result<UInt8, DeviceError>
+        public let type: Result<OpenEnum<Kind>, DeviceError>
         public let friendly: Result<String, DeviceError>
         public let defaultName: Result<String, DeviceError>
         public let marketingInfo: Reading?
         public let friendlyInfo: Reading?
 
-        public var kind: Kind? { type.success.flatMap(Kind.init(rawValue:)) }
+        public var kind: Kind? { type.success?.known }
+        public var category: DeviceModel.Category? {
+            switch kind {
+            case .keyboard, .numpad: .keyboard
+            case .mouse, .trackball: .mouse
+            case .trackpad: .trackpad
+            case .headset: .headphones
+            case .joystick, .gamepad, .steeringWheel, .programmableController, .carSimPedals: .controller
+            case .speaker: .speaker
+            case .remoteControl, .presenter, .receiver, .webcam, .dock, .microphone, .illuminationLight, .adapter, nil: nil
+            }
+        }
         public var maximum: UInt8? { friendlyInfo?[1] }
 
-        func reread(on turn: HIDConnection.Turn) async throws(DeviceError) -> Self { try await turn.names() }
+        func reread(on transaction: HIDConnection.Transaction) async throws(DeviceError) -> Self { try await transaction.names() }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension HIDPP.Device {
-    public func identity(until deadline: ContinuousClock.Instant) async throws(DeviceError) -> HIDPP.Identity {
-        try await turn(until: deadline) { turn async throws(DeviceError) in
-            let feature = try await turn.require(HIDPP.Identity.featureID)
-            let info = try await turn.information(feature).reading
-            let hasSerial = feature.revision >= 4 && info[14] & 1 != 0
-            let serial = await turn.outcome(when: hasSerial) { () async throws(DeviceError) in try await turn.query(feature, 2, minimum: .long).bytes(0..<12) }
-            try turn.with { _ in () }
-            return HIDPP.Identity(reading: info, serial: serial)
-        }
+extension HIDPP {
+    public static let configuration = Query<Configuration> { transaction async throws(DeviceError) in Configuration(reading: try await transaction.query(.configurationChange)) }
+
+    public static let configurationCookie = Setting<Configuration, UInt16>(1, value: \.cookie, accepts: { _, cookie in cookie != 0 }, field: { _ in .configurationCookie })
+
+    public static let identity = Query<Identity> { transaction async throws(DeviceError) in
+        let feature = try await transaction.require(.deviceFirmwareVersion)
+        let info = try await transaction.information(feature).reading
+        let hasSerial = feature.revision >= 4 && info[14] & 1 != 0
+        let serial = await transaction.outcome(when: hasSerial) { () async throws(DeviceError) in try await transaction.query(feature, 2, minimum: .long).bytes(0..<12) }
+        try transaction.with { _ in () }
+        return Identity(reading: info, serial: serial)
     }
 
-    public func firmware(until deadline: ContinuousClock.Instant) async throws(DeviceError) -> [Result<HIDPP.Firmware, DeviceError>] {
-        try await turn(until: deadline) { turn async throws(DeviceError) in
-            let info = try await turn.capabilities(HIDPP.Identity.featureID)
-            return await turn.rows(count: info[0]) { index async throws(DeviceError) in HIDPP.Firmware(reading: try await turn.query(info.feature, 1, [index], minimum: .long), index: index) }
-        }
+    public static let firmware = Query<[Result<Firmware, DeviceError>]> { transaction async throws(DeviceError) in
+        let info = try await transaction.capabilities(.deviceFirmwareVersion)
+        return await transaction.rows(count: info[0]) { index async throws(DeviceError) in Firmware(reading: try await transaction.query(info.feature, 1, [index], minimum: .long), index: index) }
     }
 
-    public func battery(until deadline: ContinuousClock.Instant) async throws(DeviceError) -> HIDPP.Battery {
-        try await turn(until: deadline) { turn async throws(DeviceError) in
-            let capabilities = HIDPP.Battery.Capabilities(reading: try await turn.capabilities(HIDPP.Battery.featureID))
-            return HIDPP.Battery(reading: try await turn.query(capabilities.reading.feature, 1), capabilities: capabilities)
-        }
+    public static let unifiedBattery = Query<Battery> { transaction async throws(DeviceError) in
+        let capabilities = Battery.Capabilities(reading: try await transaction.capabilities(.unifiedBattery))
+        return Battery(reading: try await transaction.query(capabilities.reading.feature, 1), capabilities: capabilities)
     }
 
-    public func names(until deadline: ContinuousClock.Instant) async throws(DeviceError) -> HIDPP.Names { try await turn(until: deadline) { turn async throws(DeviceError) in try await turn.names() } }
+    public static let names = Query<Names> { transaction async throws(DeviceError) in try await transaction.names() }
 
-    public func setFriendlyName(_ name: String, expecting names: HIDPP.Names, until deadline: ContinuousClock.Instant) async throws(DeviceError) -> HIDConnection.Edit<HIDPP.Names, String?> {
-        try DeviceError.require(!name.isEmpty && !name.utf8.contains(0), .unsupportedReport)
-        return try await rename(name, expecting: names, until: deadline)
-    }
-
-    public func resetFriendlyName(expecting names: HIDPP.Names, until deadline: ContinuousClock.Instant) async throws(DeviceError) -> HIDConnection.Edit<HIDPP.Names, String?> {
-        try await rename(nil, expecting: names, until: deadline)
-    }
-
-    private func rename(_ name: String?, expecting names: HIDPP.Names, until deadline: ContinuousClock.Instant) async throws(DeviceError) -> HIDConnection.Edit<HIDPP.Names, String?> {
-        try await connection.edit(name, of: target, expecting: names, until: deadline) { live, _ throws(DeviceError) in
+    public static let friendlyName = Setting<Names, String?> { names, name throws(DeviceError) in
+        try DeviceError.require(name.map { !$0.isEmpty && !$0.utf8.contains(0) } != false, .unsupportedReport)
+        return { live, _ throws(DeviceError) in
             let current = try live.friendly.get()
             try DeviceError.require(try names.friendly.get() == current, .conflict)
             let feature = try DeviceError.require(live.friendlyInfo?.feature, or: .unsupportedReport)
@@ -205,10 +257,10 @@ extension HIDPP.Feature {
     }
 }
 
-extension HIDConnection.Turn {
+extension HIDConnection.Transaction {
     func unit(_ subject: HIDConnection.Target) async throws(DeviceError) -> HIDPP.Identity.Unit? {
         do throws(DeviceError) {
-            return switch try await lookup(HIDPP.Identity.featureID, on: subject) {
+            return switch try await lookup(HIDPP.Feature.ID.deviceFirmwareVersion.rawValue, on: subject) {
             case let feature? where feature.revision >= 1: try await information(feature).unit
             default: nil
             }
@@ -239,17 +291,17 @@ extension HIDConnection.Turn {
     }
 
     fileprivate func names() async throws(DeviceError) -> HIDPP.Names {
-        func info(_ id: UInt16, _ function: UInt8) async -> Result<HIDPP.Reading, DeviceError> { await Result { () async throws(DeviceError) in try await query(id, function) } }
+        func info(_ id: HIDPP.Feature.ID, _ function: UInt8) async -> Result<HIDPP.Reading, DeviceError> { await Result { () async throws(DeviceError) in try await query(id, function) } }
         func name(_ info: Result<HIDPP.Reading, DeviceError>, _ function: UInt8, lengthAt offset: Int = 0, echo: Int = 0) async -> Result<String, DeviceError> {
             await Result { () async throws(DeviceError) in
                 let info = try info.get()
                 return try await text(length: info[offset]) { start async throws(DeviceError) in try await query(info.feature, function, [start]).parameters.dropFirst(echo) }
             }
         }
-        let marketingInfo = await info(HIDPP.Names.marketingFeatureID, 0)
+        let marketingInfo = await info(.deviceName, 0)
         let marketing = await name(marketingInfo, 1)
-        let type = await info(HIDPP.Names.marketingFeatureID, 2).map { $0[0] }
-        let friendlyInfo = await info(HIDPP.Names.friendlyFeatureID, 0)
+        let type = await info(.deviceName, 2).map { OpenEnum<HIDPP.Names.Kind>(rawValue: $0[0]) }
+        let friendlyInfo = await info(.deviceFriendlyName, 0)
         let friendly = await name(friendlyInfo, 1, echo: 1)
         let defaultName = await name(friendlyInfo, 2, lengthAt: 2, echo: 1)
         try with { _ in () }

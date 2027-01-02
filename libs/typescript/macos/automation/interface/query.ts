@@ -13,7 +13,12 @@ const Target = Schema.Union([InterfaceElement.Ref, ElementReference]);
 const arrayPage = { maxArrayCount: Schema.optionalKey(Schema.Natural), arrayOffsets: Schema.optionalKey(Schema.Record(Schema.String, Schema.Natural)) };
 const checkingSettable = Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'AX names to check for writability without changing their values.' });
 
+const parameters = Schema.TaggedUnion({ scalar: { value: InterfaceElement.Scalar }, ...InterfaceElement.textMarkers, element: { ref: Target } });
+type Parameter = typeof parameters.Type | { readonly _tag: 'list'; readonly values: readonly Parameter[] };
+const Parameter: Schema.Codec<Parameter> = Schema.Union([parameters, Schema.TaggedStruct('list', { values: Schema.Array(Schema.suspend((): Schema.Codec<Parameter> => Parameter)) })]);
+
 const Parameterized = Schema.TaggedUnion({
+    attribute: { name: Schema.String, parameter: Parameter },
     ...Struct.Record(['stringForRange', 'boundsForRange', 'attributedStringForRange', 'rtfForRange'], { start: Schema.Natural.annotate({ description: 'Starting UTF-16 offset.' }), end: Schema.Natural.annotate({ description: 'Exclusive ending UTF-16 offset.' }) }),
     ...Struct.Record(['lineForIndex', 'rangeForIndex', 'styleRangeForIndex'], { index: Schema.Natural.annotate({ description: 'Zero-based UTF-16 offset.' }) }),
     rangeForLine: { line: Schema.Natural.annotate({ description: 'Zero-based line number.' }) },
@@ -82,7 +87,7 @@ class InterfaceQuery extends Schema.Opaque<InterfaceQuery>()(
                 },
             }),
         ),
-        matching: Schema.optionalKey(Schema.Struct({ role: Schema.optionalKey(Schema.String), identifier: Schema.optionalKey(Schema.String), label: Schema.optionalKey(Schema.String), value: Schema.optionalKey(InterfaceElement.Scalar) })),
+        matching: Schema.optionalKey(Schema.Struct({ ...Struct.Record(['role', 'subrole', 'identifier', 'label'], Schema.optionalKey(Schema.String)), value: Schema.optionalKey(InterfaceElement.Scalar), attributes: Schema.optionalKey(Schema.Record(Schema.String, InterfaceElement.Scalar)) })),
         attributes: Schema.String.pipe(Schema.Array, Schema.optionalKey),
         ...arrayPage,
         checkingSettable,

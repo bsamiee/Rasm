@@ -1,5 +1,4 @@
 internal import Accessibility
-internal import Clocks
 internal import Foundation
 internal import OrderedCollections
 public import SwiftUI
@@ -107,10 +106,11 @@ public struct ListBox<Item: Identifiable, Row: View>: View where Item.ID: Sendab
             let opening = !expanded.contains(row.id)
             expanded[contains: row.id] = opening
             return expanded.contains(row.id) == opening
-        case (true, let row?) where canActivate?(row.item) != false || isLocked(row.item): (confirm ?? { activate(row.item) })()
-        default: return false
+        case (true, let row?) where canActivate?(row.item) != false || isLocked(row.item):
+            (confirm ?? { activate(row.item) })()
+            return true
+        case (true, .some), (true, nil), (false, _): return false
         }
-        return true
     }
 }
 
@@ -126,18 +126,11 @@ private struct MatchCount: ViewModifier {
     let count: Int
 
     @Environment(\.matchAnnouncementDelay) private var delay
-    @Environment(\.continuousClock) private var clock
     @Environment(\.locale) private var locale
 
     func body(content: Content) -> some View {
         let announcement = query.allSatisfy(\.isWhitespace) ? nil : delay.map { Announcement(query: query, count: count, delay: $0, locale: locale) }
-        content.task(id: announcement) {
-            switch announcement {
-            case let value? where (try? await clock.sleep(for: value.delay)) != nil && !Task.isCancelled:
-                AccessibilityNotification.Announcement(LocalizedStringResource("\(value.count) matches", bundle: .module).resolved(in: value.locale)).post()
-            default: break
-            }
-        }
+        content.task(id: announcement, after: announcement?.delay) { AccessibilityNotification.Announcement(LocalizedStringResource("\(count) matches", bundle: .module).resolved(in: locale)).post() }
     }
 }
 
@@ -162,7 +155,7 @@ extension View {
             let previous = highlighted.wrappedValue
             highlighted.commit(next ?? previous)
             let accepted = highlighted.wrappedValue
-            (accepted == previous ? nil : rows.announcement(for: accepted, in: locale, title: title))?.post()
+            rows.announcement(for: accepted == previous ? nil : accepted, in: locale, title: title)?.post()
             return next != nil && next == accepted
         }
     }

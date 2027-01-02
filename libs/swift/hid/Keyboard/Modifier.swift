@@ -2,6 +2,7 @@ public import AppKit
 internal import Carbon.HIToolbox
 public import CoreGraphics
 public import CoreHID
+internal import HIDDevices
 internal import IOKit.hidsystem
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -13,7 +14,21 @@ public enum Modifier: String, CaseIterable, Codable, Hashable, Sendable {
     case control
     case function
 
-    private struct Side: Sendable {
+    public enum Side: String, CaseIterable, Codable, Sendable {
+        case any
+        case left
+        case right
+    }
+
+    public func flags(on side: Side) -> CGEventFlags? {
+        switch side {
+        case .any: flag
+        case .left: rightKey == nil ? nil : key.flag
+        case .right: rightKey?.flag
+        }
+    }
+
+    private struct Switch: Sendable {
         let code: CGKeyCode
         let device: CGEventFlags
         let carbon: Int
@@ -35,6 +50,13 @@ public enum Modifier: String, CaseIterable, Codable, Hashable, Sendable {
             return [left, right].lazy.compactMap { side in side.map { ($0.usage, $0.key(flag)) } }
         })
 
+    public init?(usage: HIDUsage) {
+        switch Self.flags(for: usage).flatMap({ flags in Self.allCases.first { flags.contains($0.flag) } }) {
+        case let value?: self = value
+        case nil: return nil
+        }
+    }
+
     public static let byCode = Dictionary(uniqueKeysWithValues: byUsage.values.lazy.map { ($0.code, $0.flag) })
 
     public var flag: CGEventFlags { row.flag }
@@ -47,29 +69,29 @@ public enum Modifier: String, CaseIterable, Codable, Hashable, Sendable {
     package var sides: CGEventFlags { row.right.map { row.left.device.union($0.device) } ?? [] }
     fileprivate var carbon: (written: Int, read: Int) { (row.left.carbon, row.left.carbon | (row.right?.carbon ?? 0)) }
 
-    private var row: (flag: CGEventFlags, symbol: String, left: Side, right: Side?) {
+    private var row: (flag: CGEventFlags, symbol: String, left: Switch, right: Switch?) {
         switch self {
         case .command:
             (
-                .maskCommand, "⌘", Side(kVK_Command, NX_DEVICELCMDKEYMASK, cmdKey, .keyboardOrKeypad(.keyboardLeftGUI)),
-                Side(kVK_RightCommand, NX_DEVICERCMDKEYMASK, cmdKey, .keyboardOrKeypad(.keyboardRightGUI))
+                .maskCommand, "⌘", Switch(kVK_Command, NX_DEVICELCMDKEYMASK, cmdKey, .keyboardOrKeypad(.keyboardLeftGUI)),
+                Switch(kVK_RightCommand, NX_DEVICERCMDKEYMASK, cmdKey, .keyboardOrKeypad(.keyboardRightGUI))
             )
         case .shift:
             (
-                .maskShift, "⇧", Side(kVK_Shift, NX_DEVICELSHIFTKEYMASK, shiftKey, .keyboardOrKeypad(.keyboardLeftShift)),
-                Side(kVK_RightShift, NX_DEVICERSHIFTKEYMASK, rightShiftKey, .keyboardOrKeypad(.keyboardRightShift))
+                .maskShift, "⇧", Switch(kVK_Shift, NX_DEVICELSHIFTKEYMASK, shiftKey, .keyboardOrKeypad(.keyboardLeftShift)),
+                Switch(kVK_RightShift, NX_DEVICERSHIFTKEYMASK, rightShiftKey, .keyboardOrKeypad(.keyboardRightShift))
             )
         case .option:
             (
-                .maskAlternate, "⌥", Side(kVK_Option, NX_DEVICELALTKEYMASK, optionKey, .keyboardOrKeypad(.keyboardLeftAlt)),
-                Side(kVK_RightOption, NX_DEVICERALTKEYMASK, rightOptionKey, .keyboardOrKeypad(.keyboardRightAlt))
+                .maskAlternate, "⌥", Switch(kVK_Option, NX_DEVICELALTKEYMASK, optionKey, .keyboardOrKeypad(.keyboardLeftAlt)),
+                Switch(kVK_RightOption, NX_DEVICERALTKEYMASK, rightOptionKey, .keyboardOrKeypad(.keyboardRightAlt))
             )
         case .control:
             (
-                .maskControl, "⌃", Side(kVK_Control, NX_DEVICELCTLKEYMASK, controlKey, .keyboardOrKeypad(.keyboardLeftControl)),
-                Side(kVK_RightControl, NX_DEVICERCTLKEYMASK, rightControlKey, .keyboardOrKeypad(.keyboardRightControl))
+                .maskControl, "⌃", Switch(kVK_Control, NX_DEVICELCTLKEYMASK, controlKey, .keyboardOrKeypad(.keyboardLeftControl)),
+                Switch(kVK_RightControl, NX_DEVICERCTLKEYMASK, rightControlKey, .keyboardOrKeypad(.keyboardRightControl))
             )
-        case .function: (.maskSecondaryFn, "fn", Side(kVK_Function, NX_SECONDARYFNMASK, kEventKeyModifierFnMask, .generic(0xFF, 3)), nil)
+        case .function: (.maskSecondaryFn, "fn", Switch(kVK_Function, NX_SECONDARYFNMASK, kEventKeyModifierFnMask, .generic(0xFF, 3)), nil)
         }
     }
 
@@ -81,18 +103,15 @@ public enum Modifier: String, CaseIterable, Codable, Hashable, Sendable {
     }
 }
 
+public enum StickyChange: String, CaseIterable, Codable, Sendable {
+    case on
+    case off
+    case toggle
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Set<Modifier> { public var symbols: String { [.control, .option, .shift, .command, .function].lazy.filter(contains).map(\.symbol).joined() } }
-
-extension HIDUsage {
-    var canonical: Self {
-        switch self {
-        case .generic(let page, let usage): Self(page: page, usage: usage)
-        default: self
-        }
-    }
-}
 
 extension CGEventFlags {
     private static let families = Modifier.allCases.map { modifier in (flag: modifier.flag, sides: modifier.sides, carbon: modifier.carbon) }
@@ -115,6 +134,22 @@ extension CGEventFlags {
     var modifierSides: Self { Self.families.first { contains($0.flag) }?.sides ?? [] }
     var normalizedModifiers: Self {
         isDisjoint(with: Self.sideModifiers) ? self : Self.families.reduce(self) { flags, family in flags.isDisjoint(with: family.sides) ? flags : flags.union(family.flag) }
+    }
+
+    public var usages: [HIDUsage] {
+        let held = normalizedModifiers
+        return Modifier.allCases.filter { held.contains($0.flag) }.flatMap { modifier -> [HIDUsage] in
+            let sided = [modifier.usage, modifier.rightUsage].compactMap(\.self).filter { usage in Modifier.flags(for: usage).map { !held.intersection(modifier.sides).isDisjoint(with: $0) } == true }
+            return sided.isEmpty ? [modifier.usage] : sided
+        }
+    }
+
+    public func removing(_ modifiers: Self) -> Self {
+        Self.families.reduce(subtracting(modifiers.intersection(.maskAlphaShift))) { flags, family in
+            let kept = flags.intersection(family.sides).subtracting(modifiers)
+            let rest = flags.subtracting(family.sides.union(family.flag))
+            return modifiers.contains(family.flag) ? rest.union(kept.isEmpty ? [] : kept.union(family.flag)) : flags
+        }
     }
 
     public func isDisjoint(with modifiers: Set<Modifier>) -> Bool { normalizedModifiers.isDisjoint(with: Self(modifiers)) }

@@ -38,7 +38,6 @@ public final class RulePattern: RawRepresentable, Hashable, Codable, Sendable {
     }
 
     public static func == (lhs: RulePattern, rhs: RulePattern) -> Bool { lhs.source == rhs.source }
-    public static func != (lhs: RulePattern, rhs: RulePattern) -> Bool { lhs.source != rhs.source }
 
     public func hash(into hasher: inout Hasher) { hasher.combine(source) }
 
@@ -65,34 +64,26 @@ public final class RulePattern: RawRepresentable, Hashable, Codable, Sendable {
     public var rolePattern: RulePattern?
     public var subrolePattern: RulePattern?
 
-    public func matches(_ target: RuleTarget, since previous: RuleTarget? = nil, within limit: Duration? = nil) -> Bool {
-        let timeout = limit ?? .milliseconds(50)
+    public func matches(_ target: RuleTarget, since previous: RuleTarget? = nil, within limit: Duration = RuleMatcher().patternTimeout) -> Bool {
         let fields: [4 of (pattern: RulePattern?, current: String?, prior: String?)] = [
             (appBundlePattern, target.appBundleID, previous?.appBundleID), (titlePattern, target.title, previous?.title), (rolePattern, target.role, previous?.role),
             (subrolePattern, target.subrole, previous?.subrole)
         ]
-        return fields.indices.allSatisfy { index in fields[index].pattern.map { $0.matches(fields[index].current, within: timeout) == true } ?? true }
+        return fields.indices.allSatisfy { index in fields[index].pattern.map { $0.matches(fields[index].current, within: limit) == true } ?? true }
             && (previous == nil
                 || fields.indices.contains { index in
                     let (pattern, current, prior) = fields[index]
-                    return pattern != nil && current.map(UTF8Key.init) != prior.map(UTF8Key.init) && pattern?.matches(prior, within: timeout) == false
+                    return pattern != nil && current.map(UTF8Key.init) != prior.map(UTF8Key.init) && pattern?.matches(prior, within: limit) == false
                 })
     }
 }
 
-@MemberwiseInit(.public) public struct RuleMatcher: Hashable, Codable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct RuleMatcher: Hashable, Sendable {
     public var rules: [WindowRule] = []
     public var excludedApps: Set<String> = []
-    @Init @Seconds public var patternTimeout: Duration? = nil
-
-    public func encode(to encoder: any Encoder) throws(any Error) {
-        var fields = encoder.container(keyedBy: CodingKeys.self)
-        try fields.encode(rules, forKey: .rules)
-        try fields.encode(excludedApps, forKey: .excludedApps)
-        try fields.encodeIfPresent(patternTimeout?.secondCount, forKey: .patternTimeout)
-    }
+    @Init @Seconds public var patternTimeout: Duration = .milliseconds(50)
 
     public func matching(_ target: RuleTarget, since previous: RuleTarget? = nil, within limit: Duration? = nil) -> [WindowRule] {
-        excludedApps.contains(target.appBundleID) || previous == target ? [] : rules.filter { $0.matches(target, since: previous, within: limit ?? patternTimeout) }
+        excludedApps.contains(target.appBundleID) || previous == target ? [] : rules.filter { rule in rule.matches(target, since: previous, within: limit ?? patternTimeout) }
     }
 }

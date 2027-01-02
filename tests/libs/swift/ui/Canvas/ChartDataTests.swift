@@ -81,7 +81,7 @@ struct ChartDataTests {
         expectNoDifference(overlaid.bars.map(\.across), stacked.bars.map(\.across))
         [MarkStackingMethod.standard, .unstacked, .center, .normalized].forEach { method in
             let style = SeriesPlotStyle.bars(axis: axis, stacking: method)
-            #expect(style.usesNativeStack == (method == .center || method == .normalized))
+            #expect(style.layout.usesNativeStack == (method == .center || method == .normalized))
             expectNoDifference(data.readings(for: style).entries(at: 1), [.init(name: "A", text: "2"), .init(name: "B", text: "6")])
         }
     }

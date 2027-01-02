@@ -1,3 +1,4 @@
+internal import CoreGraphics
 internal import CustomDump
 internal import Testing
 
@@ -18,6 +19,20 @@ struct GridPickerTests {
     @Test(arguments: [(3, .down, 6), (2, .down, nil), (4, .right, 6), (6, .left, 4)] as [(Int, RovingDelta, Int?)]) func aTileWithoutATagKeepsItsPlaceAndIsPassed(
         current: Int, delta: RovingDelta, expected: Int?
     ) { expectNoDifference(grid([1, 2, 3, 4, nil, 6]).step(delta, from: current), expected) }
+
+    @Test(arguments: [(2, 3, 39, false), (3, 2, 40, true), (2, Int.max, 420, false), (1, 1, 12, true)] as [(Int, Int, CGFloat, Bool)]) func aGridSwitchesToFieldsBeforeMakingAnOversizedCollection(
+        columns: Int, rows: Int, width: CGFloat, fits: Bool
+    ) {
+        let metrics = GridPickerMetrics(spacing: 2, padding: 1)
+        #expect(metrics.fits(SIMD2(columns, rows), within: width, tile: 10, spacing: 4) == fits)
+    }
+
+    @Test func anEmptySelectionEntersAtAnOfferedTile() {
+        let slots = grid([nil, 1, 2, 3], locked: [1])
+        #expect(slots.step(.right, from: nil) == 2)
+        #expect(slots.step(.up, from: nil) == 3)
+        #expect(grid([nil]).step(.down, from: nil) == nil)
+    }
 
     @Test func theOpenOneOfTwoTilesWithATagIsChosen() {
         let slots = GridSlots([(1, true), (1, false), (2, false)], columns: 3)

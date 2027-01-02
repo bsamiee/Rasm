@@ -41,6 +41,47 @@ struct WheelEventTests {
         expectNoDifference(timing.stage, .momentum(.ended))
     }
 
+    @Test func oneFixedPointUnitIsTheQuartzResolution() throws {
+        let event = try scroll([.scrollWheelEventFixedPtDeltaAxis1: 1])
+        expectNoDifference(WheelEvent.Quartz.resolution, event.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1))
+    }
+
+    @Test func aDepthOnlyLineEventUsesItsOwnScale() {
+        let sample = WheelEvent(delta: .zero, depth: -2, unit: .lines, timing: .init(direct: [], timestamp: now))
+        #expect(sample.hasMotion)
+        expectNoDifference(sample.points(perLine: SIMD3(4, 5, 6)), SIMD3(0, 0, -12))
+    }
+
+    @Test func aWheelPermutationPreservesTheUnselectedAxisAndAllThreeUnits() throws {
+        let source = try CGEventSource.synthetic(pointsPerLine: 10)
+        let event = try source.scrollWheel(SIMD2(20, -10), depth: 30)
+        event.rewriteScroll(transform: .init(permutation: .yxz, scale: SIMD3(-2, 1, 1)), suppressing: .horizontal)
+        let record = try #require(WheelEvent.Quartz(event))
+        expectNoDifference(record.lineDelta, SIMD3(0, 2, 3))
+        expectNoDifference(record.fractionalDelta, SIMD3(0, 2, 3))
+        expectNoDifference(record.displacement(pointsPerLine: 10), SIMD3(0, 20, 30))
+    }
+
+    @Test func aDivertedWheelAndAConsumedImpulseLeaveTheThirdAxisIndependent() throws {
+        let transform = WheelEvent.Transform(permutation: .zxy, scale: SIMD3(-2, 1, 4))
+        let source = try CGEventSource.synthetic(pointsPerLine: 10)
+        let event = try source.scrollWheel(SIMD2(20, -10), depth: 30)
+        let diverted = transform.output(for: WheelEvent.Axes.vertical)
+        expectNoDifference(diverted, .depth)
+        event.rewriteScroll(transform: transform, suppressing: diverted)
+        let record = try #require(WheelEvent.Quartz(event))
+        let consumed = record.consumeImpulses(pointsPerLine: 10) { (axis: WheelEvent.Axis, amount: Double) in axis == .horizontal && amount == -60 }
+        event.rewriteScroll(suppressing: consumed)
+        expectNoDifference(try #require(WheelEvent.Quartz(event)).pointDelta, SIMD3(0, 20, 0))
+    }
+
+    @Test func pointerMovementPreservesSignedDeltasBeyondTheWheelWord() throws {
+        let event = try #require(CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: .zero, mouseButton: .left))
+        let delta = SIMD2<Double>(40_000, -60_000)
+        expectNoDifference(event.rewritePointer(from: .zero, by: delta), CGPoint(x: 40_000, y: -60_000))
+        expectNoDifference(event.pointerDelta, delta)
+    }
+
     @Test func aMomentumOptionOnlyProvidesTimingWithAPhase() throws {
         expectNoDifference(WheelEvent.Timing(SIMD3(0, 0, 1), at: now), nil)
         let event = try scroll([.scrollWheelEventMomentumOptionPhase: 1])

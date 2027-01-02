@@ -1,4 +1,5 @@
 internal import Algorithms
+private import CasePathsCore
 public import Color
 public import Foundation
 internal import MemberwiseInit
@@ -22,17 +23,20 @@ public import SwiftUI
     public var insetThicknessScale: CGFloat = 0.5
     public var previousDash: [CGFloat] = [1, 2]
     public var idealTrackWidth: CGFloat? = nil
-    public var ringLineWidth: CGFloat? = nil
-    public var ringStartAngle: Angle = .degrees(-90)
+    public var strokeWidth: CGFloat? = nil
+    public var strokeStartAngle: Angle = .degrees(-90)
     public var legendSwatchCapHeightScale: CGFloat = 0.5
     public var indeterminateTrackPeriod: TimeInterval = 1.5
     public var indeterminateTrackRestPhase: Double = 0.5
     public var indeterminateTrackSegmentScale: CGFloat = 1.0 / 3.0
-    public var indeterminateRingPeriod: TimeInterval = 1.2
-    public var indeterminateRingArcFraction: Double = 0.28
+    public var indeterminateStrokePeriod: TimeInterval = 1.2
+    public var indeterminateStrokeArcFraction: Double = 0.28
     public var reducedOpacity: Double = 0.4
-    public var cancelSymbol: String = "xmark"
+    public var cancelSymbol: SystemSymbol? = nil
     public var taskTint: SolvedColorScheme.Role = .accent
+    public var labelRoles: [ControlSize: Typography.Role] = [.mini: .caption, .small: .caption, .large: .body, .extraLarge: .body]
+
+    public func labelRole(for controlSize: ControlSize) -> Typography.Role { labelRoles[controlSize] ?? .subheadline }
 }
 
 public struct MeterOptions: Sendable {
@@ -50,7 +54,7 @@ public struct MeterOptions: Sendable {
         }
     }
 
-    public enum Currency: Hashable, Sendable {
+    public enum Freshness: Hashable, Sendable {
         case live
         case previous
     }
@@ -71,17 +75,17 @@ public struct MeterOptions: Sendable {
     public var thickness: CGFloat?
     public var tint: AnyShapeStyle
     public let insets: [Inset]
-    public var currency: Currency
+    public var freshness: Freshness
     public var thresholds: [(key: SolvedColorScheme.Role, value: Double)]
     public var thresholdLabels: [SolvedColorScheme.Role: LocalizedStringResource]
     public var labels: LabelLayout
 
     public init(
-        _ form: Form = .track, from edge: Edge = .leading, thickness: CGFloat? = nil, tint: some ShapeStyle = SolvedColorScheme.Role.accent, insets: [Inset] = [], currency: Currency = .live,
+        _ form: Form = .track, from edge: Edge = .leading, thickness: CGFloat? = nil, tint: some ShapeStyle = SolvedColorScheme.Role.accent, insets: [Inset] = [], freshness: Freshness = .live,
         thresholds: KeyValuePairs<SolvedColorScheme.Role, Double> = [:], thresholdLabels: [SolvedColorScheme.Role: LocalizedStringResource]? = nil, labels: LabelLayout = .stacked
     ) {
         (self.form, self.edge, self.thickness, self.tint) = (form, edge, thickness, AnyShapeStyle(tint))
-        (self.insets, self.currency, self.thresholds, self.labels) = (insets.uniqued(on: \.id), currency, Array(thresholds), labels)
+        (self.insets, self.freshness, self.thresholds, self.labels) = (insets.uniqued(on: \.id), freshness, Array(thresholds), labels)
         self.thresholdLabels = thresholdLabels ?? Self.defaultLabels
     }
 
@@ -91,7 +95,7 @@ public struct MeterOptions: Sendable {
 
     @ContentBuilder fileprivate func qualifiers(at fraction: Double?) -> some View {
         fraction.flatMap(threshold(reachedBy:)).flatMap { thresholdLabels[$0] }.map { Text($0) }
-        currency == .previous ? Text("Previous reading", bundle: .module) : nil
+        freshness == .previous ? Text("Previous reading", bundle: .module) : nil
     }
 }
 
@@ -102,11 +106,10 @@ public struct MeterStyle: GaugeStyle {
 
     @Environment(\.theme) private var theme
 
-    public static func labelRole(for controlSize: ControlSize) -> Typography.Role {
-        switch controlSize {
-        case .mini, .small: .caption
-        case .large, .extraLarge: .body
-        case .regular, _: .subheadline
+    @ContentBuilder private func bound(_ configuration: Configuration, at edge: HorizontalEdge) -> some View {
+        switch edge {
+        case .leading: configuration.minimumValueLabel
+        case .trailing: configuration.maximumValueLabel
         }
     }
 
@@ -130,18 +133,11 @@ public struct MeterStyle: GaugeStyle {
                 configuration.currentValueLabel
                 options.qualifiers(at: fraction)
             } minimumValueLabel: {
-                bound(.leading, in: configuration)
+                bound(configuration, at: .leading)
             } maximumValueLabel: {
-                bound(.trailing, in: configuration)
+                bound(configuration, at: .trailing)
             }.gaugeStyle(.automatic)
-        }.accessibilityAddTraits(options.currency == .live ? .updatesFrequently : [])
-    }
-
-    @ContentBuilder private func bound(_ edge: HorizontalEdge, in configuration: Configuration) -> some View {
-        switch edge {
-        case .leading: configuration.minimumValueLabel
-        case .trailing: configuration.maximumValueLabel
-        }
+        }.accessibilityAddTraits(options.freshness == .live ? .updatesFrequently : [])
     }
 }
 
@@ -166,14 +162,7 @@ struct MeterReading: Equatable, Sendable {
 
     var isOverCapacity: Bool { capacity.map { limit in total > limit } ?? false }
 
-    var fill: Double {
-        switch capacity {
-        case 0: 0
-        case _ where total == 0: 0
-        case let limit?: min(1, total / limit)
-        case nil: 1
-        }
-    }
+    var fill: Double { total == 0 ? 0 : capacity.map { $0 == 0 ? 0 : min(1, total / $0) } ?? 1 }
 
     func pixelBoundaries(totalPixels: CGFloat) -> [CGFloat] {
         let filled = ((totalPixels.nonnegativeFinite ?? 0).rounded(.down) * fill).rounded()
@@ -199,7 +188,7 @@ public struct SegmentedProgressViewStyle<ID: Hashable & Sendable>: ProgressViewS
     public func makeBody(configuration: Configuration) -> some View {
         let reading = MeterReading(values: segments.map(\.value), capacity: capacity)
         let includesVisibleLegend = showsLegend || differentiateWithoutColor
-        let role = MeterStyle.labelRole(for: controlSize)
+        let role = theme.progress.labelRole(for: controlSize)
         let size = max(pixelLength, theme.typography.opticalCapHeight(for: .caption, in: fontContext) * theme.progress.legendSwatchCapHeightScale)
         return VStack(alignment: .leading, spacing: theme.spacing.sm) {
             ReadingLabels(theme: theme, label: configuration.label, value: configuration.currentValueLabel, role: role, valueTone: reading.isOverCapacity ? .warning : .secondary).row(
@@ -241,7 +230,7 @@ public struct SegmentedProgressViewStyle<ID: Hashable & Sendable>: ProgressViewS
     }
 }
 
-public struct RingProgressViewStyle: ProgressViewStyle {
+public struct CircularStrokeProgressViewStyle: ProgressViewStyle {
     let diameter: CGFloat?
     let lineWidth: CGFloat?
     let tint: AnyShapeStyle
@@ -251,10 +240,10 @@ public struct RingProgressViewStyle: ProgressViewStyle {
     @Environment(\.fontResolutionContext) private var fontContext
 
     public func makeBody(configuration: Configuration) -> some View {
-        let role = MeterStyle.labelRole(for: controlSize)
+        let role = theme.progress.labelRole(for: controlSize)
         let size = diameter?.positiveFinite ?? (theme.typography.font(for: role).resolve(in: fontContext).pointSize + theme.spacing.sm)
         HStack(spacing: theme.spacing.sm) {
-            ProgressRing(fraction: configuration.fraction, diameter: size, lineWidth: lineWidth?.positiveFinite ?? theme.progress.ringLineWidth ?? theme.spacing.xxs, tint: tint)
+            CircularStroke(fraction: configuration.fraction, diameter: size, lineWidth: lineWidth?.positiveFinite ?? theme.progress.strokeWidth ?? theme.spacing.xxs, tint: tint)
             ReadingLabels(theme: theme, label: configuration.label, value: configuration.currentValueLabel, role: role).column
         }.spoken(configuration)
     }
@@ -268,16 +257,16 @@ public struct InlineTaskProgressViewStyle: ProgressViewStyle {
 
     public func makeBody(configuration: Configuration) -> some View {
         let firstRole: Typography.Role = configuration.label == nil && configuration.currentValueLabel != nil ? .caption : .callout
-        let strokeWidth = theme.progress.ringLineWidth ?? theme.spacing.xxs
+        let strokeWidth = theme.progress.strokeWidth ?? theme.spacing.xxs
         HStack(alignment: .firstTextMidline, spacing: theme.spacing.sm) {
             HStack(alignment: .firstTextMidline, spacing: theme.spacing.sm) {
-                ProgressRing(
+                CircularStroke(
                     fraction: configuration.fraction, diameter: theme.typography.opticalCapHeight(for: firstRole, in: fontResolutionContext) + 2 * strokeWidth, lineWidth: strokeWidth,
                     tint: AnyShapeStyle(.theme(theme.progress.taskTint)))
                 ReadingLabels(theme: theme, label: configuration.label, value: configuration.currentValueLabel, role: .callout).column.firstTextMidlineGuide(role: firstRole)
             }.spoken(configuration)
             Spacer(minLength: theme.spacing.sm)
-            onCancel.map { cancel in IconButton(Text(.cancel), icon: .system(theme.progress.cancelSymbol), action: cancel).font(theme.typography.caption) }
+            onCancel.map { cancel in IconButton(Text(.cancel), icon: .artwork(.symbol(theme.progress.cancelSymbol ?? theme.symbols.close)), action: cancel).font(theme.typography.caption) }
         }.accessibilityElement(children: .contain)
     }
 }
@@ -317,7 +306,7 @@ private struct Meter<Label: View, Value: View>: View {
                     .environment(\.meterTrackStyle, AnyShapeStyle(.clear))
             }
         }
-        let labels = ReadingLabels(theme: theme, label: label, value: value, role: MeterStyle.labelRole(for: controlSize), status: reached)
+        let labels = ReadingLabels(theme: theme, label: label, value: value, role: theme.progress.labelRole(for: controlSize), status: reached)
         let row = labels.row(stacking: prefersStackedText)
         let stacked = VStack(alignment: .leading, spacing: theme.spacing.xs) {
             row
@@ -340,7 +329,7 @@ private struct Meter<Label: View, Value: View>: View {
                     }
                     stacked
                 }
-            default: stacked
+            case (_, true, .stacked), (_, true, .inline): stacked
             }
         }
     }
@@ -361,7 +350,7 @@ private struct MeterFill: View {
         let (length, thickness) = edge.oriented(size.width, size.height)
         let filled = reading >= 1 ? length : min(length, max(reading > 0 ? thickness : 0, (length * (reading.nonnegativeFinite ?? 0)).rounded(toPixel: pixelLength)))
         let (width, height) = edge.oriented(filled, thickness)
-        let dash = fraction != nil && options.currency == .previous ? metrics.previousDash.compactMap(\.positiveFinite) : []
+        let dash = fraction != nil && options.freshness == .previous ? metrics.previousDash.compactMap(\.positiveFinite) : []
         CenterLine(isHorizontal: edge.isHorizontal).stroke(tint, style: StrokeStyle(lineWidth: thickness, lineCap: form == .track && dash.isEmpty ? .round : .butt, dash: dash)).clipShape(form.outline)
             .frame(width: width, height: height).motionAnimation(restarts && fraction == 0 ? .instant : metrics.timing, value: fraction, fallback: .cut)
     }
@@ -411,18 +400,16 @@ private struct CenterLine: Shape {
         }
     }
 
-    @ContentBuilder func row(stacking: Bool) -> some View {
-        if stacking {
-            column
-        } else {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .firstTextBaseline, spacing: theme.spacing.sm) {
+    func row(stacking: Bool) -> some View {
+        ViewThatFits(in: .horizontal) {
+            stacking
+                ? nil
+                : HStack(alignment: .firstTextBaseline, spacing: theme.spacing.sm) {
                     renderedLabel
                     value == nil && status == nil ? nil : Spacer(minLength: 0)
                     readingValue(role: role)
                 }
-                column
-            }
+            column
         }
     }
 
@@ -448,7 +435,7 @@ private struct MeterTrack<Fill: View>: View {
 
     private var natural: CGFloat {
         switch options.form {
-        case .track: theme.typography.opticalCapHeight(for: MeterStyle.labelRole(for: controlSize), in: fontContext) * theme.progress.trackCapHeightScale
+        case .track: theme.typography.opticalCapHeight(for: theme.progress.labelRole(for: controlSize), in: fontContext) * theme.progress.trackCapHeightScale
         case .rule: theme.spacing.xxs
         }
     }
@@ -467,7 +454,7 @@ private struct MeterTrack<Fill: View>: View {
     }
 }
 
-private struct ProgressRing: View {
+private struct CircularStroke: View {
     let fraction: Double?
     let diameter: CGFloat
     let lineWidth: CGFloat
@@ -485,8 +472,8 @@ private struct ProgressRing: View {
             switch fraction {
             case let fraction?: arc(length: fraction, turn: 0).motionAnimation(fraction == 0 ? .instant : metrics.timing, value: fraction, fallback: .cut)
             case nil:
-                AmbientCycle(period: metrics.indeterminateRingPeriod, rest: 0) { phase in
-                    arc(length: metrics.indeterminateRingArcFraction, turn: phase)
+                AmbientCycle(period: metrics.indeterminateStrokePeriod, rest: 0) { phase in
+                    arc(length: metrics.indeterminateStrokeArcFraction, turn: phase)
                 } still: {
                     arc(length: 1, turn: 0)
                 }
@@ -496,7 +483,7 @@ private struct ProgressRing: View {
 
     private func arc(length: Double, turn: Double) -> some View {
         Circle().inset(by: strokeWidth / 2).trim(from: 0, to: min(1, max(0, length))).stroke(tint, style: StrokeStyle(lineWidth: strokeWidth, lineCap: .round)).rotationEffect(
-            .degrees(metrics.ringStartAngle.degrees + 360 * turn))
+            .degrees(metrics.strokeStartAngle.degrees + 360 * turn))
     }
 }
 
@@ -514,9 +501,8 @@ extension ProgressViewStyle {
         return Self(segments: known, capacity: capacity, showsLegend: showsLegend)
     }
 
-    public static func ring<Tint: ShapeStyle>(diameter: CGFloat? = nil, lineWidth: CGFloat? = nil, tint: Tint = HierarchicalShapeStyle.primary) -> Self where Self == RingProgressViewStyle {
-        Self(diameter: diameter, lineWidth: lineWidth, tint: AnyShapeStyle(tint))
-    }
+    public static func circularStroke<Tint: ShapeStyle>(diameter: CGFloat? = nil, lineWidth: CGFloat? = nil, tint: Tint = HierarchicalShapeStyle.primary) -> Self
+    where Self == CircularStrokeProgressViewStyle { Self(diameter: diameter, lineWidth: lineWidth, tint: AnyShapeStyle(tint)) }
 
     public static func inlineTask(onCancel: (@MainActor () -> Void)? = nil) -> Self where Self == InlineTaskProgressViewStyle { Self(onCancel: onCancel) }
 }
@@ -526,16 +512,12 @@ extension ProgressViewStyleConfiguration { fileprivate var fraction: Double? { f
 extension View {
     fileprivate func spoken(_ configuration: ProgressViewStyleConfiguration, options: MeterOptions? = nil) -> some View {
         accessibilityRepresentation {
-            switch options {
-            case nil: ProgressView(configuration).progressViewStyle(.linear)
-            case let options?:
-                ProgressView(value: configuration.fraction) {
-                    configuration.label
-                } currentValueLabel: {
-                    configuration.currentValueLabel
-                    options.qualifiers(at: configuration.fraction)
-                }.progressViewStyle(.linear)
-            }
-        }.accessibilityAddTraits(options?.currency == .previous ? [] : .updatesFrequently)
+            ProgressView(value: configuration.fraction) {
+                configuration.label
+            } currentValueLabel: {
+                configuration.currentValueLabel
+                options?.qualifiers(at: configuration.fraction)
+            }.progressViewStyle(.linear)
+        }.accessibilityAddTraits(options?.freshness == .previous ? [] : .updatesFrequently)
     }
 }

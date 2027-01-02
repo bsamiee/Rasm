@@ -41,23 +41,23 @@ private struct MotionKeyframesModifier<Trigger: Equatable & SendableMetatype, Va
         let track = { [keyframes] (value: Value) in keyframes(value, cadence.effectiveHz) }
         let mode = playback.isActive && !activity.isPaused ? policy.limited(by: fallback) : .disabled
         let active = playback.trigger == nil || mode == admitted ? mode : .disabled
+        let isFading = active == .reduced
         let frame = { @Sendable [effect, initialValue] (view: PlaceholderContentView<Content>, value: Value) in
             view.visualEffect { base, proxy in effect(base, active.permitsMotion ? value : initialValue, proxy) }
         }
         switch playback.trigger {
         case let trigger?:
             content.keyframeAnimator(initialValue: initialValue, trigger: plays, content: frame, keyframes: track).keyframeAnimator(initialValue: CGFloat(1), trigger: fades) { view, value in
-                view.opacity(active == .reduced ? Double(value) : 1)
+                view.opacity(isFading ? Double(value) : 1)
             } keyframes: { value in
                 pulseTrack(CGFloat(opacity), from: value, duration: duration, delay: 0)
             }.onChange(of: mode) { admitted = .disabled }.onChange(of: trigger) { (admitted, plays, fades) = (mode, plays &+ (mode == .system ? 1 : 0), fades &+ (mode == .reduced ? 1 : 0)) }
         case nil:
-            content.keyframeAnimator(initialValue: initialValue, repeating: mode.permitsMotion, content: frame, keyframes: track).keyframeAnimator(
-                initialValue: CGFloat(1), repeating: mode == .reduced
-            ) { view, value in
-                view.opacity(mode == .reduced ? Double(value) : 1)
+            content.keyframeAnimator(initialValue: initialValue, repeating: mode.permitsMotion, content: frame, keyframes: track).keyframeAnimator(initialValue: CGFloat(1), repeating: isFading) {
+                view, value in
+                view.opacity(isFading ? Double(value) : 1)
             } keyframes: { value in
-                let period = mode == .reduced ? KeyframeTimeline(initialValue: initialValue) { track(initialValue) }.duration : 0
+                let period = isFading ? KeyframeTimeline(initialValue: initialValue) { track(initialValue) }.duration : 0
                 pulseTrack(CGFloat(opacity), from: value, duration: period, delay: 0)
             }
         }

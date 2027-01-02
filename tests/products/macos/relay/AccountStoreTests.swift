@@ -9,6 +9,7 @@ internal import Foundation
 internal import IdentifiedCollections
 internal import InMemoryTracing
 internal import Observation
+internal import Privacy
 internal import SwiftUI
 internal import Synchronization
 internal import TestSupport
@@ -165,7 +166,7 @@ private actor InMemoryClient: ProviderClient {
     static func responses(for account: Account, _ actions: NotificationDelivery.Response.Action...) -> AsyncStream<NotificationDelivery.Response> {
         let info = ["account": account.id.uuidString, "provider": account.provider.rawValue]
         return AsyncStream { response in
-            actions.forEach { action in response.yield(.init(identifier: "reset", category: "switch", information: info, action: action)) }
+            actions.forEach { action in response.yield(.init(scope: "reset", category: "switch", information: info, action: action)) }
             response.finish()
         }
     }
@@ -254,7 +255,7 @@ private actor InMemoryClient: ProviderClient {
             let next = Task.immediate { try await running.store.switchAccount(to: bo.id).isActive }
             intent.cancel()
             let refusal = await intent.value
-            #expect(refusal?.isCancellation == true)
+            expectNoDifference(refusal?.isCancellation, true)
             #expect(try await running.client.first.value() == .cancelled)
             expectNoDifference(running.active, "ada")
             release.resolve()
@@ -287,7 +288,7 @@ private actor InMemoryClient: ProviderClient {
             let used = try await requested { call in call.answer(AccountUsage(windows: [window], observedAt: .testEpoch)) }
             expectNoDifference(try used.get(), 0.4)
             let canceled = try await requested { call in call.refuse(CancellationError()) }
-            #expect(canceled[case: \.failure]?.isCancellation == true)
+            expectNoDifference(canceled[case: \.failure]?.isCancellation, true)
             let unmetered = try await requested { call in call.answer(AccountUsage(observedAt: .testEpoch, balance: .init(remaining: 2))) }
             #expect(unmetered[case: \.failure]?.is(\.usageUnavailable) == true)
         }
@@ -586,18 +587,21 @@ private actor InMemoryClient: ProviderClient {
         let (posts, post) = Call<String, Void>.held()
         let (removals, removal) = AsyncStream<[String]>.makeStream()
         let withdrawn = Deferred<[String], Never>()
-        let delivered: [(identifier: String, date: Date)] = [("reset.earlier", .testEpoch + 60), ("reset.now", .testEpoch + 61), ("reset.later", .testEpoch + 62), ("sign-in.seen", .testEpoch)]
+        let delivered: [NotificationDelivery.Notice] = [
+            .init("reset.earlier", scope: "reset", date: .testEpoch + 60), .init("reset.now", scope: "reset", date: .testEpoch + 61), .init("reset.later", scope: "reset", date: .testEpoch + 62),
+            .init("sign-in.seen", scope: "sign-in", date: .testEpoch)
+        ]
         let center = NotificationDelivery.Center(
-            requestAuthorization: { _ in true }, authorizationStatus: { .authorized },
+            delivery: { Permission.Delivery(authorization: .authorized, alert: .enabled, sound: .enabled, badge: .enabled, center: .enabled) },
             add: { request in
                 requests.append(request.identifier)
                 try #require(requests.elements.count <= 2, "Unchanged reset was posted again")
                 try await post(request.identifier)
                 accepted.append(request.identifier)
-            }, pending: { accepted.elements }, delivered: { delivered }, removePending: { identifiers in withdrawn.resolve(identifiers) },
+            }, pending: { accepted.elements.map { identifier in .init(identifier, scope: "reset") } }, delivered: { delivered }, removePending: { identifiers in withdrawn.resolve(identifiers) },
             removeDelivered: { identifiers in removal.yield(identifiers) })
         try await Running.store(active: "ada", usage: blocked, clock: clock) { running in
-            let menuBar = MenuBar(store: running.store, notifications: NotificationDelivery(center: center, .init(asking: [])))
+            let menuBar = MenuBar(store: running.store, notifications: NotificationDelivery(center: center))
             let writer = Task { await menuBar.deliverNotices() }
             defer {
                 writer.cancel()
@@ -605,7 +609,7 @@ private actor InMemoryClient: ProviderClient {
             }
             var submissions = posts.makeAsyncIterator()
             let refused = try await submissions.requireNext()
-            #expect(refused.input.hasPrefix("reset."))
+            #expect(refused.input.hasPrefix("reset"))
             refused.refuse(AccountError.keyringStorage)
             clock.advance(by: .seconds(60))
             running.store.reschedule()
@@ -635,7 +639,11 @@ private actor InMemoryClient: ProviderClient {
 
     @Test func reorderingOneProviderLeavesTheOthersInPlace() async throws {
         let accounts = try [Account("a"), .init("x", provider: .openAI), .init("b"), .init("c")]
-        let store = try Running.load(accounts)
+        let state = try TemporaryFolder.current.url
+        let url = state.appending(path: "accounts.json")
+        let records = try JSONValue(encoding: accounts.map { AccountRecord(account: $0) })
+        try JSONEncoder().encode(["records": records, "other": .bool(true)]).write(to: url)
+        let store = AccountStore(state: state, now: { .testEpoch })
         try await Running.run(store, through: []) { _ in
             store.moveAccounts([accounts[0].id, accounts[1].id], to: .init(position: .end), in: .claude)
             store.moveAccounts([accounts[0].id], to: .init(position: .before(accounts[1].id)), in: .claude)
@@ -646,6 +654,7 @@ private actor InMemoryClient: ProviderClient {
             store.moveAccounts([accounts[2].id], to: .init(position: .end), in: .claude)
         }
         expectNoDifference(try Running.saved(), ["c", "x", "a", "b"])
+        expectNoDifference(try JSONDecoder().decode(JSONValue.self, from: Data(contentsOf: url))["other"], .bool(true))
     }
 
     @Test func unreadableFileStaysAsItIsAndStopsTheStore() async throws {

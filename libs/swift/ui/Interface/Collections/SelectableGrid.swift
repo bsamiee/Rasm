@@ -146,9 +146,12 @@ public struct SelectableGrid<Item: Identifiable, Cell: View>: View where Item.ID
 
     @discardableResult private func open(including id: Item.ID? = nil) -> Bool {
         let chosen = model.wrappedValue.ids.intersection(selection)
-        let opening = isEnabled && !chosen.isEmpty && id.map(chosen.contains) != false ? onOpen : nil
-        opening?(chosen)
-        return opening != nil
+        switch onOpen {
+        case let open? where isEnabled && !chosen.isEmpty && id.map(chosen.contains) != false:
+            open(chosen)
+            return true
+        case .some, nil: return false
+        }
     }
 
     private func choose(_ id: Item.ID, modifiers: EventModifiers) {
@@ -163,7 +166,7 @@ public struct SelectableGrid<Item: Identifiable, Cell: View>: View where Item.ID
         return delta.flatMap { delta in RovingFocus.step2D(in: ids.indices, columns: columns, current: current, delta: delta) }.map { index in
             choose(ids[index], modifiers: held)
             let accepted = highlighted == ids[index]
-            (accepted ? highlighted : nil).map { position.scrollTo(id: $0) }
+            position = accepted ? ScrollPosition(id: ids[index]) : position
             return accepted
         } ?? false
     }

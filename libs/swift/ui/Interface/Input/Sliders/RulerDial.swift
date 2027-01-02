@@ -1,3 +1,4 @@
+private import CasePathsCore
 public import Color
 internal import ColorUI
 public import CoreFoundation
@@ -50,7 +51,7 @@ public struct RulerDial: View {
 
     public var body: some View {
         let metrics = theme.rulerDial
-        let (isHorizontal, shape) = (part.axis == .horizontal, theme.surfaceShape(metrics.corners))
+        let (layout, shape) = (part.axis.dimensions, theme.surfaceShape(metrics.corners))
         let breadth = metrics.breadth ?? theme.spacing.xl + 2 * theme.spacing.sm
         let spacing = max(pixelLength, metrics.tickSpacing.positiveFinite ?? pixelLength)
         let pointer = AdjustmentPointer.steps(every: spacing, movesScale: true)
@@ -64,10 +65,10 @@ public struct RulerDial: View {
 
             Canvas { context, size in draw(in: context, size: size, spacing: spacing) }.mask {
                 let edge = Color.black.opacity(metrics.edgeOpacity)
-                LinearGradient(colors: [edge, .black, edge], startPoint: isHorizontal ? .leading : .top, endPoint: isHorizontal ? .trailing : .bottom)
-            }.frame(minWidth: breadth, maxWidth: isHorizontal ? .infinity : breadth, minHeight: breadth, maxHeight: isHorizontal ? breadth : .infinity).surface(metrics.surface, in: shape)
-                .contentShape(.focusEffect, shape).modifier(Adjusting(session: $values, parts: [part], pointer: pointer, feedback: metrics.feedback)).modifier(
-                    AdjustingElement(session: $values, parts: [part], pointer: pointer))
+                LinearGradient(colors: [edge, .black, edge], startPoint: layout.startPoint, endPoint: layout.endPoint)
+            }.frame(along: part.axis, minLength: breadth, maxLength: .infinity, breadth: breadth).surface(metrics.surface, in: shape).contentShape(.focusEffect, shape).modifier(
+                Adjusting(session: $values, parts: [part], pointer: pointer, feedback: metrics.feedback)
+            ).modifier(AdjustingElement(session: $values, parts: [part], pointer: pointer))
         }
     }
 
@@ -92,20 +93,20 @@ public struct RulerDial: View {
         let ticks = scale.marks(around: values.x, along: length, every: spacing).compactMap { mark -> (role: SolvedColorScheme.Role, color: PerceptualColor?, bar: CGRect)? in
             let distance = CGFloat(mark.index - current)
             let isMajor = mark.index.truncatingRemainder(dividingBy: Double(max(metrics.majorEvery, 1))) == 0
-            let depth = breadth * (isMajor ? metrics.majorDepth : metrics.minorDepth)
+            let (depth, role) = isMajor ? (breadth * metrics.majorDepth, metrics.majorColor) : (breadth * metrics.minorDepth, metrics.minorColor)
             let emphasized: CGFloat = depth + (breadth - depth) * metrics.centerEmphasis * exp(-2 * distance * distance)
             return (distance * spacing).isFinite
-                ? (
-                    isMajor ? metrics.majorColor : metrics.minorColor, isEnabled ? tickColor?(mark.value) : nil,
-                    bar(distance, from: max(padding, breadth - padding - emphasized), to: breadth - padding, width: metrics.tickWidth)
-                ) : nil
+                ? (role, isEnabled ? tickColor?(mark.value) : nil, bar(distance, from: max(padding, breadth - padding - emphasized), to: breadth - padding, width: metrics.tickWidth)) : nil
         }
         Dictionary(grouping: ticks, by: \.role).forEach { role, group in
             fill(group.compactMap { $0.color == nil ? $0.bar : nil }, with: role)
-            group.forEach { tick in tick.color.map { context.fill(Path(tick.bar), with: .color($0.swiftUIColor)) } }
+            group.compactMap { tick in tick.color.map { (tick.bar, $0.swiftUIColor) } }.forEach { bar, color in context.fill(Path(bar), with: .color(color)) }
         }
-        let neutral = scale.isEmpty ? nil : scale.neutral.map { CGFloat(scale.coordinate(of: $0) - current) }
-        fill([neutral].compactMap(\.self).filter { ($0 * spacing).isFinite }.map { bar($0, from: padding, to: breadth - padding, width: metrics.neutralWidth) }, with: metrics.neutralColor)
-        fill([bar(0, from: padding * metrics.needleInset, to: breadth - padding * metrics.needleInset, width: metrics.needleWidth)], with: metrics.needleColor)
+        let neutral =
+            scale.isEmpty
+            ? nil
+            : scale.neutral.map { CGFloat(scale.coordinate(of: $0) - current) }.flatMap { ($0 * spacing).isFinite ? bar($0, from: padding, to: breadth - padding, width: metrics.neutralWidth) : nil }
+        let needle = bar(0, from: padding * metrics.needleInset, to: breadth - padding * metrics.needleInset, width: metrics.needleWidth)
+        [(neutral, metrics.neutralColor), (needle, metrics.needleColor)].compactMap { rect, role in rect.map { ($0, role) } }.forEach { rect, role in fill([rect], with: role) }
     }
 }

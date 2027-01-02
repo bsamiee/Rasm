@@ -15,14 +15,13 @@ internal import Tagged
     public static let standard = Self()
 
     public var theme: Theme? = nil
-    public var menuEntrance: Motion.Timing = .snappy
     public var overscanPixels: CGFloat = 2
     public var zoneEditor: ZoneEditorMetrics = ZoneEditorMetrics()
     public var captureEditor: DesktopCaptureEditorMetrics = DesktopCaptureEditorMetrics()
     public var zone: @Sendable (ZonePart, ZonePreviewConfiguration) -> [LayerBody] = { part, configuration in configuration.defaultLayers(of: part) }
-    public var menu: @Sendable (RadialMenuPart, RadialMenuConfiguration) -> [LayerBody] = { part, configuration in configuration.defaultLayers(of: part) }
+    public var menu: @Sendable (RadialMenuPart<Int>, RadialMenuStyle.Sectors, OverlayLighting?) -> [LayerBody] = { part, style, lighting in style.defaultLayers(of: part, lighting: lighting) }
     public var border: @Sendable (WindowSnapshot, FocusBorderConfiguration) -> [LayerBody] = { window, configuration in configuration.defaultLayers(of: window) }
-    public var proxy: @Sendable (WindowTravel, WindowProxyMode, WindowProxyStyle) -> WindowProxyAppearance = { travel, mode, style in style.defaultLayers(of: travel, as: mode) }
+    public var proxy: @Sendable (WindowFrameTransition, WindowProxyMode, WindowProxyStyle) -> WindowProxyAppearance = { travel, mode, style in style.defaultLayers(of: travel, as: mode) }
 
     func overscan(pixelLength: CGFloat) -> CGFloat { overscanPixels.clamped(fallback: Self.standard.overscanPixels) * pixelLength }
 
@@ -38,43 +37,6 @@ internal import Tagged
     }
 }
 
-@DefaultedCodable @MemberwiseInit(.public) public struct OverlayLighting: Equatable, Sendable {
-    public static let glass: LayerSurface = {
-        let depth: EffectLength = 6
-        let height: Float = 0.8
-        let diagonal = ((1 - height * height) / 2).squareRoot()
-        let key = LayerLamp.key.with { $0.placement = .distant(toward: SIMD3(diagonal, diagonal, height)) }
-        return LayerSurface(
-            profile: LayerProfile(rise: depth, width: .share(0.125), cornerShare: 1), material: .glass(roughness: 0.24, dispersion: 0), backing: LayerBacking(thickness: depth),
-            lighting: LayerLighting(lamps: [key]))
-    }()
-
-    public var angleDegrees: Float? = nil
-    public var ambient: Float? = nil
-    public var surface: LayerSurface? = nil
-
-    private var azimuth: Angle? { angleDegrees.flatMap { $0.isFinite ? .degrees(Double($0)) : nil } }
-    private var lighting: LayerLighting { (surface ?? Self.glass).lighting ?? LayerLighting() }
-    var angle: Angle { azimuth ?? lighting.azimuth ?? Self.glass.lighting?.azimuth ?? .zero }
-
-    func shade(or standard: Float) -> Float { (ambient ?? standard).clamped(to: 0...1, fallback: standard) }
-
-    func glass(thickness: Float?, strength: Float) -> LayerSurface? {
-        var glass = surface ?? Self.glass
-        switch thickness {
-        case let depth? where depth.isFinite && depth > 0:
-            glass.profile.rise = .points(Double(depth))
-            glass.backing.thickness = glass.profile.rise
-        case .some: return nil
-        case nil: break
-        }
-        var light = lighting
-        light.room.intensity = ambient.finiteLength ?? light.room.intensity
-        glass.lighting = light.adjusted(azimuth: azimuth, intensityScale: strength)
-        return glass
-    }
-}
-
 struct OverlayOutline {
     let size: CGSize
     let radii: BezelRadii
@@ -82,8 +44,8 @@ struct OverlayOutline {
     func part(of edge: SwiftUI.Edge, over places: ClosedRange<Double>) -> SIMD2<Float> {
         let (width, height) = (Double(size.width), Double(size.height))
         let sides: [(edge: SwiftUI.Edge, length: Double, first: Double, last: Double)] = [
-            (.top, width, radii.topLeading, radii.topTrailing), (.trailing, height, radii.topTrailing, radii.bottomTrailing), (.bottom, width, radii.bottomTrailing, radii.bottomLeading),
-            (.leading, height, radii.bottomLeading, radii.topLeading)
+            (.top, width, radii.topLeft.width, radii.topRight.width), (.trailing, height, radii.topRight.height, radii.bottomRight.height),
+            (.bottom, width, radii.bottomRight.width, radii.bottomLeft.width), (.leading, height, radii.bottomLeft.height, radii.topLeft.height)
         ]
         let lengths = sides.map { side in run(to: side.length, of: side.length, side.first, side.last) }
         let whole: Double = lengths.reduce(0, +)
@@ -93,7 +55,7 @@ struct OverlayOutline {
         let held = turned.clamped(to: 0...side.length)
         let ends = (run(to: held.lowerBound, of: side.length, side.first, side.last), run(to: held.upperBound, of: side.length, side.first, side.last))
         let before: Double = lengths.prefix(index).reduce(0, +)
-        let top = run(to: width / 2, of: width, radii.topLeading, radii.topTrailing)
+        let top = run(to: width / 2, of: width, radii.topLeft.width, radii.topRight.width)
         let start: Double = (before + ends.0 - top) / whole
         return SIMD2(Float(start - start.rounded(.down)), Float((ends.1 - ends.0) / whole))
     }
@@ -137,7 +99,7 @@ extension SurfacePanel {
         switch (display, placement) {
         case (let display?, let placement?)
         where display.canPresent && show(at: placement, size: size, referenceScreen: screens.first { $0.displayID == display.id }, content: content) && isPresented && !display.isRetired: return self
-        default:
+        case (_, _):
             dismiss(animated: false)
             return nil
         }
@@ -148,30 +110,12 @@ extension Optional where Wrapped: BinaryFloatingPoint { var finiteLength: Wrappe
 
 func clampedHUDMetrics<each Metric: BinaryFloatingPoint>(_ values: repeat each Metric) -> (repeat each Metric) { (repeat (each values).clamped(fallback: 0)) }
 
-extension Display {
-    var isRetired: Bool { configuration.hasAttachment && !configuration.isCurrentAttachment }
-    var canPresent: Bool { configuration.isUsable && !isRetired }
-    var drawingScale: CGFloat {
-        let scale = CGFloat(effectiveScale)
-        return scale.isFinite && scale > 0 ? scale : 1
-    }
-
-    func placement(of frame: CGRect) -> (appKit: CGRect, quartz: CGRect)? {
-        switch quartzToAppKit {
-        case let transform? where canPresent && frame.isFiniteNonEmpty:
-            let aligned = frame.applying(transform).pixelAligned(scale: drawingScale)
-            return aligned.isFiniteNonEmpty ? (aligned, aligned.applying(transform.inverted())) : nil
-        default: return nil
-        }
-    }
-}
-
 extension BezelRadii {
     var rectangle: RectangleCornerRadii { rectangle(insetBy: 0) }
 
     func rectangle(insetBy inset: CGFloat, scaledBy scale: CGFloat = 1) -> RectangleCornerRadii {
-        let kept = { (radius: Double) in max(CGFloat(radius) - inset, 0) * scale }
-        return RectangleCornerRadii(topLeading: kept(topLeading), bottomLeading: kept(bottomLeading), bottomTrailing: kept(bottomTrailing), topTrailing: kept(topTrailing))
+        let kept = { (radius: CGSize) in max(min(radius.width, radius.height) - inset, 0) * scale }
+        return RectangleCornerRadii(topLeading: kept(topLeft), bottomLeading: kept(bottomLeft), bottomTrailing: kept(bottomRight), topTrailing: kept(topRight))
     }
 }
 

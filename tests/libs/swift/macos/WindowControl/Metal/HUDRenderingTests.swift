@@ -46,18 +46,18 @@ internal import simd
 
     @Test(arguments: [SIMD2(0, -1), SIMD2(1, 0), SIMD2(0, 1), SIMD2(-1, 0)].enumerated().map { slot, way in (slot, way) }) func theMenuColorsTheChosenSlotAlone(slot: Int, way: SIMD2<Int>) async throws
     {
-        let appearance = OverlayAppearance(menu: { part, _ in
+        let appearance = OverlayAppearance(menu: { part, _, _ in
             switch part {
             case .ring: [LayerBody(surface: nil, styles: [.fill(.stated(.blue))])]
             case .slot(_, isLit: true): [LayerBody(surface: nil, styles: [.fill(.stated(.red))])]
             default: []
             }
         })
-        let metrics = RadialMetrics(outerRadius: 26, innerRadius: 10, deadzoneRadius: 6, commitRadius: 10)
-        let configuration = RadialMenuConfiguration(cornerRadius: 26, thickness: 16)
-        let state = RadialState(origin: .zero, slotCount: 4, currentSlot: slot)
-        let sectors = RadialSector.ring((0..<4).map(DesktopPolicy.RadialPlacement.slot), metrics: metrics)
-        let image = try await drawn(state.groups(in: CGSize(width: 64, height: 64), metrics: metrics, configuration, sectors: sectors, lit: slot, appearance: appearance))
+        let style = RadialMenuStyle.Sectors(cornerRadius: 26, thickness: 16)
+        let metrics = RadialMenuStyle.Metrics(outerRadius: 26, innerRadius: 10, deadzoneRadius: 6, commitRadius: 10)
+        var state = RadialMenuSession<Int>.Tracking((0..<4).map { slot in RadialItem(slot) }, style: .init(metrics: metrics, targeting: .sector))
+        _ = state.receive(.activate(slot))
+        let image = try await drawn(state.groups(in: CGSize(width: 64, height: 64), style: style, layers: { part in appearance.menu(part, style, nil) }))
         let ways = [way, SIMD2(-way.y, way.x), 0 &- way, SIMD2(way.y, -way.x)]
         let slots = ways.map { way in image[32 + 18 * way.x, 32 + 18 * way.y] }
         expectNoDifference(slots.map { pixel in pixel.x > 4 * pixel.z }, [true, false, false, false])
@@ -66,11 +66,13 @@ internal import simd
     }
 
     @Test func radialStepHighlightsOnlyTheActiveRing() async throws {
-        let appearance = OverlayAppearance(menu: { part, _ in part == .step(1) ? [LayerBody(surface: nil, styles: [.fill(.stated(.green))])] : [] })
-        let metrics = RadialMetrics(outerRadius: 28, innerRadius: 6, deadzoneRadius: 5, commitRadius: 5, ringStepWidth: 8)
-        let state = RadialState(origin: .zero, slotCount: 4, currentSlot: 0, ringIndex: 1, maxVisitedRing: 2)
-        let configuration = RadialMenuConfiguration(cornerRadius: 28, thickness: 22)
-        let image = try await drawn(state.groups(in: CGSize(width: 64, height: 64), metrics: metrics, configuration, sectors: [], lit: nil, appearance: appearance))
+        let appearance = OverlayAppearance(menu: { part, _, _ in part == .step(1) ? [LayerBody(surface: nil, styles: [.fill(.stated(.green))])] : [] })
+        let style = RadialMenuStyle.Sectors(cornerRadius: 28, thickness: 22)
+        let metrics = RadialMenuStyle.Metrics(outerRadius: 28, innerRadius: 6, deadzoneRadius: 5, commitRadius: 5, ringStepWidth: 8)
+        var menu = RadialMenuSession<Int>.Tracking((0..<4).map { slot in RadialItem(slot) }, style: .init(metrics: metrics, targeting: .sector))
+        _ = menu.receive(.activate(0))
+        let state = menu.steering(rings: 2).steering(rings: -1)
+        let image = try await drawn(state.groups(in: CGSize(width: 64, height: 64), style: style, layers: { part in appearance.menu(part, style, nil) }))
         #expect(image[32, 16].y > image[32, 19].y)
     }
 
@@ -130,7 +132,7 @@ internal import simd
         let picture = try device.texture(.rgba16, 8, 8) { _, _ in SIMD4<Float16>(0, 0, 0, 1) }
         var style = WindowProxyStyle.standard
         (style.burnColor, style.hdrBoost) = (PerceptualColor(gamut: .displayP3, linear: SIMD3(0, 1, 0)), 0)
-        let travel = WindowTravel(from: CGRect(x: 8, y: 8, width: 48, height: 48), to: .zero, vanishes: true)
+        let travel = WindowFrameTransition(from: CGRect(x: 8, y: 8, width: 48, height: 48), to: .zero, vanishes: true)
         let image = try await drawn(travel.groups(showing: picture, at: 0.5, as: .burn, style))
         #expect(image.values.contains { pixel in pixel.y > 0.08 && pixel.w > 0.08 })
     }
@@ -140,9 +142,9 @@ internal import simd
     ) async throws -> Raster<SIMD4<Float16>> {
         let picture = try device.texture(.rgba16, 64, 64) { x, y in Self.quarters[(x < 32 ? 0 : 1) + (y < 32 ? 0 : 2)] }
         var style = WindowProxyStyle.standard
-        (style.shadowColor, style.rimWidth, style.shadowPad, style.edgePeekExtent) = (PerceptualColor(gamut: .displayP3, linear: .zero, alpha: 0), 0, 0, 2)
-        style.genieTiming = timing
-        return try await drawn(WindowTravel(from: from, to: to, vanishes: vanishes).groups(showing: picture, at: progress, as: mode, style))
+        (style.shadowColor, style.rimWidth, style.shadowPadding, style.edgeMarginExtent) = (PerceptualColor(gamut: .displayP3, linear: .zero, alpha: 0), 0, 0, 2)
+        style.genieTiming = timing ?? style.genieTiming
+        return try await drawn(WindowFrameTransition(from: from, to: to, vanishes: vanishes).groups(showing: picture, at: progress, as: mode, style))
     }
 
     // --- [BORDERS]

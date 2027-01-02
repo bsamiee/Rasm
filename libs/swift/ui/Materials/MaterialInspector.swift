@@ -687,7 +687,7 @@ private struct MaterialFollowers: View {
     private func place(of lanes: Range<Int>) -> String { lanes.count == numbers.count ? control.place : "\(control.place)[\(lanes.lowerBound)]" }
 }
 
-private struct MaterialWell: NSViewRepresentable {
+struct MaterialWell: NSViewRepresentable {
     final class Well: NSColorWell {
         var accept: ((NSColor) -> NSColor)?
 
@@ -719,7 +719,7 @@ private struct MaterialWell: NSViewRepresentable {
         well.accept = { color in
             let rgb = SwiftUI.Color(resolving: color).resolvedHDR(in: environment).linearRGB
             let changes = Dictionary(uniqueKeysWithValues: rgb.indices.compactMap { lane in rgb[lane] == original[lane] ? nil : (lane, Double(rgb[lane])) })
-            let edits = control.setting(changes)
+            let edits = control.live(in: editing)?.setting(changes) ?? []
             let accepted = edits.isEmpty ? nil : editing.commit(edits, at: control.place)?.success?.control(at: control.place)
             return switch accepted?.value {
             case .numbers(let numbers)? where numbers.count >= SIMD3<Float>.scalarCount: Self.color(numbers)
@@ -733,10 +733,11 @@ private struct MaterialWell: NSViewRepresentable {
         well.deactivate()
     }
 
-    private static func color(_ numbers: [Double]) -> NSColor {
+    private static func color(_ numbers: [Double]) -> NSColor { NSColor(SwiftUI.Color(pigment(numbers))) }
+
+    static func pigment(_ numbers: [Double]) -> SwiftUI.Color.ResolvedHDR {
         let rgb = SIMD3<Float>(numbers.prefix(SIMD3<Float>.scalarCount).lazy.map { Float($0) })
-        let exposure = rgb.max()
-        return NSColor(SwiftUI.Color(SwiftUI.Color.ResolvedHDR(linearRGBA: SIMD4(rgb, 1), headroom: exposure > 1 ? exposure : nil)))
+        return .init(linearRGBA: SIMD4(rgb, 1))
     }
 }
 

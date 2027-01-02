@@ -4,65 +4,31 @@ internal import Interface
 private import OrderedCollections
 internal import SwiftUI
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-private let panelTabs: TabRowStyle = {
-    let shadow = AdaptiveColor(light: .black.withAlpha(0.12), dark: .clear)
-    let raised = SolvedColorScheme.Role.raisedSurface.shadow(.drop(color: shadow.swiftUIColor, radius: 2, y: 1))
-    return TabRowStyle(
-        height: 24, inset: 0, spacing: 0, track: AnyShapeStyle(.theme(.hover)), separator: AnyShapeStyle(.theme(.primary).opacity(0.22)),
-        fill: StateValue(nil, [.pressed: AnyShapeStyle(.theme(.pressed)), .selected: AnyShapeStyle(raised)]), ink: StateValue(.primary, [.disabled: .disabled]))
-}()
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct PanelSection<Content: View>: View {
-    private let title: LocalizedStringResource?
-    private let content: Content
+extension RowMetrics {
+    static let device = row(spacing: Theme.panel.spacing.xs, offset: Theme.panel.spacing.xs)
+    static let detail = row(spacing: Theme.panel.spacing.xxs, offset: -Theme.panel.spacing.xs)
 
-    @Environment(\.theme) private var theme
-
-    init(_ title: LocalizedStringResource? = nil, @ContentBuilder content: () -> Content) { (self.title, self.content) = (title, content()) }
-
-    var body: some View {
-        let row = theme.menu.rowInsets
-        let margins = EdgeInsets(top: 0, leading: row.leading, bottom: 0, trailing: row.trailing)
-        let card = theme.surfaceShape(.card)
-        VStack(alignment: .leading, spacing: theme.spacing.section) {
-            title.map { Text($0).textRole(.caption).fontWeight(.semibold).foregroundStyle(.theme(.secondary)).padding(margins).padding(.top, theme.spacing.sm).accessibilityHeading(.h2) }
-            DividedStack(spacing: 0, dividerInsets: margins) { content }.frame(maxWidth: .infinity, alignment: .leading).clipShape(card).surface(.opaque(), in: card, elevation: .raised)
-        }.accessibilityElement(children: .contain)
-    }
-}
-
-enum PanelRow {
-    case control
-    case device
-    case detail
-}
-
-private struct RowStyle: ViewModifier {
-    @Environment(\.theme.menu) private var menu
-    @Environment(\.theme.spacing) private var spacing
-
-    let kind: PanelRow
-
-    func body(content: Content) -> some View {
-        let row = menu.rowInsets
-        let (height, inset): (CGFloat, CGFloat?) =
-            switch kind {
-            case .control: (menu.rowHeight, nil)
-            case .device: (menu.rowHeight + spacing.xs, spacing.xs)
-            case .detail: (menu.rowHeight - spacing.xs, spacing.xxs)
-            }
-        let padding = EdgeInsets(top: inset ?? row.top, leading: row.leading, bottom: inset ?? row.bottom, trailing: row.trailing)
-        content.padding(padding).frame(maxWidth: .infinity, minHeight: height, alignment: .leading).contentShape(.rect)
+    private static func row(spacing: CGFloat, offset: CGFloat) -> Self {
+        var insets = Theme.panel.menu.rowInsets
+        (insets.top, insets.bottom) = (spacing, spacing)
+        return Self(insets: insets, minimumHeight: Theme.panel.menu.rowHeight + offset)
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Theme {
+    fileprivate var tabs: TabRowStyle {
+        let level = elevation.shadows[.raised]?.first ?? .init()
+        let shadow = AdaptiveColor(light: .black.withAlpha(level.opacity), dark: .clear)
+        let raised = SolvedColorScheme.Role.raisedSurface.shadow(.drop(color: shadow.swiftUIColor, radius: level.radius, x: level.xOffset, y: level.yOffset))
+        return TabRowStyle(
+            height: spacing.xxl, inset: 0, spacing: 0, track: AnyShapeStyle(.theme(.hover)), separator: AnyShapeStyle(.theme(.primary).opacity(controls.subtleOpacity)),
+            fill: StateValue(nil, [.pressed: AnyShapeStyle(.theme(.pressed)), .selected: AnyShapeStyle(raised)]), ink: StateValue(.primary, [.disabled: .disabled]))
+    }
+
     static let panel: Self = {
         func rgb(_ bytes: SIMD3<UInt8>) -> PerceptualColor { PerceptualColor(gamut: .sRGB, encoded: SIMD3<Double>(bytes) / Double(UInt8.max)) }
         func color(_ light: SIMD3<UInt8>, _ dark: SIMD3<UInt8>) -> AdaptiveColor { AdaptiveColor(light: rgb(light), dark: rgb(dark)) }
@@ -85,25 +51,23 @@ extension Theme {
         ]
         var spacing = SpacingScale.compact
         (spacing.section, spacing.contentPadding) = (spacing.md, spacing.lg)
-        let row = EdgeInsets(top: 5, leading: spacing.contentPadding, bottom: 5, trailing: spacing.contentPadding)
-        var elevation = Elevation()
-        elevation.shadows[.raised] = [.init(radius: 2, yOffset: 1, opacity: 0.08)]
+        let row = EdgeInsets(top: spacing.xs, leading: spacing.contentPadding, bottom: spacing.xs, trailing: spacing.contentPadding)
         return Self(
             colors: Palette(.init(overrides: paints, chartOverride: [ink, secondary, muted])), spacing: spacing, radii: .init(card: spacing.lg, panel: spacing.xl, sheet: spacing.lg),
-            elevation: elevation, surface: .init(control: .init(opaqueFill: .raisedSurface), prefersGlass: false, isConcentric: false, washBorder: nil), glyphSize: 15,
-            symbolToggle: .init(diameter: 28, symbolSize: 16, offOpacity: 1, surface: StateValue(nil)), adjustment: .init(coarse: [], fine: .shift, bypass: .command),
+            surface: .init(control: .init(opaqueFill: .raisedSurface), prefersGlass: false, isConcentric: false, washBorder: nil), glyphSize: spacing.xl,
+            symbolToggle: .init(diameter: spacing.xl + spacing.lg, symbolSize: spacing.xl, offOpacity: 1, surface: StateValue(nil)), adjustment: .init(coarse: [], fine: .shift, bypass: .command),
             slider: .init(
-                layout: .centered(), trackShape: .control, spacing: spacing.sm, thumbDiameter: spacing.xl, trackPadding: spacing.sm / 2, trackLength: 150, trackColor: .selected, fillColor: .highlight),
-            menu: .init(rowInsets: row, rowHeight: 36, highlightInset: 0, sectionSpacing: spacing.section))
+                layout: .centered(), trackShape: .control, spacing: spacing.sm, thumbDiameter: spacing.xl, trackPadding: spacing.sm / 2, trackLength: PanelMetrics().popoverIdealWidth / 2,
+                trackColor: .selected, fillColor: .highlight),
+            keyCap: .init(weight: .medium, padding: CGSize(width: spacing.xs, height: 0), minimumSide: spacing.xl + spacing.xs, spacing: spacing.sm / 2, fill: .hover, ink: .primary, outline: .muted),
+            menu: .init(rowInsets: row, rowHeight: spacing.xxl + spacing.lg, highlightInset: 0, sectionSpacing: spacing.section))
     }()
 }
 
 extension View {
-    func panelRow(_ kind: PanelRow = .control) -> some View { modifier(RowStyle(kind: kind)) }
-
     func panelStyle() -> some View {
         alignedColumns().textRole(.body).foregroundStyle(.theme(.primary)).tint(SolvedColorScheme.Role.primary).toggleStyle(.switch).labeledContentStyle(.adaptive(contentLimit: 1)).tabRowStyle(
-            panelTabs
+            Theme.panel.tabs
         ).disclosureGroupStyle(.header(edge: .leading, target: .indicator, heading: .body))
     }
 }

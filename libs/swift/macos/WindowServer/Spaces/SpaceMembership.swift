@@ -37,73 +37,71 @@ struct PendingSpaceMembership: Sendable {
         }
     }
 
+    func resolve(_ current: WindowRecord, accepting observed: Set<SpaceRecord.ID>, on connection: ServerConnection) throws(WindowServerError) {
+        try WindowServerError.require(goal != nil, .unansweredMayHaveRun)
+        let instance = try connection.transport.processInstance(current.ownerPID)
+        let membership = try WindowServerError.require(connection.spaceMembership(of: [current.id])[current.id], or: .unanswered)
+        try WindowServerError.require(owner.agrees(with: WindowOwner(current, process: instance)) && !observed.isEmpty && !observed.contains(0) && observed == Set(membership), .unansweredMayHaveRun)
+        try connection.spaceMembershipChanges.withLock { pending throws(WindowServerError) in
+            try WindowServerError.require(pending[current.id].map { $0.request == request } != false, .unansweredMayHaveRun)
+            pending[current.id] = nil
+        }
+    }
+
     func isSettled(by window: Window) -> Bool { goal == window.current || !owner.agrees(with: window.owner) }
+}
+
+public enum SpaceMembership: Sendable {
+    case managed(SpaceRecord.ID, from: SpaceRecord.ID? = nil)
+    case unmanaged(SpaceRecord.ID, leaving: Set<SpaceRecord.ID>? = nil)
+    case removing(Set<SpaceRecord.ID>, retaining: SpaceRecord.ID? = nil)
+
+    fileprivate var plan:
+        (
+            operation: skylight_space_membership, destination: SpaceRecord.ID?, leaving: Set<SpaceRecord.ID>?,
+            target: (PendingSpaceMembership.Window, [SpaceRecord.ID: SpaceRecord]) throws(WindowServerError) -> Set<SpaceRecord.ID>
+        )
+    {
+        switch self {
+        case .managed(let destination, let source):
+            (
+                .moving, destination, [],
+                { member, spaces throws(WindowServerError) in
+                    let opening = member.observed.count == 1 ? spaces[member.observed[0]] : nil
+                    let movable = opening.map { ($0.isManaged || $0.kind == .unmanaged) && (source ?? $0.id) == $0.id } == true && member.record.isSticky == false
+                    try WindowServerError.require(spaces[destination]?.isManaged == true && (member.observed == [destination] || movable), .refused)
+                    return [destination]
+                }
+            )
+        case .unmanaged(let destination, let sources):
+            (
+                .adding, destination, sources?.subtracting([destination]),
+                { member, spaces throws(WindowServerError) in
+                    let current = member.current
+                    let keepsAll = current == [destination] || sources?.subtracting([destination]).isDisjoint(with: current) == true
+                    try WindowServerError.require(spaces[destination]?.kind == .unmanaged && sources?.contains(0) != true, .refused)
+                    try WindowServerError.require((sources != nil || current.count == 1) && (keepsAll || member.record.isSticky == false), .refused)
+                    return current.union([destination])
+                }
+            )
+        case .removing(let spaces, let required): (.removing, nil, [], { member, _ throws(WindowServerError) in try member.removing(spaces, retaining: required) })
+        }
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ServerConnection {
-    @discardableResult public func move(
-        _ windows: [WindowRecord], toManagedSpace destination: SpaceRecord.ID, from source: SpaceRecord.ID? = nil, settlingWithin timeout: Duration, clock: some Clock<Duration> = ContinuousClock()
-    ) async throws(WindowServerError) -> [CGWindowID: [SpaceRecord.ID]] {
-        try await changeSpaceMembership(
-            of: windows, by: .moving, including: destination, settlingWithin: timeout, clock: clock,
-            expecting: { member, spaces throws(WindowServerError) in
-                let opening = member.observed.count == 1 ? spaces[member.observed[0]] : nil
-                let isMovable = opening.map { space in (space.isManaged || space.kind == .unmanaged) && (source ?? space.id) == space.id } == true && member.record.isSticky == false
-                try WindowServerError.require(spaces[destination]?.isManaged == true && (member.observed == [destination] || isMovable), .refused)
-                return [destination]
-            })
-    }
-
-    @discardableResult public func add(
-        _ windows: [WindowRecord], toUnmanagedSpace destination: SpaceRecord.ID, settlingWithin timeout: Duration, clock: some Clock<Duration> = ContinuousClock()
-    ) async throws(WindowServerError) -> [CGWindowID: [SpaceRecord.ID]] { try await move(windows, fromSpaces: [], toUnmanagedSpace: destination, settlingWithin: timeout, clock: clock) }
-
-    @discardableResult public func move(
-        _ windows: [WindowRecord], fromSpaces sources: Set<SpaceRecord.ID>? = nil, toUnmanagedSpace destination: SpaceRecord.ID, settlingWithin timeout: Duration,
-        clock: some Clock<Duration> = ContinuousClock()
-    ) async throws(WindowServerError) -> [CGWindowID: [SpaceRecord.ID]] {
-        let removals = sources?.subtracting([destination])
-        return try await changeSpaceMembership(
-            of: windows, by: .adding, including: destination, leaving: removals, settlingWithin: timeout, clock: clock,
-            expecting: { member, spaces throws(WindowServerError) in
-                let current = member.current
-                let keepsAll = current == [destination] || removals?.isDisjoint(with: current) == true
-                let isUnmanaged = spaces[destination]?.kind == .unmanaged && sources?.contains(0) != true
-                try WindowServerError.require(isUnmanaged && (removals != nil || current.count == 1) && (keepsAll || member.record.isSticky == false), .refused)
-                return current.union([destination])
-            })
-    }
-
-    @discardableResult public func remove(
-        _ windows: [WindowRecord], fromSpaces spaces: Set<SpaceRecord.ID>, retaining required: SpaceRecord.ID? = nil, settlingWithin timeout: Duration, clock: some Clock<Duration> = ContinuousClock()
-    ) async throws(WindowServerError) -> [CGWindowID: [SpaceRecord.ID]] {
-        try await changeSpaceMembership(
-            of: windows, by: .removing, settlingWithin: timeout, clock: clock, expecting: { member, _ throws(WindowServerError) in try member.removing(spaces, retaining: required) })
-    }
-
     public func resolveSpaceMembership(of window: WindowRecord, accepting observed: Set<SpaceRecord.ID>) throws(WindowServerError) {
         let pending = spaceMembershipChanges.withLock { $0[window.id] }
         let current = try currentWindow(matching: window)
-        switch pending {
-        case nil: ()
-        case let held?:
-            try WindowServerError.require(held.goal != nil, .unansweredMayHaveRun)
-            let owner = try WindowOwner(current, process: transport.processInstance(current.ownerPID))
-            let membership = try WindowServerError.require(spaceMembership(of: current.id), or: .unanswered)
-            try WindowServerError.require(held.owner.agrees(with: owner) && !observed.isEmpty && !observed.contains(0) && observed == Set(membership), .unansweredMayHaveRun)
-            try spaceMembershipChanges.withLock { pending throws(WindowServerError) in
-                try WindowServerError.require(pending[window.id].map { $0.request == held.request } != false, .unansweredMayHaveRun)
-                pending[window.id] = nil
-            }
-        }
+        try pending?.resolve(current, accepting: observed, on: self)
     }
 
-    private func changeSpaceMembership(
-        of windows: [WindowRecord], by change: skylight_space_membership, including destination: SpaceRecord.ID? = nil, leaving sources: Set<SpaceRecord.ID>? = [], settlingWithin timeout: Duration,
-        clock: some Clock<Duration>, expecting target: (PendingSpaceMembership.Window, [SpaceRecord.ID: SpaceRecord]) throws(WindowServerError) -> Set<SpaceRecord.ID>
+    @discardableResult public func changeSpaceMembership(
+        of windows: [WindowRecord], by membership: SpaceMembership, settlingWithin timeout: Duration, clock: some Clock<Duration> = ContinuousClock()
     ) async throws(WindowServerError) -> [CGWindowID: [SpaceRecord.ID]] {
+        let (change, destination, sources, target) = membership.plan
         try WindowServerError.checkCancellation()
         let request = UUID()
         let requested = OrderedDictionary(grouping: windows, by: \.id)
@@ -121,12 +119,13 @@ extension ServerConnection {
         }
         let records = try self.windows(.ids(ids), reading: [])
         let owners = records.ownerProcesses(using: transport)
+        let initial = try spaceMembership(of: ids)
         let members = try ids.map { id throws(WindowServerError) -> PendingSpaceMembership.Window in
             let record = try WindowServerError.require(records[id: id], or: .absent)
             let isOwned = record.ownerPID > 0 && record.ownerConnection != 0 && requested[id]?.allSatisfy { $0.sameOwner(as: record) } == true
             try WindowServerError.require(isOwned, .absent)
             let process = try WindowServerError.require(owners[record.ownerPID], or: .unanswered).get()
-            let member = try PendingSpaceMembership.Window(record: record, process: process, observed: WindowServerError.require(spaceMembership(of: id), or: .unanswered))
+            let member = try PendingSpaceMembership.Window(record: record, process: process, observed: WindowServerError.require(initial[id], or: .unanswered))
             try WindowServerError.require(prior[id]?.isSettled(by: member) != false, .unansweredMayHaveRun)
             try spaceMembershipChanges.withLock { pending throws(WindowServerError) in
                 try WindowServerError.require(pending[id]?.reservation == request, .absent)
@@ -163,7 +162,8 @@ extension ServerConnection {
                 return try await moving.isEmpty
                     ? members
                     : clock.settled(until: deadline) { [self] () throws(WindowServerError) -> [PendingSpaceMembership.Window]? in
-                        let observed = choices.compactMap { choice in spaceMembership(of: choice.member.record.id).flatMap { spaces in Set(spaces) == choice.goal ? (choice.member, spaces) : nil } }
+                        let memberships = try? spaceMembership(of: choices.map(\.member.record.id))
+                        let observed = choices.compactMap { choice in (memberships?[choice.member.record.id]).flatMap { spaces in Set(spaces) == choice.goal ? (choice.member, spaces) : nil } }
                         let (windows, failure) = try verified(observed)
                         let confirmed = spaceMembershipChanges.withLock { pending in windows.filter { pending[$0.record.id]?.reservation == request } }
                         unresolved.withLock { pending in confirmed.forEach { pending[$0.record.id] = nil } }

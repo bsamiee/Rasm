@@ -1,7 +1,9 @@
 internal import Algorithms
+internal import CDarwin.Responsibility
+internal import Concurrency
 public import Darwin
 internal import Encoding
-internal import Files
+public import Files
 public import Foundation
 internal import MachO.dyld.utils
 internal import MemberwiseInit
@@ -26,19 +28,42 @@ public import System
         public let size: off_t
     }
 
+    public enum Termination: Hashable, Sendable {
+        case request
+        case force
+        case signal(Signal)
+    }
+
     public enum Scope: Sendable {
-        case everyone
-        case user(uid_t = geteuid())
+        public enum Credentials: Sendable {
+            case real
+            case effective
+            case both
+
+            fileprivate func entries(for user: uid_t) throws(Errno) -> [ProcessInstance] {
+                let selector = self == .real ? KERN_PROC_RUID : KERN_PROC_UID
+                let required = self == .both ? user : nil
+                return try unsafe ProcessInstance.entries(selector, Int32(bitPattern: user)).compactMap { entry in unsafe Record(entry).running(as: required) }
+            }
+        }
+
+        case all
+        case system
+        case user(uid_t = geteuid(), matching: Credentials = .both)
+        case session(of: ProcessInstance)
+        case terminal(dev_t)
         case children(of: ProcessInstance)
         case group(of: ProcessInstance)
         case opening(FilePath, isVolume: Bool = false, countingWatchers: Bool = true)
     }
 
     public enum Presence: Equatable, Sendable {
-        case living
+        case running
         case zombie
-        case gone
+        case absent
         case replaced
+
+        public var hasExited: Bool { self != .running }
     }
 
     struct Record {
@@ -69,7 +94,7 @@ extension ProcessInstance.Record {
             hasEnded: Int32(process.p_stat) == SZOMB || process.p_flag & P_WEXIT != 0)
     }
 
-    func living(as user: uid_t? = nil) -> ProcessInstance? { instance.pid > 0 && !hasEnded && (user.map { user in self.user == (user, user) } ?? true) ? instance : nil }
+    func running(as user: uid_t? = nil) -> ProcessInstance? { instance.pid > 0 && !hasEnded && (user.map { user in self.user == (user, user) } ?? true) ? instance : nil }
 }
 
 extension ProcessInstance: RawRepresentable, CustomStringConvertible {
@@ -88,9 +113,9 @@ extension ProcessInstance: RawRepresentable, CustomStringConvertible {
 extension ProcessInstance {
     public init(of pid: pid_t) throws(Errno) { self = try Self.record(of: pid).instance }
 
-    public init(auditToken token: audit_token_t) throws(Errno) {
-        try self.init(of: audit_token_to_pid(token))
-        try read { () throws(Errno) in _ = try Self.executable(of: token) }
+    public init(_ token: audit_token_t) throws(Errno) {
+        try self.init(of: token.pid)
+        try read { () throws(Errno) in _ = try token.executable() }
     }
 
     init(_ process: proc_bsdinfo) { self.init(pid: pid_t(bitPattern: process.pbi_pid), started: process.pbi_start_tvsec * USEC_PER_SEC + process.pbi_start_tvusec) }
@@ -98,10 +123,9 @@ extension ProcessInstance {
     public static func current() throws(Errno) -> Self { try Self(of: getpid()) }
 
     static func record(of pid: pid_t, includingEnded: Bool = false) throws(Errno) -> Record {
-        switch try entry(of: pid) {
-        case let record? where record.instance.pid == pid && (includingEnded || !record.hasEnded): record
-        default: throw .noSuchProcess
-        }
+        let record = try Errno.require(entry(of: pid), or: .noSuchProcess)
+        try Errno.require(record.instance.pid == pid && (includingEnded || !record.hasEnded), .noSuchProcess)
+        return record
     }
 
     private static func entry(of pid: pid_t) throws(Errno) -> Record? {
@@ -112,18 +136,13 @@ extension ProcessInstance {
 
     // --- [LIVENESS]
 
-    public var hasExited: Bool {
-        switch Result(catching: presence) {
-        case .success(.zombie), .success(.gone), .success(.replaced): true
-        case .success(.living), .failure: false
-        }
-    }
+    public var hasExited: Bool { (try? presence().hasExited) ?? false }
 
     public func presence() throws(Errno) -> Presence {
         do throws(Errno) {
             let record = try Self.record(of: pid, includingEnded: true)
-            return record.instance != self ? .replaced : record.hasEnded ? .zombie : .living
-        } catch .noSuchProcess { return .gone }
+            return record.instance != self ? .replaced : record.hasEnded ? .zombie : .running
+        } catch .noSuchProcess { return .absent }
     }
 
     package func read<Value>(_ body: () throws(Errno) -> Value) throws(Errno) -> Value { try read(mapping: { $0 }, body) }
@@ -131,7 +150,7 @@ extension ProcessInstance {
     package func read<Value, Failure: Error>(mapping map: (Errno) -> Failure, _ body: () throws(Failure) -> Value) throws(Failure) -> Value {
         try Failure.require(pid > 0, map(.noSuchProcess))
         let result = Result(catching: body)
-        return switch (Result(catching: requireLive), result) {
+        return switch (Result(catching: requireRunning), result) {
         case (.failure(.noSuchProcess), _): throw map(.noSuchProcess)
         case (_, .failure(let failure)): throw failure
         case (.failure(let failure), _): throw map(failure)
@@ -139,7 +158,7 @@ extension ProcessInstance {
         }
     }
 
-    @discardableResult func requireLive() throws(Errno) -> Record {
+    @discardableResult func requireRunning() throws(Errno) -> Record {
         let record = try Self.record(of: pid)
         try Errno.require(record.instance == self, .noSuchProcess)
         return record
@@ -149,18 +168,31 @@ extension ProcessInstance {
         try Errno.require(pid > 0, .noSuchProcess)
         return switch Result(catching: body) {
         case .failure(let failure): throw hasExited ? .noSuchProcess : failure
-        case .success(let (value, process)) where Record(process).living() == self: value
+        case .success(let (value, process)) where Record(process).running() == self: value
         case .success: throw .noSuchProcess
         }
     }
 
     // --- [ENUMERATION]
 
-    public static func all(in scope: Scope = .everyone, executing matches: ((FilePath) -> Bool)? = nil) throws(Errno) -> [Self] {
-        let instances =
+    public static func matching(name: String, in scope: Scope = .all) throws(ProcessError) -> [Self] {
+        try ProcessError.catching { try present(all(in: scope)) { instance throws(Errno) in try instance.name() == name ? instance : nil } }
+    }
+
+    public static func all(in scope: Scope = .all, executing matches: ((FilePath) -> Bool)? = nil) throws(Errno) -> [Self] {
+        switch matches {
+        case let matches?: try programs(in: scope, executing: matches).map(\.process)
+        case nil:
             switch scope {
-            case .everyone: try unsafe entries(KERN_PROC_ALL, 0).compactMap { entry in unsafe Record(entry).living() }
-            case .user(let user): try unsafe entries(KERN_PROC_UID, Int32(bitPattern: user)).compactMap { entry in unsafe Record(entry).living(as: user) }
+            case .all: try unsafe entries(KERN_PROC_ALL, 0).compactMap { entry in unsafe Record(entry).running() }
+            case .system: try all(in: .user(0, matching: .effective))
+            case .user(let user, let credentials): try credentials.entries(for: user)
+            case .terminal(let device): try unsafe entries(KERN_PROC_TTY, device).compactMap { entry in unsafe Record(entry).running() }
+            case .session(let member):
+                try member.read { () throws(Errno) in
+                    let session = try fileCall { getsid(member.pid) }
+                    return try present(all()) { process throws(Errno) in try process.read { () throws(Errno) in try fileCall { getsid(process.pid) } == session ? process : nil } }
+                }
             case .children(let parent):
                 try parent.read { () throws(Errno) in
                     try listed { () throws(Errno) in
@@ -171,7 +203,7 @@ extension ProcessInstance {
                 }
             case .group(let member):
                 try member.read { () throws(Errno) in
-                    let members = try living(inGroup: fileCall { getpgid(member.pid) })
+                    let members = try running(inGroup: fileCall { getpgid(member.pid) })
                     try Errno.require(members.contains(member), .resourceTemporarilyUnavailable)
                     return members
                 }
@@ -185,25 +217,30 @@ extension ProcessInstance {
                     }
                 }
             }
-        return try matches.map { matches throws(Errno) in
-            try present(instances) { instance throws(Errno) in
-                do throws(Errno) { return try matches(instance.executable()) ? instance.requireLive().instance : nil } catch .noSuchFileOrDirectory { return nil }
-            }
-        } ?? instances
+        }
+    }
+
+    package static func programs(in scope: Scope = .all, executing matches: (FilePath) -> Bool) throws(Errno) -> [(process: Self, program: FilePath, owner: uid_t)] {
+        try present(all(in: scope)) { instance throws(Errno) in
+            do throws(Errno) {
+                let program = try executable(of: instance.pid)
+                return try matches(program) ? (instance, program, instance.requireRunning().user.effective) : nil
+            } catch .noSuchFileOrDirectory { return nil }
+        }
     }
 
     static func listed(_ pids: () throws(Errno) -> [pid_t]) throws(Errno) -> [Self] {
         let found = try present(pids().lazy.filter { $0 > 0 }.uniqued()) { pid throws(Errno) in try Self(of: pid) }
         let remaining = Set(found.isEmpty ? [] : try pids())
-        return try present(found.lazy.filter { remaining.contains($0.pid) }) { instance throws(Errno) in try instance.requireLive().instance }
+        return try present(found.lazy.filter { remaining.contains($0.pid) }) { instance throws(Errno) in try instance.requireRunning().instance }
     }
 
-    static func living(inGroup group: pid_t) throws(Errno) -> [Self] {
-        try unsafe entries(KERN_PROC_PGRP, group).compactMap { entry in unsafe entry.kp_eproc.e_pgid == group ? Record(entry).living() : nil }
+    static func running(inGroup group: pid_t) throws(Errno) -> [Self] {
+        try unsafe entries(KERN_PROC_PGRP, group).compactMap { entry in unsafe entry.kp_eproc.e_pgid == group ? Record(entry).running() : nil }
     }
 
-    private static func present<Element>(_ elements: some Sequence<Element>, _ read: (Element) throws(Errno) -> Self?) throws(Errno) -> [Self] {
-        try elements.map { element throws(Errno) in do throws(Errno) { return try read(element) } catch .noSuchProcess { return nil } }.compactMap(\.self)
+    private static func present<Element, Value>(_ elements: some Sequence<Element>, _ read: (Element) throws(Errno) -> Value?) throws(Errno) -> [Value] {
+        try elements.map { element throws(Errno) -> Value? in do throws(Errno) { return try read(element) } catch .noSuchProcess { return nil } }.compactMap(\.self)
     }
 
     private static func entries(_ selector: Int32, _ id: Int32) throws(Errno) -> [kinfo_proc] {
@@ -216,20 +253,13 @@ extension ProcessInstance {
 
     public func name() throws(Errno) -> String? { try read { () throws(Errno) in try Self.processName(of: pid) } }
 
-    public static func name(of pid: pid_t) -> String? { try? processName(of: pid) }
-
-    private static func processName(of pid: pid_t) throws(Errno) -> String? {
+    public static func processName(of pid: pid_t) throws(Errno) -> String? {
         do throws(Errno) { return try executable(of: pid).lastComponent?.string } catch where error != .noSuchProcess {
             return try kernelName(information(of: pid, PROC_PIDT_SHORTBSDINFO, as: proc_bsdshortinfo.self).pbsi_comm)
         }
     }
 
     public func executable() throws(Errno) -> FilePath { try read { () throws(Errno) in try Self.executable(of: pid) } }
-
-    public static func executable(of token: audit_token_t) throws(Errno) -> FilePath {
-        var token = token
-        return try executable { path, capacity in unsafe proc_pidpath_audittoken(&token, &path, capacity) }
-    }
 
     public func workingDirectory() throws(Errno) -> FilePath {
         let directory = try read { () throws(Errno) -> proc_vnodepathinfo in try information(of: pid, PROC_PIDVNODEPATHINFO) }.pvi_cdir
@@ -244,7 +274,9 @@ extension ProcessInstance {
         }
     }
 
-    public func controllingTerminal() throws(Errno) -> String? { try Self.terminalName(of: requireLive().terminal) }
+    public func effectiveUID() throws(Errno) -> uid_t { try requireRunning().user.effective }
+
+    public func controllingTerminal() throws(Errno) -> String? { try Self.terminalName(of: requireRunning().terminal) }
 
     public func architecture() throws(Errno) -> String? {
         let architecture = try read { () throws(Errno) -> proc_archinfo in try information(of: pid, PROC_PIDARCHINFO) }
@@ -260,27 +292,15 @@ extension ProcessInstance {
 
     private static func executable(of pid: pid_t) throws(Errno) -> FilePath {
         try Errno.require(pid > 0, .noSuchProcess)
-        return try executable { path, capacity in unsafe proc_pidpath(pid, &path, capacity) }
-    }
-
-    private static func executable(_ query: (inout [CChar], UInt32) -> Int32) throws(Errno) -> FilePath {
-        try FilePath(capacity: 4 * Int(MAXPATHLEN)) { path, capacity in
-            errno = ENOENT
-            let length = query(&path, UInt32(capacity))
-            return length > 0 ? length : -1
-        }
+        return try executablePath { path, capacity in unsafe proc_pidpath(pid, &path, capacity) }
     }
 
     // --- [RESOURCES]
 
     public func listeningPorts() throws(Errno) -> [in_port_t] {
         let ports = try descriptors(of: PROX_FDTYPE_SOCKET, reading: PROC_PIDFDSOCKETINFO, record: socket_fdinfo()) { _, socket -> in_port_t? in
-            switch Int(socket.psi.soi_kind) {
-            case SOCKINFO_TCP:
-                let connection = unsafe socket.psi.soi_proto.pri_tcp
-                return connection.tcpsi_state == TSI_S_LISTEN ? in_port_t(bigEndian: in_port_t(truncatingIfNeeded: connection.tcpsi_ini.insi_lport)) : nil
-            default: return nil
-            }
+            let tcp = Int(socket.psi.soi_kind) == SOCKINFO_TCP ? unsafe socket.psi.soi_proto.pri_tcp : nil
+            return tcp.flatMap { connection in connection.tcpsi_state == TSI_S_LISTEN ? in_port_t(bigEndian: in_port_t(truncatingIfNeeded: connection.tcpsi_ini.insi_lport)) : nil }
         }
         return Set(ports).sorted()
     }
@@ -333,8 +353,12 @@ extension ProcessInstance {
     }
 
     public func setBackground(_ isBackground: Bool) throws(Errno) {
-        try requireLive()
-        _ = try fileCall { setpriority(PRIO_DARWIN_PROCESS, id_t(pid), isBackground ? PRIO_DARWIN_BG : 0) }
+        try read { () throws(Errno) in
+            let process: proc_bsdinfo = try information(of: pid, PROC_PIDTBSDINFO)
+            try Errno.require(Record(process).running() == self, .noSuchProcess)
+            try Errno.require(pid == getpid() || pid_t(bitPattern: process.pbi_ppid) == getpid(), .notPermitted)
+            _ = try fileCall { setpriority(PRIO_DARWIN_PROCESS, id_t(pid), isBackground ? PRIO_DARWIN_BG : 0) }
+        }
     }
 
     public func securityConfiguration() throws(Errno) -> os_security_config_t {
@@ -349,44 +373,101 @@ extension ProcessInstance {
         }
     }
 
-    // --- [AUDIT_TOKENS]
+    // --- [CONTROL]
 
-    public func auditToken() throws(ProcessError) -> audit_token_t {
-        try read(mapping: ProcessError.system) { () throws(ProcessError) in
-            var token = audit_token_t()
-            let words = MemoryLayout<audit_token_t>.size / MemoryLayout<integer_t>.size
-            var count = mach_msg_type_number_t(words)
-            func copyToken(from name: mach_port_name_t) -> kern_return_t {
-                withUnsafeMutablePointer(to: &token) { pointer in
-                    unsafe pointer.withMemoryRebound(to: integer_t.self, capacity: words) { buffer in unsafe task_info(name, task_flavor_t(TASK_AUDIT_TOKEN), buffer, &count) }
-                }
-            }
-            func copyRemoteToken() throws(ProcessError) -> kern_return_t {
-                var name = mach_port_name_t()
-                let acquired = unsafe task_name_for_pid(mach_task_self_, pid, &name)
-                try ProcessError.require(acquired == KERN_SUCCESS, .mach(MachStatus(acquired)))
-                return Mach.Port<Mach.SendRight>(name: name).withBorrowedName(body: copyToken)
-            }
-            let copied = pid == getpid() ? unsafe copyToken(from: mach_task_self_) : try copyRemoteToken()
-            try ProcessError.require(copied == KERN_SUCCESS, .mach(MachStatus(copied)))
-            try ProcessError.require(Int(count) == words, .system(.ioError))
-            return token
+    public func auditToken() throws(ProcessError) -> audit_token_t { try read(mapping: ProcessError.system) { () throws(ProcessError) in try audit_token_t(ofTask: pid) } }
+
+    public func signal(_ signal: Signal) throws(ProcessError) { try requestTermination(.signal(signal)) }
+
+    @discardableResult public func requestTermination(_ manner: Termination = .request) throws(ProcessError) -> Signal {
+        let token = try auditToken()
+        return try ProcessError.catching(token.requestTermination(manner), as: ProcessError.system)
+    }
+
+    // --- [RESPONSIBILITY]
+
+    public func responsible() throws(Errno) -> Self {
+        try read { () throws(Errno) in
+            let owner = try Self.responsible(for: pid)
+            return try owner == pid ? self : Self(of: owner)
         }
     }
 
-    public func auditSessionID() throws(ProcessError) -> au_asid_t { audit_token_to_asid(try auditToken()) }
-
-    public func signal(_ signal: Signal) throws(ProcessError) { try self.signal(signal.rawValue) }
-
-    public func signal(_ signal: Int32) throws(ProcessError) {
-        var token = try auditToken()
-        try ProcessError.catching(checkPOSIX(unsafe proc_signal_with_audittoken(&token, signal)), as: ProcessError.system)
+    public static func responsible(for pid: pid_t) throws(Errno) -> pid_t {
+        try Errno.require(pid > 0, .noSuchProcess)
+        let responsible = responsiblePID(for: pid)
+        let failure = errno
+        try Errno.require(responsible > 0, failure == 0 ? .noSuchProcess : Errno(rawValue: failure))
+        return responsible
     }
 
-    @discardableResult public func requestTermination() throws(ProcessError) -> Signal {
-        var token = try auditToken()
-        var signal: Int32 = 0
-        try ProcessError.catching(checkPOSIX(unsafe proc_terminate_with_audittoken(&token, &signal)), as: ProcessError.system)
-        return Signal(rawValue: signal)
+    public static func disclaimResponsibility() throws(Errno) {
+        let pid = getpid()
+        switch try responsible(for: pid) {
+        case pid: return
+        default:
+            let executable = try current().executable()
+            var attributes: posix_spawnattr_t?
+            try checkPOSIX(unsafe posix_spawnattr_init(&attributes))
+            defer { _ = unsafe posix_spawnattr_destroy(&attributes) }
+            try unsafe disclaimResponsibility(in: &attributes)
+            try checkPOSIX(unsafe posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETEXEC)))
+            try checkPOSIX(unsafe executable.withPlatformString { name in unsafe posix_spawn(nil, name, nil, &attributes, CommandLine.unsafeArgv, environ) })
+        }
+    }
+
+    static func disclaimResponsibility(in attributes: inout posix_spawnattr_t?) throws(Errno) { try checkPOSIX(unsafe posix_spawnattr_setdisclaim(&attributes, 1)) }
+
+    // --- [SAMPLES]
+
+    public static let sampleSuffix: FilePath.Component = ".sample.txt"
+
+    public var samplesDirectory: URL { URL.temporaryDirectory.appending(components: "sample", rawValue, directoryHint: .isDirectory) }
+
+    func sampleArguments(for duration: Duration, every interval: Duration, fullPaths: Bool) throws(ProcessError) -> [String] {
+        let (whole, remainder) = duration.attoseconds.quotientAndRemainder(dividingBy: Duration.seconds(1).attoseconds)
+        let seconds = try ProcessError.require(Int32(exactly: max(1, whole + (remainder > 0 ? 1 : 0))), or: .system(.overflow))
+        let milliseconds = try ProcessError.require(Int32(exactly: max(1, interval.attoseconds / Duration.milliseconds(1).attoseconds)), or: .system(.overflow))
+        return [String(pid), String(seconds), String(milliseconds), "-mayDie"] + (fullPaths ? ["-fullPaths"] : [])
+    }
+
+    public func sample(
+        for duration: Duration = .seconds(1), every interval: Duration = .milliseconds(1), in directory: URL? = nil, fullPaths: Bool = false, within timeout: Duration? = nil,
+        clock: some Clock<Duration> = SuspendingClock(), using tool: Executable = .name("sample"), suffix: FilePath.Component = sampleSuffix
+    ) async throws(ProcessError) -> URL {
+        try ProcessError.checkCancellation()
+        let options = try sampleArguments(for: duration, every: interval, fullPaths: fullPaths)
+        let folder = directory ?? samplesDirectory
+        _ = try ProcessError.catching(requireRunning)
+        return try await folder.withTemporaryDirectory { stage async throws(ProcessError) -> URL in
+            try await ProcessError.catching {
+                let name = stage.lastPathComponent
+                let report = folder.appending(component: name + suffix.string, directoryHint: .notDirectory)
+                let destination = try report.localPath
+                let partial = try stage.appending(component: name, directoryHint: .notDirectory).localPath
+                let arguments = Arguments(options + ["-file", partial.string])
+                let command = Configuration(executable: tool, arguments: arguments, platformOptions: .session(shutDownWithin: .zero))
+                try requireRunning()
+                try await command.output(.discarded, within: timeout, clock: clock)
+                let written = try FileError.catching(at: partial) { try partial.stat(followTargetSymlink: false) }
+                try FileError.require(written.type == .regular && written.size > 0, .system(.ioError, at: partial))
+                try Errno.require(presence() != .replaced, .noSuchProcess)
+                try ProcessError.checkCancellation()
+                try FileError.catching(at: destination) { try partial.rename(to: destination, options: .exclusive) }
+                return report
+            }
+        }
+    }
+
+    public func samples(since earliest: Date = .distantPast, in directory: URL? = nil, suffix: FilePath.Component = sampleSuffix) throws(FileError) -> [URL] {
+        try Self.samples(since: earliest, in: directory ?? samplesDirectory, among: nil, suffix: suffix)
+    }
+
+    static func samples(since earliest: Date, in directory: URL, among files: [URL]?, suffix: FilePath.Component = sampleSuffix) throws(FileError) -> [URL] {
+        let entries = directory.entries(among: files) { file in file.lastPathComponent.hasSuffix(suffix.string) }
+        let written = try entries.mapCollectingErrors { file, status throws(FileError) in (file: file, stat: try status.get()) }
+        return written.compactMap { file, stat in stat.flatMap { stat in stat.type == .regular && stat.modificationDate >= earliest ? (file: file, at: stat.modified) : nil } }.sorted {
+            first, second in (first.at, first.file.lastPathComponent) > (second.at, second.file.lastPathComponent)
+        }.map(\.file)
     }
 }

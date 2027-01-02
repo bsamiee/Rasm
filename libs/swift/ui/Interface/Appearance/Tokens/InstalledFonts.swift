@@ -33,15 +33,14 @@ final class InstalledFonts: Observable, Sendable {
 
     @MainActor func names(for role: Typography.Role, in locale: Locale) -> [String] {
         let (fonts, fixed) = (known, role == .code)
-        switch fonts.names[fixed] {
-        case (locale, let sorted)?: return sorted
-        default:
+        func load() -> [String] {
             let manager = NSFontManager.shared
             let installed = fixed ? manager.availableFontNames(with: .fixedPitchFontMask) ?? [] : manager.availableFonts
             let sorted = installed.sorted(using: String.Comparator(options: [.caseInsensitive, .numeric, .widthInsensitive], locale: locale))
             fonts.names[fixed] = (locale, sorted)
             return sorted
         }
+        return fonts.names[fixed].flatMap { $0.locale == locale ? $0.sorted : nil } ?? load()
     }
 
     private func refresh() { registrar.withMutation(of: self, keyPath: \.known) { state.withLock { known in known = Known() } } }

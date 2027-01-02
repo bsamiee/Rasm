@@ -1,13 +1,9 @@
 public import AppKit
 public import Color
+internal import MacOSSPI
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-@objc private protocol AccessibilityAppearances {
-    @objc(_aquaAppearanceWithAccessibility:) optional func aqua(accessibility: Bool) -> NSAppearance?
-    @objc(_darkAquaAppearanceWithAccessibility:) optional func darkAqua(accessibility: Bool) -> NSAppearance?
-}
 
 enum ColorSource: ShapeStyle, Hashable {
     case fixed(PerceptualColor)
@@ -58,11 +54,9 @@ extension NSAppearance {
     public static func resolved(for colorScheme: ColorScheme, contrast: ColorSchemeContrast) -> NSAppearance? {
         func matching(_ appearance: NSAppearance) -> NSAppearance? { matches(appearance.bestMatch(from: candidates), scheme: colorScheme, contrast: contrast) ? appearance : nil }
         func replacement() -> NSAppearance? {
-            let appearances = NSAppearance.self as AnyObject
-            return switch (colorScheme, contrast) {
+            switch (colorScheme, contrast) {
             case (_, .standard): opaqueName(for: colorScheme, contrast: contrast).flatMap(NSAppearance.init(named:))
-            case (.light, .increased): appearances.aqua?(accessibility: true)
-            case (.dark, .increased): appearances.darkAqua?(accessibility: true)
+            case (_, .increased): NSAppearance.aqua(dark: colorScheme == .dark, accessibility: true)
             @unknown default: nil
             }
         }

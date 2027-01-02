@@ -80,14 +80,19 @@ public struct Server: Service {
         userInfo: [CodingUserInfoKey: any Sendable] = [:], onReady: @escaping @Sendable () -> Void = {}, onDrop: @escaping @Sendable (JSONRPCError) -> Void = { _ in },
         _ perform: @escaping @Sendable (Request) async throws(Failure) -> Response
     ) {
+        self.init(on: transport, dialect: dialect, configuration: configuration, clock: clock, userInfo: userInfo, onReady: onReady, onDrop: onDrop) { method, envelope in
+            let request = try envelope.request(Request.self, method: method)
+            return Incoming { try await perform(request) }
+        }
+    }
+
+    init(
+        on transport: Transport, dialect: Dialect, configuration: Configuration, clock: any Clock<Duration>, userInfo: [CodingUserInfoKey: any Sendable], onReady: @escaping @Sendable () -> Void,
+        onDrop: @escaping @Sendable (JSONRPCError) -> Void, accepting: @escaping @Sendable (String, Envelope) throws(any Error) -> Incoming
+    ) {
         let wire = Wire(
             dialect: dialect, maxMessageBytes: configuration.maxMessageBytes, maxConcurrentCalls: configuration.maxConcurrentCalls, timeout: configuration.timeout, clock: clock, userInfo: userInfo)
-        let connect = { @Sendable (onOpen: @escaping @Sendable () -> Void) in
-            Peer(over: wire, grace: configuration.inputEndGrace, onDrop: onDrop, onOpen: onOpen) { method, envelope throws(any Error) in
-                let request = try envelope.request(Request.self, method: method)
-                return Incoming { try await perform(request) }
-            }
-        }
+        let connect = { @Sendable (onOpen: @escaping @Sendable () -> Void) in Peer(over: wire, grace: configuration.inputEndGrace, onDrop: onDrop, onOpen: onOpen, accepting) }
         serve = { () async throws(JSONRPCError) in
             try JSONRPCError.checkCancellation()
             switch transport.socket {

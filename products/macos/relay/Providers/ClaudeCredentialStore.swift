@@ -137,7 +137,7 @@ nonisolated struct ClaudeCredentialStore: Sendable {
         switch Result(catching: { () throws(FileError) in try directoryConfigFile.status() }) {
         case .success(let stat?) where stat.type == .regular:
             let writable = !stat.permissions.isDisjoint(with: [.ownerWrite, .groupWrite, .otherWrite])
-            return stat.size > 0 || (writable && !FileManager.default.fileExists(atPath: configFile.path(percentEncoded: false))) ? directoryConfigFile : configFile
+            return stat.size > 0 || (writable && (try? configFile.status()) == nil) ? directoryConfigFile : configFile
         default: return configFile
         }
     }

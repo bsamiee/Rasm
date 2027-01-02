@@ -113,13 +113,11 @@ public struct HandlePool<Value: ~Copyable>: ~Copyable {
     }
 
     private mutating func vacate(_ handle: Handle) {
-        let generation = handle.generation &+ 1
-        slots[Int(handle.index)].generation = generation
-        switch generation {
-        case .zero:
+        switch handle.generation {
+        case .max:
             order.swapAt(count, order.count - 1)
-            order.removeLast()
-        default: break
+            slots[Int(order.removeLast())] = (0, .max)
+        case let generation: slots[Int(handle.index)] = (generation + 1, UInt32(count))
         }
     }
 }

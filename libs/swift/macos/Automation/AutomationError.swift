@@ -77,12 +77,12 @@ public import WindowServer
         self =
             switch error {
             case let value as Self: value
-            case is CancellationError, ProcessError.cancelled, FileError.cancelled: .cancelled
+            case _ where error.isCancellation: .cancelled
             case let value as PrivacyError: Self(value)
             case let value as AccessibilityError: Self(value)
             case let value as AccessibilityStatus: .accessibility(value)
             case let value as ApplicationError: Self(value)
-            case is AppleEventStatus, is SecurityStatus: Self(ApplicationError(error))
+            case is AppleEventStatus, is SecurityStatus, is SecurityError: Self(ApplicationError(error))
             case let value as WindowServerError: Self(value)
             case let value as GraphicsStatus: .windowServer(value)
             case let value as DesktopError: Self(value)
@@ -101,35 +101,35 @@ public import WindowServer
             }
     }
 
-    public var recoverySuggestion: String? {
-        switch self {
-        case .noBackingStore: "Bring the window onto an active display or Space before capturing it."
-        case .notOpen: "Read the nearest open container or application again. Resolve the current window or control before acting."
-        case .unanswered: "Narrow the read to the affected window or control and check whether the application is responding."
-        case .unansweredMayHaveRun, .noChangeSeen: "The input may have taken effect. Read the affected value or window before repeating the action."
-        case .outsideWindow: "Aim at a point inside a window the target draws, or press the element by reference."
-        case .startsWindowDrag: "Press the control by reference to avoid dragging the window. To move or resize the window, set its frame directly."
-        case .dropRefused: "Drop on a control that accepts this content, or copy and paste it there."
-        case .hardwareButtonHeld: "Wait for the physical pointer button to be released before pressing again."
-        case .foregroundRequired: "Repeat the step with foreground observation enabled so the application can open its menu bar."
-        case .frontKept(let owner): "Close or answer the new window before bringing \(owner ?? "another application") back to the front. Switching applications will hide it."
-        case .unresponsive(let stall): "The application has not responded for \(stall.formatted()). Wait for it to respond before sending more input."
-        case .circuitOpen(let delay): "Wait \(delay.formatted()) before calling the unresponsive application again."
-        case .alreadyRunning: "Attach to the running instance or request a new instance when launching."
-        case .notOnConsole: "Switch the macOS session back to the active console."
-        case .screenLocked: "Unlock the macOS screen before running desktop automation."
-        case .pasteboardWriteRefused: "The pasteboard was cleared for this write and took none of its content. Read it before writing again."
-        case .displayAsleep: "Wake the display before running desktop automation."
-        case .closedToCapture: "Allow screen recording for the window or choose an eligible capture source."
-        case .spansDisplays: "Move the window onto a single display or capture a single-display region."
-        default: underlyingRecoverySuggestion
-        }
-    }
+    public var recoverySuggestion: String? { recovery.map { resource in String(localized: resource) } ?? underlyingRecoverySuggestion }
+    public var underlyingErrors: [any Error] { self[case: \.undelivered]?.map { attempt -> any Error in attempt.failure } ?? reason.underlyingErrors }
 
-    public var underlyingErrors: [any Error] {
+    private var recovery: LocalizedStringResource? {
         switch self {
-        case .undelivered(let routes): routes.map(\.failure)
-        default: reason.underlyingErrors
+        case .noBackingStore: .init("Bring the window onto an active display or Space before capturing it.", bundle: .module)
+        case .notOpen: .init("Read the nearest open container or application again. Resolve the current window or control before acting.", bundle: .module)
+        case .unanswered: .init("Narrow the read to the affected window or control and check whether the application is responding.", bundle: .module)
+        case .unansweredMayHaveRun, .noChangeSeen: .init("The input may have taken effect. Read the affected value or window before repeating the action.", bundle: .module)
+        case .outsideWindow: .init("Aim at a point inside a window the target draws, or press the element by reference.", bundle: .module)
+        case .startsWindowDrag: .init("Press the control by reference to avoid dragging the window. To move or resize the window, set its frame directly.", bundle: .module)
+        case .dropRefused: .init("Drop on a control that accepts this content, or copy and paste it there.", bundle: .module)
+        case .hardwareButtonHeld: .init("Wait for the physical pointer button to be released before pressing again.", bundle: .module)
+        case .foregroundRequired: .init("Repeat the step with foreground observation enabled so the application can come to the front.", bundle: .module)
+        case .frontKept(let owner?): .init("Close or answer the new window before bringing \(owner) back to the front. Switching applications will hide it.", bundle: .module)
+        case .frontKept(nil): .init("Close or answer the new window before bringing another application back to the front. Switching applications will hide it.", bundle: .module)
+        case .unresponsive(let stall): .init("The application has not responded for \(stall.formatted()). Wait for it to respond before sending more input.", bundle: .module)
+        case .circuitOpen(let delay): .init("Wait \(delay.formatted()) before calling the unresponsive application again.", bundle: .module)
+        case .alreadyRunning: .init("Attach to the running instance or request a new instance when launching.", bundle: .module)
+        case .notOnConsole: .init("Switch the macOS session back to the active console.", bundle: .module)
+        case .screenLocked: .init("Unlock the macOS screen before running desktop automation.", bundle: .module)
+        case .pasteboardWriteRefused: .init("The pasteboard refused the write after preparation. Read it again before retrying.", bundle: .module)
+        case .displayAsleep: .init("Wake the display before running desktop automation.", bundle: .module)
+        case .closedToCapture: .init("Allow screen recording for the window or choose an eligible capture source.", bundle: .module)
+        case .spansDisplays: .init("Move the window onto a single display or capture a single-display region.", bundle: .module)
+        case .privacy, .outsideClaim, .disabled, .secureField, .readBack, .refused, .undelivered, .covered, .invalidValue, .invalidStep, .pastReplyDeadline, .frontListHeld, .absent, .outsideDisplays,
+            .noEncoder, .desktop, .keyLayout, .accessibility, .accessibilityResponse, .windowServer, .event, .process, .rendering, .aggregate, .decoding, .encoding, .coding, .file, .system,
+            .foundation, .cancelled, .unmatched:
+            nil
         }
     }
 
@@ -141,7 +141,7 @@ extension AutomationError {
 
     public init(_ error: AccessibilityError) {
         self =
-            switch WindowServerError(error.cause) {
+            switch WindowServerError(error) {
             case .accessibilityResponse: .accessibilityResponse(error)
             case let failure: Self(failure)
             }
@@ -173,19 +173,14 @@ extension AutomationError {
             }
     }
 
-    public init(_ error: RenderingError) {
-        self =
-            switch error {
-            case .cancelled: .cancelled
-            default: .rendering(error)
-            }
-    }
+    public init(_ error: RenderingError) { self = error.isCancellation ? .cancelled : .rendering(error) }
 
     public init(_ error: KeyboardError) {
         self =
             switch error {
             case .unmapped, .keyboards, .keyboard: .absent
-            default: .keyLayout(error)
+            case .symbolicHotKeys, .eventHandler, .hotKeyRegistration, .sharingConflict, .inputSource, .mappingConflict, .malformedMapping, .mappingUnavailable, .mappingReadback, .mappingRefused:
+                .keyLayout(error)
             }
     }
 
@@ -204,7 +199,7 @@ extension AutomationError {
             case .process(let failure): Self(failure)
             case .aggregate(let errors): .aggregate(errors.map { error in Self(error) })
             case .launchTimedOut, .terminationTimedOut, .unsupportedOpenParameters, .undeclared, .invalidDefinition, .encodingFailed, .activating, .deadlineExpired, .invalidReply, .osa, .notPermitted,
-                .undelivered, .unanswered, .replied, .itemNotFound, .duplicateItem, .authenticationFailed, .userCanceled, .interactionNotAllowed, .invalidData, .security, .constraint:
+                .undelivered, .unanswered, .replied, .invalidData, .security:
                 .event(error)
             }
     }
@@ -216,27 +211,16 @@ extension AutomationError {
             case .notOnConsole: .notOnConsole
             case .screenLocked: .screenLocked
             case .displayAsleep: .displayAsleep
-            default: .desktop(error)
+            case .graphics, .size, .invalidDisplay, .unsupported, .cancellationFailed, .host: .desktop(error)
             }
     }
 
     init(_ code: CGError) { self.init(WindowServerError(code)) }
 
-    var isUnanswered: Bool { accessibilityFailure?.isUnanswered == true }
-
-    var accessibilityFailure: AccessibilityError? {
-        switch self {
-        case .accessibility(let status): AccessibilityError.accessibility(status)
-        case .accessibilityResponse(let error): error
-        case .unanswered: .unanswered
-        case .unansweredMayHaveRun: .unansweredMayHaveRun
-        case .unresponsive(let stall): .unresponsive(stall: stall)
-        case .circuitOpen(let wait): .circuitOpen(retryAfter: wait)
-        case .cancelled: .cancelled
-        case .aggregate(let errors): errors.lazy.compactMap(\.accessibilityFailure).first(where: \.isUnanswered)
-        case .undelivered(let routes): routes.lazy.compactMap(\.failure.accessibilityFailure).first(where: \.isUnanswered)
-        default: nil
-        }
+    var isUnanswered: Bool {
+        let isSilent = self.is(\.unanswered) || self.is(\.unansweredMayHaveRun) || self.is(\.unresponsive) || self.is(\.circuitOpen)
+        let nested = self[case: \.aggregate] ?? self[case: \.undelivered]?.map(\.failure) ?? []
+        return isSilent || self[case: \.accessibilityResponse]?.isUnanswered == true || nested.contains(where: \.isUnanswered)
     }
 
     static func notOpen(near container: Container?) -> Self { .notOpen(nearest: container.map { NearestContainer(kind: $0.kind, title: $0.title) }) }

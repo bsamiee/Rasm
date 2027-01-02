@@ -1,9 +1,60 @@
 public import AppKit
+internal import Color
 internal import Foundation
 internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+public struct PanelHeader<Title: View, Previous: View, Actions: View>: View {
+    @Environment(\.theme.symbols) private var symbols
+    private let title: Title
+    private let previous: Previous
+    @Environment(\.theme.spacing) private var spacing
+    private let actions: Actions
+    private let back: (() -> Void)?
+    private let dismiss: (() -> Void)?
+    private let draggable: Bool
+    private let closeShortcut: KeyboardShortcut?
+
+    public init(
+        back: (() -> Void)? = nil, dismiss: (() -> Void)? = nil, draggable: Bool = false, closeShortcut: KeyboardShortcut? = KeyboardShortcut("w"), @ContentBuilder title: () -> Title,
+        @ContentBuilder previous: () -> Previous = { EmptyView() }, @ContentBuilder actions: () -> Actions = { EmptyView() }
+    ) {
+        self.previous = previous()
+        self.closeShortcut = closeShortcut
+        (self.back, self.dismiss, self.draggable, self.title, self.actions) = (back, dismiss, draggable, title(), actions())
+    }
+
+    public var body: some View {
+        HStack(spacing: spacing.md) {
+            back.map { action in
+                Group {
+                    Button(action: action) {
+                        Label {
+                            previous
+                        } icon: {
+                            symbols.back.resolved.image
+                        }
+                    }.foregroundStyle(.theme(.secondary)).lineLimit(1)
+                    Spacer()
+                }
+            }
+            title.fontWeight(.semibold).lineLimit(1).accessibilityHeading(.h1)
+            Spacer()
+            actions
+            dismiss.map { dismiss in
+                Button(action: dismiss) {
+                    Label {
+                        Text("Close", bundle: .module)
+                    } icon: {
+                        symbols.clear.resolved.image
+                    }
+                }.labelStyle(.iconOnly).keyboardShortcut(closeShortcut)
+            }
+        }.buttonStyle(.plain).contentShape(.rect).gesture(WindowDragGesture(), isEnabled: draggable)
+    }
+}
 
 @MemberwiseInit(.public) public struct WindowChromeConfiguration: Equatable, Sendable {
     public static let clean = Self(titlebarAppearsTransparent: true, titleVisibility: .hidden, isMovableByWindowBackground: true)
@@ -31,12 +82,7 @@ public import SwiftUI
         buttonReplacements = next?.observe(\.styleMask, options: .initial) { [weak self] _, _ in MainActor.assumeIsolated { self?.apply() } }
     }
 
-    private func apply() {
-        switch chrome {
-        case let chrome?: window?.apply(chrome)
-        case nil: ()
-        }
-    }
+    private func apply() { chrome?.apply(to: window) }
 }
 
 private struct WindowChromeModifier: ViewModifier {
@@ -49,20 +95,20 @@ private struct WindowChromeModifier: ViewModifier {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension NSWindow {
-    fileprivate func apply(_ chrome: WindowChromeConfiguration) {
-        assign(chrome.titlebarAppearsTransparent, to: \.titlebarAppearsTransparent)
-        assign(chrome.titleVisibility, to: \.titleVisibility)
-        assign(chrome.isMovableByWindowBackground, to: \.isMovableByWindowBackground)
-        assign(chrome.allowsToolTipsWhenApplicationIsInactive, to: \.allowsToolTipsWhenApplicationIsInactive)
-        assign(chrome.toolbarStyle, to: \.toolbarStyle)
-        assign(chrome.hasShadow, to: \.hasShadow)
-        assign(chrome.isOpaque, to: \.isOpaque)
-        assign(chrome.ignoresMouseEvents, to: \.ignoresMouseEvents)
-        chrome.managedButtons.union(chrome.hiddenButtons).union(chrome.disabledButtons).forEach { kind in
-            let button = standardWindowButton(kind)
-            button?.assign(chrome.hiddenButtons.contains(kind), to: \.isHidden)
-            button?.assign(!chrome.disabledButtons.contains(kind), to: \.isEnabled)
+extension WindowChromeConfiguration {
+    @MainActor fileprivate func apply(to window: NSWindow?) {
+        window?.assign(titlebarAppearsTransparent, to: \.titlebarAppearsTransparent)
+        window?.assign(titleVisibility, to: \.titleVisibility)
+        window?.assign(isMovableByWindowBackground, to: \.isMovableByWindowBackground)
+        window?.assign(allowsToolTipsWhenApplicationIsInactive, to: \.allowsToolTipsWhenApplicationIsInactive)
+        window?.assign(toolbarStyle, to: \.toolbarStyle)
+        window?.assign(hasShadow, to: \.hasShadow)
+        window?.assign(isOpaque, to: \.isOpaque)
+        window?.assign(ignoresMouseEvents, to: \.ignoresMouseEvents)
+        managedButtons.union(hiddenButtons).union(disabledButtons).forEach { kind in
+            let button = window?.standardWindowButton(kind)
+            button?.assign(hiddenButtons.contains(kind), to: \.isHidden)
+            button?.assign(!disabledButtons.contains(kind), to: \.isEnabled)
         }
     }
 }

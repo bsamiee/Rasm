@@ -45,10 +45,12 @@ public struct WorkbenchTabGroup<Document: Hashable & Sendable>: Equatable, Senda
     public var tabs: [WorkbenchTab<Document>] { entries.values.elements }
     public var selected: WorkbenchTab<Document>? { history.path.last.flatMap { entries[$0] } }
     func shift(_ direction: NavigationDirection) -> (tab: WorkbenchTab<Document>.ID, before: WorkbenchTab<Document>.ID?)? {
-        switch (history.path.last.flatMap(entries.index(forKey:)), direction) {
-        case (let index?, .back) where index > 0: (entries.keys[index], entries.keys[index - 1])
-        case (let index?, .forward) where index < entries.count - 1: (entries.keys[index], entries.keys.dropFirst(index + 2).first)
-        default: nil
+        history.path.last.flatMap(entries.index(forKey:)).flatMap { index in
+            switch direction {
+            case .back where index > 0: (entries.keys[index], entries.keys[index - 1])
+            case .forward where index < entries.count - 1: (entries.keys[index], entries.keys.dropFirst(index + 2).first)
+            case .back, .forward: nil
+            }
         }
     }
 
@@ -62,7 +64,7 @@ public struct WorkbenchTabGroup<Document: Hashable & Sendable>: Equatable, Senda
             switch (tab.kind, entries.values.first { entry in entry.kind == .preview }) {
             case (.preview, let existing?) where existing.id != tab.id && canReplacePreview(existing): (removing(existing.id), entries.index(forKey: existing.id))
             case (.preview, let existing?) where existing.id != tab.id: (settingKind(.regular, of: existing.id), nil)
-            default: (self, nil)
+            case (.preview, _), (.regular, _), (.pinned, _): (self, nil)
             }
         var updated = prepared.entries
         updated.removeValue(forKey: tab.id)
@@ -88,11 +90,7 @@ public struct WorkbenchTabGroup<Document: Hashable & Sendable>: Equatable, Senda
     func settingKind(_ kind: WorkbenchTabKind, of id: WorkbenchTab<Document>.ID) -> Self {
         entries[id].map { tab in
             let updated = entries.mapValues { entry in
-                switch (entry.id == id, kind, entry.kind) {
-                case (true, _, _): WorkbenchTab(tab.document, id: id, kind: kind)
-                case (false, .preview, .preview): WorkbenchTab(entry.document, id: entry.id)
-                default: entry
-                }
+                entry.id == id ? WorkbenchTab(tab.document, id: id, kind: kind) : kind == .preview && entry.kind == .preview ? WorkbenchTab(entry.document, id: entry.id) : entry
             }
             return Self(entries: updated, history: history)
         } ?? self
@@ -112,10 +110,7 @@ public struct WorkbenchTabGroup<Document: Hashable & Sendable>: Equatable, Senda
     }
 
     func closing(_ id: WorkbenchTab<Document>.ID) -> (tab: WorkbenchTab<Document>, following: WorkbenchTab<Document>.ID?, remaining: Self)? {
-        switch entries.index(forKey: id) {
-        case let index? where entries.values[index].kind != .pinned: (entries.values[index], entries.keys.dropFirst(index + 1).first, removing(id))
-        default: nil
-        }
+        entries.index(forKey: id).flatMap { index in entries.values[index].kind == .pinned ? nil : (entries.values[index], entries.keys.dropFirst(index + 1).first, removing(id)) }
     }
 
     func removing(_ id: WorkbenchTab<Document>.ID) -> Self { retaining { tab in tab.id != id } }

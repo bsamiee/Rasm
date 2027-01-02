@@ -1,4 +1,5 @@
 public import AccessibilityControl
+internal import Algorithms
 internal import ApplicationServices.HIServices
 public import CasePaths
 public import Concurrency
@@ -8,6 +9,7 @@ public import Encoding
 public import Foundation
 public import Privacy
 public import Rendering
+@unsafe @preconcurrency internal import ScreenCaptureKit
 public import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -56,7 +58,7 @@ extension WindowServerError {
     public init(_ error: AccessibilityError) {
         self =
             switch error {
-            case .at, .missing, .null, .malformed, .incomplete, .unsupported: .accessibilityResponse(error)
+            case .missing, .null, .malformed, .incomplete, .unsupported: .accessibilityResponse(error)
             case .privacy(let cause): .privacy(cause)
             case .accessibility(let status): .accessibility(status)
             case .system(let code): .system(code)
@@ -75,27 +77,48 @@ extension WindowServerError {
 
     init(inquiry error: Errno) { self = error == .noSuchProcess ? .noSuchProcess : .system(error) }
 
-    public var cause: Self {
+    private struct Traits: OptionSet {
+        static let absent = Self(rawValue: 1 << 0)
+        static let unanswered = Self(rawValue: 1 << 1)
+        static let mayHaveMoved = Self(rawValue: 1 << 2)
+        static let needsReadBack = Self(rawValue: 1 << 3)
+        static let lacksBackingStore = Self(rawValue: 1 << 4)
+
+        let rawValue: Int
+    }
+
+    private var traits: Traits {
         switch self {
-        case .accessibilityResponse(.at(_, _, let underlying)): Self(underlying.cause)
-        default: self
+        case .absent: .absent
+        case .accessibility(let status): status.code.isAbsent ? .absent : []
+        case .accessibilityResponse(let error): error.isAbsent ? .absent : []
+        case .unanswered: [.unanswered, .mayHaveMoved]
+        case .unansweredMayHaveRun: [.unanswered, .mayHaveMoved, .needsReadBack]
+        case .unresponsive, .circuitOpen: .unanswered
+        case .readBack: .mayHaveMoved
+        case .recoveryPending: [.mayHaveMoved, .needsReadBack]
+        case .noBackingStore: .lacksBackingStore
+        case .foundation(let error): (error as? SCStreamError).map { error in Self.transientCaptureFailures.contains(error.code) } == true ? .lacksBackingStore : []
+        case .privacy, .windowServer, .system, .rendering, .invalidValue, .notOpen, .refused, .aggregate, .noSuchProcess, .cancelled: []
         }
     }
 
-    package var isUnanswered: Bool {
-        switch cause {
-        case .unanswered, .unansweredMayHaveRun, .unresponsive, .circuitOpen: true
-        default: false
-        }
+    private static let transientCaptureFailures: Set<SCStreamError.Code> = [.failedToStart, .failedApplicationConnectionInterrupted, .internalError, .noWindowList, .noCaptureSource, .notSupported]
+
+    package var isUnanswered: Bool { traits.contains(.unanswered) }
+    package var isAbsent: Bool { traits.contains(.absent) }
+    package var canRetryBackingStore: Bool { !errors.isEmpty && errors.allSatisfy { error in error.traits.contains(.lacksBackingStore) } }
+    var isAmbiguous: Bool { traits.contains(.mayHaveMoved) }
+    var needsReadBack: Bool { errors.contains { error in error.traits.contains(.needsReadBack) } }
+    var mayHaveMoved: Bool { errors.contains { error in error.traits.contains(.mayHaveMoved) } }
+
+    var lastFrameEvidence: Self? {
+        (self[case: \.aggregate] ?? self[case: \.recoveryPending])?.reversed().firstNonNil(\.lastFrameEvidence) ?? (traits.contains(.needsReadBack) || self.is(\.readBack) ? self : nil)
     }
 
-    package var isAbsent: Bool {
-        switch self {
-        case .absent: true
-        case .accessibility(let status): status.code.isAbsent
-        case .accessibilityResponse(let error): error.isAbsent
-        default: false
-        }
+    var shownFrame: CGRect? {
+        let shown: AttributeScalar? = self[case: \.readBack] ?? nil
+        return shown?[case: \.rect]
     }
 
     var afterSubmission: Self { errors.contains(.unansweredMayHaveRun) ? self : Self.unansweredMayHaveRun.adding([self]) }

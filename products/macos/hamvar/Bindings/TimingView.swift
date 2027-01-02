@@ -1,9 +1,9 @@
-internal import Algorithms
-internal import AppKit
-internal import Color
+private import AppKit
+private import Color
+private import Files
 internal import Foundation
 internal import InputMapping
-internal import Interface
+private import Interface
 internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -11,215 +11,168 @@ internal import SwiftUI
 struct TimingView: View {
     @Environment(Session.self) private var session
     @Environment(\.theme.spacing) private var spacing
-    @State private var selected: UsageReadings.Point.ID?
-    @State private var baseline: InputTiming?
+    @State private var selected: UsagePlot.Point.ID?
+    @State private var baseline: BindingTiming?
 
     var body: some View {
         @Bindable var store = session.store
-        @Bindable var usage = session.usage
-        let settings = store.preferences.bindings
-        let timing = store.preferences.input.timing
-        let candidates = session.macroCandidates
-        let readings = measurements(settings, timing: timing, candidates: candidates)
-        let current = readings.positions.first { $0.id == selected }
+        @Bindable var settings = session.settings
+        let policy = session.usage.policy
+        let points = measurements()
+        let current = points.first { $0.id == selected }
         VStack(spacing: spacing.section) {
-            PanelSection {
+            PanelSection(rows: Theme.panel.menu.row) {
                 HStack {
                     Text("Usage").fontWeight(.medium)
                     Spacer()
-                    TabRow("Period", Usage.Window.allCases, selection: $usage.window) { window in PickerOption("\(window.rawValue) days") }.buttonSizing(.fitted)
-                }.panelRow()
-                UsagePlot(readings: readings, selected: $selected).panelRow()
-                if let point = current {
-                    HStack {
-                        title(of: point, in: readings)
-                        Spacer()
-                        Text(point.loss).monospacedDigit().fixedSize()
-                        switch point.id {
-                        case .binding(let id): Button("Edit", systemImage: "slider.horizontal.3") { session.navigation.present(.binding(id)) }.labelStyle(.iconOnly)
-                        case .candidate(let ids): if let candidate = candidates.first(where: { $0.rows == ids }) { Button("Make macro") { session.makeMacro(from: candidate) } }
-                        }
-                    }.help(point.title).panelRow(.detail)
-                    if case .binding(let id) = point.id {
-                        let observed = usage.point(for: id)
-                        VStack(alignment: .leading, spacing: spacing.xs) {
-                            Text("\(observed.days) days · \(observed.begins) starts · \(observed.fires) fires · \(observed.cancellations) cancelled · \(observed.misfires) misfires")
-                            if let median = observed.median {
-                                Text("Median \(median.milliseconds, format: .number.precision(.fractionLength(0...1))) ms")
-                                if point.estimated { Text("Estimated \(point.delay, format: .number.precision(.fractionLength(0...1))) ms at these settings") }
+                    TabRow("Period", Usage.Window.allCases, selection: .init($settings.window)) { window in PickerOption(String(localized: "\(window.rawValue) days")) }.buttonSizing(.fitted)
+                }
+                UsagePlot(points: points, selected: $selected, budget: policy.dailyDelayBudget, apply: apply)
+                current.map { current in
+                    Group {
+                        HStack {
+                            Text(current.title).lineLimit(1).help(current.title)
+                            Spacer()
+                            Text(current.loss).monospacedDigit()
+                            switch current.id {
+                            case .binding(let id): Button("Edit", systemImage: "slider.horizontal.3") { session.navigation.present(.binding(id)) }.labelStyle(.iconOnly)
+                            case .candidate(let ids): session.macroCandidates.first { $0.usage.id == ids }.map { Button("Make macro", action: $0.create) }
                             }
-                        }.textRole(.caption).foregroundStyle(.theme(point.misfiring ? .info : .secondary)).panelRow(.detail)
+                        }.rowMetrics(.detail)
+                        current.measurement.map { measurement in
+                            let observation = measurement.observation
+                            return Group {
+                                Grid(alignment: .leading, horizontalSpacing: spacing.md, verticalSpacing: spacing.xs) {
+                                    GridRow {
+                                        Text("\(observation.days) days")
+                                        Text("\(observation.begins) starts")
+                                        Text("\(observation.fires) fires")
+                                    }
+                                    GridRow {
+                                        Text("\(observation.cancellations) cancelled")
+                                        Text("\(observation.misfires) misfires")
+                                        observation.median.map { Text("Median \($0, format: .units(allowed: [.milliseconds], width: .narrow))") }
+                                    }
+                                }.monospacedDigit().textRole(.caption).rowMetrics(.detail)
+                                measurement.isEstimated ? Text("Estimated \(current.delay, format: .number) ms at these settings").textRole(.caption) : nil
+                                observation.isMisfiring
+                                    ? Text("More than \(policy.misfireShare, format: .percent) of actions were undone within \(policy.undoWindow.upperBound, format: .units(width: .wide)).")
+                                        .foregroundStyle(.theme(.info)).rowMetrics(.detail) : nil
+                            }
+                        }
                     }
                 }
             }
-            if case .binding(let id) = current?.id, let row = Binding($store.preferences.bindings[dynamicMember: \.[row: id]]) {
-                TimingControls(store, row: row, suggestion: current?.suggestion).id(id)
+            current?.measurement.flatMap { measurement in
+                let id = measurement.observation.id
+                return Binding($store.snapshot[dynamicMember: \.[binding: id]]).map { TimingControls(scope: .binding($0), suggestion: measurement.suggestion).id(id) }
             }
-            TimingControls(store)
+            TimingControls(scope: .shared)
         }.onChange(of: selected) {
             baseline =
                 switch selected {
-                case .binding(let id): settings[row: id]?.timing ?? timing
+                case .binding(let id): store.snapshot[binding: id]?[timing: store.snapshot.timing]
                 case .candidate, nil: nil
                 }
-        }.onChange(of: usage.window) { selected = nil }
+        }.onChange(of: settings.window) { selected = nil }
     }
 
-    @ContentBuilder private func title(of point: UsageReadings.Point, in readings: UsageReadings) -> some View {
-        let coincident = point.frequency > 0 ? readings.positions.filter { $0.frequency > 0 && $0.x == point.x && $0.y == point.y } : []
-        if coincident.count > 1 {
-            Menu {
-                ForEach(coincident) { match in Button("\(match.title) · \(match.loss)") { selected = match.id } }
-            } label: {
-                Text("\(point.title) +\(coincident.count - 1)").lineLimit(1)
-            }.help("Choose another item at this point")
-        } else {
-            Text(point.title).lineLimit(1)
-        }
-    }
-
-    private func measurements(_ settings: BindingSettings, timing: InputTiming, candidates: [Usage.Candidate]) -> UsageReadings {
-        let measurements = settings.rules.flatMap { rule in
-            rule.rows.map { row in
-                let point = session.usage.point(for: row.id)
-                let value = row.timing ?? timing
-                let base = selected == .binding(row.id) ? baseline ?? value : value
-                return UsageReadings.Point(row: row, in: rule, observed: point, baseline: base, current: value)
+    private func measurements() -> [UsagePlot.Point] {
+        let store = session.store
+        let bindings = store.snapshot.rules.flatMap { rule in
+            rule.bindings.map { row in
+                let timing = row[timing: store.snapshot.timing]
+                return UsagePlot.Point.binding(
+                    row: row, in: rule, observed: session.usage.point(for: row.id), baseline: selected == .binding(row.id) ? baseline ?? timing : timing, current: timing,
+                    budget: session.usage.policy.dailyDelayBudget)
             }
         }
-        let titles = candidates.isEmpty ? [:] : Dictionary(measurements.lazy.map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
-        let sequences = candidates.map { candidate in
-            let title = candidate.rows.compactMap { titles[.binding($0)] }.joined(separator: " → ")
-            return UsageReadings.Point(id: .candidate(candidate.rows), title: title, frequency: candidate.perDay, delay: candidate.duration.milliseconds)
-        }
-        return UsageReadings(positions: (measurements + sequences).sorted(using: KeyPathComparator(\.frequency))[...])
-    }
-}
-
-nonisolated enum TimingThreshold: CaseIterable, Sendable {
-    case distance
-    case pause
-    case held
-    case alone
-    case chord
-    case doublePress
-    case debounce
-
-    static func priority(for row: InputBinding<ActionValue>, timing: InputTiming) -> [Self] {
-        let first: [Self] =
-            switch row.trigger {
-            case .chord: [.chord]
-            case .sequence where timing.sequence == nil: [.doublePress]
-            case .stroke where timing.strokeTolerance == nil: [.distance]
-            default: []
+        return bindings
+            + session.macroCandidates.map { suggestion in
+                UsagePlot.Point(id: .candidate(suggestion.usage.id), title: suggestion.name, frequency: suggestion.usage.perDay, delay: suggestion.usage.duration / .milliseconds(1))
             }
-        let used = row.outputs.lazy.flatMap { output -> [Self] in
-            switch output.phase {
-            case .held: [.held]
-            case .delayed, .cancelled: timing.delay == nil ? [.held] : []
-            case .alone: [.alone]
-            case .doublePress: [.doublePress]
-            case .left, .right, .up, .down:
-                switch row.trigger {
-                case .wheel: [.pause]
-                default: [.distance, .pause]
-                }
-            default: []
-            }
-        }
-        return chain(first, used).uniqued(on: \.self)
     }
 
-    var setting: (label: LocalizedStringResource, field: WritableKeyPath<InputTiming, Double>, limits: ClosedRange<Double>) {
-        switch self {
-        case .distance: ("Drag distance", \.dragDistance, 4...80)
-        case .pause: ("Step pause", \.stepPause.milliseconds, 0...300)
-        case .held: ("Long press", \.longPress.milliseconds, 150...1500)
-        case .alone: ("Tap alone", \.tapAlone.milliseconds, 100...3000)
-        case .chord: ("Chord", \.chord.milliseconds, 10...200)
-        case .doublePress: ("Double press", \.doublePress.milliseconds, 100...800)
-        case .debounce: ("Debounce", \.debounce.milliseconds, 0...100)
-        }
-    }
-
-    func scale(neutral: Double? = nil) -> NumericScale { NumericScale(in: setting.limits, step: 1, neutral: neutral) }
+    private func apply(_ proposal: UsagePlot.Suggestion) { session.store.snapshot[binding: proposal.binding]?.overrides[proposal.threshold] = proposal.setting }
 }
 
 struct TimingControls: View {
-    @Edited private var value: InputTiming?
-    private let row: InputBinding<ActionValue>?
-    private let defaults: InputTiming
-    private let suggestion: UsageReadings.Suggestion?
-
-    init(_ store: SettingsStore, row: Binding<InputBinding<ActionValue>>? = nil, suggestion: UsageReadings.Suggestion? = nil) {
-        @Bindable var settings = store
-        let shared = $settings.preferences.input.timing
-        _value = Edited(row?.timing ?? Binding(shared), onEditingChanged: store.editingChanged)
-        self.row = row?.wrappedValue
-        defaults = row == nil ? InputSettings.defaults : shared.wrappedValue
-        self.suggestion = suggestion
+    enum Scope {
+        case binding(Binding<TriggerBinding<ActionValue>>)
+        case shared
     }
 
-    private var effective: EditSession<InputTiming> { $value.part(\.[default: defaults]) }
+    let scope: Scope
+    var suggestion: UsagePlot.Suggestion?
+    @Environment(Session.self) private var session
 
     var body: some View {
-        PanelSection(row == nil ? "Shared timing" : nil) {
-            if row != nil {
-                Toggle("Override timing", isOn: enabled($value.binding, default: defaults)).help("Use a separate set of thresholds for this binding. Turn off to follow shared timing.").panelRow()
+        @Bindable var store = session.store
+        let shared = $store.snapshot.timing
+        switch scope {
+        case .binding(let row):
+            let defaults = shared.wrappedValue
+            let source = row[dynamicMember: \.[timing: defaults]]
+            PanelSection("Override timing", rows: Theme.panel.menu.row) {
+                controls(source, defaults: defaults, row: row.wrappedValue)
+                Button("Reset") { row.wrappedValue.overrides = .init() }.disabled(row.wrappedValue.overrides.isEmpty)
             }
-            controls.foregroundStyle(.theme(value == nil ? .secondary : .primary))
+        case .shared: PanelSection("Shared timing", rows: Theme.panel.menu.row) { controls(shared, defaults: BindingTiming(), row: nil) }
         }
     }
 
-    @ContentBuilder private var controls: some View {
-        let source = effective.binding
-        let timing = effective.value
-        let priority = row.map { TimingThreshold.priority(for: $0, timing: timing) } ?? []
-        ForEach(priority, id: \.self) { threshold in slider(threshold) }
-        let other = TimingThreshold.allCases.filter { !priority.contains($0) }
-        let remaining = ForEach(other, id: \.self) { threshold in slider(threshold) }
-        if priority.isEmpty { remaining } else { DisclosureGroup("Other thresholds") { remaining }.panelRow() }
+    @ContentBuilder private func controls(_ source: Binding<BindingTiming>, defaults: BindingTiming, row: TriggerBinding<ActionValue>?) -> some View {
+        let timing = source.wrappedValue
+        let edit = EditSession(source, onEditingChanged: session.store.editing)
+        let optional: Set<BindingTiming.Threshold> = [.sequence, .repeatDelay, .repeatInterval, .sampling, .strokeTolerance]
+        let priority = row?.thresholds(under: timing).filter { !optional.contains($0) } ?? []
+        ForEach(priority, id: \.self) { threshold in slider(threshold, edit: edit, defaults: defaults) }
+        let remaining = ForEach(BindingTiming.Threshold.allCases.filter { !priority.contains($0) && !optional.contains($0) }, id: \.self) { threshold in
+            slider(threshold, edit: edit, defaults: defaults)
+        }
+        if priority.isEmpty { remaining } else { DisclosureGroup("Other thresholds") { remaining } }
         DisclosureGroup("Sequence, delay, repeat and stroke") {
-            duration("Sequence gap", value: source.sequence, inherited: timing.doublePress)
-            duration("Delayed action", value: source.delay, inherited: timing.longPress)
-            duration("Repeat interval", value: source.repeatInterval, inherited: .seconds(NSEvent.keyRepeatInterval)).help("When off, use repeat events from the device")
-            if let interval = timing.repeatInterval, interval > .zero { duration("Repeat delay", value: source.repeatDelay, inherited: interval) }
+            duration(BindingTiming.Threshold.sequence.title, source.sequence, inherited: timing.doublePress)
+            duration(BindingTiming.Threshold.sampling.title, source.sampling, inherited: .zero)
+            duration(BindingTiming.Threshold.repeatInterval.title, source.repeatInterval, inherited: .seconds(NSEvent.keyRepeatInterval)).help("When off, use repeat events from the device")
+            timing.repeatInterval.map { interval in interval > .zero ? duration(BindingTiming.Threshold.repeatDelay.title, source.repeatDelay, inherited: interval) : nil }
             HStack {
-                Toggle("Stroke tolerance", isOn: enabled(source.strokeTolerance, default: timing.dragDistance))
-                TextField("Points", value: source.strokeTolerance[dynamicMember: \.[default: timing.dragDistance][within: 0...Double.greatestFiniteMagnitude]], format: .number).foregroundStyle(
-                    .theme(timing.strokeTolerance == nil ? .secondary : .primary))
-                Text("pt")
+                Toggle(BindingTiming.Threshold.strokeTolerance.title, isOn: source.strokeTolerance.isPresent(or: timing.dragDistance))
+                NumberField("Points", value: source.strokeTolerance[dynamicMember: \.[default: timing.dragDistance]], scale: .init(in: 0 ... .infinity), unit: Text("pt"))
             }
-        }.panelRow()
-    }
-
-    @ContentBuilder private func slider(_ threshold: TimingThreshold) -> some View {
-        let (label, field, _) = threshold.setting
-        let reset = defaults[keyPath: field]
-        let value = effective.part(field)
-        let slider = ValueSlider(label, value: value, scale: threshold.scale(neutral: reset)).displayValue { value in
-            switch threshold {
-            case .debounce where value == 0: Text("Off")
-            case .distance: Text("\(value, format: .number) pt")
-            default: Text("\(value, format: .number) ms")
-            }
-        }.reset("Reset") { value.set(reset) }
-        Group {
-            switch suggestion {
-            case let proposal? where proposal.threshold == threshold:
-                slider.recommendation(proposal.setting, named: "Reduce delay", reason: Text("Estimated from this binding’s observed delay")) { value.set(proposal.setting) }
-            default: slider
-            }
-        }.theme { $0.slider.layout = .centered(showsTicks: false) }.undoable(nil).panelRow()
-    }
-
-    private func duration(_ label: LocalizedStringResource, value: Binding<Duration?>, inherited: Duration) -> some View {
-        HStack {
-            Toggle(label, isOn: enabled(value, default: inherited))
-            TextField("Milliseconds", value: value[dynamicMember: \.[default: inherited].milliseconds], format: .number).foregroundStyle(.theme(value.wrappedValue == nil ? .secondary : .primary))
-            Text("ms")
         }
     }
 
-    private func enabled<Value>(_ value: Binding<Value?>, default inherited: Value) -> Binding<Bool> { Binding(get: { value.wrappedValue != nil }, set: { value.wrappedValue = $0 ? inherited : nil }) }
+    private func slider(_ threshold: BindingTiming.Threshold, edit: EditSession<BindingTiming>, defaults: BindingTiming) -> some View {
+        let reset = defaults[threshold: threshold]
+        let value = edit.part(\.[threshold: threshold])
+        let proposal = suggestion.flatMap { $0.threshold == threshold ? $0 : nil }
+        return ValueSlider(
+            threshold.title, selection: .value(value), scale: .init(in: threshold.limits, step: 1, neutral: reset),
+            display: { number in
+                switch (threshold, threshold.unit) {
+                case (.debounce, _) where number == 0: Text("Off")
+                case (_, .points): Text("\(number, format: .number) pt")
+                case (_, .milliseconds): Text("\(number, format: .number) ms")
+                }
+            },
+            reset: (
+                Text("Reset"),
+                {
+                    switch scope {
+                    case .binding(let row): row.wrappedValue.overrides[threshold] = nil
+                    case .shared: value.set(reset)
+                    }
+                }
+            ), recommendation: proposal.map { option in (option.setting, Text("Reduce delay"), Text("Estimated from this binding’s observed delay"), { @MainActor in value.set(option.setting) }) }
+        ).theme { $0.slider.layout = .centered(showsTicks: false) }.undoable(nil)
+    }
+
+    private func duration(_ label: LocalizedStringResource, _ source: Binding<Duration?>, inherited: Duration) -> some View {
+        HStack {
+            Toggle(label, isOn: source.isPresent(or: inherited))
+            NumberField("Milliseconds", value: source[dynamicMember: \.[default: inherited]].units(of: .milliseconds(1)), scale: .durations(in: .milliseconds(1)), unit: Text("ms")).foregroundStyle(
+                .theme(source.wrappedValue == nil ? .secondary : .primary))
+        }
+    }
 }

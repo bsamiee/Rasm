@@ -19,13 +19,13 @@ struct RequestSchedule {
 
     final class Request: Sendable {
         let worker: ProcessRequests
-        let precedence: AccessibilityClient.Priority
+        let precedence: TaskPriority
         let deadline: ContinuousClock.Instant?
         let target: Lease?
         let complete: (@Sendable (Result<Request, AccessibilityError>) -> Void)?
 
         init(
-            on worker: ProcessRequests, precedence: AccessibilityClient.Priority, target: AXElementHandle? = nil, until deadline: ContinuousClock.Instant?,
+            on worker: ProcessRequests, precedence: TaskPriority, target: AXElementHandle? = nil, until deadline: ContinuousClock.Instant?,
             complete: (@Sendable (Result<Request, AccessibilityError>) -> Void)? = nil
         ) {
             (self.worker, self.precedence, self.deadline, self.complete) = (worker, precedence, deadline, complete)
@@ -41,7 +41,7 @@ struct RequestSchedule {
 
     struct Waiting: Sendable {
         let request: Request
-        var precedence: AccessibilityClient.Priority
+        var precedence: TaskPriority
         let admission = Deferred<Void, AccessibilityError>()
     }
 
@@ -125,7 +125,8 @@ struct RequestSchedule {
     // --- [ADMISSION]
 
     mutating func submit(_ request: Request, waiting canWait: Bool) -> Result<Void, AccessibilityError>? {
-        switch Task.isCancelled ? .failure(.cancelled) : settle(request) {
+        let admission: Result<Void, AccessibilityError>? = Task.isCancelled ? .failure(.cancelled) : settle(request)
+        switch admission {
         case let settled?: return settled
         case nil where canWait:
             var insertion = waiting.count
@@ -193,7 +194,7 @@ struct RequestSchedule {
                 active[id]?.destroyed.insert(handle)
                 return nil
             case (.running?, nil): return nil
-            default: return removeActive(id).map { .rejected($0, reason) }
+            case (.registering?, _), (.ready?, _), (nil, _): return removeActive(id).map { .rejected($0, reason) }
             }
         }
         return refused + promote(destroying: handle)

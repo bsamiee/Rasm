@@ -1,11 +1,12 @@
 internal import Algorithms
+public import CasePaths
 internal import Encoding
 internal import MemberwiseInit
 public import OrderedCollections
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct ContainerStyle: RawRepresentable, Hashable, Codable, Sendable, CaseIterable {
+@MemberwiseInit(.public) public struct ContainerStyle: Hashable, Codable, Sendable, CaseIterable {
     public enum Kind: String, Hashable, Codable, Sendable, CaseIterable {
         case tiles
         case accordion
@@ -14,67 +15,30 @@ public import OrderedCollections
     }
 
     public static let tiles = Self(kind: .tiles)
-    public static let accordion = Self(kind: .accordion)
-    public static let tabbed = Self(kind: .tabbed)
-    public static let stacked = Self(kind: .stacked)
+
     public static let allCases = product(Kind.allCases, LayoutAxis.allCases).map { kind, axis in Self(kind: kind, axis: axis) }
 
     public let kind: Kind
     @Init(default: LayoutAxis.horizontal) public let axis: LayoutAxis
-
-    public init?(rawValue: String) {
-        switch ContainerArrangement(rawValue: rawValue) {
-        case .styled(let style)?: self = style
-        case .split?, nil: return nil
-        }
-    }
-
-    public var rawValue: String { axis.token + kind.rawValue }
 }
 
-public enum ContainerArrangement: RawRepresentable, Hashable, Codable, Sendable {
-    case split(LayoutAxis)
-    case styled(ContainerStyle)
+public struct ContainerArrangement: Hashable, Codable, Sendable {
+    public let axis: LayoutAxis
+    private let kind: ContainerStyle.Kind?
 
-    public init?(rawValue: String) {
-        let (axis, name) = LayoutAxis.naming(rawValue)
-        switch (name, ContainerStyle.Kind(rawValue: name)) {
-        case (_, let kind?): self = .styled(ContainerStyle(kind: kind, axis: axis))
-        case ("split", nil): self = .split(axis)
-        case (_, nil): return nil
-        }
-    }
-
-    public var rawValue: String {
-        switch self {
-        case .split(let axis): axis.token + "split"
-        case .styled(let style): style.rawValue
-        }
-    }
-
-    public var axis: LayoutAxis {
-        switch self {
-        case .split(let axis): axis
-        case .styled(let style): style.axis
-        }
-    }
-
-    public var style: ContainerStyle? {
-        switch self {
-        case .split: nil
-        case .styled(let style): style
-        }
-    }
+    public static func split(_ axis: LayoutAxis) -> Self { Self(axis: axis, kind: nil) }
+    public static func styled(_ style: ContainerStyle) -> Self { Self(axis: style.axis, kind: style.kind) }
+    public var style: ContainerStyle? { kind.map { ContainerStyle(kind: $0, axis: axis) } }
 
     var tiledAxis: LayoutAxis? {
-        switch style?.kind {
+        switch kind {
         case nil, .tiles: axis
         case .accordion, .tabbed, .stacked: nil
         }
     }
 
     func steps(toward direction: Direction, includingTabs: Bool) -> Bool {
-        switch style?.kind {
+        switch kind {
         case nil, .tiles, .accordion: axis == direction.axis
         case .tabbed: includingTabs && axis == direction.axis
         case .stacked: false
@@ -133,7 +97,7 @@ extension TileStack: Codable where WindowID: Codable {
     }
 }
 
-public enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendable {
+@CasePathable public enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendable {
     public struct Container: Hashable, Sendable {
         public struct Child: Hashable, Sendable {
             public let node: TilingNode
@@ -161,15 +125,10 @@ public enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendable {
     case container(Container)
 
     public var windowIDs: [WindowID] {
-        func append(_ node: Self, to ids: inout [WindowID]) {
-            switch node {
-            case .stack(let stack): ids.append(contentsOf: stack.members)
-            case .container(let container): container.children.forEach { child in append(child.node, to: &ids) }
-            }
+        switch self {
+        case .stack(let stack): stack.members.elements
+        case .container(let container): container.children.flatMap(\.node.windowIDs)
         }
-        var ids: [WindowID] = []
-        append(self, to: &ids)
-        return ids
     }
 
     public var activeWindow: WindowID? {
@@ -180,18 +139,15 @@ public enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendable {
     }
 
     public var backgroundTabs: [WindowID: WindowID] {
-        var tabs: [WindowID: WindowID] = [:]
-        func collect(_ node: Self, behind active: WindowID?) {
-            switch (node, active) {
-            case (.stack(let stack), let foreground?): tabs.merge(stack.members.lazy.map { ($0, foreground) }) { first, _ in first }
-            case (.stack, nil): break
-            case (.container(let container), _):
+        func tabs(in node: Self, behind active: WindowID?) -> [(WindowID, WindowID)] {
+            switch node {
+            case .stack(let stack): return active.map { foreground in stack.members.map { ($0, foreground) } } ?? []
+            case .container(let container):
                 let front = active ?? (container.arrangement.style?.kind == .tabbed ? node.activeWindow : nil)
-                container.children.indexed().forEach { index, child in collect(child.node, behind: index == container.activeIndex ? active : front) }
+                return container.children.indexed().flatMap { index, child in tabs(in: child.node, behind: index == container.activeIndex ? active : front) }
             }
         }
-        collect(self, behind: nil)
-        return tabs
+        return Dictionary(tabs(in: self, behind: nil)) { first, _ in first }
     }
 
     public static func split(axis: LayoutAxis, ratio: Double = 0.5, first: Self, second: Self, activeIndex: Int = 0) -> Self {
@@ -216,7 +172,7 @@ public enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendable {
 
     public func contains(_ id: WindowID) -> Bool { stack(holding: id) != nil }
 
-    // --- [NAVIGATION] ------------------------------------------------------------------
+    // --- [NAVIGATION]
 
     public func neighbor(of id: WindowID, toward direction: Direction, includingTabs: Bool = true) -> WindowID? {
         locating(
@@ -235,7 +191,7 @@ public enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendable {
         }
     }
 
-    // --- [EDITING] ---------------------------------------------------------------------
+    // --- [EDITING]
 
     public func retaining(stackLimit limit: Int = .max, where includes: (WindowID) -> Bool = { _ in true }) -> Self? {
         pruned(to: max(0, limit), where: includes).map { node, needsJoining in needsJoining ? node.joined() : node }
@@ -294,7 +250,7 @@ public enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendable {
         }
     }
 
-    // --- [DIVIDERS] --------------------------------------------------------------------
+    // --- [DIVIDERS]
 
     enum Adjustment: Sendable {
         case resize(Double)
@@ -330,9 +286,7 @@ public enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendable {
         }
 
         func sides(along axis: LayoutAxis) -> (Container, Int, Int)? {
-            switch node {
-            case .stack: nil
-            case .container(let parent):
+            node[case: \.container].flatMap { parent in
                 children.firstIndex(where: \.before).flatMap { first in
                     children.firstIndex(where: \.after).flatMap { second in first == second || first < second && parent.arrangement.tiledAxis == axis ? (parent, first, second) : nil }
                 }
@@ -340,10 +294,7 @@ public enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendable {
         }
 
         func branch(holding side: KeyPath<Self, Bool>, count: Int) -> (Container, Int)? {
-            switch node {
-            case .container(let parent) where visible != count: children.firstIndex { $0[keyPath: side] }.map { (parent, $0) }
-            default: nil
-            }
+            visible == count ? nil : node[case: \.container].flatMap { parent in children.firstIndex { $0[keyPath: side] }.map { (parent, $0) } }
         }
     }
 
@@ -360,15 +311,13 @@ extension TilingNode.Branch {
         case ((let current, let before, let after)?, .resize(let ratio)):
             let (left, right) = (current.children[before], current.children[after])
             let total = left.weight + right.weight
-            let unit: Double
-            switch total {
-            case _ where total.isNormal: unit = 1
-            case .infinity: unit = 2
-            default:
-                let largest = current.children.lazy.map(\.weight).max() ?? total
-                let exponent = max(total.exponent, largest.exponent - Double.greatestFiniteMagnitude.exponent)
-                unit = Double(sign: .plus, exponent: exponent, significand: 1)
-            }
+            let largest = current.children.lazy.map(\.weight).max() ?? total
+            let unit: Double =
+                switch total {
+                case _ where total.isNormal: 1
+                case .infinity: 2
+                case _: Double(sign: .plus, exponent: max(total.exponent, largest.exponent - Double.greatestFiniteMagnitude.exponent), significand: 1)
+                }
             let (leading, trailing) = (left.weight / unit, right.weight / unit)
             let start = children[before].portion(of: \.before, count: divider.before.count)
             let end = children[after].portion(of: \.after, count: divider.after.count)
@@ -480,12 +429,7 @@ extension TilingNode.Container {
         return joins(node) ? edited.joined() : edited
     }
 
-    fileprivate func joins(_ node: TilingNode<WindowID>) -> Bool {
-        switch node {
-        case .container(let nested): arrangement.style?.kind == .tiles && nested.arrangement.tiledAxis == arrangement.axis
-        case .stack: false
-        }
-    }
+    fileprivate func joins(_ node: TilingNode<WindowID>) -> Bool { arrangement.style?.kind == .tiles && node[case: \.container]?.arrangement.tiledAxis == arrangement.axis }
 
     fileprivate func weights(excluding held: Int? = nil) -> [Set<WindowID>: Double] {
         Dictionary(children.indexed().lazy.filter { $0.index != held }.map { (Set($0.element.node.windowIDs), $0.element.weight) }) { first, _ in first }
@@ -508,16 +452,5 @@ extension TilingNode.Container {
             }
         }
         return positions.element(at: activeIndex) ?? 0
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension LayoutAxis {
-    fileprivate var token: String { self == .vertical ? "v_" : "" }
-
-    fileprivate static func naming(_ text: String) -> (axis: Self, name: String) {
-        let vertical = LayoutAxis.vertical.token
-        return text.hasPrefix(vertical) ? (.vertical, String(text.dropFirst(vertical.count))) : (.horizontal, String(text.trimmingPrefix("h_")))
     }
 }

@@ -144,7 +144,10 @@ struct ImageInteractionTests {
         try Self.red.image().encoded().write(to: file, options: .atomic)
         let (shown, waiting) = (ThumbnailRequest(.file(file), maximumPixelDimension: 16), ThumbnailRequest(.file(file), maximumPixelDimension: 32))
         #expect(shown.sourceFamily.isCurrent)
-        let decoded = try await shown.picture()
+        async let selected = shown.picture()
+        async let hovered = ThumbnailRequest(.file(file), maximumPixelDimension: 16).picture()
+        let (decoded, preview) = try await (selected, hovered)
+        #expect(decoded.pixels === preview.pixels)
         expectNoDifference(try Raster(decoded.pixels), Self.red)
 
         try Self.blue.image().encoded().write(to: file, options: .atomic)

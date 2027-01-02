@@ -327,7 +327,7 @@ public final class MetalSurfaceView<State: Equatable & Sendable>: NSView {
         resources = discardingSession || ring == nil ? nil : resources
     }
 
-    private func enter(_ next: SurfaceRetention) {
+    func enter(_ next: SurfaceRetention) {
         let last = exchange(&retention, with: next)
         switch (last, next) {
         case _ where last == next: break
@@ -350,7 +350,7 @@ public final class MetalSurfaceView<State: Equatable & Sendable>: NSView {
 
     // --- [EVENTS]
 
-    private func receive(_ event: SurfaceEvent<State>) {
+    func receive(_ event: SurfaceEvent<State>) {
         switch event {
         case .transaction(let present): present()
         case .status(let next, let generation, let observer) where generation == renderer.generation && visibility != .dismantled: observer?(next)

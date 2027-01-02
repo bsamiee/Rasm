@@ -96,14 +96,16 @@ extension Playback.Adapter {
         }
 
         @discardableResult private func apply(_ event: Playback.Report.Event, at now: Playback.Report.Moment = .init(), opening: Options? = nil) -> Bool {
-            let previous = report.map(\.playback)
+            let previous = report?.playback
             report = report ?? opening.map(Playback.Report.init(options:))
-            let accepted = report?.apply(event, at: now) == true
-            switch report.map(\.playback) {
-            case let value? where previous != .some(value): current.forEach { $0.send(value) }
-            default: break
+            switch report?.apply(event, at: now) {
+            case nil: return false
+            case let accepted?:
+                let value = report?.playback
+                let changed = value != previous
+                current.lazy.filter { changed || $0.first != nil }.forEach { $0.send(value) }
+                return accepted
             }
-            return accepted
         }
 
         func subscribe(_ observer: sending Observer, to adapter: Playback.Adapter) {

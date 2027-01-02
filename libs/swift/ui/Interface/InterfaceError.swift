@@ -36,6 +36,8 @@ public import Tagged
     case invalidPattern(String, NSError)
     case slowPattern(String, limit: Duration)
     case unavailableCommand(Command.ID)
+    case unavailablePanel
+    case unavailablePointer(PointerLockReleaseReason)
     case cancelled
     case aggregate([Self])
 
@@ -58,8 +60,9 @@ public import Tagged
         case .file, .coordination: String(localized: "Check file permissions and available disk space, then try again.", bundle: .module)
         case .invalidSound: String(localized: "Choose a sound that holds at least one playable sample.", bundle: .module)
         case .slowPattern: String(localized: "Simplify the expression, or search a shorter text.", bundle: .module)
+        case .unavailablePanel: String(localized: "Move the pointer onto a display that can show a panel, then try again.", bundle: .module)
         case .unavailableCommand: String(localized: "Open a window that offers this command, close what covers it, then run it again.", bundle: .module)
-        case .colorScheme, .aggregate, .soundFile, .soundDuration, .soundBuffer, .audioEngine, .invalidPattern, .cancelled: underlyingRecoverySuggestion
+        case .colorScheme, .aggregate, .soundFile, .soundDuration, .soundBuffer, .audioEngine, .invalidPattern, .unavailablePointer, .cancelled: underlyingRecoverySuggestion
         }
     }
 }
@@ -69,7 +72,7 @@ extension InterfaceError {
         try catching(FileError.catching(at: file.localPath, body)) { failure in .file(file, failure) }
     }
 
-    static func decoded<Value: Decodable>(_ type: Value.Type, from data: Data, at file: URL) throws(Self) -> Value {
-        try catching(JSONDecoder().decode(type, from: data)) { failure in .decoding(file, failure) }
+    static func decoded<Value: Decodable>(_ type: Value.Type, from data: Data, at file: URL, decoder: JSONDecoder = JSONDecoder()) throws(Self) -> Value {
+        try catching(decoder.decode(type, from: data)) { failure in .decoding(file, failure) }
     }
 }

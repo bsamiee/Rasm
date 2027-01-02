@@ -179,7 +179,7 @@ private struct Assertions: Sendable {
 
     @Test func listsWhatAProcessHoldsWhateverTheRowsOfOthers() throws {
         func row(_ kind: String, _ name: Any, level: Int = kIOPMAssertionLevelOn) -> [String: Any] { [kIOPMAssertionTypeKey: kind, kIOPMAssertionNameKey: name, kIOPMAssertionLevelKey: level] }
-        let table: NSDictionary = [7: [row("Kind", "b"), row("Kind", "a"), row("Kind", "a"), row("Other", "c"), row("Kind", "off", level: kIOPMAssertionLevelOff)], 8: [row("Kind", 5)]]
+        let table: [pid_t: Any] = [7: [row("Kind", "b"), row("Kind", "a"), row("Kind", "a"), row("Other", "c"), row("Kind", "off", level: kIOPMAssertionLevelOff)], 8: [row("Kind", 5)]]
         expectNoDifference(try SystemSleep.assertions(of: 7, in: table), [.init(rawValue: "Kind"): ["a", "b"], .init(rawValue: "Other"): ["c"]])
         expectNoDifference(try SystemSleep.assertions(of: 9, in: table), [:])
         #expect(throws: HostError.self) { try SystemSleep.assertions(of: 8, in: table) }

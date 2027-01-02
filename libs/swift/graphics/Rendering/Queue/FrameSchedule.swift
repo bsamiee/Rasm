@@ -111,12 +111,19 @@ package final class FrameSchedule: Sendable {
         }
     }
 
+    private let alarm: Worker<(SuspendingClock.Instant, @Sendable () -> Void)>?
     private let access: GPUAccess
     private let returnsOnCancellation: Bool
     private let state: Mutex<State>
 
     package init(depth: Int, limit: Duration, access: GPUAccess = .process, returnsOnCancellation: Bool = false) {
         self.access = access
+        alarm =
+            access.scheduler.after == nil
+            ? Worker(priority: .high) { deadline, fire in
+                do { try await SuspendingClock().sleep(until: deadline) } catch { return }
+                fire()
+            } : nil
         self.returnsOnCancellation = returnsOnCancellation
         state = Mutex(State(free: Deque(0..<depth), deadline: QueueDeadline(limit: limit)))
     }
@@ -246,7 +253,13 @@ package final class FrameSchedule: Sendable {
 
     // --- [DEADLINE] --------------------------------------------------------------------
 
-    private func watch(after delay: Duration) -> @Sendable () -> Void { { [weak self] in self?.access.scheduler.after(delay) { [weak self] in self?.checkDeadline() } } }
+    private func watch(after delay: Duration) -> @Sendable () -> Void {
+        { [weak self] in
+            let fire: @Sendable () -> Void = { [weak self] in self?.checkDeadline() }
+            self?.access.scheduler.after?(delay, fire)
+            self?.alarm?.yield((.now.advanced(by: delay), fire))
+        }
+    }
 
     private func expire(_ held: inout State, at now: Duration) -> (@Sendable () -> Void)? {
         switch (held.overdue, held.deadline.verdict(at: now)) {

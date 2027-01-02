@@ -73,8 +73,11 @@ public struct Lockfile: Sendable {
         for events: AsyncStream<FileDescriptor.Changes>, until wake: C.Instant, clock: C, at path: FilePath, revision: Stat.Revision? = nil
     ) async throws(FileError) -> Bool {
         try await Task.race(
-            { () async throws(FileError) in await events.contains { change in !change.isEmpty || revision == nil || (try? path.status(followingLinks: false)?.revision) != revision } },
-            against: { do throws(FileError) { return try await isDue(at: wake, clock: clock, path: path) ? .success(false) : nil } catch { return .failure(error) } })
+            { () async throws(FileError) in
+                do { return try await events.contains { change in try !change.isEmpty || revision == nil || path.status(followingLinks: false)?.revision != revision } } catch {
+                    throw FileError(classifying: error, at: path)
+                }
+            }, against: { do throws(FileError) { return try await isDue(at: wake, clock: clock, path: path) ? .success(false) : nil } catch { return .failure(error) } })
     }
 
     // --- [ACQUISITION]
@@ -137,7 +140,7 @@ public struct Lockfile: Sendable {
         do {
             try await clock.sleep(until: due, tolerance: nil)
             return !Task.isCancelled
-        } catch is CancellationError where Task.isCancelled { return false } catch { throw FileError(classifying: error, at: path) }
+        } catch where error.isCancellation && Task.isCancelled { return false } catch { throw FileError(classifying: error, at: path) }
     }
 
     private static func release(_ locks: [Lock], within interval: Duration, clock: some Clock<Duration>) async -> FileError? {

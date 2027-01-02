@@ -12,6 +12,10 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+private let movies: [(finish: (@Sendable (CaptureStreamOutput, SCRecordingOutput) -> Void)?, failures: [WindowServerError], waited: Duration)] = [
+    (nil, [.unansweredMayHaveRun], .seconds(3)), ({ output, movie in output.recordingOutputDidFinishRecording(movie) }, [], .zero)
+]
+
 private func idleStream(for output: CaptureStreamOutput) -> SCStream { SCStream(filter: SCContentFilter(), configuration: SCStreamConfiguration(), delegate: output) }
 
 private func recording() throws -> SCRecordingOutputConfiguration {
@@ -29,9 +33,9 @@ private func sounding() -> SCStreamConfiguration {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.temporaryFolder, .timeLimit(.minutes(1))) struct CaptureStreamTests {
-    private let receiving = DispatchQueue(label: "samples")
+    private let receiving = DispatchSerialQueue(label: "samples")
     private let output = CaptureStreamOutput(scope: .region(CGRect(x: 10, y: 20, width: 8, height: 4)))
-    private let turns = CaptureTurns(clock: HeldClock.stopped) {}
+    private let scheduler = CaptureScheduler(clock: HeldClock.stopped) {}
 
     // --- [STARTUP]
 
@@ -39,7 +43,7 @@ private func sounding() -> SCStreamConfiguration {
         _ = await confirmation(expectedCount: 0) { read in
             await #expect(throws: WindowServerError.refused) {
                 try await CaptureService.stream(
-                    .filter(SCContentFilter()), configuration: sounding(), recording: CaptureStream.Recording(configuration: recording()), turns: turns, sound: { _, _ in },
+                    .filter(SCContentFilter()), configuration: sounding(), recording: CaptureStream.Recording(configuration: recording()), scheduler: scheduler, sound: { _, _ in },
                     prepare: { _ in throw WindowServerError.refused }
                 ) { _ in read() }
             }
@@ -49,7 +53,7 @@ private func sounding() -> SCStreamConfiguration {
     @Test func soundNobodyTakesIsRefusedBeforeAStreamOpens() async {
         _ = await confirmation(expectedCount: 0) { prepared in
             await #expect(throws: WindowServerError(CGError.illegalArgument)) {
-                try await CaptureService.stream(.filter(SCContentFilter()), configuration: sounding(), turns: turns, prepare: { _ in prepared() }) { _ in () }
+                try await CaptureService.stream(.filter(SCContentFilter()), configuration: sounding(), scheduler: scheduler, prepare: { _ in prepared() }) { _ in () }
             }
         }
     }
@@ -81,14 +85,36 @@ private func sounding() -> SCStreamConfiguration {
         expectNoDifference(repeated[1], .unanswered)
     }
 
-    @Test(arguments: [(false, [WindowServerError.unansweredMayHaveRun]), (true, [])]) func aMovieThatBeganIsAwaitedUntilItsFileIsWritten(isWritten: Bool, failures: [WindowServerError]) async throws {
+    @Test func aFailedStopKeepsEveryCleanupFailureWithoutStoppingTwice() async throws(any Error) {
+        let stream = idleStream(for: output)
+        let movie = SCRecordingOutput(configuration: try recording(), delegate: output)
+        let stops = Recorded<Bool>()
+        func close() async -> [WindowServerError] {
+            await output.disconnect(
+                from: stream, types: [.screen], receiving: receiving, movie: (movie, .zero), clock: HeldClock(), capturing: { _ in true },
+                stop: { _ in
+                    stops.append(true)
+                    return .refused
+                })
+        }
+        let failures = await close()
+        expectNoDifference(failures.first, .refused)
+        #expect(failures.contains(.unansweredMayHaveRun))
+        #expect(failures.count == 4)
+        _ = await close()
+        expectNoDifference(stops.elements, [true])
+    }
+
+    @Test(arguments: movies) func aMovieThatBeganIsAwaitedUntilItsFileIsWritten(
+        finish: (@Sendable (CaptureStreamOutput, SCRecordingOutput) -> Void)?, failures: [WindowServerError], waited: Duration
+    ) async throws {
         let movie = SCRecordingOutput(configuration: try recording(), delegate: output)
         output.recordingOutputDidStartRecording(movie)
-        (isWritten ? output : nil)?.recordingOutputDidFinishRecording(movie)
+        finish?(output, movie)
         let clock = HeldClock()
         let start = clock.now
         let ended = await output.disconnect(from: idleStream(for: output), types: [], receiving: receiving, movie: (movie, .seconds(3)), clock: clock)
         expectNoDifference(ended, failures)
-        expectNoDifference(start.duration(to: clock.now), isWritten ? .zero : .seconds(3))
+        expectNoDifference(start.duration(to: clock.now), waited)
     }
 }

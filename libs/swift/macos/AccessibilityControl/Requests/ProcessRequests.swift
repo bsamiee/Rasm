@@ -1,7 +1,10 @@
 internal import AppKit
 @unsafe @preconcurrency package import ApplicationServices.HIServices
+internal import CasePathsCore
 internal import Concurrency
+internal import Containers
 @unsafe @preconcurrency internal import CoreFoundation
+internal import Darwin
 package import Dispatch
 internal import Encoding
 internal import Foundation
@@ -16,7 +19,7 @@ package final class ProcessRequests: Sendable {
     private struct RequestContext: Sendable {
         let request: RequestSchedule.Request
         let owner: ProcessInstance?
-        let thread = ObjectIdentifier(Thread.current)
+        let thread = unsafe pthread_mach_thread_np(pthread_self())
 
         var worker: ProcessRequests { request.worker }
         var id: ObjectIdentifier { request.id }
@@ -24,7 +27,7 @@ package final class ProcessRequests: Sendable {
         @discardableResult func requireAdmission(
             on expected: ProcessRequests, reserving lease: RequestSchedule.Lease? = nil, until limit: ContinuousClock.Instant? = nil
         ) throws(AccessibilityError) -> (end: ContinuousClock.Instant?, start: ContinuousClock.Instant, allowance: Duration?) {
-            try AccessibilityError.require(worker === expected && thread == ObjectIdentifier(Thread.current), .notOpen)
+            try unsafe AccessibilityError.require(worker === expected && thread == pthread_mach_thread_np(pthread_self()), .notOpen)
             try worker.check(owner)
             let bound = try ProcessRequests.schedule.withLock { held throws(AccessibilityError) in try held.reserve(lease, for: id, until: limit) }
             let end = ProcessRequests.earlier(bound, request.deadline)
@@ -34,15 +37,15 @@ package final class ProcessRequests: Sendable {
             return (end, start, allowance)
         }
 
+        func record(_ answer: AXError, call: AccessibilityCall, slow: Bool?, late: Bool) {
+            let stalled = answer == .cannotComplete && worker.hasMeasuredStall
+            ProcessRequests.schedule.withLock { $0.active[id]?.record(answer, call: call, slow: slow, stalled: stalled, late: late) }
+        }
+
         func configure(_ element: AXUIElement, until limit: ContinuousClock.Instant?) throws(AccessibilityError) -> ContinuousClock.Instant? {
             let target = RequestSchedule.Lease.reservation(for: element)
             let (end, _, allowance) = try requireAdmission(on: worker, reserving: target, until: limit)
-            switch target {
-            case nil: break
-            case let lease?:
-                try worker.setTimeout(allowance ?? .zero, on: element).check()
-                ProcessRequests.schedule.withLock { $0.active[id]?.leases[lease.id]?.isConfigured = true }
-            }
+            try target?.configure(timeout: allowance ?? .zero, for: request)
             return end
         }
 
@@ -65,11 +68,12 @@ package final class ProcessRequests: Sendable {
 
     @TaskLocal private static var current: RequestContext?
     @TaskLocal private static var enclosingDeadline: ContinuousClock.Instant?
-    private static let schedule = Mutex(RequestSchedule())
+    fileprivate static let schedule = Mutex(RequestSchedule())
     static let system = AXUIElementCreateSystemWide()
 
     private let state: Mutex<State>
     private let drained = Deferred<Void, Never>()
+    private let executor: (any TaskExecutor)?
     private let stall: @Sendable () throws(AccessibilityError) -> Duration?
     let capacity: Int
     private let pause: @Sendable (ContinuousClock.Instant) async throws(CancellationError) -> Void
@@ -86,12 +90,14 @@ package final class ProcessRequests: Sendable {
         identity: ProcessInstance? = nil
     ) where C.Instant == ContinuousClock.Instant { self.init(pid: pid, policy: policy, stall: stall, clock: clock, identity: identity, calls: .live) }
 
-    init<C: Clock>(pid: pid_t, policy: AccessibilityClient.Policy, stall: @escaping @Sendable () throws(AccessibilityError) -> Duration?, clock: C, identity: ProcessInstance?, calls: HostCalls)
-    where C.Instant == ContinuousClock.Instant {
-        (self.pid, self.policy, self.stall, self.identity, self.calls, currentInstant) = (pid, policy, stall, identity, calls, { clock.now })
+    init<C: Clock>(
+        pid: pid_t, policy: AccessibilityClient.Policy, executor: (any TaskExecutor)? = nil, stall: @escaping @Sendable () throws(AccessibilityError) -> Duration?, clock: C,
+        identity: ProcessInstance?, calls: HostCalls
+    ) where C.Instant == ContinuousClock.Instant {
+        (self.pid, self.policy, self.executor, self.stall, self.identity, self.calls, currentInstant) = (pid, policy, executor, stall, identity, calls, { clock.now })
         pause = { end throws(CancellationError) in do { try await clock.sleep(until: end, tolerance: nil) } catch { throw .cancelled } }
         waitUntil = { end, ready in await Task.withDeadline(at: end, clock: clock, ready) }
-        makeRetirement = { ProcessRequests(pid: pid, policy: policy, stall: { nil }, clock: clock, identity: identity, calls: calls) }
+        makeRetirement = { ProcessRequests(pid: pid, policy: policy, executor: executor, stall: { nil }, clock: clock, identity: identity, calls: calls) }
         capacity = pid == calls.localPID ? 1 : max(1, policy.maxConcurrentRequests)
         state = Mutex(State(roles: RoleCache(capacity: policy.roleCacheCapacity), circuit: CircuitBreaker(threshold: policy.circuitBreakerFailureThreshold, cooldown: policy.circuitBreakerCooldown)))
     }
@@ -106,13 +112,7 @@ package final class ProcessRequests: Sendable {
     package static var deadline: ContinuousClock.Instant? { current?.request.deadline ?? enclosingDeadline }
     static var currentWorker: ProcessRequests? { current?.worker }
 
-    static func earlier(_ first: ContinuousClock.Instant?, _ second: ContinuousClock.Instant?) -> ContinuousClock.Instant? {
-        switch (first, second) {
-        case (let lhs?, let rhs?): min(lhs, rhs)
-        case (nil, _): second
-        case (_, nil): first
-        }
-    }
+    static func earlier(_ first: ContinuousClock.Instant?, _ second: ContinuousClock.Instant?) -> ContinuousClock.Instant? { [first, second].compactMap(\.self).min() }
 
     static func deadline(after timeout: Duration, startingAt start: ContinuousClock.Instant) -> ContinuousClock.Instant? {
         timeout == .zero ? deadline : earlier(start.advanced(by: timeout), deadline)
@@ -148,7 +148,7 @@ package final class ProcessRequests: Sendable {
     // --- [SCHEDULING]
 
     package func perform<Value: Sendable>(
-        priority: AccessibilityClient.Priority = .medium, ignoringCircuit: Bool = false, call: AccessibilityCall = .read, timeout: Duration? = nil, executor: (any TaskExecutor)? = nil,
+        priority: TaskPriority = Task.currentPriority, ignoringCircuit: Bool = false, call: AccessibilityCall = .read, timeout: Duration? = nil, executor: (any TaskExecutor)? = nil,
         startingAt start: ContinuousClock.Instant? = nil, operation: @escaping @Sendable () throws(AccessibilityError) -> Value
     ) async throws(AccessibilityError) -> Value {
         try await perform(.init(priority: priority, ignoresCircuit: ignoringCircuit, call: call, timeout: timeout, start: start ?? currentInstant(), executor: executor), operation)
@@ -180,15 +180,12 @@ package final class ProcessRequests: Sendable {
             expiry?.cancel()
             _ = await expiry?.result
         }
-        switch admission {
-        case let queued?:
-            try await withTaskCancellationHandler {
-                await queued.wait()
-            } onCancel: {
-                self.release(request, rejecting: .cancelled)
-            }.get()
-        case nil: break
-        }
+        try await withTaskCancellationHandler {
+            await admission?.wait()
+        } onCancel: {
+            self.release(request, rejecting: .cancelled)
+        }?.get()
+
         @Sendable func run(_ candidate: RequestSchedule.Request?, isolation _: isolated (any Actor)? = #isolation) async {
             while let candidate, let phase = Self.schedule.withLock({ $0.active[candidate.id]?.claim() }) {
                 switch phase {
@@ -200,9 +197,11 @@ package final class ProcessRequests: Sendable {
                 }
             }
         }
-        let runner: any TaskExecutor = options.registrar ?? options.executor ?? options.priority.executor
+        let runner: any TaskExecutor = options.registrar ?? options.executor ?? executor ?? DispatchQueue.global()
         let job =
-            pid == calls.localPID && options.registrar == nil ? Task { @MainActor [weak request] in await run(request) } : Task(executorPreference: runner) { [weak request] in await run(request) }
+            pid == calls.localPID && options.registrar == nil
+            ? Task(priority: options.priority) { @MainActor [weak request] in await run(request) }
+            : Task(executorPreference: runner, priority: options.priority) { [weak request] in await run(request) }
         return try await withTaskCancellationHandler {
             await Task.withPriorityForwarded(to: job) {
                 Self.schedule.withLock { $0.active[request.id]?.dispatch() }?.resolve()
@@ -246,7 +245,7 @@ package final class ProcessRequests: Sendable {
         let context = RequestContext(request: request, owner: options.owner)
         do throws(AccessibilityError) {
             try context.requireAdmission(on: self)
-            try (options.ignoresCircuit ? nil : obstruction(at: start))?.raise()
+            try obstruction(to: options, at: start)?.raise()
             try context.requireAdmission(on: self)
         } catch {
             record(error)
@@ -256,23 +255,23 @@ package final class ProcessRequests: Sendable {
         let elapsed = start.duration(to: currentInstant())
         let active = Self.schedule.withLock { $0.active[context.id] }
         let reset = active.map { context.restore($0.leases.values) }
-        let failure = outcome.failure?.cause
+        let failure = outcome.failure
         let isSilent = active?.reply == nil && (failure == .unanswered || failure == .unansweredMayHaveRun)
         let isUnresponsive = active?.isUnresponsive == true || isSilent && (Self.isSlow(elapsed, within: request.deadline.map { start.duration(to: $0) }) || hasMeasuredStall)
         record(isUnresponsive ? .unanswered : nil)
-        do throws(AccessibilityError) {
+        let postcondition = AccessibilityError.failure { () throws(AccessibilityError) in
             switch (active?.command, active?.reply, options.call) {
             case (.cannotComplete?, _, _): try AccessibilityError.require(options.registrar != nil && failure == nil, .unansweredMayHaveRun)
             case (.some, _, _) where failure == .notOpen || failure == .unanswered: try requireLiving(options.owner)
-            case (.some, _, _), (nil, nil, .action): ()
+            case (.some, _, _), (nil, nil, .action): return
             case (nil, _, _):
                 try check(options.owner)
-                try (failure == nil ? reset : nil)?.check()
+                try outcome.success.flatMap { _ in reset }?.check()
             }
-        } catch { return .failure(error) }
-        let hasRecovered = failure == nil && active?.reply == .success && active?.isTimely == true && !Task.isCancelled
+        }
+        let hasRecovered = postcondition == nil && failure == nil && active?.reply == .success && active?.isTimely == true && !Task.isCancelled
         state.withLock { $0.circuit.recover(since: hasRecovered ? revision : nil) }
-        return outcome
+        return postcondition.map(Result.failure) ?? outcome
     }
 
     // --- [CIRCUIT_BREAKER]
@@ -281,27 +280,24 @@ package final class ProcessRequests: Sendable {
 
     private var hasMeasuredStall: Bool { (try? measuredStall()) != nil }
 
-    private func obstruction(at now: ContinuousClock.Instant) throws(AccessibilityError) -> AccessibilityError? {
-        switch state.withLock({ $0.circuit.refusal(at: now) }) {
-        case let refusal?: refusal
-        case nil: try measuredStall()
+    private func obstruction(to options: RequestOptions, at now: ContinuousClock.Instant) throws(AccessibilityError) -> AccessibilityError? {
+        switch (options.ignoresCircuit, state.withLock { $0.circuit.refusal(at: now) }) {
+        case (true, _): nil
+        case (false, let refusal?): refusal
+        case (false, nil): try measuredStall()
         }
     }
 
     private func measuredStall() throws(AccessibilityError) -> AccessibilityError? {
-        let age = pid == calls.localPID || pid == 0 ? nil : try stall()
+        let age = pid == calls.localPID || pid == 0 || policy.unresponsiveStallThreshold <= .zero ? nil : try stall()
         return age.flatMap { $0 >= policy.unresponsiveStallThreshold ? .unresponsive(stall: $0) : nil }
     }
 
     private static func isSlow(_ elapsed: Duration, within allowance: Duration?) -> Bool { allowance.map { $0 > .zero && elapsed >= $0 / 2 } == true }
 
     private func record(_ error: AccessibilityError?) {
-        switch error?.cause {
-        case .unresponsive?, .unanswered?:
-            let now = currentInstant()
-            state.withLock { $0.circuit.fail(at: now) }
-        default: ()
-        }
+        let now = currentInstant()
+        state.withLock { $0.circuit.record(error, at: now) }
     }
 
     // --- [MESSAGING]
@@ -318,9 +314,9 @@ package final class ProcessRequests: Sendable {
         let context = try current.required(or: .notOpen)
         let worker = context.worker
         let end = try context.configure(element, until: limit)
-        let writer = call == .action ? worker : nil
-        writer?.forget([element])
-        defer { writer?.forget([element]) }
+        let invalidations = call == .action ? [element] : []
+        worker.forget(invalidations)
+        defer { worker.forget(invalidations) }
         let (_, start, allowance) = try context.requireAdmission(on: worker, until: end)
         let answer = try operation()
         let now = worker.currentInstant()
@@ -330,18 +326,13 @@ package final class ProcessRequests: Sendable {
         return answer
     }
 
-    static func replied(_ answer: AXError, call: AccessibilityCall = .read, slow: Bool? = nil, late: Bool = false) {
-        switch current {
-        case let context?:
-            let stalled = answer == .cannotComplete && context.worker.hasMeasuredStall
-            schedule.withLock { $0.active[context.id]?.record(answer, call: call, slow: slow, stalled: stalled, late: late) }
-        case nil: break
-        }
+    static func replied(_ answer: AXError, call: AccessibilityCall = .read, slow: Bool? = nil, late: Bool = false) { current?.record(answer, call: call, slow: slow, late: late) }
+
+    static func copyAttributes(of element: AXUIElement, _ names: CFArray, options: AXCopyMultipleAttributeOptions, into output: inout CFArray?) -> AXError {
+        (current?.worker.calls ?? .live).copyAttributes(element, names, options, &output)
     }
 
-    static func copyAttributes(of element: AXUIElement, _ names: CFArray, into output: inout CFArray?) -> AXError { (current?.worker.calls ?? .live).copyAttributes(element, names, &output) }
-
-    private func setTimeout(_ timeout: Duration, on element: AXUIElement) -> AXError { calls.setTimeout(element, Float(timeout / .seconds(1))) }
+    fileprivate func setTimeout(_ timeout: Duration, on element: AXUIElement) -> AXError { calls.setTimeout(element, Float(timeout / .seconds(1))) }
 
     // --- [ELEMENTS]
 
@@ -350,7 +341,7 @@ package final class ProcessRequests: Sendable {
     }
 
     package func access<Value: Sendable>(
-        _ element: AXUIElement, priority: AccessibilityClient.Priority = .medium, call: AccessibilityCall = .read, timeout: Duration? = nil, startingAt start: ContinuousClock.Instant? = nil,
+        _ element: AXUIElement, priority: TaskPriority = Task.currentPriority, call: AccessibilityCall = .read, timeout: Duration? = nil, startingAt start: ContinuousClock.Instant? = nil,
         _ operation: @escaping @Sendable (AXUIElement) throws(AccessibilityError) -> Value
     ) async throws(AccessibilityError) -> Value {
         try await perform(.init(priority: priority, call: call, timeout: timeout, start: start ?? currentInstant(), target: AXElementHandle(element))) { () throws(AccessibilityError) in
@@ -372,7 +363,7 @@ package final class ProcessRequests: Sendable {
     }
 
     func read(
-        _ element: Element, requesting request: ElementSnapshotRequest, priority: AccessibilityClient.Priority, timeout: Duration, startingAt start: ContinuousClock.Instant
+        _ element: Element, requesting request: ElementSnapshotRequest, priority: TaskPriority, timeout: Duration, startingAt start: ContinuousClock.Instant
     ) async throws(AccessibilityError) -> @Sendable (Element) -> Result<ElementSnapshot<Element>, AccessibilityError> {
         let key = RoleCache.Key(handle: AXElementHandle(element.element), owner: element.owner)
         let (revision, knownRole) = state.withLock { $0.roles.begin(key) }
@@ -417,21 +408,33 @@ package final class ProcessRequests: Sendable {
     package func finish() async { _ = await drained.wait() }
 
     private func finishIfDrained() {
-        let ready = state.withLock { $0.joins != nil } && Self.schedule.withLock { $0.activeCounts[ObjectIdentifier(self)] == nil }
-        switch ready ? state.withLock({ $0.joins.take() }) : nil {
-        case nil: break
-        case let jobs? where jobs.isEmpty: drained.resolve()
-        case let jobs?:
-            Task.detached { [drained] in
-                await jobs.concurrentForEach { await $0() }
-                drained.resolve()
-            }
+        let jobs = Self.schedule.withLock { schedule in
+            let active = schedule.activeCounts[ObjectIdentifier(self)]
+            return state.withLock { held in active == nil ? held.joins.take() : nil }
+        }
+        jobs?.finish(resolving: drained)
+    }
+
+}
+
+extension RequestSchedule.Lease {
+    fileprivate func configure(timeout: Duration, for request: RequestSchedule.Request) throws(AccessibilityError) {
+        try request.worker.setTimeout(timeout, on: handle.element).check()
+        ProcessRequests.schedule.withLock { $0.active[request.id]?.leases[id]?.isConfigured = true }
+    }
+}
+
+extension Array where Element == @Sendable () async -> Void {
+    fileprivate func finish(resolving drained: Deferred<Void, Never>) {
+        Task.detached {
+            await concurrentForEach { await $0() }
+            drained.resolve()
         }
     }
 }
 
 struct RequestOptions: Sendable {
-    var priority = AccessibilityClient.Priority.medium
+    var priority = Task.currentPriority
     var ignoresCircuit = false
     var call = AccessibilityCall.read
     var timeout: Duration?
@@ -440,4 +443,113 @@ struct RequestOptions: Sendable {
     var registrar: DispatchSerialQueue?
     var target: AXElementHandle?
     var owner: ProcessInstance?
+}
+
+struct HostCalls: Sendable {
+    static let live = Self()
+
+    var localPID = getpid()
+    var instance: @Sendable (pid_t) throws(Errno) -> ProcessInstance = { pid throws(Errno) in try ProcessInstance(of: pid) }
+    var presence: @Sendable (ProcessInstance) throws(Errno) -> ProcessInstance.Presence = { process throws(Errno) in try process.presence() }
+    var exit: @Sendable (ProcessInstance) async throws(Errno) -> Void = { process async throws(Errno) in _ = try await process.waitForExit() }
+    var processes: @Sendable (AXUIElement) -> (reported: pid_t?, actual: pid_t?) = { element in (element.process, element.actualProcess) }
+    var setTimeout: @Sendable (AXUIElement, Float) -> AXError = { element, seconds in AXUIElementSetMessagingTimeout(element, seconds) }
+    var copyAttributes: @Sendable (AXUIElement, CFArray, AXCopyMultipleAttributeOptions, inout CFArray?) -> AXError = { element, names, options, output in
+        unsafe AXUIElementCopyMultipleAttributeValues(element, names, options, &output)
+    }
+    var observers = SharedObserver.Pool.shared
+}
+
+struct RoleCache: Sendable {
+    struct Key: Hashable, Sendable {
+        let handle: AXElementHandle
+        let owner: ProcessInstance?
+    }
+
+    private var roles: BoundedCache<Key, NSAccessibility.Role>
+    private var reads: [Key: (count: Int, revisionFloor: UInt64)] = [:]
+    private var bindings: [AXElementHandle: Set<Key>] = [:]
+    private var revision: UInt64 = 0
+
+    init(capacity: Int) { roles = BoundedCache(capacity: capacity) }
+
+    mutating func begin(_ key: Key) -> (revision: UInt64, role: NSAccessibility.Role?) {
+        revision &+= 1
+        reads[key, default: (0, 0)].count += 1
+        bindings[key.handle, default: []].insert(key)
+        return (revision, roles[key])
+    }
+
+    mutating func settle(_ key: Key) {
+        reads[key] = reads[key].flatMap { $0.count > 1 ? ($0.count - 1, $0.revisionFloor) : nil }
+        prune(key)
+    }
+
+    mutating func publish(_ sampled: NSAccessibility.Role??, for key: Key, revision: UInt64) -> [(key: Key, value: NSAccessibility.Role)] {
+        let role = reads[key].flatMap { revision > $0.revisionFloor ? sampled : nil }
+        reads[key] = reads[key].map { ($0.count, role == nil ? $0.revisionFloor : revision) }
+        switch role {
+        case .some(let role?):
+            let change = roles.insert(role, forKey: key)
+            change.absent.forEach { prune($0.key) }
+            return change.displaced
+        case .some(nil): return roles.removeValue(forKey: key).map { [(key, $0)] } ?? []
+        case nil: return []
+        }
+    }
+
+    mutating func forget(_ handles: some Sequence<AXElementHandle>) {
+        handles.flatMap { bindings[$0] ?? [] }.forEach { key in
+            roles.removeValue(forKey: key)
+            reads[key]?.revisionFloor = revision
+            prune(key)
+        }
+    }
+
+    mutating func removeAll() {
+        roles.removeAll()
+        bindings = Dictionary(grouping: reads.keys, by: \.handle).mapValues { Set($0) }
+    }
+
+    private mutating func prune(_ key: Key) {
+        let isUsed = reads[key] != nil || roles.peek(key) != nil
+        let remaining = isUsed ? bindings[key.handle] : bindings[key.handle]?.subtracting([key])
+        bindings[key.handle] = remaining?.isEmpty == false ? remaining : nil
+    }
+}
+
+private struct CircuitBreaker: Sendable {
+    private enum State: Sendable {
+        case closed(failures: Int)
+        case open(until: ContinuousClock.Instant)
+    }
+
+    let threshold: Int
+    let cooldown: Duration
+    private(set) var revision: UInt64 = 0
+    private var state = State.closed(failures: 0)
+
+    init(threshold: Int, cooldown: Duration) { (self.threshold, self.cooldown) = (threshold, cooldown) }
+
+    func refusal(at now: ContinuousClock.Instant) -> AccessibilityError? {
+        switch state {
+        case .open(let end) where now < end: .circuitOpen(retryAfter: now.duration(to: end))
+        case .closed, .open: nil
+        }
+    }
+
+    mutating func record(_ error: AccessibilityError?, at now: ContinuousClock.Instant) {
+        let counts = threshold > 0 && cooldown > .zero && (error == .unanswered || error?.is(\.unresponsive) == true)
+        revision &+= counts ? 1 : 0
+        state =
+            switch state {
+            case _ where !counts: state
+            case .open(let end) where now < end: state
+            case .closed(let failures) where failures < threshold - 1: .closed(failures: failures + 1)
+            case .open where threshold > 1: .closed(failures: 1)
+            case .closed, .open: .open(until: now.advanced(by: cooldown))
+            }
+    }
+
+    mutating func recover(since observed: UInt64?) { state = observed == revision ? .closed(failures: 0) : state }
 }

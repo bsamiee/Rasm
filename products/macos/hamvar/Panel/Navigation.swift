@@ -1,40 +1,38 @@
-internal import AppKit
-private import AsyncAlgorithms
-private import Concurrency
+private import AppKit
+internal import CasePaths
+internal import Containers
 internal import Foundation
 private import Hosting
 internal import InputMapping
 internal import Interface
 internal import Observation
-private import SwiftUI
+private import PrivacyUI
+internal import SwiftUI
 internal import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MainActor @Observable final class Navigation: NSObject, NSWindowDelegate {
-    nonisolated enum Page: Hashable, Sendable {
+@MainActor @Observable final class Navigation {
+    @CasePathable nonisolated enum Page: Hashable, Sendable {
         case devices, pointer, bindings, macros
         case indicators, profiles, windows, audio, applications, input, keyboards
         case profile(Profile.ID)
         case application(String)
         case timing, actions, presets, settings
 
-        var title: LocalizedStringResource { label.title }
-        var symbol: String { label.symbol }
-
-        private var label: (title: LocalizedStringResource, symbol: String) {
+        var label: (title: LocalizedStringResource, symbol: String) {
             switch self {
             case .devices: ("Devices", "desktopcomputer")
             case .pointer: ("Pointer", "cursorarrow")
-            case .bindings: ("Bindings", "command")
-            case .macros: ("Macros", "square.stack.3d.up")
+            case .bindings: ("Bindings", Theme.panel.symbols.commands.name)
+            case .macros: ("Macros", Theme.panel.symbols.layers.name)
             case .indicators: ("Visual Indicators", "rectangle.on.rectangle")
             case .profiles, .profile: ("Profiles", "person.crop.rectangle.stack")
             case .windows: ("Windows", "macwindow.on.rectangle")
             case .audio: ("Audio", "speaker.wave.2")
             case .applications, .application: ("Applications", "app.dashed")
             case .input: ("Input", "dot.radiowaves.left.and.right")
-            case .keyboards: ("Keyboards", "keyboard")
+            case .keyboards: ("Keyboards", Theme.panel.symbols.shortcuts.name)
             case .timing: ("Timing", "timer")
             case .actions: ("Actions", "slider.horizontal.3")
             case .presets: ("Presets", "books.vertical")
@@ -44,8 +42,9 @@ internal import Tagged
     }
 
     nonisolated enum Editor: Hashable, Sendable {
-        case setup, events, ring
-        case binding(UUID, phase: InputPhase? = nil)
+        case setup, events, radialMenu
+        case mapping(URL)
+        case binding(UUID, phase: BindingPhase? = nil)
         case macro(UUID)
     }
 
@@ -55,26 +54,21 @@ internal import Tagged
     }
 
     let tabs: [Tab]
-    private let undoManager: UndoManager
-    private var active: Tab
-    private let editors = NavigationRoutes<Editor>()
-    private let openings = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    let panels: StatusItemPanels
+    private(set) var active: Tab
+    let editors = NavigationRoutes<Editor>()
 
     init(undoManager: UndoManager) {
-        self.undoManager = undoManager
+        panels = StatusItemPanels(undoManager: undoManager)
         let devices = Tab(id: .devices)
         tabs = [devices, Tab(id: .pointer), Tab(id: .bindings), Tab(id: .macros)]
         active = devices
     }
 
     private var plan: NavigationPlan<Page> { active.routes.plan }
-    var page: Page { plan.presentation ?? plan.path.last ?? active.id }
-    var previous: Page? {
-        switch plan.presentation {
-        case .some: plan.path.last ?? active.id
-        case nil: plan.path.last.map { _ in plan.path.dropLast().last ?? active.id }
-        }
-    }
+    private var trail: [Page] { [active.id] + plan.path + [plan.presentation].compactMap(\.self) }
+    var page: Page { trail.last ?? active.id }
+    var previous: Page? { trail.dropLast().last }
 
     var tab: Page? {
         get { plan.presentation == nil ? active.id : nil }
@@ -91,77 +85,48 @@ internal import Tagged
         case let root?:
             select(root)
             root.routes.open(.init())
-        case nil where destination != page: active.routes.show(destination)
-        case nil: break
+        case nil where plan.path.last == destination: active.routes.open(.init(path: plan.path))
+        case nil: active.routes.show(destination)
         }
     }
 
-    func back() { active.routes.step(.back) }
-    func open() { openings.continuation.yield(()) }
-    func dismiss() { editors.step(.back) }
+    func retain(where isValid: (Page) -> Bool) { active.routes.open(.init(path: plan.path.filter(isValid), presentation: plan.presentation)) }
 
     func present(_ editor: Editor) {
         switch editor {
         case .setup: editors.present(editor)
-        default: editors.open(.init(path: [editor], presentation: editors.plan.presentation))
+        case .binding, .events, .macro, .radialMenu, .mapping: editors.open(.init(path: [editor], presentation: editors.plan.presentation))
         }
     }
 
     // --- [PRESENTATION]
 
-    func windowWillReturnUndoManager(_: NSWindow) -> UndoManager? { undoManager }
-
     func run(in session: Session) async {
-        var host = PanelHost.live
-        host.makeWindow = { [weak self] profile in
-            let window = PanelHost.live.makeWindow(profile)
-            window.delegate = self
-            return window
-        }
         var dismissal = PanelDismissalPolicy.manual
         dismissal.consumesUnhandledEscape = true
         let profile = PanelProfile(keyFocus: .whenNeeded, chrome: .init(cornerPolicy: .themed(.panel)), transition: .instant, dismissal: dismissal)
-        let panel = SurfacePanel(profile: profile, theme: .panel, host: host) { ControlPanel(session: session, floating: false) }
-        let detached = SurfacePanel<ControlPanel>(profile: profile.pinned, theme: .panel, host: host)
-        let floating = SurfacePanel<EditorPanel>(profile: .init(level: .floating, chrome: .init(cornerPolicy: .themed(.card)), transition: .instant, dismissal: dismissal), theme: .panel, host: host)
-        let status = StatusItemSession(
-            autosaveName: AppIdentity.current.identifier, opening: .panel(panel), describing: { [indicators = session.indicators] in indicators.description },
-            label: { MenuLabel().environment(session) })
-        panel.onPresented = { [access = session.access] in
-            detached.dismiss(animated: false)
-            access.refreshPermissions()
-        }
-        detached.onPresented = session.access.refreshPermissions
-        floating.onPresented = session.access.refreshPermissions
-        [panel, detached].forEach { $0.onMonitoringFailure = session.report }
-        floating.onMonitoringFailure = session.report
-        status.install()
-        defer {
-            floating.dismiss(animated: false)
-            detached.dismiss(animated: false)
-            status.tearDownSession()
-            session.updates.panelVisible = false
-        }
-        editors.open(.init(path: editors.plan.path, presentation: session.access.needsSetup ? .setup : editors.plan.presentation))
-        let presentations = Observations { [editors] in editors.plan.presentation ?? editors.plan.path.last }.removeDuplicates()
-        let visibility = Observations { session.access.needsSetup || panel.isPresented || detached.isPresented || floating.isPresented }.removeDuplicates()
-        await withDiscardingTaskGroup { group in
-            group.addTask { @MainActor in await visibility.forEach { session.updates.panelVisible = $0 } }
-            group.addTask { @MainActor [openings] in
-                await openings.stream.forEach { _ in
-                    NSApplication.shared.unhideWithoutActivation()
-                    panel.dismiss(animated: false)
-                    detached.show(at: .screen()) { ControlPanel(session: session, floating: true) }
-                    detached.panelWindow?.orderFrontRegardless()
+        let editor = PanelProfile(level: .floating, chrome: .init(cornerPolicy: .themed(.card)), transition: .instant, dismissal: dismissal)
+        editors.open(.init(path: editors.plan.path, presentation: session.access.permissions.isSetupFinished ? editors.plan.presentation : .setup))
+        await panels.run(
+            autosaveName: AppIdentity.current.identifier, behavior: .removalAllowed, isVisible: { session.store.imported?.global.showsMenu }, profile: profile, editorProfile: editor, theme: .panel,
+            presentation: { [editors] in editors.plan.presentation ?? editors.plan.path.last }, describing: { session.menuDescription }, onPresented: session.access.permissions.refresh,
+            onFailure: session.report, label: { MenuLabel().environment(session) }, content: { ControlPanel(session: session, floating: $0) }, editor: { EditorPanel(editor: $0, session: session) })
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Navigation.Page {
+    @MainActor func link(in session: Session) -> some View {
+        Button {
+            session.navigation.show(self)
+        } label: {
+            OutlineRow {
+                HStack(spacing: Theme.panel.spacing.md) {
+                    Glyph(.system(label.symbol)).alignedColumn(0, alignment: .center)
+                    Text(label.title).alignedColumn(1, width: .filling)
                 }
             }
-            await presentations.forEach { request in
-                switch request {
-                case let editor?: floating.show(at: .screen()) { EditorPanel(editor: editor, session: session) }
-                case nil: floating.dismiss(animated: false)
-                }
-            }
-            group.cancelAll()
-        }
+        }.buttonStyle(.menuRow(dismissesPanel: false, opensPage: true))
     }
 }

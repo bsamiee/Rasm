@@ -1,6 +1,7 @@
 internal import AppKit
 internal import Color
 internal import ColorUI
+internal import Desktop
 internal import Foundation
 internal import Observation
 internal import SwiftUI
@@ -15,11 +16,15 @@ final class SystemColors: Hashable, Sendable {
     }
 
     private let supplied: [ThemeDocument.Appearance: [SolvedColorScheme.Role: PerceptualColor]]
+    private let native: @Sendable (NSColor, NSAppearance) -> PerceptualColor?
     private let samples: Mutex<[ThemeDocument.Appearance: [SolvedColorScheme.Role: PerceptualColor]]>
-    let choosesAccent = UserDefaults.standard.object(forKey: "AppleAccentColor") != nil
+    let choosesAccent = NSColor.hasExplicitControlAccent
 
-    init(_ supplied: [ThemeDocument.Appearance: [SolvedColorScheme.Role: PerceptualColor]] = [:]) {
-        self.supplied = supplied
+    init(
+        _ supplied: [ThemeDocument.Appearance: [SolvedColorScheme.Role: PerceptualColor]] = [:],
+        reading native: @escaping @Sendable (NSColor, NSAppearance) -> PerceptualColor? = { color, appearance in color.resolvedPerceptualColor(in: appearance) }
+    ) {
+        (self.supplied, self.native) = (supplied, native)
         samples = Mutex([:])
     }
 
@@ -34,9 +39,9 @@ final class SystemColors: Hashable, Sendable {
 
     func refreshed() -> SystemColors {
         let held = samples.withLock(\.self)
-        let next = SystemColors(supplied)
+        let next = SystemColors(supplied, reading: native)
         let unchanged = held.allSatisfy { key, colors in
-            key.traits.map { scheme, contrast in
+            key.descriptor.traits.map { scheme, contrast in
                 let sample = next.sample(in: ResolvedAppearance(colorScheme: scheme, contrast: contrast).environmentValues)
                 return sample.isReusable && sample.colors == colors
             } == true
@@ -49,9 +54,9 @@ final class SystemColors: Hashable, Sendable {
 
     private func read(_ key: ThemeDocument.Appearance, from appearance: NSAppearance?, isCanonical: Bool, in environment: EnvironmentValues) -> Sample {
         let readings = SolvedColorScheme.Role.system.map { color, roles in
-            let native = appearance.flatMap(color.resolvedPerceptualColor)
-            let sample = native ?? PerceptualColor(resolved: SwiftUI.Color(nsColor: color).resolveHDR(in: environment))
-            return (colors: roles.map { ($0, sample) }, matched: native != nil)
+            let read = appearance.flatMap { appearance in native(color, appearance) }
+            let sample = read ?? PerceptualColor(resolved: SwiftUI.Color(nsColor: color).resolveHDR(in: environment))
+            return (colors: roles.map { role in (role, sample) }, matched: read != nil)
         }
         let colors = Dictionary(uniqueKeysWithValues: readings.flatMap(\.colors))
         let isReusable = isCanonical && readings.allSatisfy(\.matched)

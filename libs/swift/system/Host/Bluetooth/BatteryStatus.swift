@@ -32,7 +32,7 @@ extension BluetoothPeripheral.Battery {
             case dischargingInactive
         }
 
-        public enum Level: UInt16, Sendable {
+        public enum Level: UInt16, Codable, Hashable, Sendable {
             case good = 1
             case low
             case critical
@@ -76,6 +76,12 @@ extension BluetoothPeripheral.Battery {
             additional = flags & 4 != 0 ? bytes[additionalOffset] : nil
         }
 
+        public var battery: BatteryLevel? {
+            BatteryLevel.Part(position, isOnly: true).flatMap { part in
+                percentage.flatMap { BatteryLevel(part: part, level: Double($0), isCharging: isCharging, observedAt: observedAt, status: .init(reportedLevel: level)) }
+            }
+        }
+
         public var isPresent: Bool { power & 1 != 0 }
         public var hasWiredPower: Bool? { Self.flag(power >> 1) }
         public var hasWirelessPower: Bool? { Self.flag(power >> 3) }
@@ -97,7 +103,7 @@ extension BluetoothPeripheral.Battery {
     }
 
     static func percentage(_ value: UInt8, query: HostQuery) throws(HostError) -> UInt8 {
-        try HostError.require(value <= 100, .outOfRange(query, Double(value)))
+        try HostError.require(BatteryLevel.percentage.contains(Double(value)), .outOfRange(query, Double(value)))
         return value
     }
 }

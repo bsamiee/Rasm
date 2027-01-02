@@ -18,8 +18,8 @@ struct WindowStateTests {
         (.down, CGRect(x: 50, y: 0, width: 200, height: 200), CGRect(x: 349, y: 0, width: 300, height: 100), CGRect(x: 350, y: 0, width: 300, height: 100))
     ]
 
-    private func stash(_ windows: StashedWindow<Int>..., policy: StashPolicy = StashPolicy()) -> IdentifiedArrayOf<StashedWindow<Int>> {
-        windows.reduce(into: []) { stash, window in stash.stash(window, in: Self.bounds, policy: policy) }
+    private func stash(_ windows: EdgeHiddenWindow<Int>..., policy: EdgeHidePolicy = EdgeHidePolicy()) -> IdentifiedArrayOf<EdgeHiddenWindow<Int>> {
+        windows.reduce(into: []) { stash, window in stash.hide(window, in: Self.bounds, policy: policy) }
     }
 
     // --- [HISTORY]
@@ -73,49 +73,49 @@ struct WindowStateTests {
     // --- [STASHING]
 
     @Test(arguments: Self.edgeGapCases) func stashesOnOneEdgeRequireActualEdgeGap(edge: Direction, existing: CGRect, tooClose: CGRect, enough: CGRect) {
-        let first = StashedWindow(id: 1, edge: edge, restoredFrame: existing, displayID: 1)
+        let first = EdgeHiddenWindow(id: 1, edge: edge, restoredFrame: existing, displayID: 1)
         var (evicting, coexisting) = (stash(first), stash(first))
-        expectNoDifference(evicting.stash(StashedWindow(id: 2, edge: edge, restoredFrame: tooClose, displayID: 1), in: Self.bounds), [first])
-        expectNoDifference(coexisting.stash(StashedWindow(id: 2, edge: edge, restoredFrame: enough, displayID: 1), in: Self.bounds), [])
+        expectNoDifference(evicting.hide(EdgeHiddenWindow(id: 2, edge: edge, restoredFrame: tooClose, displayID: 1), in: Self.bounds), [first])
+        expectNoDifference(coexisting.hide(EdgeHiddenWindow(id: 2, edge: edge, restoredFrame: enough, displayID: 1), in: Self.bounds), [])
         expectNoDifference(evicting.map(\.id), [2])
         expectNoDifference(coexisting.map(\.id), [1, 2])
     }
 
     @Test func zeroCoexistenceGapAllowsTouchingEdgesButRejectsOverlap() {
-        let policy = StashPolicy(coexistenceGap: 0)
-        let first = StashedWindow(id: 1, edge: .left, restoredFrame: CGRect(x: 0, y: 50, width: 200, height: 250), displayID: 1)
-        let second = { (y: Double) in StashedWindow(id: 2, edge: .left, restoredFrame: CGRect(x: 0, y: y, width: 150, height: 200), displayID: 1) }
+        let policy = EdgeHidePolicy(coexistenceGap: 0)
+        let first = EdgeHiddenWindow(id: 1, edge: .left, restoredFrame: CGRect(x: 0, y: 50, width: 200, height: 250), displayID: 1)
+        let second = { (y: Double) in EdgeHiddenWindow(id: 2, edge: .left, restoredFrame: CGRect(x: 0, y: y, width: 150, height: 200), displayID: 1) }
         expectNoDifference(stash(first, second(299), policy: policy).map(\.id), [2])
         expectNoDifference(stash(first, second(300), policy: policy).map(\.id), [1, 2])
     }
 
     @Test func restashingDoesNotEvictSameWindowOrStashesOnOtherDisplaysAndEdges() {
         let frame = CGRect(x: 0, y: 0, width: 400, height: 300)
-        let first = StashedWindow(id: 1, edge: .left, restoredFrame: frame, displayID: 1)
-        var stash = stash(first, StashedWindow(id: 2, edge: .right, restoredFrame: frame, displayID: 1), StashedWindow(id: 3, edge: .left, restoredFrame: frame, displayID: 2))
-        expectNoDifference(stash.stash(first, in: Self.bounds), [])
+        let first = EdgeHiddenWindow(id: 1, edge: .left, restoredFrame: frame, displayID: 1)
+        var stash = stash(first, EdgeHiddenWindow(id: 2, edge: .right, restoredFrame: frame, displayID: 1), EdgeHiddenWindow(id: 3, edge: .left, restoredFrame: frame, displayID: 2))
+        expectNoDifference(stash.hide(first, in: Self.bounds), [])
         expectNoDifference(stash.map(\.id), [1, 2, 3])
     }
 
     @Test func stashClampsPerpendicularOriginAfterDisplayShrinksAndUsesPolicyPeek() {
         let resized = CGRect(x: 100, y: 50, width: 500, height: 400)
-        let policy = StashPolicy(peekWidth: 30)
+        let policy = EdgeHidePolicy(exposedExtent: 30)
         let frame = CGRect(x: 0, y: 500, width: 200, height: 150)
-        let vertical = StashedWindow(id: 1, edge: .left, restoredFrame: frame, displayID: 1)
+        let vertical = EdgeHiddenWindow(id: 1, edge: .left, restoredFrame: frame, displayID: 1)
         expectNoDifference(vertical.frame(in: resized, policy: policy), CGRect(x: -70, y: 300, width: 200, height: 150))
-        expectNoDifference(StashedWindow(id: 2, edge: .down, restoredFrame: frame, displayID: 1).frame(in: resized, policy: policy), CGRect(x: 100, y: 420, width: 200, height: 150))
+        expectNoDifference(EdgeHiddenWindow(id: 2, edge: .down, restoredFrame: frame, displayID: 1).frame(in: resized, policy: policy), CGRect(x: 100, y: 420, width: 200, height: 150))
         var stash = stash(vertical, policy: policy)
-        expectNoDifference(stash.stash(StashedWindow(id: 3, edge: .left, restoredFrame: CGRect(x: 100, y: 140, width: 200, height: 150), displayID: 1), in: resized, policy: policy), [vertical])
+        expectNoDifference(stash.hide(EdgeHiddenWindow(id: 3, edge: .left, restoredFrame: CGRect(x: 100, y: 140, width: 200, height: 150), displayID: 1), in: resized, policy: policy), [vertical])
     }
 
     @Test func stashPeekCannotExceedWindowExtent() {
-        let narrow = StashedWindow(id: 1, edge: .left, restoredFrame: CGRect(x: 100, y: 100, width: 12, height: 50), displayID: 1)
+        let narrow = EdgeHiddenWindow(id: 1, edge: .left, restoredFrame: CGRect(x: 100, y: 100, width: 12, height: 50), displayID: 1)
         expectNoDifference(narrow.frame(in: Self.bounds), CGRect(x: 0, y: 100, width: 12, height: 50))
     }
 
     @Test func aRevealedWindowStaysHoveredWithinTheHysteresis() {
-        let policy = StashPolicy(revealHysteresis: 10)
-        var window = StashedWindow(id: 1, edge: .right, restoredFrame: CGRect(x: 100, y: 100, width: 100, height: 200), displayID: 1)
+        let policy = EdgeHidePolicy(revealHysteresis: .uniform(10))
+        var window = EdgeHiddenWindow(id: 1, edge: .right, restoredFrame: CGRect(x: 100, y: 100, width: 100, height: 200), displayID: 1)
         #expect(window.isHovered(at: CGPoint(x: 980, y: 200), in: Self.bounds, policy: policy))
         #expect(!window.isHovered(at: CGPoint(x: 970, y: 200), in: Self.bounds, policy: policy))
         window.isRevealed = true

@@ -2,6 +2,7 @@ internal import CustomDump
 internal import Darwin
 internal import Files
 internal import Foundation
+internal import Subprocess
 internal import System
 internal import TestSupport
 internal import Testing
@@ -18,10 +19,8 @@ internal import Testing
     @Test func runsItsCommandWhenItsWholeProcessGroupIsKilled() async throws {
         let written = try NamedPipe("written")
         await #expect(processExitsWith: .signal(SIGKILL)) { [path = path as String] in
-            switch getpgrp() {
-            case getpid(): break
-            default: _ = try fileCall { setpgid(0, 0) }
-            }
+            let status = setpgid(0, 0)
+            try #require(status == 0 || getpgrp() == getpid())
             let command = try ExitCommand("/bin/sh", arguments: ["-c", #"echo ran > "$0""#, path])
             kill(0, SIGKILL)
             pause()
@@ -43,7 +42,7 @@ internal import Testing
         await #expect(processExitsWith: .success) { [path = path as String] in
             let command = try ExitCommand("/usr/bin/touch", arguments: [path])
             let process = command.process
-            try process.signal(SIGKILL)
+            try process.signal(.kill)
             _ = try await process.waitForExit()
             do throws(Errno) {
                 try command.cancel()

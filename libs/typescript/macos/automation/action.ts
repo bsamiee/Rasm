@@ -1,4 +1,4 @@
-import { Duration, Effect, Number, Predicate, Schema, SchemaTransformation, Struct } from 'effect';
+import { Duration, Effect, Match, Number, Predicate, Schema, SchemaTransformation, Struct } from 'effect';
 import { Instance } from '#/application/instance';
 import { Capture } from '#/capture';
 import { AutomationError } from '#/errors';
@@ -14,19 +14,41 @@ const MAX_STEP_DURATION = Duration.minutes(2);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-interface PointerFields extends Pick<Schema.Struct.Type<typeof pacing>, 'count' | 'edge'> {
-    readonly pointer?: unknown;
-    readonly path?: readonly unknown[];
-    readonly button?: unknown;
-    readonly by?: readonly [horizontal: number, vertical: number];
-    readonly unit?: 'pixel' | 'line';
-}
-
 const Milliseconds = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: Duration.toMillis(MAX_STEP_DURATION) })).pipe(Schema.decodeTo(Schema.Duration, SchemaTransformation.durationFromMillis));
 const Pressure = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 const Tilt = Schema.Finite.check(Schema.isBetween({ minimum: -1, maximum: 1 }));
-const Pen = [Schema.Tuple([Schema.Finite, Schema.Finite, Pressure]), Schema.Tuple([Schema.Finite, Schema.Finite, Pressure, Tilt, Tilt])] as const;
-const Sample = Schema.Union([InterfaceElement.Point, ...Pen]);
+const Stylus = Schema.Struct({
+    pointingDevice: Schema.optionalKey(Schema.Literals(['unknown', 'pen', 'cursor', 'eraser'])),
+    ...Struct.Record(['deviceID', 'pointingDeviceID', 'tabletID', 'systemTabletID', 'vendorID', 'vendorPointingDeviceType', 'pointingDeviceSerialNumber', 'uniqueID'], Schema.optionalKey(Schema.Int)),
+});
+
+const PointSample = Schema.Struct({
+    at: InterfaceElement.Point,
+    pressure: Schema.optionalKey(Pressure),
+    tilt: Schema.optionalKey(Schema.Tuple([Tilt, Tilt])),
+    rotation: Schema.optionalKey(Schema.Finite),
+    tangentialPressure: Schema.optionalKey(Tilt),
+    absoluteZ: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: -MAX_COORDINATE - 1.5, maximum: MAX_COORDINATE + 0.5, exclusiveMinimum: true, exclusiveMaximum: true }))),
+});
+
+const Sample = Schema.Union([InterfaceElement.Point, Schema.Tuple([Schema.Finite, Schema.Finite, Pressure]), Schema.Tuple([Schema.Finite, Schema.Finite, Pressure, Tilt, Tilt]), PointSample]).pipe(
+    Schema.decodeTo(
+        PointSample,
+        SchemaTransformation.transform({
+            decode: (sample) => ('length' in sample ? { at: [sample[0], sample[1]] as const, ...(sample.length !== 2 && { pressure: sample[2] }), ...(sample.length === 5 && { tilt: [sample[3], sample[4]] as const }) } : sample),
+            encode: (sample) => {
+                const { at, pressure, tilt, ...metrics } = sample;
+                return Match.value([Struct.keys(metrics).length, pressure, tilt]).pipe(
+                    Match.when([0, Match.undefined, Match.undefined], () => at),
+                    Match.when([0, Match.number, Match.undefined], ([, level]) => [...at, level] as const),
+                    Match.when([0, Match.number, Match.defined], ([, level, axes]) => [...at, level, ...axes] as const),
+                    Match.orElse(() => sample),
+                );
+            },
+        }),
+    ),
+);
+
 const modifiers = Schema.Array(Shortcut.Modifier).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])), Schema.withConstructorDefault(Effect.succeed([])));
 
 const pacing = {
@@ -43,25 +65,32 @@ const pacingChecks = [
     Schema.makeFilter(({ hold = Duration.zero, every = Duration.infinity, jitter = Duration.zero }: Schema.Struct.Type<typeof pacing>) => Duration.isGreaterThanOrEqualTo(every, Duration.sum(hold, jitter)), { expected: 'every at least hold plus jitter' }),
 ] as const;
 
-const pointerChecks = [
-    Schema.makeFilter(({ pointer, path = [] }: PointerFields) => [pointer, ...path].filter(isSample).every(([x, y]) => Math.abs(x) <= MAX_COORDINATE && Math.abs(y) <= MAX_COORDINATE), { expected: 'coordinates within 32 bits' }),
-    Schema.makeFilter(({ by, count = 1, edge, unit = 'pixel' }: PointerFields) => by === undefined || (by[0] === 0 && by[1] === 0 && edge === 'up' && unit === 'pixel' && count === 1) || Number.between(Math.round(Math.max(Math.abs(by[0]), Math.abs(by[1]))), { minimum: 1, maximum: MAX_COORDINATE - 1 }), {
-        expected: 'by of 1 or more, within 32 bits, or [0, 0] to lift one pixel scroll',
-    }),
-    Schema.makeFilter(({ path = [], by, count = 1 }: PointerFields) => path.length === 0 || (by === undefined && count === 1), { expected: 'path without by or count' }),
-    Schema.makeFilter(({ pointer, path = [], button = 'left', by }: PointerFields) => ([pointer, ...path].every(isPen) ? by === undefined && button === 'left' : ![pointer, ...path].some(isPen)), { expected: 'pen data on every point of a left press without by' }),
-] as const;
-
 const pointerInput = <Position extends Schema.Top>(position: Position) =>
     Schema.Struct({
         pointer: position,
         path: position.pipe(Schema.Array, Schema.optionalKey),
+        stylus: Schema.optionalKey(Stylus),
         button: Schema.optionalKey(Schema.Union([Schema.Literals(['left', 'right', 'middle', 'none']), Schema.Int.check(Schema.isBetween({ minimum: 3, maximum: 31 }))])),
-        by: Schema.optionalKey(Schema.Tuple([Schema.Finite, Schema.Finite])),
+        by: Schema.optionalKey(Schema.Union([InterfaceElement.Point, Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite])])),
         unit: Schema.optionalKey(Schema.Literals(['pixel', 'line'])),
         modifiers,
         ...pacing,
-    }).check(...pointerChecks, ...pacingChecks);
+    });
+
+const Pointer = pointerInput(Schema.Union([InterfaceQuery.Target, Sample]));
+const pointerChecks = [
+    Schema.makeFilter(({ pointer, path = [] }: typeof Pointer.Type) => [pointer, ...path].filter(isSample).every(({ at }) => at.every((axis) => Math.abs(axis) <= MAX_COORDINATE)), { expected: 'coordinates within 32 bits' }),
+    Schema.makeFilter(
+        ({ by, count = 1, edge, unit = 'pixel' }: typeof Pointer.Type) => {
+            const travel = by?.reduce((maximum, axis) => Number.max(maximum, Math.abs(axis)), 0);
+            return travel === undefined || (travel === 0 && edge === 'up' && unit === 'pixel' && count === 1) || Number.between(Math.round(travel), { minimum: 1, maximum: MAX_COORDINATE - 1 });
+        },
+        { expected: 'by of 1 or more, within 32 bits, or all zeros to lift one pixel scroll' },
+    ),
+    Schema.makeFilter(({ path = [], by }: typeof Pointer.Type) => path.length === 0 || by === undefined, { expected: 'path without by' }),
+    Schema.makeFilter(({ pointer, path = [], by }: typeof Pointer.Type) => (isPen(pointer) ? by === undefined && path.every(isPen) : !path.some(isPen)), { expected: 'pen data on every point without by' }),
+    ...pacingChecks,
+] as const;
 
 const Route = Schema.TaggedUnion({ source: { member: Schema.String, approximated: Schema.Array(Schema.String) }, accessibility: {}, ...Struct.Record(['window', 'focused'], { number: InterfaceElement.WindowNumber }) });
 const RouteKind = Schema.Literals(Struct.keys(Route.cases));
@@ -79,7 +108,7 @@ const Step = Schema.Union([
             expected: 'multi-character text without hold, edge, command, or control',
         }),
     ),
-    pointerInput(Schema.Union([InterfaceQuery.Target, Sample])).mapFields((fields) => ({ _tag: Schema.tag('pointer'), ...fields, windows: InterfaceElement.WindowNumber.pipe(Schema.Array, Schema.optionalKey), from }), { unsafePreserveChecks: true }),
+    Pointer.mapFields((fields) => ({ _tag: Schema.tag('pointer'), ...fields, windows: InterfaceElement.WindowNumber.pipe(Schema.Array, Schema.optionalKey), from })).check(...pointerChecks),
     Schema.TaggedStruct('press', { at: InterfaceQuery.Target, action: Schema.optionalKey(Schema.String), to: Schema.optionalKey(Schema.Union([InterfaceElement.Scalar, Copied])), range: Schema.optionalKey(Schema.Union([InterfaceElement.TextRange, Schema.String])), from }).check(
         Schema.makeFilter(({ to, range }) => range === undefined || to === undefined || Predicate.isString(to), { expected: 'to as text beside range' }),
     ),
@@ -134,7 +163,7 @@ class Action extends Schema.Opaque<Action>()(
         batch: Schema.optionalKey(Schema.Literals(['sequential', 'independent'])),
     }),
 ) {
-    static readonly PointerInput = pointerInput(Sample);
+    static readonly PointerInput = pointerInput(Sample).check(...pointerChecks);
     static readonly LogEntry = LogEntry;
     static readonly Pasteboard = Pasteboard;
     static readonly Copied = Copied;
@@ -174,9 +203,9 @@ class Action extends Schema.Opaque<Action>()(
 
 const isCharacter = Schema.is(Shortcut.Character);
 const isCommanding = Schema.is(Shortcut.Modifier.pick(['command', 'control']));
-const isPen = Schema.is(Schema.Union(Pen));
 const isPhysical = Schema.is(Shortcut.PhysicalKeyCode);
-const isSample = Schema.is(Sample);
+const isSample = Schema.is(PointSample);
+const isPen = (sample: unknown) => isSample(sample) && Struct.keys(sample).some((key) => key !== 'at');
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -1,3 +1,4 @@
+internal import Algorithms
 public import AppKit
 internal import DequeModule
 public import Desktop
@@ -12,8 +13,7 @@ public import SwiftUI
     var anchor: PanelAnchorWatch?
     var input: PanelInput?
     var pin: NotchSurfacePin?
-    var lane: Overlay.Hold?
-    var isHiding = false
+    var reservation: Overlay.Hold?
     var dismissed: (@MainActor (DismissReason) -> Void)?
     var afterward: Deque<@MainActor () -> Void> = []
 
@@ -25,13 +25,7 @@ public import SwiftUI
 
     func releasePin() { pin.take()?.invalidate() }
 
-    func holdLane(_ isHeld: Bool, in overlays: OverlayController) {
-        switch (isHeld, lane == nil) {
-        case (true, true): lane = overlays.reserve(.notch, priority: .max)
-        case (false, _): lane = nil
-        case (true, false): ()
-        }
-    }
+    func reserveQueue(_ isHeld: Bool, in overlays: OverlayController) { reservation = isHeld ? reservation.take() ?? overlays.reserve(.notch, priority: .max) : nil }
 
     func finish(_ reason: DismissReason) {
         dismissed.take()?(reason)
@@ -40,19 +34,67 @@ public import SwiftUI
 }
 
 @MainActor @Observable public final class SurfacePanel<Content: View> {
-    private enum Phase: Equatable {
+    private enum Phase {
         case hidden
         case presented(Showing)
         case leaving(Showing, DismissReason)
+        case hiding(Showing, DismissReason, pending: (opening: Opening, request: UInt)?)
+    }
 
-        var showing: Showing? {
-            switch self {
-            case .hidden: nil
-            case .presented(let showing), .leaving(let showing, _): showing
-            }
+    private var presentation: (showing: Showing?, active: Showing?, leaving: Showing?, pending: (opening: Opening, request: UInt)?, isClosing: Bool) {
+        switch phase {
+        case .hidden: (nil, nil, nil, nil, false)
+        case .presented(let owner): (owner, owner, nil, nil, false)
+        case .leaving(let owner, _): (owner, nil, owner, nil, true)
+        case .hiding(let owner, _, let pending): (owner, nil, nil, pending, true)
         }
+    }
 
-        func presents(_ showing: Showing?) -> Bool { showing.map { self == .presented($0) } ?? false }
+    private enum Event {
+        case presentation(Bool)
+        case pin(Bool)
+        case profile(PanelProfile)
+        case theme, screen
+        case retiring(DismissReason)
+        case failedOpening(Opening?)
+        case notch(NotchBehavior?)
+        case focus(FocusInputEvent?)
+        case keyboard
+        case scroll(WheelEvent?, CGPoint)
+    }
+
+    private func handle(_ event: Event) {
+        switch (phase, event) {
+        case (.presented, .presentation(false)), (.hiding(_, _, .some), .presentation(false)): dismiss()
+        case (.hidden, .presentation(true)), (.leaving, .presentation(true)), (.hiding(_, _, nil), .presentation(true)): show()
+        case (_, .pin(let value)) where value != box.isPinned:
+            box.isPinned = value
+            reconfigure(refitting: true)
+            didChangePin?(value)
+            onPinChanged?(value)
+        case (_, .profile(let updated)) where updated != profile:
+            let previous = exchange(&box.profile, with: updated)
+            let layout = previous.constrainToVisibleFrame != updated.constrainToVisibleFrame || previous.sizing != updated.sizing
+            let notch = previous.ignoresMouseEvents != updated.ignoresMouseEvents || previous.notchPresentation != updated.notchPresentation
+            reconfigure(refitting: layout || box.notch != nil && notch)
+        case (_, .theme) where host.offscreen != nil, (.presented, .screen) where box.notch == nil: refit()
+        case (_, .retiring(.closed)): release()
+        case (_, .failedOpening(.some)) where !isPresented && presentation.pending == nil: onPresentationChanged?(false)
+        case (_, .notch(let next)) where box.notch != nil && box.notch !== next: stopNotch()
+        case (.presented, .focus(let input?)) where input.modality == .pointer && mount?.window.isKeyWindow == true:
+            let window = mount?.window
+            switch window?.firstResponder {
+            case let responder? where responder !== window && !(responder is any NSTextInputClient): window?.makeFirstResponder(nil)
+            default: return
+            }
+        case (_, .keyboard) where profile.keyFocus != .never && profile.installsEditMenu:
+            let app = NSApplication.shared
+            let menu = app.mainMenu ?? NSMenu()
+            menu.installEditMenu()
+            app.assign(menu, to: \.mainMenu)
+        case (.presented, .scroll(let event?, let point)): foldingNotch?.scroll(event, at: point)
+        default: return
+        }
     }
 
     private struct Source {
@@ -71,14 +113,14 @@ public import SwiftUI
         var fitsContent: Bool {
             switch target {
             case .placement(.notch): false
-            default: explicitSize == nil
+            case .placement, .view, .control: explicitSize == nil
             }
         }
 
         var standing: Self? {
             switch target {
             case .control(let control, _): Self(target: .control(control, anchor: nil))
-            default: nil
+            case .placement, .view: nil
             }
         }
     }
@@ -111,7 +153,7 @@ public import SwiftUI
     @ObservationIgnored var ignoresOutsideClick: (@MainActor (NSEvent) -> Bool)?
     @ObservationIgnored weak var focusOwner: NSWindow?
 
-    let sleepGate: SurfaceSleepGate
+    let activityMonitor: RenderActivityMonitor
     private let box: PanelContentBox<Content>
     private let host: PanelHost
     private let animator = SurfaceTransitionAnimator()
@@ -121,14 +163,14 @@ public import SwiftUI
     @ObservationIgnored private var fitting: PanelPlacementResolver.Fitting?
     @ObservationIgnored private var resize: Reference<CGRect>?
     @ObservationIgnored private var request: UInt = 0
-    @ObservationIgnored private var pending: (opening: Opening, request: UInt)?
     @ObservationIgnored private var hitRegion: (@MainActor (CGPoint, CGRect) -> Bool)?
 
     public init(
         profile: PanelProfile = .popover, theme: Theme = .system, transitionConfiguration: SurfaceTransitionConfiguration? = nil, notchBehavior: NotchBehavior? = nil,
         overlays: OverlayController? = nil, host: PanelHost = .live, @ContentBuilder content: () -> Content? = { Content?.none }
     ) {
-        sleepGate = SurfaceSleepGate(initialState: SurfaceSleepState(staysAboveLockScreen: profile.staysAboveLockScreen, isWindowOccluded: true, requestedThrottleHz: profile.renderThrottleHz))
+        activityMonitor = RenderActivityMonitor(
+            initialState: RenderActivityState(staysAboveLockScreen: profile.staysAboveLockScreen, isWindowOccluded: true, requestedThrottleHz: profile.renderThrottleHz))
         self.notchBehavior = notchBehavior
         self.overlays = overlays ?? OverlayController(host: host)
         self.host = host
@@ -139,20 +181,25 @@ public import SwiftUI
     isolated deinit {
         animator.cancel()
         stopNotch()
-        switch phase {
-        case .presented(let showing), .leaving(let showing, _):
+        func retire(_ showing: Showing) {
             showing.detach()
             mount?.dismissSheet()
             showing.returning.perform(from: mount?.window, reason: .programmatic, activate: host.returnActivation)
             host.dismiss(mount?.window)
-        case .hidden: ()
+        }
+        let finish: (() -> Void)?
+        switch phase {
+        case .hidden: finish = nil
+        case .presented(let showing):
+            retire(showing)
+            finish = nil
+        case .leaving(let showing, let reason), .hiding(let showing, let reason, _):
+            retire(showing)
+            finish = { showing.finish(reason) }
         }
         mount?.retire()
-        sleepGate.stopMonitoring()
-        switch phase {
-        case .leaving(let showing, let reason): showing.finish(reason)
-        case .hidden, .presented: ()
-        }
+        activityMonitor.stopMonitoring()
+        finish?()
     }
 
     // --- [CONFIGURATION]
@@ -167,51 +214,28 @@ public import SwiftUI
         get { box.theme }
         set {
             box.theme = newValue
-            switch host.offscreen {
-            case .some: refit()
-            case nil: ()
-            }
+            handle(.theme)
         }
     }
 
     public var onMonitoringFailure: (@MainActor (DesktopError) -> Void)? {
-        get { sleepGate.onFailure }
-        set { sleepGate.onFailure = newValue }
+        get { activityMonitor.onFailure }
+        set { activityMonitor.onFailure = newValue }
     }
 
     public var isPresented: Bool {
-        get { phase.presents(phase.showing) }
-        set {
-            switch (newValue, isPresented || pending != nil) {
-            case (true, false): show()
-            case (false, true): dismiss()
-            case (true, true), (false, false): ()
-            }
-        }
+        get { presentation.active != nil }
+        set { handle(.presentation(newValue)) }
     }
 
     public var isPinned: Bool {
         get { box.isPinned }
-        set {
-            switch newValue {
-            case box.isPinned: ()
-            default:
-                box.isPinned = newValue
-                reconfigure()
-                didChangePin?(newValue)
-                onPinChanged?(newValue)
-            }
-        }
+        set { handle(.pin(newValue)) }
     }
 
     var inheritedScope: WindowScope? {
         get { box.scope }
-        set {
-            switch newValue {
-            case _ where box.scope === newValue: ()
-            default: box.scope = newValue
-            }
-        }
+        set { box.scope = newValue }
     }
 
     private var activeProfile: PanelProfile { isPinned ? profile.pinned : profile }
@@ -235,15 +259,16 @@ public import SwiftUI
         return animation
     }
 
-    public func applyProfile(_ updated: PanelProfile) {
-        switch profile {
-        case updated: ()
-        case let previous:
-            let layout = previous.constrainToVisibleFrame != updated.constrainToVisibleFrame || previous.sizing != updated.sizing
-            let notch = previous.ignoresMouseEvents != updated.ignoresMouseEvents || previous.notchPresentation != updated.notchPresentation
-            box.profile = updated
-            reconfigure(refitting: layout || box.notch != nil && notch)
-        }
+    public func applyProfile(_ updated: PanelProfile) { handle(.profile(updated)) }
+
+    private func reconfigure(refitting: Bool) {
+        activityMonitor.follow(profile)
+        configure()
+        yieldKeyboard(when: profile.keyFocus == .never)
+        let mounted = presentation.active
+        let fitting = mounted.flatMap { _ in refitting ? source : nil }
+        let changed = fitting.flatMap { candidate(for: $0) }.flatMap(accept)
+        attachInput(to: changed == nil ? mounted : presentation.active)
     }
 
     public func installDragOverlay(
@@ -259,42 +284,22 @@ public import SwiftUI
         }
     }
 
-    private func reconfigure(refitting: Bool = true) {
-        sleepGate.follow(profile)
-        configure()
-        switch mount?.window {
-        case let window? where profile.keyFocus == .never && window.isKeyWindow: yieldKeyboard(of: window)
-        default: ()
-        }
-        switch phase {
-        case .presented(let showing):
-            switch source {
-            case .some where refitting: refit()
-            case .some, nil: ()
-            }
-            attachInput(to: showing)
-        case .hidden, .leaving: ()
-        }
-    }
-
     private func configure() { mount?.configure(for: activeProfile, ignoringPointer: ignoresPointer) }
 
-    private func yieldKeyboard(of window: NSWindow) {
-        let next = NSApp.isActive ? NSApp.orderedWindows.first { $0 !== window && $0.isVisible && $0.canBecomeKey } : nil
-        phase.showing?.releasePin()
-        switch next {
-        case let next?: next.makeKey()
-        case nil: NSApp.deactivate()
+    private func yieldKeyboard(when requested: Bool = true) {
+        switch mount?.window {
+        case let window? where requested && window.isKeyWindow:
+            let next = NSApp.isActive ? NSApp.orderedWindows.first { $0 !== window && $0.isVisible && $0.canBecomeKey } : nil
+            presentation.showing?.releasePin()
+            next?.makeKey() ?? NSApp.deactivate()
+        case .some, nil: return
         }
     }
 
     // --- [PLACEMENT]
 
-    public func prepare(at placement: PanelPlacement, size: CGSize? = nil, referenceScreen: NSScreen? = nil, cascade: CGFloat = 0) {
-        switch resolved(placement, size: size, referenceScreen: referenceScreen, cascade: cascade).flatMap({ candidate(for: $0) }) {
-        case let candidate?: accept(candidate)
-        case nil: ()
-        }
+    @discardableResult public func prepare(at placement: PanelPlacement, size: CGSize? = nil, referenceScreen: NSScreen? = nil, cascade: CGFloat = 0) -> CGRect? {
+        resolved(placement, size: size, referenceScreen: referenceScreen, cascade: cascade).flatMap { candidate(for: $0) }.flatMap(accept)
     }
 
     func prepare(below control: @escaping @MainActor () -> NSControl?) {
@@ -311,17 +316,14 @@ public import SwiftUI
             case .presented(showing) where request == current:
                 box.shown = next
                 return true
-            case .hidden, .presented, .leaving: return false
+            case .hidden, .presented, .leaving, .hiding: return false
             }
         default: return show(at: placement, content: content)
         }
     }
 
-    public func updateFrame(at placement: PanelPlacement, size: CGSize? = nil, referenceScreen: NSScreen? = nil, cascade: CGFloat = 0) {
-        switch frame {
-        case .some: prepare(at: placement, size: size, referenceScreen: referenceScreen, cascade: cascade)
-        case nil: ()
-        }
+    @discardableResult public func updateFrame(at placement: PanelPlacement, size: CGSize? = nil, referenceScreen: NSScreen? = nil, cascade: CGFloat = 0) -> CGRect? {
+        frame.flatMap { _ in prepare(at: placement, size: size, referenceScreen: referenceScreen, cascade: cascade) }
     }
 
     public func order(_ place: NSWindow.OrderingMode, relativeTo otherWindowNumber: Int) { mount?.window.order(place, relativeTo: otherWindowNumber) }
@@ -393,19 +395,23 @@ public import SwiftUI
             }
         default: return nil
         }
-        switch (request, phase) {
-        case (current, .presented(let showing)) where previous !== box.notch && mount != nil:
-            box.notch?.startMonitoring(pointer: .owner)
-            attachInput(to: showing)
-        case (current, .presented(let showing)) where showing.input != nil: followAnchor(of: showing)
-        default: ()
-        }
+        let attach: (@MainActor () -> Void)? =
+            switch (request, presentation.active) {
+            case (current, let showing?) where previous !== box.notch && mount != nil:
+                {
+                    self.box.notch?.startMonitoring(pointer: .owner)
+                    self.attachInput(to: showing)
+                }
+            case (current, let showing?) where showing.input != nil: { self.followAnchor(of: showing) }
+            case (_, _): nil
+            }
+        attach?()
         return frame.flatMap { current == request && $0.isFiniteNonEmpty ? $0 : nil }
     }
 
     private func followAnchor(of showing: Showing) {
         showing.anchor = (isPinned ? nil : source?.anchor).map { view in
-            let panel = { @MainActor [weak self, weak showing, weak view] in self?.phase.presents(showing) == true && self?.source?.anchor === view ? self : nil }
+            let panel = { @MainActor [weak self, weak showing, weak view] in self?.source?.anchor === view ? self?.presenting(showing) : nil }
             return PanelAnchorWatch(view, retaining: showing.anchor) {
                 panel()?.refit()
             } closed: {
@@ -422,10 +428,7 @@ public import SwiftUI
     }
 
     private func measure(within room: CGSize?) {
-        switch room {
-        case box.availableSize: ()
-        default: box.availableSize = room
-        }
+        box.availableSize = room
         let ideal = source?.fitsContent == true ? mount?.idealSize : nil
         let isWhole = !profile.sizing.keepsTallestHeight && ideal.map { $0 == $0.capped(to: room) } == true
         switch ideal {
@@ -433,35 +436,29 @@ public import SwiftUI
             fit.follow(ideal, within: room ?? (mount?.window.screen ?? .main)?.frame.size, at: .seconds(host.uptime()), sizing: profile.sizing, currentHeight: isPresented ? frame?.height : 0)
         case .some, nil: fit = FittedSize()
         }
-        switch isWhole {
-        case box.isWhole: ()
-        default: box.isWhole = isWhole
-        }
+        box.isWhole = isWhole
     }
 
-    private func fitContent() {
+    @discardableResult private func fitContent() -> CGRect? {
         switch (source?.fitsContent, fitting, phase) {
         case (true?, let fitting?, .presented), (true?, let fitting?, .hidden):
             let previous = fit.value
             let size = size(within: fitting.availableSize)
-            switch fit.value {
-            case previous: ()
-            case .some, nil:
-                let detached = isPinned ? frame.map { PanelPlacementResolver.detached($0, availableSize: fitting.availableSize, offscreen: host.offscreen) } : nil
-                applyFrame((detached ?? fitting).frame(size))
-            }
-        case (_, _, _): ()
+            let detached = isPinned ? frame.map { PanelPlacementResolver.detached($0, availableSize: fitting.availableSize, offscreen: host.offscreen) } : nil
+            return previous == fit.value ? nil : applyFrame((detached ?? fitting).frame(size))
+        case (_, _, _): return nil
         }
     }
 
-    private func applyFrame(_ frame: CGRect) {
+    @discardableResult private func applyFrame(_ frame: CGRect) -> CGRect? {
+        defer { admitPointer() }
         switch mount?.window {
-        case _ where !frame.isFiniteNonEmpty: ()
+        case _ where !frame.isFiniteNonEmpty: return nil
         case let window? where (resize?.value ?? window.frame) != frame: move(window, to: frame)
-        case .some: ()
+        case .some: return frame
         case nil: offscreenFrame = frame
         }
-        admitPointer()
+        return frame
     }
 
     private func move(_ window: SurfacePanelWindow, to frame: CGRect) {
@@ -474,10 +471,7 @@ public import SwiftUI
             NSAnimationContext.animate(animation) {
                 window.animator().setFrame(frame, display: false)
             } completion: { [weak self] in
-                switch self?.resize {
-                case let active? where active === next: self?.resize = nil
-                case .some, nil: ()
-                }
+                self?.resize = self?.resize.flatMap { $0 === next ? nil : $0 }
             }
         case nil where resize != nil:
             resize = nil
@@ -510,20 +504,17 @@ public import SwiftUI
     private func show(_ opening: Opening, for current: UInt) -> Bool {
         let proposal = current == request ? candidate(for: opening.source, pressedAt: opening.point) : nil
         switch (request, proposal, phase) {
-        case (current, .some, .leaving(let showing, _)) where showing.isHiding:
-            pending = (opening, current)
+        case (current, .some, .hiding(let showing, let reason, _)):
+            phase = .hiding(showing, reason, pending: (opening, current))
             return true
         case (current, let candidate?, _):
-            switch opening.content {
-            case let content?: box.shown = content
-            case nil: ()
-            }
+            box.shown = opening.content ?? box.shown
             let fitted = current == request ? accept(candidate) : nil
             switch (fitted, phase) {
             case (.some, .presented): return true
             case (.some, .hidden): begin(Showing(), input: opening.input)
             case (.some, .leaving(let showing, _)): begin(Showing(returning: showing.returning), input: opening.input)
-            case (nil, _): return false
+            case (nil, _), (_, .hiding): return false
             }
             return current == request && isPresented
         default: return false
@@ -534,12 +525,12 @@ public import SwiftUI
         request &+= 1
         let current = request
         switch phase {
-        case .leaving(let showing, let reason) where !showing.isHiding && (reason == .closed || showing.dismissed != nil || !showing.afterward.isEmpty):
+        case .leaving(let showing, let reason) where reason == .closed || showing.dismissed != nil || !showing.afterward.isEmpty:
             animator.cancel()
             finish(showing, reason: reason)
-        case .hidden, .presented, .leaving: ()
+            return current
+        default: return current
         }
-        return current
     }
 
     private func begin(_ showing: Showing, input: FocusInputEvent?) {
@@ -552,46 +543,23 @@ public import SwiftUI
         var presented = activeProfile
         presented.keyFocus = profile.keyFocus == .whenNeeded && keyboard ? .whenShown : profile.keyFocus
         let animation = transition
-        func whilePresented(_ perform: () -> Void) {
-            switch phase {
-            case .presented(showing) where mount?.window === window: perform()
-            case .hidden, .presented, .leaving: ()
-            }
-        }
-        switch input {
-        case let input?: mount?.input.record(input)
-        case nil: ()
-        }
-        switch window {
-        case let window?:
-            configure()
-            whilePresented { host.bindSpace(window) }
-            whilePresented { box.notch?.startMonitoring(pointer: .owner) }
-            whilePresented { takeKeyboard(for: showing, from: window) }
-        case nil: ()
-        }
-        whilePresented { activateApplication(for: showing) }
-        whilePresented { attachInput(to: showing) }
-        whilePresented { showing.holdLane(foldingNotch?.stage == .open, in: overlays) }
-        whilePresented { animator.stage(window, for: animation) }
-        whilePresented { host.present(window, presented) }
-        whilePresented { mount?.observer.synchronize() }
-        whilePresented { observeActivity() }
-        whilePresented { onPresentationChanged?(true) }
-        whilePresented { animateOpening(of: showing, with: animation) }
-        switch (window, window?.firstResponder) {
-        case (let window?, let responder?) where input != nil && !keyboard && phase == .presented(showing) && window.isKeyWindow && responder !== window && !(responder is any NSTextInputClient):
-            window.makeFirstResponder(nil)
-        case (_, _): ()
-        }
+        func current() -> SurfacePanel? { mount?.window === window ? presenting(showing) : nil }
+        mount?.input.record(input)
+        let binding: [@MainActor () -> Void] =
+            window.map { window in [{ self.configure() }, { self.host.bindSpace(window) }, { self.box.notch?.startMonitoring(pointer: .owner) }, { self.takeKeyboard(for: showing, from: window) }] }
+            ?? []
+        let opening: [@MainActor () -> Void] = [
+            { self.activateApplication(for: showing) }, { self.attachInput(to: showing) }, { showing.reserveQueue(self.foldingNotch?.stage == .open, in: self.overlays) },
+            { self.animator.stage(window, for: animation) }, { self.host.present(window, presented) }, { self.mount?.observer.synchronize() }, { self.observeActivity() },
+            { self.onPresentationChanged?(true) }, { self.animateOpening(of: showing, with: animation) }
+        ]
+        (binding + opening).lazy.prefix { _ in current() != nil }.forEach { $0() }
+        current()?.handle(.focus(input))
     }
 
     private func takeKeyboard(for showing: Showing, from window: SurfacePanelWindow) {
         let owner = (focusOwner ?? NSApp?.keyWindow).flatMap { $0 !== window && $0.isKeyWindow ? $0 : nil }
-        switch profile {
-        case let profile where profile.keyFocus != .never && profile.installsEditMenu: NSApplication.shared.installEditMenu()
-        default: ()
-        }
+        handle(.keyboard)
         showing.returning.capture(profile.keyFocus == .never ? nil : owner)
     }
 
@@ -601,35 +569,27 @@ public import SwiftUI
     }
 
     private func animateOpening(of showing: Showing, with transition: SurfaceTransitionConfiguration) {
-        animator.animate(window: mount?.window, phase: .opening, configuration: transition, activity: sleepGate.activity) { [weak self] in
-            switch self?.phase {
-            case .presented(showing)?: self?.onPresented?()
-            case .some, nil: ()
-            }
-        }
+        animator.animate(window: mount?.window, phase: .opening, configuration: transition, activity: activityMonitor.activity) { [weak self] in self?.presenting(showing)?.onPresented?() }
     }
 
-    private func observeActivity() {
+    @discardableResult private func observeActivity() -> WindowObserver? {
         switch mount {
         case let mount?:
             mount.window.refreshShadow()
-            sleepGate.attach(to: mount.observer, onActivity: animator.updateActivity)
-            sleepGate.startMonitoring()
-        case nil: ()
+            activityMonitor.attach(to: mount.observer, onActivity: animator.updateActivity)
+            activityMonitor.startMonitoring()
+            return mount.observer
+        case nil: return nil
         }
     }
 
     private func controls(for showing: Showing) -> PanelControls {
-        let presented = { @MainActor [weak self, weak showing] in self?.phase.presents(showing) == true ? self : nil }
+        let presented = { @MainActor [weak self, weak showing] in self?.presenting(showing) }
         return PanelControls(
             presentation: Binding(get: { presented() != nil }, set: { presented()?.isPresented = $0 }), pin: Binding(get: { presented()?.isPinned == true }, set: { presented()?.isPinned = $0 }),
             dismissal: DismissPanelAction { [weak showing] next in
-                switch (presented(), next) {
-                case (let panel?, let next?): panel.dismiss(then: next)
-                case (let panel?, nil): panel.dismiss()
-                case (nil, let next?): showing?.afterward.append(next)
-                case (nil, nil): ()
-                }
+                showing?.afterward.append(contentsOf: [next].compacted())
+                presented()?.dismiss()
             })
     }
 
@@ -637,22 +597,21 @@ public import SwiftUI
 
     public func dismiss(reason: DismissReason = .programmatic, animated: Bool = true) {
         request &+= 1
-        let cancelled = pending.take()
         switch phase {
         case .presented(let showing): leave(showing, reason: reason, animated: animated)
-        case .leaving(let showing, let original) where !showing.isHiding && (reason == .closed || !animated):
+        case .leaving(let showing, let original) where reason == .closed || !animated:
             animator.cancel()
             finish(showing, reason: original, interruptedBy: reason)
-        case .hidden, .leaving: release(for: reason)
-        }
-        switch cancelled {
-        case .some where !isPresented && pending == nil: onPresentationChanged?(false)
-        case .some, nil: ()
+        case .hiding(let showing, let original, let pending):
+            phase = .hiding(showing, original, pending: nil)
+            handle(.retiring(reason))
+            handle(.failedOpening(pending?.opening))
+        case .hidden, .leaving: handle(.retiring(reason))
         }
     }
 
     public func dismiss(then next: @escaping @MainActor () -> Void) {
-        switch phase.showing {
+        switch presentation.showing {
         case nil: next()
         case let showing?:
             showing.afterward.append(next)
@@ -670,55 +629,45 @@ public import SwiftUI
         showing.detach()
         switch (resize, mount?.window) {
         case (let resize?, let window?): move(window, to: resize.value)
-        default: ()
+        case (_, _): resize = nil
         }
         stopNotch()
-        switch phase {
-        case .leaving(showing, reason): onPresentationChanged?(false)
-        case .hidden, .presented, .leaving: return
-        }
-        unpinned.lazy.prefix { _ in self.phase == .leaving(showing, reason) }.forEach { $0?(false) }
-        switch phase {
-        case .leaving(showing, reason):
-            animator.animate(window: mount?.window, phase: .closing, configuration: animated ? transition : .instant, activity: sleepGate.activity) { [weak self] in
-                self?.finish(showing, reason: reason)
-            }
-        case .hidden, .presented, .leaving: ()
+        ([onPresentationChanged] + unpinned).lazy.prefix { _ in self.presentation.leaving === showing }.forEach { $0?(false) }
+        let closing = presentation.leaving === showing ? animator : nil
+        closing?.animate(window: mount?.window, phase: .closing, configuration: animated ? transition : .instant, activity: activityMonitor.activity) { [weak self] in
+            self?.finish(showing, reason: reason)
         }
     }
 
-    private func finish(_ showing: Showing, reason: DismissReason, interruptedBy interruption: DismissReason? = nil) {
+    @discardableResult private func finish(_ showing: Showing, reason: DismissReason, interruptedBy interruption: DismissReason? = nil) -> Bool {
         switch phase {
-        case .leaving(showing, _) where !showing.isHiding:
+        case .leaving(showing, _):
             let retiring = mount
-            showing.isHiding = true
+            phase = .hiding(showing, reason, pending: nil)
             box.shown = nil
-            sleepGate.stopMonitoring()
-            sleepGate.setOccluded(true)
+            activityMonitor.stopMonitoring()
+            activityMonitor.setOccluded(true)
             retiring?.dismissSheet()
-            release(for: interruption == .closed ? .closed : reason)
+            handle(.retiring(interruption == .closed ? .closed : reason))
             showing.returning.perform(from: retiring?.window, reason: reason, activate: host.returnActivation)
             host.dismiss(retiring?.window)
             showing.finish(reason)
+            let pending = presentation.pending
             phase = .hidden
-            let reopened = pending.take().map { show($0.opening, for: $0.request) }
-            let changed = reopened == false && !isPresented && pending == nil ? onPresentationChanged : nil
-            changed?(false)
-        case .hidden, .presented, .leaving: ()
+            let failed = pending.flatMap { show($0.opening, for: $0.request) ? nil : $0.opening }
+            handle(.failedOpening(failed))
+            return true
+        case .hidden, .presented, .leaving, .hiding: return false
         }
     }
 
-    private func release(for reason: DismissReason) {
-        switch reason {
-        case .closed:
-            let retiring = mount.take()
-            fitting = nil
-            source = source?.standing
-            (fit, offscreenFrame, resize, box.corners, box.availableSize) = (FittedSize(), nil, nil, nil, nil)
-            carry(nil)
-            retiring?.retire()
-        default: ()
-        }
+    private func release() {
+        let retiring = mount.take()
+        fitting = nil
+        source = source?.standing
+        (fit, offscreenFrame, resize, box.corners, box.availableSize) = (FittedSize(), nil, nil, nil, nil)
+        carry(nil)
+        retiring?.retire()
     }
 
     // --- [WINDOW]
@@ -730,10 +679,11 @@ public import SwiftUI
             mount == nil && current == request ? PanelMount(window, box: box, root: rootView) { [weak self] point, bounds in self?.allowsPointer(at: point, in: bounds) ?? false } : nil
         }
         switch (mount, created) {
-        case (nil, let next?) where current == request: attach(next)
-        default: ()
+        case (nil, let next?) where current == request:
+            attach(next)
+            return mount
+        case (let existing, _): return existing
         }
-        return mount
     }
 
     private func attach(_ next: PanelMount<Content>) {
@@ -741,7 +691,7 @@ public import SwiftUI
         let window = next.window
         let panel = { @MainActor [weak self, weak next] in next != nil && self?.mount === next ? self : nil }
         window.onClickOutsideTextInput = { panel()?.onClickOutsideTextInput?() }
-        window.inheritActivation = { application in panel()?.phase.showing?.returning.inherit(application) }
+        window.inheritActivation = { application in panel()?.presentation.showing?.returning.inherit(application) }
         window.acceptsPress = { event in panel()?.foldingNotch?.acceptsPress(event) ?? true }
         window.onEscapeKey = { panel()?.handleEscape() ?? false }
         window.onLayout = { panel()?.fitContent() }
@@ -750,21 +700,16 @@ public import SwiftUI
     }
 
     private func rootView(observing observer: WindowObserver) -> PanelRootView<Content> {
-        let current = { @MainActor [weak self, weak observer] () -> PanelMount<Content>? in self?.mount.flatMap { $0.observer === observer ? $0 : nil } }
+        let current = { @MainActor [weak self, weak observer] in observer.flatMap { self?.mount?.observer === $0 ? self : nil } }
         return PanelRootView(
-            box: box, overlays: overlays, sleepGate: sleepGate, windowObserver: observer, onChromeChange: { chrome, isNative in current()?.apply(chrome, isNative: isNative) },
-            onLayoutChange: { [weak self] in
-                switch current() {
-                case .some: self?.refit()
-                case nil: ()
-                }
-            }, onEditingRegionChange: { region in current()?.window.editingRegion = region })
+            box: box, overlays: overlays, activityMonitor: activityMonitor, windowObserver: observer, onChromeChange: { chrome, isNative in current()?.mount?.apply(chrome, isNative: isNative) },
+            onLayoutChange: { current()?.refit() }, onEditingRegionChange: { region in current()?.mount?.window.editingRegion = region })
     }
 
     private func handleEscape() -> Bool {
         switch (mount?.window, phase) {
         case (let window?, .presented(let showing)):
-            overlays.handlesEscape(in: window) || phase != .presented(showing) || mount?.window !== window || (profile.dismissal.dismissOnEscape && requestInteractiveDismiss(.escape))
+            overlays.handlesEscape(in: window) || presentation.active !== showing || mount?.window !== window || (profile.dismissal.dismissOnEscape && requestInteractiveDismiss(.escape))
                 || profile.dismissal.consumesUnhandledEscape
         case (_, _): false
         }
@@ -772,10 +717,12 @@ public import SwiftUI
 
     // --- [OBSERVATION]
 
-    private func attachInput(to showing: Showing) {
-        switch mount {
-        case .some where phase == .presented(showing):
-            let current = { @MainActor [weak self, weak showing] () -> SurfacePanel? in self?.phase.presents(showing) == true ? self : nil }
+    private func presenting(_ showing: Showing?) -> SurfacePanel? { showing != nil && presentation.active === showing ? self : nil }
+
+    @discardableResult private func attachInput(to candidate: Showing?) -> PanelInput? {
+        switch candidate {
+        case let showing? where mount != nil && presenting(showing) != nil:
+            let current = { @MainActor [weak self, weak showing] in self?.presenting(showing) }
             let motion: NSEvent.EventTypeMask = tracksPointer ? [.mouseMoved, .leftMouseDragged, .leftMouseUp, .rightMouseUp, .otherMouseUp, .scrollWheel] : []
             let clicks: NSEvent.EventTypeMask = activeProfile.dismissal.dismissOnOutsideClick ? [.leftMouseDown, .rightMouseDown, .otherMouseDown] : []
             let input = showing.input ?? PanelInput()
@@ -788,7 +735,8 @@ public import SwiftUI
             }
             followAnchor(of: showing)
             admitPointer()
-        case .some, nil: ()
+            return input
+        case .some, nil: return nil
         }
     }
 
@@ -796,101 +744,69 @@ public import SwiftUI
         switch event.type {
         case .leftMouseDown, .rightMouseDown, .otherMouseDown: dismiss(forClick: event)
         case .leftMouseDragged: admitPointer()
-        case .scrollWheel:
-            switch WheelEvent(event) {
-            case let wheel?: foldingNotch?.scroll(wheel, at: event.screenLocation)
-            case nil: ()
-            }
+        case .scrollWheel: handle(.scroll(WheelEvent(event), event.screenLocation))
         default: followPointer()
         }
     }
 
     private func receive(_ event: WindowEvent) {
-        switch (event, phase) {
-        case (.willClose, _): dismiss(reason: .closed, animated: false)
-        case (.becameKey, .presented(let showing)):
+        switch (event, phase, mount?.window) {
+        case (.willClose, _, _): dismiss(reason: .closed, animated: false)
+        case (.becameKey, .presented(let showing), _):
             showing.input?.keepFocus()
             showing.pin = showing.pin ?? foldingNotch?.acquirePin()
-        case (.resignedKey, .presented(let showing)): checkFocus(of: showing)
-        case (.willMove, .presented) where profile.allowsPinning: isPinned = true
-        case (.didEndSheet, .presented): frameNotch()
-        case (.screenParametersChanged, .presented), (.changedBackingProperties, .presented):
-            switch box.notch {
-            case nil: refit()
-            case .some: ()
-            }
-        case (.activeSpaceChanged, .presented(let showing)), (.changedScreen, .presented(let showing)):
-            switch mount?.window {
-            case let window?:
-                host.bindSpace(window)
-                switch phase {
-                case .presented(showing) where mount?.window === window: admitPointer()
-                case .hidden, .presented, .leaving: ()
-                }
-            case nil: ()
-            }
-        case (_, _): ()
+        case (.resignedKey, .presented(let showing), _): checkFocus(of: showing)
+        case (.willMove, .presented, _) where profile.allowsPinning: isPinned = true
+        case (.didEndSheet, .presented, _): frameNotch()
+        case (.screenParametersChanged, .presented, _), (.changedBackingProperties, .presented, _): handle(.screen)
+        case (.activeSpaceChanged, .presented(let showing), let window?), (.changedScreen, .presented(let showing), let window?):
+            host.bindSpace(window)
+            presenting(showing)?.admitPointer()
+        default: return
         }
     }
 
     private func containsWindow(_ target: NSWindow) -> Bool { mount.map { mount in mount.window.owns(target) || overlays.owns(target, from: mount.window) } ?? false }
 
     private func dismiss(forClick event: NSEvent) {
-        switch event.window {
-        case let target? where containsWindow(target): ()
-        case _ where ignoresOutsideClick?(event) == true: ()
-        case .some, nil: requestInteractiveDismiss(.outsideClick)
-        }
+        let inside = event.window.map(containsWindow) == true
+        requestInteractiveDismiss(inside || ignoresOutsideClick?(event) == true ? nil : .outsideClick)
     }
 
-    private func childResigned(_ window: NSWindow) {
-        switch phase {
-        case .presented(let showing) where window !== mount?.window && containsWindow(window): checkFocus(of: showing)
-        case .hidden, .presented, .leaving: ()
-        }
-    }
+    private func childResigned(_ window: NSWindow) { checkFocus(of: presentation.active.flatMap { window !== mount?.window && containsWindow(window) ? $0 : nil }) }
 
-    private func checkFocus(of showing: Showing) { showing.input?.checkFocus { [weak self, weak showing] in self?.loseFocus(of: showing) } }
+    private func checkFocus(of showing: Showing?) { showing?.input?.checkFocus { [weak self, weak showing] in self?.loseFocus(of: showing) } }
 
-    private func loseFocus(of showing: Showing?) {
+    @discardableResult private func loseFocus(of showing: Showing?) -> Bool {
         switch mount?.window {
-        case let window? where phase.presents(showing) && !window.isKeyWindow && window.attachedSheet == nil && NSApp.keyWindow.map(containsWindow) != true:
+        case let window? where presenting(showing) != nil && !window.isKeyWindow && window.attachedSheet == nil && NSApp.keyWindow.map(containsWindow) != true:
             showing?.releasePin()
-            requestInteractiveDismiss(.resignedKey)
-        case .some, nil: ()
+            return requestInteractiveDismiss(.resignedKey)
+        case .some, nil: return false
         }
     }
 
-    @discardableResult private func requestInteractiveDismiss(_ reason: DismissReason) -> Bool {
-        switch (phase, foldingNotch) {
-        case (.presented, _) where mount?.window.attachedSheet != nil || reason == .resignedKey && !activeProfile.dismissal.dismissOnResignKey: return false
-        case (.presented(let showing), let notch?):
-            let wasExpanded = notch.isExpanded
-            showing.releasePin()
-            notch.close()
-            switch mount?.window {
-            case let window? where window.isKeyWindow: yieldKeyboard(of: window)
-            case .some, nil: ()
+    @discardableResult private func requestInteractiveDismiss(_ cause: DismissReason?) -> Bool {
+        cause.map { reason in
+            switch (phase, foldingNotch) {
+            case (.presented, _) where mount?.window.attachedSheet != nil || reason == .resignedKey && !activeProfile.dismissal.dismissOnResignKey: return false
+            case (.presented(let showing), let notch?):
+                let wasExpanded = notch.isExpanded
+                showing.releasePin()
+                notch.close()
+                yieldKeyboard()
+                return wasExpanded
+            case (.presented, nil):
+                (onInteractiveDismissRequest ?? { self.dismiss(reason: $0) })(reason)
+                return true
+            case (.hidden, _), (.leaving, _), (.hiding, _): return false
             }
-            return wasExpanded
-        case (.presented, nil):
-            switch onInteractiveDismissRequest {
-            case let request?: request(reason)
-            case nil: dismiss(reason: reason)
-            }
-            return true
-        case (.hidden, _), (.leaving, _): return false
-        }
+        } ?? false
     }
 
     // --- [HIT_TESTING]
 
-    private var ignoresPointer: Bool {
-        switch phase {
-        case .leaving: true
-        case .hidden, .presented: profile.ignoresMouseEvents
-        }
-    }
+    private var ignoresPointer: Bool { presentation.isClosing || profile.ignoresMouseEvents }
 
     private var hasRegion: Bool { hitRegion != nil || box.notch != nil || profile.takesClicksOnCardsAlone }
     private var tracksPointer: Bool { !profile.ignoresMouseEvents && hasRegion }
@@ -900,7 +816,7 @@ public import SwiftUI
         hitRegion = predicate
         switch phase {
         case .presented(let showing) where tracksPointer != tracked: attachInput(to: showing)
-        case .presented, .hidden, .leaving: admitPointer()
+        case .presented, .hidden, .leaving, .hiding: admitPointer()
         }
     }
 
@@ -932,39 +848,35 @@ public import SwiftUI
     }
 
     private func admitPointer(at point: CGPoint? = nil) {
-        switch mount {
-        case let mount?:
-            let ignores = ignoresPointer || hasRegion && mount.window.attachedSheet == nil && !mount.admitsPointer(at: point ?? host.pointerLocation?() ?? NSEvent.mouseLocation, where: allowsPointer)
-            mount.window.assign(ignores, to: \.ignoresMouseEvents)
-        case nil: ()
-        }
+        let mounted = mount
+        let ignores =
+            ignoresPointer || hasRegion && mounted?.window.attachedSheet == nil && mounted?.admitsPointer(at: point ?? host.pointerLocation?() ?? NSEvent.mouseLocation, where: allowsPointer) == false
+        mounted?.window.assign(ignores, to: \.ignoresMouseEvents)
     }
 
     // --- [NOTCH]
 
     private var foldingNotch: NotchBehavior? { profile.ignoresMouseEvents || box.notch?.interaction.staysOpen == true ? nil : box.notch }
 
-    private func carry(_ behavior: NotchBehavior?) {
+    @discardableResult private func carry(_ behavior: NotchBehavior?) -> Bool {
         let current = request
-        switch (box.notch, behavior) {
-        case (nil, nil): return
-        case (let held?, let next?) where held === next && held.onChange != nil: return
-        case (let held?, _) where held !== behavior: stopNotch()
-        default: ()
-        }
+        let unchanged = box.notch === behavior && (behavior == nil || behavior?.onChange != nil)
+        handle(.notch(behavior))
         switch (request, behavior) {
+        case _ where unchanged: return true
         case (current, let next?):
             (box.notch, notchBehavior) = (next, next)
             next.onFailure = { [weak self] error in self?.onMonitoringFailure?(error) }
             next.onChange = { [weak self] in self?.frameNotch() }
         case (current, nil): box.notch = nil
-        default: ()
+        case (_, _): return false
         }
+        return true
     }
 
     private func frameNotch() {
         let envelope = box.notch.flatMap { behavior in behavior.envelope.isFiniteNonEmpty ? behavior.envelope : nil }
-        phase.showing?.holdLane(envelope != nil && foldingNotch?.stage == .open, in: overlays)
+        presentation.showing?.reserveQueue(envelope != nil && foldingNotch?.stage == .open, in: overlays)
         switch envelope {
         case let envelope? where mount?.window.attachedSheet == nil:
             measure(within: box.notch?.geometry.screenFrame.size)
@@ -975,8 +887,8 @@ public import SwiftUI
 
     private func stopNotch() {
         box.notch?.onChange = nil
-        phase.showing?.releasePin()
-        phase.showing?.holdLane(false, in: overlays)
+        presentation.showing?.releasePin()
+        presentation.showing?.reserveQueue(false, in: overlays)
         box.notch?.stopMonitoring()
         mount?.receiver?.finishDrag()
     }

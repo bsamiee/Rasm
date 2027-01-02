@@ -13,6 +13,13 @@ public import System
 public enum AccessibilityCall: Sendable {
     case read
     case action
+
+    var priority: TaskPriority {
+        switch self {
+        case .read: Task.currentPriority
+        case .action: .high
+        }
+    }
 }
 
 @MemberwiseInit(.public) public struct AccessibilityStatus: StatusCode {
@@ -20,44 +27,11 @@ public enum AccessibilityCall: Sendable {
 
     @Init(label: "_") public let code: AXError
 
-    public var name: String {
-        switch code {
-        case .success: "kAXErrorSuccess"
-        case .failure: "kAXErrorFailure"
-        case .illegalArgument: "kAXErrorIllegalArgument"
-        case .invalidUIElement: "kAXErrorInvalidUIElement"
-        case .invalidUIElementObserver: "kAXErrorInvalidUIElementObserver"
-        case .cannotComplete: "kAXErrorCannotComplete"
-        case .attributeUnsupported: "kAXErrorAttributeUnsupported"
-        case .actionUnsupported: "kAXErrorActionUnsupported"
-        case .notificationUnsupported: "kAXErrorNotificationUnsupported"
-        case .notImplemented: "kAXErrorNotImplemented"
-        case .notificationAlreadyRegistered: "kAXErrorNotificationAlreadyRegistered"
-        case .notificationNotRegistered: "kAXErrorNotificationNotRegistered"
-        case .apiDisabled: "kAXErrorAPIDisabled"
-        case .noValue: "kAXErrorNoValue"
-        case .parameterizedAttributeUnsupported: "kAXErrorParameterizedAttributeUnsupported"
-        case .notEnoughPrecision: "kAXErrorNotEnoughPrecision"
-        @unknown default: String(code.rawValue)
-        }
-    }
-
-    public var recoverySuggestion: String? {
-        switch code {
-        case .failure: "Keep the values that succeeded. For a failed attribute, check the element’s attribute names and read that field separately."
-        case .invalidUIElement: "Find the element again in its application before reading it."
-        case .apiDisabled: "In System Settings, allow the inspecting app to access the target application."
-        case .attributeUnsupported, .parameterizedAttributeUnsupported: "Choose an attribute advertised by this element."
-        case .actionUnsupported: "Choose an action advertised by this element."
-        case .noValue: "This attribute has no value in the current state."
-        default: nil
-        }
-    }
-
-    public var errorUserInfo: [String: Any] { [NSLocalizedDescriptionKey: name, NSLocalizedRecoverySuggestionErrorKey: recoverySuggestion].compactMapValues(\.self) }
+    public var name: String { code.disposition.name }
+    public var errorUserInfo: [String: Any] { [NSLocalizedDescriptionKey: name] }
 }
 
-@CasePathable @DomainError public enum AccessibilityError: CancellableError, ClassifyingError, Equatable {
+@CasePathable @dynamicMemberLookup @DomainError public enum AccessibilityError: CancellableError, ClassifyingError, Equatable {
     case privacy(PrivacyError)
     case accessibility(AccessibilityStatus)
     case system(Errno)
@@ -76,7 +50,6 @@ public enum AccessibilityCall: Sendable {
     case unresponsive(stall: Duration)
     case circuitOpen(retryAfter: Duration)
     case cancelled
-    indirect case at(file: String, line: UInt, cause: Self)
 
     public init(classifying error: any Error) {
         self =
@@ -106,40 +79,17 @@ public enum AccessibilityCall: Sendable {
             }
     }
 
-    public var cause: Self {
+    public var isAbsent: Bool { traits.absent }
+    public var isUnanswered: Bool { traits.unanswered }
+    public var isUnsupportedWrite: Bool { traits.unsupportedWrite }
+
+    private var traits: (absent: Bool, unanswered: Bool, unsupportedWrite: Bool) {
         switch self {
-        case .at(_, _, let inner): inner.cause
-        default: self
-        }
-    }
-
-    public var isAbsent: Bool {
-        switch cause {
-        case .absent, .null, .missing, .unsupported: true
-        case .accessibility(let status): status.code.isAbsent
-        default: false
-        }
-    }
-
-    public var isUnanswered: Bool {
-        switch cause {
-        case .unanswered, .unansweredMayHaveRun, .unresponsive, .circuitOpen: true
-        default: false
-        }
-    }
-
-    public var isUnsupportedWrite: Bool {
-        switch cause {
-        case .unsupported: true
-        case .accessibility(let status): status.code == .attributeUnsupported || status.code == .parameterizedAttributeUnsupported || status.code == .notImplemented
-        default: false
-        }
-    }
-
-    package func located(file: StaticString, line: UInt) -> Self {
-        switch self {
-        case .at: self
-        default: .at(file: file.description, line: line, cause: self)
+        case .accessibility(let status): (status.code.isAbsent, false, status.code.disposition.unsupportedWrite)
+        case .absent, .missing, .null: (true, false, false)
+        case .unsupported: (true, false, true)
+        case .unanswered, .unansweredMayHaveRun, .unresponsive, .circuitOpen: (false, true, false)
+        case .privacy, .system, .foundation, .malformed, .incomplete, .invalidValue, .notOpen, .noSuchProcess, .cancelled: (false, false, false)
         }
     }
 }
@@ -150,10 +100,27 @@ extension AXError {
     public var isRegistrationAccepted: Bool { self == .success || self == .notificationAlreadyRegistered }
     package var confirmsNotificationRemoval: Bool { self == .success || self == .notificationNotRegistered }
 
-    package var isAbsent: Bool {
+    package var isAbsent: Bool { disposition.absent }
+
+    fileprivate var disposition: (name: String, absent: Bool, unsupportedWrite: Bool) {
         switch self {
-        case .noValue, .attributeUnsupported, .parameterizedAttributeUnsupported, .actionUnsupported, .notImplemented: true
-        default: false
+        case .success: ("kAXErrorSuccess", false, false)
+        case .failure: ("kAXErrorFailure", false, false)
+        case .illegalArgument: ("kAXErrorIllegalArgument", false, false)
+        case .invalidUIElement: ("kAXErrorInvalidUIElement", false, false)
+        case .invalidUIElementObserver: ("kAXErrorInvalidUIElementObserver", false, false)
+        case .cannotComplete: ("kAXErrorCannotComplete", false, false)
+        case .attributeUnsupported: ("kAXErrorAttributeUnsupported", true, true)
+        case .actionUnsupported: ("kAXErrorActionUnsupported", true, false)
+        case .notificationUnsupported: ("kAXErrorNotificationUnsupported", false, false)
+        case .notImplemented: ("kAXErrorNotImplemented", true, true)
+        case .notificationAlreadyRegistered: ("kAXErrorNotificationAlreadyRegistered", false, false)
+        case .notificationNotRegistered: ("kAXErrorNotificationNotRegistered", false, false)
+        case .apiDisabled: ("kAXErrorAPIDisabled", false, false)
+        case .noValue: ("kAXErrorNoValue", true, false)
+        case .parameterizedAttributeUnsupported: ("kAXErrorParameterizedAttributeUnsupported", true, true)
+        case .notEnoughPrecision: ("kAXErrorNotEnoughPrecision", false, false)
+        @unknown default: (String(rawValue), false, false)
         }
     }
 
@@ -178,7 +145,7 @@ extension Result where Failure == AccessibilityError {
     public func available<Thrown: Error>(as convert: (AccessibilityError) -> Thrown = { (error: AccessibilityError) in error }) throws(Thrown) -> Success? {
         switch self {
         case .success(let value): value
-        case .failure(let error) where error.cause == .notOpen || error.isAbsent: nil
+        case .failure(let error) where error == .notOpen || error.isAbsent: nil
         case .failure(let error): throw convert(error)
         }
     }

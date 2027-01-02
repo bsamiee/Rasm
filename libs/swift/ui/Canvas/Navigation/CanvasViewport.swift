@@ -1,5 +1,5 @@
 public import CoreGraphics
-public import Desktop
+internal import Desktop
 public import Interface
 internal import MemberwiseInit
 public import SwiftUI

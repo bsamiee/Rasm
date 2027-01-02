@@ -46,8 +46,9 @@ struct WorkbenchZoneDrop<Item: Sendable>: ViewModifier {
 
     func body(content: Content) -> some View {
         content.contentShape(.rect).dropDestination(for: SplitDropPayload<Item>.self, isEnabled: isEnabled) { payloads, session in
+            let drop = admitted(session)
             preview = nil
-            admitted(session).flatMap { drop in payloads.count == 1 && payloads.first?.id == drop.id ? drop : nil }.map { perform($0.id, $0.edge) }
+            payloads.filter { $0.id == drop?.id && payloads.count == 1 }.forEach { perform($0.id, drop?.edge) }
         }.onDropSessionUpdated { session in
             let next: Drop? =
                 switch session.phase {
@@ -93,7 +94,7 @@ extension Edge {
         }
     }
 
-    static func nearest(to point: CGPoint, in bounds: CGRect, band: CGFloat = WorkbenchMetrics.standard.dropZone.band) -> Self? {
+    static func nearest(to point: CGPoint, in bounds: CGRect, band: CGFloat = WorkbenchMetrics().dropZone.band) -> Self? {
         let x = (point.x - bounds.midX) / bounds.width
         let y = (point.y - bounds.midY) / bounds.height
         let edge: Edge = abs(x) >= abs(y) ? (x < 0 ? .leading : .trailing) : (y < 0 ? .top : .bottom)

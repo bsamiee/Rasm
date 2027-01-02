@@ -10,6 +10,7 @@ public import SwiftUI
 public struct AsyncActionButton<Label: View, Failure: Error>: View {
     private struct Callbacks {
         let action: @MainActor (ProgressManager) async throws(Failure) -> Void
+        let onSuccess: @MainActor () -> Void
         let onFailure: (@MainActor (Failure) -> Void)?
     }
 
@@ -24,18 +25,16 @@ public struct AsyncActionButton<Label: View, Failure: Error>: View {
         @MainActor func launch(for run: ActionRun, owner: ObjectIdentifier) -> @MainActor () -> Bool {
             let report: (@MainActor (Failure) -> Void)? = callbacks.value.onFailure ?? failureHandler?.value
             let lifetime = cancelsOnDisappear ? owner : nil
-            return { [weak run, action = callbacks.value.action, priority, concurrency, isEnabled] in
+            return { [weak run, callbacks = callbacks.value, priority, concurrency, isEnabled] in
                 isEnabled
-                    && run?.start(concurrency, owner: lifetime, action: action) { outcome in
-                        switch outcome {
-                        case .failure(let error)?:
+                    && run?.start(
+                        concurrency, owner: lifetime, action: callbacks.action, onSuccess: callbacks.onSuccess,
+                        onFailure: { error in
                             priority.map { priority in
                                 AccessibilityNotification.Announcement(AttributedString(error.localizedDescription, attributes: AttributeContainer.accessibilitySpeechAnnouncementPriority(priority)))
                             }?.post()
                             report?(error)
-                        case .success?, nil: break
-                        }
-                    } == true
+                        }, onCancel: {}) == true
             }
         }
     }
@@ -62,22 +61,24 @@ public struct AsyncActionButton<Label: View, Failure: Error>: View {
     @State private var indication: (clock: AnyClock<Duration>, start: AnyClock<Duration>.Instant)?
 
     public init(
-        role: ButtonRole? = nil, concurrency: ActionConcurrencyPolicy = .ignoreWhileRunning, run: ActionRun? = nil, cancelsOnDisappear: Bool = false, onFailure: (@MainActor (Failure) -> Void)? = nil,
-        action: @escaping @MainActor (ProgressManager) async throws(Failure) -> Void, @ContentBuilder label: () -> Label
+        role: ButtonRole? = nil, concurrency: ActionConcurrencyPolicy = .ignoreWhileRunning, run: ActionRun? = nil, cancelsOnDisappear: Bool = false, onSuccess: @escaping @MainActor () -> Void = {},
+        onFailure: (@MainActor (Failure) -> Void)? = nil, action: @escaping @MainActor (ProgressManager) async throws(Failure) -> Void, @ContentBuilder label: () -> Label
     ) {
         self.role = role
         self.concurrency = concurrency
         given = run
         self.cancelsOnDisappear = cancelsOnDisappear
-        callbacks = Reference(Callbacks(action: action, onFailure: onFailure))
+        callbacks = Reference(Callbacks(action: action, onSuccess: onSuccess, onFailure: onFailure))
         self.label = label()
     }
 
     public init(
-        role: ButtonRole? = nil, concurrency: ActionConcurrencyPolicy = .ignoreWhileRunning, run: ActionRun? = nil, cancelsOnDisappear: Bool = false, onFailure: (@MainActor (Failure) -> Void)? = nil,
-        action: @escaping @MainActor () async throws(Failure) -> Void, @ContentBuilder label: () -> Label
+        role: ButtonRole? = nil, concurrency: ActionConcurrencyPolicy = .ignoreWhileRunning, run: ActionRun? = nil, cancelsOnDisappear: Bool = false, onSuccess: @escaping @MainActor () -> Void = {},
+        onFailure: (@MainActor (Failure) -> Void)? = nil, action: @escaping @MainActor () async throws(Failure) -> Void, @ContentBuilder label: () -> Label
     ) {
-        self.init(role: role, concurrency: concurrency, run: run, cancelsOnDisappear: cancelsOnDisappear, onFailure: onFailure, action: { _ async throws(Failure) in try await action() }, label: label)
+        self.init(
+            role: role, concurrency: concurrency, run: run, cancelsOnDisappear: cancelsOnDisappear, onSuccess: onSuccess, onFailure: onFailure,
+            action: { _ async throws(Failure) in try await action() }, label: label)
     }
 
     public var body: some View {
@@ -90,11 +91,10 @@ public struct AsyncActionButton<Label: View, Failure: Error>: View {
         let isStoppable = concurrency == .cancelWhileRunning && isRunning
         let value: Text? =
             switch (execution, status) {
-            case (.idle, _), (.succeeded, _): nil
+            case (.idle, _), (.succeeded, _), (.failed, nil): nil
             case (.running, let message?), (.failed, let message?): Text(verbatim: message)
             case (.running(let fraction?), nil): Text(fraction, format: .percent.precision(.fractionLength(0)).rounded(rule: .down))
             case (.running(nil), nil): Text(.inProgress)
-            case (.failed, nil): nil
             }
         let attachment = Attachment(
             callbacks: callbacks, concurrency: concurrency, isEnabled: isEnabled, cancelsOnDisappear: cancelsOnDisappear, failureHandler: failureHandler,
@@ -110,7 +110,7 @@ public struct AsyncActionButton<Label: View, Failure: Error>: View {
             switch (isStoppable, presentation.indicator?.placement) {
             case (true, _): Text(.stop)
             case (false, .inPlaceOfLabel?) where isIndicated: label
-            default: existing
+            case (false, .inPlaceOfLabel?), (false, .beside?), (false, nil): existing
             }
         }.shake(shake.amplitude, cycles: shake.cycles, duration: shake.duration, playback: .trigger(run.failures)).accessibilityValue(value ?? Text(verbatim: ""), isEnabled: value != nil).environment(
             \.actionExecution, execution
@@ -126,9 +126,9 @@ public struct AsyncActionButton<Label: View, Failure: Error>: View {
                     try await visible.clock.sleep(until: visible.start.advanced(by: attempt.indicator.minimumDuration))
                     indication = Task.isCancelled || run.isRunning ? indication : nil
                 case (nil, _): indication = nil
-                default: ()
+                case (.some, _): return
                 }
-            } catch let error where Task.isCancelled || error is CancellationError { return } catch {
+            } catch let error where Task.isCancelled || error.isCancellation { return } catch {
                 indication = nil
                 failureHandler?.value(error)
             }
@@ -137,19 +137,18 @@ public struct AsyncActionButton<Label: View, Failure: Error>: View {
             run.detach(owner)
         }.id(ObjectIdentifier(run))
     }
-
 }
 
 extension AsyncActionButton where Label == Text {
     public init(
         _ title: LocalizedStringResource, role: ButtonRole? = nil, concurrency: ActionConcurrencyPolicy = .ignoreWhileRunning, run: ActionRun? = nil, cancelsOnDisappear: Bool = false,
-        onFailure: (@MainActor (Failure) -> Void)? = nil, action: @escaping @MainActor () async throws(Failure) -> Void
-    ) { self.init(role: role, concurrency: concurrency, run: run, cancelsOnDisappear: cancelsOnDisappear, onFailure: onFailure, action: action) { Text(title) } }
+        onSuccess: @escaping @MainActor () -> Void = {}, onFailure: (@MainActor (Failure) -> Void)? = nil, action: @escaping @MainActor () async throws(Failure) -> Void
+    ) { self.init(role: role, concurrency: concurrency, run: run, cancelsOnDisappear: cancelsOnDisappear, onSuccess: onSuccess, onFailure: onFailure, action: action) { Text(title) } }
 
     public init(
         _ title: LocalizedStringResource, role: ButtonRole? = nil, concurrency: ActionConcurrencyPolicy = .ignoreWhileRunning, run: ActionRun? = nil, cancelsOnDisappear: Bool = false,
-        onFailure: (@MainActor (Failure) -> Void)? = nil, action: @escaping @MainActor (ProgressManager) async throws(Failure) -> Void
-    ) { self.init(role: role, concurrency: concurrency, run: run, cancelsOnDisappear: cancelsOnDisappear, onFailure: onFailure, action: action) { Text(title) } }
+        onSuccess: @escaping @MainActor () -> Void = {}, onFailure: (@MainActor (Failure) -> Void)? = nil, action: @escaping @MainActor (ProgressManager) async throws(Failure) -> Void
+    ) { self.init(role: role, concurrency: concurrency, run: run, cancelsOnDisappear: cancelsOnDisappear, onSuccess: onSuccess, onFailure: onFailure, action: action) { Text(title) } }
 }
 
 private struct ActionLabel<Title: View>: View {
@@ -164,7 +163,7 @@ private struct ActionLabel<Title: View>: View {
     @Environment(\.actionExecution) private var execution
     @Environment(\.actionPresentation) private var presentation
     @Environment(\.buttonMetrics) private var metrics
-    @Environment(\.configuredTheme.spacing) private var spacing
+    @Environment(\.configuredTheme) private var theme
     @Environment(\.isFocused) private var isFocused
 
     var body: some View { content.onHoverIntent(dwell: { .immediate }, isEnabled: isStoppable && inheritedHover == nil, { isHovered = $0 }) }
@@ -172,14 +171,14 @@ private struct ActionLabel<Title: View>: View {
     @ContentBuilder private var content: some View {
         switch presentation.indicator?.placement {
         case .beside(let edge)?:
-            HStack(spacing: spacing.xs) {
+            HStack(spacing: theme.spacing.xs) {
                 edge == .leading ? marker : nil
                 title
                 edge == .trailing ? marker : nil
             }
         case .inPlaceOfLabel(false)? where isIndicated: indicator
         case .inPlaceOfLabel?, nil:
-            HStack(spacing: spacing.xs) {
+            HStack(spacing: theme.spacing.xs) {
                 warning
                 title
             }.opacity(isIndicated ? 0 : 1).overlay { isIndicated ? indicator : nil }
@@ -204,7 +203,7 @@ private struct ActionLabel<Title: View>: View {
         return presentation.indicator.map { look in
             ZStack {
                 switch (isStoppable && ((inheritedHover ?? isHovered) || isFocused), look.isCircular) {
-                case (true, _): SystemSymbol(look.stopSymbol).resolved.image
+                case (true, _): (look.stopSymbol ?? theme.symbols.close).resolved.image
                 case (false, true): ProgressView(value: fraction).progressViewStyle(.circular)
                 case (false, false): ProgressView(value: fraction)
                 }
@@ -214,9 +213,8 @@ private struct ActionLabel<Title: View>: View {
 
     private var warning: some View {
         let symbol = execution.is(\.failed) ? presentation.failureSymbol : nil
-        return symbol.map { name in SystemSymbol(name).resolved.image.accessibilityHidden(true) }
+        return symbol.map { symbol in symbol.resolved.image.accessibilityHidden(true) }
     }
-
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

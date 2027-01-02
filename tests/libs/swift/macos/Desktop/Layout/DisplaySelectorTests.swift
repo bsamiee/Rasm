@@ -117,7 +117,7 @@ struct DisplaySelectorTests {
         let display = Display(
             configuration: .init(id: 1, bounds: CGRect(x: 0, y: 0, width: 1728, height: 1117), diagonalInches: 16.2), usableBounds: CGRect(x: 0, y: 38, width: 1728, height: 1079),
             stageManagerEdge: edge)
-        let policy = PaddingPolicy(outer: PaddingInsets(top: 10, bottom: 10, left: 12, right: 12), externalBar: 20, minimumDiagonalInches: 14, stageManagerStrip: 200)
+        let policy = PaddingPolicy(outer: PaddingInsets(top: 10, bottom: 10, left: 12, right: 12), externalBars: PaddingInsets(top: 20), minimumDiagonalInches: 14, stageManagerStrip: 200)
         expectNoDifference(display.paddedBounds(using: policy), expected)
     }
 
@@ -133,13 +133,13 @@ struct DisplaySelectorTests {
         let thumbnails = [CGRect(x: 12, y: 200, width: 100, height: 80), CGRect(x: 12, y: 300, width: 110, height: 80)]
         let strip = edge == .left ? thumbnails : thumbnails.map { thumbnail in thumbnail.offsetBy(dx: display.bounds.maxX - thumbnail.maxX - thumbnail.minX, dy: 0) }
         let others = [display.bounds, CGRect(x: 700, y: 300, width: 110, height: 80), CGRect(x: 0, y: 0, width: 1, height: 1)]
-        expectNoDifference(display.measuring(stageManagerWindows: others + strip).paddedBounds(), expected)
+        expectNoDifference(display.measuring(stageManagerWindows: others + strip).paddedBounds(using: PaddingPolicy(stageManagerGap: 8)), expected)
     }
 
     @Test func aStripHiddenForTheMomentKeepsItsLastMeasure() {
         let display = stage(on: .left)
         let extents = [display.measuring(stageManagerWindows: [], last: 122), display.measuring(stageManagerWindows: [])].map(\.stageManagerExtent)
         expectNoDifference(extents, [122, nil])
-        expectNoDifference(display.measuring(stageManagerWindows: []).paddedBounds().minX, 190)
+        expectNoDifference(display.measuring(stageManagerWindows: []).paddedBounds(using: PaddingPolicy(stageManagerStrip: 190)).minX, 190)
     }
 }

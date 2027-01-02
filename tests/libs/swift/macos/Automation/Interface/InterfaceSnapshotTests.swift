@@ -25,7 +25,7 @@ private func locatorReferences() -> (Locator) -> Int {
     return { locator in locators.append(locator).index }
 }
 
-private func element(
+func element(
     _ id: ElementID, _ role: NSAccessibility.Role, _ values: [NSAccessibility.Attribute: AttributeValue<ElementID>] = [:], children: [ElementID]? = nil, frame: CGRect? = nil,
     actions: [NSAccessibility.Action] = [], window: CGWindowID? = drawn.number
 ) -> ElementSnapshot<ElementID> {
@@ -211,7 +211,7 @@ struct InterfaceSnapshotTests {
     }
 
     @Test(arguments: [([], [drawn.number: 1]), ([1], [:])] as [(Set<ElementID>, [CGWindowID: ElementID])]) func aWindowReadAsTheAncestorOfASheetHostsNoDrawing(
-        headers: Set<ElementID>, expected: [CGWindowID: ElementID]
+        unexpanded: Set<ElementID>, expected: [CGWindowID: ElementID]
     ) {
         var host = drawn
         host.container = 0
@@ -220,7 +220,8 @@ struct InterfaceSnapshotTests {
             element(3, .button, [.title: .text(value: "Save")], actions: [.press], window: 601)
         ]
         let snapshot = AccessibilitySnapshot(
-            asked: .now, sequence: 1, elements: elements, roots: [1, 2], windows: [host, popUp], documents: [], regular: true, focused: nil, truncated: [], bars: [:], full: [2], headers: headers)
+            asked: .now, sequence: 1, elements: elements, roots: [1, 2], windows: [host, popUp], documents: [], regular: true, focused: nil, truncated: [], bars: [:], full: [2], unexpanded: unexpanded
+        )
         let (_, hosts, drawings) = snapshot.coverage(within: 2)
         expectNoDifference(hosts, expected)
         expectNoDifference(drawings.map(\.window.number), Array(expected.keys))

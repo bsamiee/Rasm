@@ -4,31 +4,31 @@ internal import Encoding
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct ParametricCurve: Codable, Equatable, Sendable {
-    public enum Term: Int, CaseIterable, Sendable {
+    public enum Term: Int, CaseIterable, Codable, Sendable {
         case linear
         case parabolic
         case cubic
         case quartic
         case knee
         case rollOff
+        case cubicRoot
+        case quarticRoot
 
-        fileprivate var isTransition: Bool { self == .knee || self == .rollOff }
+        fileprivate var isTransition: Bool { rawValue >= Self.knee.rawValue }
     }
 
-    private(set) var gains: SIMD4<Double>
-    private let knee: Double
-    private let rollOff: Double
+    private(set) var terms: SIMD8<Double>
+    var gains: SIMD4<Double> { terms.lowHalf }
 
-    var terms: SIMD8<Double> { SIMD8(lowHalf: gains, highHalf: SIMD4(knee, rollOff, 0, 0)) }
+    public init(
+        linear: Double = 0, parabolic: Double = 0, cubic: Double = 0, quartic: Double = 0, knee: Double = 0, rollOff: Double = 0, cubicRoot: Double = 0, quarticRoot: Double = 0
+    ) throws(PointerError) { try self.init(SIMD8(linear, parabolic, cubic, quartic, knee, rollOff, cubicRoot, quarticRoot)) }
 
-    public init(linear: Double = 0, parabolic: Double = 0, cubic: Double = 0, quartic: Double = 0, knee: Double = 0, rollOff: Double = 0) throws(PointerError) {
-        try self.init(SIMD8(linear, parabolic, cubic, quartic, knee, rollOff, 0, 0))
-    }
+    public init(from decoder: any Decoder) throws(any Error) { try self.init(decoder.singleValueContainer().decode(SIMD8<Double>.self)) }
 
-    public init(from decoder: any Decoder) throws(any Error) {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
-        let gains: SIMD4<Double> = try fields.decode(forKey: .gains)
-        try self.init(SIMD8(lowHalf: gains, highHalf: SIMD4(fields.decode(forKey: .knee), fields.decode(forKey: .rollOff), 0, 0)))
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        var field = encoder.singleValueContainer()
+        try field.encode(terms)
     }
 
     public init(interpolating series: [(index: Double, parameters: Self)], at index: Double) throws(PointerError) {
@@ -52,13 +52,13 @@ public struct ParametricCurve: Codable, Equatable, Sendable {
     }
 
     init(_ terms: SIMD8<Double>, row: Int? = nil) throws(PointerError) {
-        let (knee, rollOff) = (terms[Term.knee.rawValue], terms[Term.rollOff.rawValue])
         let fault = Term.allCases.first { term in
             let value = terms[term.rawValue]
-            return !value.isFinite || term.isTransition && value < 0 || term == .rollOff && value > 0 && value < knee
+            let prior = Term.knee.rawValue..<max(Term.knee.rawValue, term.rawValue)
+            return !value.isFinite || term.isTransition && (value < 0 || value > 0 && prior.contains { terms[$0] > value })
         }
         try PointerError.require(fault == nil && terms.lowHalf != .zero, .malformedCurve(row: row, fault))
-        (gains, self.knee, self.rollOff) = (terms.lowHalf, knee, rollOff)
+        self.terms = terms
     }
 
     public subscript(term: Term) -> Double { terms[term.rawValue] }
@@ -69,12 +69,12 @@ public struct ParametricCurve: Codable, Equatable, Sendable {
         let values = terms
         let words = (values * Double.fixedPointScale).rounded(.toNearestOrAwayFromZero)
         let silent = words.lowHalf == .zero
-        let collides = knee != rollOff && words[Term.knee.rawValue] == words[Term.rollOff.rawValue]
-        let lost =
-            Term.allCases.first { term in
-                let word = words[term.rawValue]
-                return Int32(exactly: word) == nil || values[term.rawValue] != 0 && (term.isTransition ? word == 0 : silent)
-            } ?? (collides ? .rollOff : nil)
+        let lost = Term.allCases.first { term in
+            let word = words[term.rawValue]
+            let prior = Term.knee.rawValue..<max(Term.knee.rawValue, term.rawValue)
+            let collision = prior.contains { words[$0] == word && values[$0] != values[term.rawValue] }
+            return Int32(exactly: word) == nil || values[term.rawValue] != 0 && (term.isTransition ? word == 0 || collision : silent)
+        }
         try lost.map { PointerError.unrepresentable(values[$0.rawValue]) }?.raise()
         return SIMD8<Int32>(words, rounding: .towardZero)
     }
@@ -85,13 +85,13 @@ public struct ParametricCurve: Codable, Equatable, Sendable {
         switch term {
         case .linear, .parabolic, .cubic, .quartic:
             var result = self
-            result.gains[term.rawValue] = Double(word) / Double.fixedPointScale
+            result.terms[term.rawValue] = Double(word) / Double.fixedPointScale
             return result.gains == .zero ? nil : result
-        case .knee, .rollOff: return nil
+        case .knee, .rollOff, .cubicRoot, .quarticRoot: return nil
         }
     }
 
-    func replacing(_ term: Term, with value: Double) throws(PointerError) -> Self {
+    public func replacing(_ term: Term, with value: Double) throws(PointerError) -> Self {
         var terms = terms
         terms[term.rawValue] = value
         return try Self(terms)

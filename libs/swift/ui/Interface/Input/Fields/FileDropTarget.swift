@@ -1,3 +1,4 @@
+private import CasePathsCore
 internal import Color
 public import Foundation
 public import SwiftUI
@@ -44,8 +45,11 @@ public struct FileDropZone<Content: View>: View {
     @Environment(\.isEnabled) private var isEnabled
 
     @State private var isTargeted = false
-    @State private var isImporterPresented = false
-    @State private var importer: UUID?
+    private struct Import {
+        let id = UUID()
+        var isPresented = true
+    }
+    @State private var importer: Import?
     @State private var refusal: FieldValidation = .valid
     @State private var attempt: UUID?
 
@@ -65,13 +69,17 @@ public struct FileDropZone<Content: View>: View {
             case .standard(let title, let subtitle): DefaultFileDropPrompt(title: title, subtitle: subtitle, isTargeted: isTargeted)
             }
         }.frame(maxWidth: .infinity).padding(metrics.contentPadding ?? theme.spacing.md)
-        let request = importer
+        let request = importer?.id
         return Group {
             if isInteractive {
-                let picker = Button(action: open) { content.contentShape(Rectangle()) }.buttonStyle(.plain).onFieldKey([.return], phases: .down) { press in
-                    let activates = isEnabled && press.heldModifiers.isEmpty
-                    (activates ? open : nil)?()
-                    return activates
+                let picker = Button {
+                    importer = Import()
+                } label: {
+                    content.contentShape(Rectangle())
+                }.buttonStyle(.plain).onFieldKey([.return], phases: .down) { press in
+                    let previous = importer?.id
+                    importer = isEnabled && press.heldModifiers.isEmpty ? Import() : importer
+                    return importer?.id != previous
                 }
                 destination(picker)
             } else {
@@ -80,14 +88,15 @@ public struct FileDropZone<Content: View>: View {
         }.surface(isTargeted ? .wash(.highlight) : .control(isInteractive: isInteractive), in: theme.surfaceShape(.card)).fileDropBorder(isTargeted: isTargeted, showsIdleBorder: true).modifier(
             FilePromiseDropModifier(policy: policy, isTargeted: $isTargeted, admit: admit, onDrop: onDrop)
         ).focusVisibleRing(isFocused: isFocused, tier: .card).fileImporter(
-            isPresented: $isImporterPresented, allowedContentTypes: policy.selectableTypes, allowsMultipleSelection: policy.allowsMultiple,
+            isPresented: Binding(get: { importer?.isPresented == true }, set: { importer?.isPresented = $0 }), allowedContentTypes: policy.selectableTypes,
+            allowsMultipleSelection: policy.allowsMultiple,
             onCompletion: { result in
                 switch result {
-                case _ where request == nil || request != importer || !isEnabled || !isInteractive: break
+                case _ where request == nil || request != importer?.id || !isEnabled || !isInteractive: return
                 case .success(let urls): receive(urls)
                 case .failure(let error): admit()(error)
                 }
-            }, onCancellation: { importer = request == importer ? nil : importer }
+            }, onCancellation: { importer = request == importer?.id ? nil : importer }
         ).modifier(FieldCaption()).fieldValidation(refusal).onChange(of: isInteractive, dismissPicker).onChange(of: isEnabled, retire).onChange(of: policy, retire).onDisappear(perform: retire)
             .motionAnimation(.micro, value: isTargeted)
     }
@@ -96,8 +105,7 @@ public struct FileDropZone<Content: View>: View {
         control.focused($isFocused).focusEffectDisabled().pasteDestination(for: URL.self, action: receive) { urls in isEnabled ? urls.filter(\.isFileURL) : [] }
     }
 
-    private func open() { (importer, isImporterPresented) = (UUID(), true) }
-    private func dismissPicker() { (importer, isImporterPresented) = (nil, false) }
+    private func dismissPicker() { importer = nil }
     private func retire() {
         dismissPicker()
         attempt = nil
@@ -112,7 +120,7 @@ public struct FileDropZone<Content: View>: View {
 
     private func receive(_ urls: [URL]) {
         _ = admit()
-        _ = isEnabled && policy.deliver(urls, to: onDrop)
+        _ = policy.deliver(isEnabled ? urls : [], to: onDrop)
     }
 }
 
@@ -131,9 +139,9 @@ private struct DefaultFileDropPrompt: View {
     @Environment(\.fileDropZoneMetrics) private var metrics
 
     var body: some View {
+        let (variant, color): (SymbolVariants, AdaptiveColor) = isTargeted ? (.fill, theme.colors.accent) : (.none, theme.colors.secondary)
         VStack(spacing: metrics.promptSpacing ?? theme.spacing.xs) {
-            Image(systemName: "tray.and.arrow.down").symbolVariant(isTargeted ? .fill : .none).font(theme.typography.title2).foregroundStyle(isTargeted ? theme.colors.accent : theme.colors.secondary)
-                .accessibilityHidden(true)
+            Image(systemName: theme.symbols.drop.name).symbolVariant(variant).font(theme.typography.title2).foregroundStyle(color).accessibilityHidden(true)
 
             Text(title).textRole(.headline).foregroundStyle(theme.colors.primary)
 
@@ -152,15 +160,14 @@ private struct FileDropBorderModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         let targetedWidth = metrics.targetedBorderWidth ?? focusRingWidth
-        let style: StrokeStyle? =
+        let border: (color: AdaptiveColor, style: StrokeStyle)? =
             switch (isTargeted, showsIdleBorder) {
-            case (true, _) where targetedWidth > 0: StrokeStyle(lineWidth: targetedWidth)
-            case (false, true) where metrics.idleBorderWidth > 0: StrokeStyle(lineWidth: metrics.idleBorderWidth, dash: metrics.idleBorderDash)
-            default: nil
+            case (true, _) where targetedWidth > 0: (theme.colors.accent, StrokeStyle(lineWidth: targetedWidth))
+            case (false, true) where metrics.idleBorderWidth > 0: (theme.colors.border, StrokeStyle(lineWidth: metrics.idleBorderWidth, dash: metrics.idleBorderDash))
+            case (true, _), (false, true), (false, false): nil
             }
         return content.overlay {
-            style.map { style in theme.surfaceShape(.card).stroke(isTargeted ? theme.colors.accent : theme.colors.border, style: style).padding(style.lineWidth / 2) }.allowsHitTesting(false)
-                .accessibilityHidden(true)
+            border.map { border in theme.surfaceShape(.card).stroke(border.color, style: border.style).padding(border.style.lineWidth / 2) }.allowsHitTesting(false).accessibilityHidden(true)
         }
     }
 }

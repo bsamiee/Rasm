@@ -4,6 +4,7 @@ internal import CustomDump
 internal import Desktop
 internal import Files
 internal import Foundation
+internal import OrderedCollections
 internal import System
 internal import Tagged
 internal import TestSupport
@@ -19,10 +20,36 @@ struct WorkspacePlacementTests {
 
     // --- [PLACEMENT]
 
+    @Test(arguments: ["Guide", "Guide — Edited"]) func aRevisedDocumentWinsItsOwnSlotBeforeTheSharedTitleIsMatched(title: String) {
+        let file = URL(filePath: "/tmp/guide.pdf")
+        var revised = WindowSnapshot(50, title: title)
+        revised.documentURL = file
+        let other = WindowSnapshot(51, title: "Guide")
+        var state = DesktopState([other, revised])
+        let slots = [nil, file].enumerated().map { index, document in
+            WorkspaceAppSnapshot(
+                bundleID: other.bundleID, displayUUID: primaryDisplay.uuid, normalizedFrame: CGRect(x: CGFloat(index) / 2, y: 0, width: 0.5, height: 1), windowTitle: "Guide", documentURL: document)
+        }
+        let layout = WorkspaceLayoutSnapshot(id: Self.layoutID, name: "Review", displays: state.displays, apps: slots)
+        state.run(.workspace(.save(layout: layout)))
+        expectNoDifference(state.run(.workspace(.apply(id: layout.id))).written, [51: leftHalf, 50: rightHalf])
+    }
+
     @Test func aCaptureStoresTheZonesAWindowFills() {
         var state = DesktopState.zoned([WindowSnapshot(50, frame: leftHalf)], columns: 4)
         let stored = state.run(.workspace(.capture(name: "Coding", id: Self.layoutID))).compactMap { effect in effect[case: \.persistWorkspaceLayout] }
         expectNoDifference(stored.map { layout in layout.apps.map(\.zoneIndices) }, [[[0, 1]]])
+    }
+
+    @Test(
+        arguments: [
+            (.all, [1, 2, 3]), (.activeSpace, [1, 2]), (.space(id: 20), [3]), (.display(uuid: secondaryDisplay.uuid), [3]), (.application(bundleID: "com.example.Notes"), [2]),
+            (.windows(ids: [3, 1]), [1, 3])
+        ] as [(WorkspaceCaptureScope, Set<Int>)]) func aCaptureHoldsTheWindowsItsScopeNames(scope: WorkspaceCaptureScope, held: Set<Int>)
+    {
+        var state = DesktopState([WindowSnapshot(1, title: "1"), WindowSnapshot(2, pid: 101, bundleID: "com.example.Notes", title: "2"), WindowSnapshot(3, title: "3", displayID: 2, spaceID: 20)])
+        let stored = state.run(.workspace(.capture(name: "Scope", id: Self.layoutID, scope: scope))).compactMap { effect in effect[case: \.persistWorkspaceLayout] }
+        expectNoDifference(stored.map { layout in Set(layout.apps.compactMap(\.windowTitle).compactMap(Int.init)) }, [held])
     }
 
     @Test(arguments: [([2, 3], rightHalf), ([], topLeft), ([3, 4], topLeft)] as [([Int], CGRect)]) func aLayoutPutsAWindowInItsZonesOrWhereTheyAreGoneAtItsShareOfTheDisplay(
@@ -91,9 +118,9 @@ struct WorkspacePlacementTests {
     @Test func aReplacementThatOnlyMissedItsFlushIsReportedAndNotRefused() throws {
         let missed = FileError.replacementCommitted("/volume/layout.json", .ioError)
         let reported = try WindowControlError.replacing("/state/layout.json") { () throws(FileError) in throw missed }
-        expectNoDifference(reported, .statePersistenceFailed(path: "/volume/layout.json", cause: missed as NSError))
+        expectNoDifference(reported, .statePersistenceFailed(path: "/volume/layout.json", cause: missed))
         let refused = FileError.system(.noSpace, at: nil)
-        #expect(throws: WindowControlError.statePersistenceFailed(path: "/state/layout.json", cause: refused as NSError)) {
+        #expect(throws: WindowControlError.statePersistenceFailed(path: "/state/layout.json", cause: refused)) {
             try WindowControlError.replacing("/state/layout.json") { () throws(FileError) in throw refused }
         }
     }

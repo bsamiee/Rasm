@@ -4,10 +4,12 @@ internal import AppKit
 internal import Applications
 internal import AsyncAlgorithms
 internal import CasePathsCore
-internal import CoreGraphics
+internal import Containers
+public import CoreGraphics
 public import Desktop
 internal import Encoding
 internal import IdentifiedCollections
+internal import Interface
 internal import OrderedCollections
 internal import Processes
 internal import System
@@ -20,198 +22,175 @@ public enum WindowLayoutAction: Sendable {
     case undo
     case redo
     case cycle(id: String, placements: [WindowPlacement], transition: CycleTransition)
-    case stash(WindowPlacement, display: Display, edge: Direction, peek: Double)
-    case peek
-    case reveal
+    case hide(beyond: Direction, of: Display, restoring: CGRect? = nil, exposing: Double? = nil)
+    case reveal(Bool = true)
     case restore(display: Display? = nil)
 }
 
-extension ApplicationSession.ArrangementState {
+extension ApplicationSession.WindowLayout {
     struct Decision: Equatable, Sendable {
-        enum Effect: Equatable, Sendable {
-            case record
-            case traverse(WindowHistory)
-            case cycle(id: String, occurrence: Int?, transition: CycleTransition)
-            case stash(StashedWindow<CGWindowID>, evicting: [StashedWindow<CGWindowID>])
-        }
-
         let frame: CGRect
-        let placement: WindowPlacement?
-        let bounds: CGRect
-        let effect: Effect
-        var progress: CycleProgress<String, WindowPlacement, Never>?
-        var priorCursor: CycleProgress<String, WindowPlacement, Never>.Cursor?
+        var placement: WindowPlacement? = nil
+        let layout: ApplicationSession.WindowLayout
+        var departure: CGRect? = nil
+        var displaced: [EdgeHiddenWindow<CGWindowID>] = []
 
-        fileprivate var evicted: [StashedWindow<CGWindowID>] {
-            switch effect {
-            case .stash(_, let evicted): evicted
-            case .record, .traverse, .cycle: []
-            }
-        }
+        func settled(at achieved: CGRect) -> ApplicationSession.WindowLayout { layout.with { $0.history?.record(achieved, after: departure ?? achieved) } }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ApplicationSession {
-    private static let placeRequest = ElementSnapshotRequest(
-        attributes: [.role, .subrole, .enabled, .position, .size, Element.Names().frame.name], details: [.settableValue, .window], retryingOmissions: true)
+    private static let placeRequest = ElementSnapshotRequest(attributes: [.role, .subrole, .enabled, .position, .size, .frame], details: [.settableValue, .window], retryingOmissions: true)
+
+    private var hiddenWindows: IdentifiedArrayOf<EdgeHiddenWindow<CGWindowID>> { IdentifiedArray(layouts.values.compactMap(\.layout.hidden)) { _, latest in latest } }
 
     func place(
         _ element: Element, for target: ElementReference, at frame: CGRect, among windowRecords: IdentifiedArrayOf<WindowRecord>, policy: ActionPolicy, clock: some Clock<Duration>
     ) async throws(AutomationError) -> ActionStep.PlannedStep {
         let watch = try AutomationError.catching { try Display.reconfigurations() }
         defer { extendLifetime(watch) }
-        let expected = try AutomationError.require(elementReferences.identities[element.rawValue], or: stale(target.control))
+        let held = (id: try AutomationError.require(elementReferences.identities[element.rawValue], or: stale(target.control)), binding: element)
         let read = try await AutomationError.catching { try await element.snapshot(Self.placeRequest) }
         try read.requireInteraction(writing: true)
-        let peers = SessionElement(element)
+        let isWindow = read.role == .window
+        let owner = SessionElement(element)
         let drawn = try AutomationError.catching { try read.metadata.window.required(or: .missing).get() }
-        let window = read.role == .window ? drawn.flatMap { number in peers.flatMap { windowRecords.projected(number, receiver: $0.receiver.pid, owner: $0.owner.pid)?.id } } : nil
-        let number = try AutomationError.require(read.role == .window ? window : drawn, or: .absent)
+        let projected = isWindow ? drawn.flatMap { number in owner.flatMap { windowRecords.projected(number, receiver: $0.receiver.pid, owner: $0.owner.pid)?.id } } : nil
+        let number = try AutomationError.require(isWindow ? projected : drawn, or: .absent)
         let displays = try await Display.settled()
-        _ = try self.window(target, matching: (expected, element))
-        let worker = try AutomationError.catching { try accessibility.worker(for: element.receiver()) }
-        let change = await connection.setFrame(frame, for: element, windowID: number, through: worker, role: read.role, in: displays, policy: policy.frameWrite, clock: clock)
-        let restored = change.restorationFailure.map(AutomationError.init)
-        let observed = change.observedFrame
-        let owned = element.applicationProcess == instance.process ? window : nil
+        _ = try window(target, matching: held)
+        let change = await setFrame(frame, of: element, in: number, role: read.role, among: displays, policy: policy, clock: clock)
+        let owned = element.applicationProcess == instance.process ? projected : nil
         let settled = await Result { () async throws(AutomationError) -> CGRect in
-            let achieved = try change.result.mapError(AutomationError.init).get()
-            switch (owned, peers, change.before ?? read.frame) {
-            case (let number?, let peers?, let departure?) where departure != achieved:
-                let screens = try await withTaskCancellationShield { () async throws(AutomationError) in try await Display.settled() }
-                _ = try self.window(target, matching: (expected, element), allowCancelled: true)
-                try displays.requireCurrent(around: departure, to: frame, among: screens)
-                let bounds = try AutomationError.require(displays.display(holding: departure) ?? displays.home(of: frame), or: .outsideDisplays).usableBounds
-                arrangement.adopt(peers, at: number)
-                arrangement.histories[number, default: WindowHistory(from: departure, in: bounds)].record(achieved, after: departure)
-            case (_, _, _): ()
-            }
+            let achieved = try change.result.get()
+            let moved: [CGWindowID: (element: SessionElement, layout: WindowLayout)] =
+                switch (owned, owner, change.before ?? read.frame) {
+                case (let number?, let owner?, let departure?) where departure != achieved:
+                    [number: try await recorded(achieved, leaving: departure, for: frame, on: number, of: owner, at: target, matching: held, among: displays)]
+                case _: [:]
+                }
+            layouts.merge(moved) { _, latest in latest }
             return achieved
         }
-        reconcileFrame((try? self.window(target, matching: (expected, element), allowCancelled: true)).flatMap { _ in observed }, of: owned)
+        let isCurrent = (try? window(target, matching: held, allowCancelled: true)) != nil
+        reconciliation.setFrame(isCurrent ? change.observed : nil, of: owned)
         return switch settled {
-        case .success(let after): .init(window: drawn, plan: .proven(.value), frame: after, restored: restored)
-        case .failure(let failure) where observed == nil && restored == nil: throw failure
-        case .failure(let failure): .init(window: drawn, plan: .proven(.unanswered), tried: [.accessibility(failure)], frame: observed, restored: restored)
+        case .success(let after): .init(window: drawn, plan: .proven(.value), frame: after, restored: change.restored)
+        case .failure(let failure) where change.observed == nil && change.restored == nil: throw failure
+        case .failure(let failure): .init(window: drawn, plan: .proven(.unanswered), tried: [.accessibility(failure)], frame: change.observed, restored: change.restored)
         }
     }
 
-    func applyArrangement(
-        _ request: WindowLayoutAction, at target: ElementReference, among windowRecords: IdentifiedArrayOf<WindowRecord>, motion: ActionStep.WindowMotion, policy: ActionPolicy,
-        clock: some Clock<Duration>
+    func arrange(
+        _ request: WindowLayoutAction, at target: ElementReference, among windowRecords: IdentifiedArrayOf<WindowRecord>, motion: FrameMotion, policy: ActionPolicy, clock: some Clock<Duration>
     ) async throws(AutomationError) -> ActionStep.StepOutcome {
         let watch = try AutomationError.catching { try Display.reconfigurations() }
         defer { extendLifetime(watch) }
         let element = try window(target)
-        let peers = try AutomationError.require(SessionElement(element), or: stale(target.control))
-        let expected = try AutomationError.require(elementReferences.identities[element.rawValue], or: stale(target.control))
+        let owner = try AutomationError.require(SessionElement(element), or: stale(target.control))
+        let held = (id: try AutomationError.require(elementReferences.identities[element.rawValue], or: stale(target.control)), binding: element)
         let (number, departure) = try await windowFrame(of: element, among: windowRecords)
-        let animation: FrameMotion = motion == .animated ? await .system() : .instant
         let displays = try await Display.settled()
-        _ = try window(target, matching: (expected, element))
-        arrangement.adopt(peers, at: number)
-        let decision = try arrangement.decision(for: request, on: number, departing: departure, among: displays, policy: policy.stash)
-        let history = arrangement.histories[number]
-        let parked = arrangement.stash[id: number]
-        let worker = try AutomationError.catching { try accessibility.worker(for: element.receiver()) }
-        let change = await connection.setFrame(
-            decision.frame, for: element, windowID: number, through: worker, role: .window, in: displays, accepting: decision.placement, motion: animation, policy: policy.frameWrite, clock: clock)
+        _ = try window(target, matching: held)
+        let layout = layout(of: owner, at: number)
+        func decide(among displays: [Display]) throws(AutomationError) -> WindowLayout.Decision {
+            try layout.decision(for: request, on: number, departing: departure, among: displays, hiding: hiddenWindows, policy: policy.edgeHiding)
+        }
+        let decision = try decide(among: displays)
+        let change = await setFrame(decision.frame, of: element, in: number, role: .window, among: displays, accepting: decision.placement, motion: motion, policy: policy, clock: clock)
         let settled = await Result { () async throws(AutomationError) -> CGRect in
-            let settled = try change.result.mapError(AutomationError.init).get()
-            let screens = try await withTaskCancellationShield { () async throws(AutomationError) in try await Display.settled() }
-            _ = try window(target, matching: (expected, element), allowCancelled: true)
-            try displays.requireCurrent(around: departure, to: decision.frame, among: screens)
-            let confirmed = try arrangement.decision(for: request, on: number, departing: departure, among: screens, policy: policy.stash)
-            try AutomationError.require(
-                confirmed == decision && change.before == departure && arrangement.elements[number] == peers && arrangement.histories[number] == history && arrangement.stash[id: number] == parked,
-                .readBack(.rect(settled)))
-            arrangement.commit(decision, for: request, on: number, from: departure, to: settled)
-            return settled
+            let achieved = try change.result.get()
+            let screens = try await displays.requireCurrent(around: departure, to: decision.frame)
+            _ = try window(target, matching: held, allowCancelled: true)
+            let confirmed = try decide(among: screens)
+            try AutomationError.require(confirmed == decision && change.before == departure && self.layout(of: owner, at: number) == layout, .readBack(.rect(achieved)))
+            layouts[number] = (owner, decision.settled(at: achieved))
+            return achieved
         }
         let reached = await withTaskCancellationShield { () async -> Result<CGRect, AutomationError> in
             switch settled {
             case .success: settled
             case .failure:
                 await Result { () async throws(AutomationError) in
-                    let records = try AutomationError.catching { try connection.windows() }
-                    let current = try await windowFrame(of: element, among: records)
-                    _ = try window(target, matching: (expected, element), allowCancelled: true)
+                    let current = try await windowFrame(of: element, among: AutomationError.catching { try connection.windows() })
+                    _ = try window(target, matching: held, allowCancelled: true)
                     try AutomationError.require(current.number == number, stale(target.control))
                     return current.frame
                 }
             }
         }
-        let frame = reached.success ?? change.observedFrame
-        reconcileFrame(reached.success, of: number)
-        let displaced = await withTaskCancellationShield {
-            await Array((settled.failure == nil ? decision.evicted : []).async.map { entry in await self.restore(entry, policy: policy, clock: clock) })
-        }
-        let failures = [settled.failure, reached.failure]
+        reconciliation.setFrame(reached.success, of: number)
+        let isSettled = settled.failure == nil
+        let displaced = isSettled ? decision.displaced : []
+        let restorations: [AutomationError?] = await withTaskCancellationShield { await Array(displaced.async.map { entry in await self.restore(entry, policy: policy, clock: clock) }) }
+        let failures: [AutomationError?] = [settled.failure, reached.failure]
+        let tried = AutomationError(failures).map(ActionStep.StepOutcome.Attempt.accessibility)
+        let restored: [AutomationError?] = [change.restored] + restorations
         return ActionStep.StepOutcome(
-            proof: settled.failure == nil ? .value : .unanswered, frame: frame, route: .accessibility, tried: AutomationError(failures).map { [.accessibility($0)] } ?? [],
-            restored: AutomationError([change.restorationFailure.map(AutomationError.init)] + displaced))
+            proof: isSettled ? .value : .unanswered, frame: reached.success ?? change.observed, route: .accessibility, tried: [tried].compactMap(\.self), restored: AutomationError(restored))
     }
 
-    private func restore(_ entry: StashedWindow<CGWindowID>, policy: ActionPolicy, clock: some Clock<Duration>) async -> AutomationError? {
+    private func restore(_ entry: EdgeHiddenWindow<CGWindowID>, policy: ActionPolicy, clock: some Clock<Duration>) async -> AutomationError? {
         await AutomationError.failure { () async throws(AutomationError) in
-            let held = try AutomationError.require(arrangement.elements[entry.id], or: .notOpen(nearest: nil))
-            let element = held.bound(to: accessibility)
-            try requireStashed(entry, holding: held)
-            let records = try AutomationError.catching { try connection.windows() }
-            let current = try await windowFrame(of: element, among: records)
+            let owner = try AutomationError.require(layouts[entry.id], or: .notOpen(nearest: nil)).element
+            let element = owner.bound(to: accessibility)
+            try requireHidden(entry, holding: owner)
+            let current = try await windowFrame(of: element, among: AutomationError.catching { try connection.windows() })
             let displays = try await Display.settled()
             try AutomationError.require(current.number == entry.id, .notOpen(nearest: nil))
-            try requireStashed(entry, holding: held)
-            let worker = try AutomationError.catching { try accessibility.worker(for: element.receiver()) }
-            let change = await connection.setFrame(entry.restoredFrame, for: element, windowID: entry.id, through: worker, role: .window, in: displays, policy: policy.frameWrite, clock: clock)
+            try requireHidden(entry, holding: owner)
+            let change = await setFrame(entry.restoredFrame, of: element, in: entry.id, role: .window, among: displays, policy: policy, clock: clock)
             let failure = AutomationError.failure { () throws(AutomationError) in
-                try requireStashed(entry, holding: held)
-                reconcileFrame(change.observedFrame, of: entry.id)
-                _ = try change.result.mapError(AutomationError.init).get()
-                arrangement.stash.remove(id: entry.id)
+                try requireHidden(entry, holding: owner)
+                reconciliation.setFrame(change.observed, of: entry.id)
+                _ = try change.result.get()
+                layouts[entry.id]?.layout.hidden = nil
             }
-            try AutomationError([failure, change.restorationFailure.map(AutomationError.init)])?.raise()
+            try AutomationError([failure, change.restored])?.raise()
         }
     }
 
-    private func requireStashed(_ entry: StashedWindow<CGWindowID>, holding held: SessionElement) throws(AutomationError) {
-        try AutomationError.require(!closed && arrangement.elements[entry.id] == held && arrangement.stash[id: entry.id] == entry, .notOpen(nearest: nil))
-        do throws(AutomationError) { try AutomationError.require(held.isCurrent(in: instance.process), .notOpen(nearest: nil)) } catch {
-            arrangement.remove(entry.id)
-            throw error
-        }
+    private func requireHidden(_ entry: EdgeHiddenWindow<CGWindowID>, holding owner: SessionElement) throws(AutomationError) {
+        try AutomationError.require(!closed && layout(of: owner, at: entry.id).hidden == entry, .notOpen(nearest: nil))
+        let isCurrent = owner.isCurrent(in: instance.process)
+        layouts = isCurrent ? layouts : layouts.filter { number, _ in number != entry.id }
+        try AutomationError.require(isCurrent, .notOpen(nearest: nil))
+    }
+
+    private func layout(of owner: SessionElement, at number: CGWindowID) -> WindowLayout { layouts[number].flatMap { held in held.element == owner ? held.layout : nil } ?? WindowLayout() }
+
+    private func recorded(
+        _ achieved: CGRect, leaving departure: CGRect, for requested: CGRect, on number: CGWindowID, of owner: SessionElement, at target: ElementReference,
+        matching held: (id: ElementID, binding: Element), among displays: [Display]
+    ) async throws(AutomationError) -> (element: SessionElement, layout: WindowLayout) {
+        _ = try await displays.requireCurrent(around: departure, to: requested)
+        _ = try window(target, matching: held, allowCancelled: true)
+        let bounds = try AutomationError.require(displays.display(holding: departure) ?? displays.home(of: requested), or: .outsideDisplays).usableBounds
+        return (owner, layout(of: owner, at: number).with { $0.history = ($0.history ?? WindowHistory(from: departure, in: bounds)).recording(achieved, after: departure) })
+    }
+
+    private func setFrame(
+        _ frame: CGRect, of element: Element, in number: CGWindowID, role: NSAccessibility.Role?, among displays: [Display], accepting placement: WindowPlacement? = nil,
+        motion: FrameMotion = .instant, policy: ActionPolicy, clock: some Clock<Duration>
+    ) async -> (before: CGRect?, result: Result<CGRect, AutomationError>, observed: CGRect?, restored: AutomationError?) {
+        let change = await connection.setFrame(frame, for: element, windowID: number, role: role, in: displays, accepting: placement, motion: motion, policy: policy.frameWrite, clock: clock)
+        return (change.before, change.result.mapError(AutomationError.init), change.observedFrame, change.restorationFailure.map(AutomationError.init))
     }
 
     private func windowFrame(of element: Element, among records: IdentifiedArrayOf<WindowRecord>) async throws(AutomationError) -> (number: CGWindowID, frame: CGRect) {
-        let (fields, number) = try await AutomationError.catching {
+        let (role, isEnabled, frame, number) = try await AutomationError.catching {
             try await element.access { raw throws(AccessibilityError) in
-                (try raw.attributes([.role, .enabled, .position, .size, Element.Names().frame.name]).answered(), try raw.drawingWindow(using: records))
+                let fields = try raw.attributes([.role, .enabled, .position, .size, .frame]).answered()
+                let sized = try (fields.value(.position), fields.value(.size))
+                let frame = try sized.0 == nil || sized.1 == nil ? fields.value(.frame).required().scalar?[case: \.rect] : fields.values.frame
+                return (fields.values.role, try fields.value(.enabled)?.flag.required(), frame, try raw.drawingWindow(using: records))
             }
         }
-        let role = try AutomationError.catching { try fields.value(.role).map { value throws(AccessibilityError) in try NSAccessibility.Role(rawValue: value.string.required()) } }
         try AutomationError.require(role == .window, .absent)
-        let enabled = try AutomationError.catching { try fields.value(.enabled)?.flag.required() }
-        try AutomationError.require(enabled != false, .disabled)
-        let frame = try AutomationError.catching {
-            let origin = try fields.value(.position)?.geometry.point.required()
-            let size = try fields.value(.size)?.geometry.size.required()
-            return switch (origin, size) {
-            case (let origin?, let size?) where size.isPositiveFinite: CGRect(origin: origin, size: size)
-            default: try fields.value(Element.Names().frame.name).required().rect.required()
-            }
-        }
-        try AutomationError.require(frame.isFiniteNonEmpty, .absent)
-        return (try AutomationError.require(number, or: .notOpen(nearest: nil)), frame)
-    }
-
-    private func reconcileFrame(_ frame: CGRect?, of window: CGWindowID?) {
-        let index = frame.flatMap { _ in reconciliation.rows.firstIndex { $0.number == window } }
-        switch (index, frame) {
-        case (let index?, let bounds?): reconciliation.rows[index].frame = bounds
-        case (nil, _), (_, nil): ()
-        }
+        try AutomationError.require(isEnabled != false, .disabled)
+        return (try AutomationError.require(number, or: .notOpen(nearest: nil)), try AutomationError.require(frame?.finiteNonEmpty, or: .absent))
     }
 
     private func window(_ target: ElementReference, matching expected: (id: ElementID, binding: Element)? = nil, allowCancelled: Bool = false) throws(AutomationError) -> Element {
@@ -222,76 +201,68 @@ extension ApplicationSession {
     }
 }
 
-extension ApplicationSession.ArrangementState {
-    func decision(for request: WindowLayoutAction, on number: CGWindowID, departing departure: CGRect, among displays: [Display], policy: StashPolicy = .init()) throws(AutomationError) -> Decision {
+extension ApplicationSession.WindowLayout {
+    func decision(
+        for request: WindowLayoutAction, on number: CGWindowID, departing departure: CGRect, among displays: [Display], hiding others: IdentifiedArrayOf<EdgeHiddenWindow<CGWindowID>> = [],
+        policy: EdgeHidePolicy = .init()
+    ) throws(AutomationError) -> Decision {
         let display = try AutomationError.require(displays.display(holding: departure), or: .outsideDisplays)
-        let bounds = histories[number]?.initialBounds ?? display.usableBounds
-        var history = histories[number] ?? WindowHistory(from: departure, in: bounds)
-        history.appliedFrame = departure
-        func parked(revealing isRevealed: Bool) throws(AutomationError) -> Decision {
-            var entry = try AutomationError.require(stash[id: number], or: .absent)
-            entry.isRevealed = isRevealed
-            let home = try AutomationError.require(displays.first { $0.id == entry.displayID }, or: .outsideDisplays)
-            return Decision(frame: entry.frame(in: home.usableBounds, policy: policy), placement: nil, bounds: home.usableBounds, effect: .stash(entry, evicting: []))
+        var current = history ?? WindowHistory(from: departure, in: display.usableBounds)
+        current.appliedFrame = departure
+        func revisiting(_ frame: CGRect?, in history: WindowHistory) throws(AutomationError) -> Decision {
+            Decision(frame: try AutomationError.require(frame, or: .absent), layout: with { $0.history = history })
         }
         switch request {
-        case .place(let placement): return Decision(frame: placement.frame, placement: placement, bounds: bounds, effect: .record)
-        case .undo: return Decision(frame: try AutomationError.require(history.undo(), or: .absent), placement: nil, bounds: bounds, effect: .traverse(history))
-        case .redo: return Decision(frame: try AutomationError.require(history.redo(), or: .absent), placement: nil, bounds: bounds, effect: .traverse(history))
+        case .place(let placement): return Decision(frame: placement.frame, placement: placement, layout: with { $0.history = current }, departure: departure)
+        case .undo: return try revisiting(current.undo(), in: current)
+        case .redo: return try revisiting(current.redo(), in: current)
         case .cycle(let id, let placements, let transition):
-            let saved = cycles[number, default: CycleProgress()]
-            let choice = saved.stepping(id, through: placements, transition: transition == .retainCurrent ? .resumeCurrent : transition)
+            let choice = cycle.stepping(id, through: placements, transition: transition)
             let placement = try AutomationError.require(choice.step, or: .absent)
-            return Decision(
-                frame: placement.frame, placement: placement, bounds: bounds, effect: .cycle(id: id, occurrence: choice.progress.cursors[id]?.index, transition: transition),
-                progress: transition == .retainCurrent ? nil : choice.progress, priorCursor: saved.cursors[id])
-        case .stash(let placement, let requested, let edge, let peek):
+            return Decision(frame: placement.frame, placement: placement, layout: with { ($0.history, $0.cycle) = (current, choice.progress) }, departure: departure)
+        case .hide(let edge, let requested, let restored, let extent):
             let target = try requested.current(among: displays)
-            let entry = StashedWindow(id: number, edge: edge, restoredFrame: placement.frame, displayID: target.id, peekWidth: peek)
-            var next = stash
-            let evicted = next.stash(entry, in: target.usableBounds, policy: policy)
-            return Decision(frame: entry.frame(in: target.usableBounds, policy: policy), placement: nil, bounds: target.usableBounds, effect: .stash(entry, evicting: Array(evicted)))
-        case .peek: return try parked(revealing: false)
-        case .reveal: return try parked(revealing: true)
+            let neighbors = displays.filter { $0.id != target.id }.map(\.bounds)
+            let entry = EdgeHiddenWindow(id: number, edge: edge, restoredFrame: restored ?? departure, displayID: target.id, exposedExtent: extent).avoiding(
+                neighbors, in: target.usableBounds, policy: policy)
+            var hidden = others
+            let displaced = hidden.hide(entry, in: target.usableBounds, policy: policy)
+            return Decision(frame: entry.frame(in: target.usableBounds, policy: policy), layout: with { $0.hidden = entry }, displaced: Array(displaced))
+        case .reveal(let isRevealed):
+            var entry = try AutomationError.require(hidden, or: .absent)
+            entry.isRevealed = isRevealed
+            let home = try AutomationError.require(displays.first { $0.id == entry.displayID }, or: .outsideDisplays)
+            return Decision(frame: entry.frame(in: home.usableBounds, policy: policy), layout: with { [entry] in $0.hidden = entry })
         case .restore(let requested):
-            let target = try requested?.current(among: displays) ?? display
-            let frame = stash[id: number]?.restoredFrame ?? histories[number]?.initialFrame(in: target.usableBounds)
-            return Decision(frame: try AutomationError.require(frame, or: .absent), placement: nil, bounds: bounds, effect: .record)
+            let target = try requested.map { chosen throws(AutomationError) in try chosen.current(among: displays) } ?? display
+            let frame = try AutomationError.require(hidden?.restoredFrame ?? history?.initialFrame(in: target.usableBounds), or: .absent)
+            return Decision(frame: frame, layout: with { ($0.history, $0.hidden) = (current, nil) }, departure: departure)
         }
     }
+}
 
-    fileprivate mutating func commit(_ decision: Decision, for request: WindowLayoutAction, on number: CGWindowID, from departure: CGRect, to settled: CGRect) {
-        switch decision.effect {
-        case .stash(let entry, _): stash.updateOrAppend(entry)
-        case .traverse(var history):
-            history.appliedFrame = settled
-            histories[number] = history
-        case .record, .cycle:
-            histories[number, default: WindowHistory(from: departure, in: decision.bounds)].record(settled, after: departure)
-            switch (request, decision.progress) {
-            case (.restore, _): stash.remove(id: number)
-            case (.cycle, let progress?): cycles[number] = progress
-            default: ()
-            }
-        }
+extension WindowHistory {
+    fileprivate consuming func recording(_ frame: CGRect, after previous: CGRect) -> Self {
+        record(frame, after: previous)
+        return self
     }
 }
 
 extension Display {
     fileprivate func current(among displays: [Self]) throws(AutomationError) -> Self {
-        let isAttached = !configuration.hasAttachment || configuration.isCurrentAttachment
         let found = displays.first { display in display.id == id && (configuration.registeredUUID == nil || display.configuration.registeredUUID == configuration.registeredUUID) }
-        return try AutomationError.require(isAttached ? found : nil, or: .outsideDisplays)
+        return try AutomationError.require(configuration.isRetired ? nil : found, or: .outsideDisplays)
     }
 
     fileprivate static func settled() async throws(AutomationError) -> [Self] { try AutomationError.require(await observedScreens()?.displays, or: .unanswered) }
 }
 
 extension Array where Element == Display {
-    fileprivate func requireCurrent(around departure: CGRect, to target: CGRect, among screens: [Display]) throws(AutomationError) {
+    fileprivate func requireCurrent(around departure: CGRect, to target: CGRect) async throws(AutomationError) -> Self {
+        let screens = try await withTaskCancellationShield { () async throws(AutomationError) in try await Display.settled() }
         try [display(holding: departure), display(holding: target)].compactMap(\.self).forEach { previous throws(AutomationError) in
-            let current = try previous.current(among: screens)
-            try AutomationError.require(previous.usableBounds == current.usableBounds, .outsideDisplays)
+            try AutomationError.require(previous.current(among: screens).usableBounds == previous.usableBounds, .outsideDisplays)
         }
+        return screens
     }
 }

@@ -1,5 +1,6 @@
 public import AppIntents
 internal import ColorUI
+private import Files
 internal import Foundation
 public import SwiftUI
 public import WidgetKit
@@ -33,11 +34,13 @@ public struct ShowUsageIntent: AppIntent {
 
 // --- [PROVIDERS]
 
-struct UsageProvider: TimelineProvider, ControlValueProvider {
+struct UsageConfiguration: WidgetConfigurationIntent { static let title: LocalizedStringResource = "Usage" }
+
+struct UsageProvider: AppIntentTimelineProvider, ControlValueProvider {
     let previewValue = UsageEntry.sample
 
     private var entries: [UsageEntry] {
-        do { return try UsageFile.shared?.entries() ?? [] } catch {
+        do throws(FileError) { return try CodableFile<[UsageEntry]>([UsageEntry].location()).read() ?? [] } catch {
             Logger(subsystem: Bundle.main.bundleIdentifier ?? "", category: String(describing: Self.self)).error("usage not read: \(String(describing: error), privacy: .public)")
             return []
         }
@@ -45,9 +48,11 @@ struct UsageProvider: TimelineProvider, ControlValueProvider {
 
     func placeholder(in _: Context) -> UsageEntry { previewValue }
 
-    func getSnapshot(in context: Context, completion: @escaping @Sendable (UsageEntry) -> Void) { completion(context.isPreview ? previewValue : currentValue()) }
+    func snapshot(for _: UsageConfiguration, in context: Context) -> UsageEntry { context.isPreview ? previewValue : currentValue() }
 
-    func getTimeline(in _: Context, completion: @escaping @Sendable (Timeline<UsageEntry>) -> Void) { completion(Timeline(entries: entries.timeline(at: .now), policy: .never)) }
+    func timeline(for _: UsageConfiguration, in _: Context) -> Timeline<UsageEntry> { Timeline(entries: entries.timeline(at: .now), policy: .never) }
+
+    func relevance() -> WidgetRelevance<UsageConfiguration> { WidgetRelevance([.init(configuration: UsageConfiguration(), group: .automatic)]) }
 
     func currentValue() -> UsageEntry { entries.current(at: .now) }
 }
@@ -145,9 +150,9 @@ struct UsageWidget: Widget {
     nonisolated static let kind = String(describing: Self.self)
 
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: Self.kind, provider: UsageProvider()) { entry in UsageView(entry: entry) }.configurationDisplayName("Usage").description(
+        AppIntentConfiguration(kind: Self.kind, intent: UsageConfiguration.self, provider: UsageProvider()) { entry in UsageView(entry: entry) }.configurationDisplayName("Usage").description(
             "Shows how much of its limits each active account has used."
-        ).supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+        ).supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge, .systemExtraLargePortrait])
     }
 }
 

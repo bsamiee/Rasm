@@ -43,11 +43,9 @@ struct TokensTests {
         #"{"styles":{"body":{"weight":450}}}"#, #"{"styles":{"body":{"size":12}}}"#
     ]) func storedTypographyRefusesWhatNoTextCanUse(json: String) { #expect(throws: DecodingError.self) { try JSONDecoder().decode(Typography.self, from: Data(json.utf8)) } }
 
-    @Test(arguments: [0.85, 3]) func aScaleAtItsLimitReadsBack(scale: Double) throws {
-        let typography = Typography(
-            styles: [.code: .init(face: .custom(postScriptName: "ExampleMono"), weight: .bold, tracking: -0.02, lineHeight: .multiple(factor: 1.4))], scale: try textScale(scale), stackingScale: 1.6,
-            largeControlScale: 1.3, minimumPointSize: 12)
-        expectNoDifference(try JSONDecoder().decode(Typography.self, from: JSONEncoder().encode(typography)), typography)
+    @Test(arguments: [CornerRadii(), CornerRadii(capsule: 12)]) func capsuleLimitsRoundTrip(_ radii: CornerRadii) throws {
+        let encoded = try JSONEncoder().encode(radii)
+        expectNoDifference(try JSONDecoder().decode(CornerRadii.self, from: encoded), radii)
     }
 
     @Test func aStyleTakesFromItsParentWhatItLeavesOpen() {
@@ -58,13 +56,14 @@ struct TokensTests {
         expectNoDifference(merged.font(for: .title), Font.system(.title).weight(.heavy))
     }
 
-    @MainActor @Test func aMissingFaceFallsBackAndAProportionalFaceStaysOutOfCode() throws {
-        let face = try #require(NSFontManager.shared.availableFonts.first { name in NSFont(name: name, size: 13)?.isFixedPitch == false })
-        let stated = Typography(styles: [.body: .init(face: .custom(postScriptName: face)), .code: .init(face: .custom(postScriptName: face))])
-        expectNoDifference(stated.font(for: .body), .custom(face, size: 13, relativeTo: .body))
-        expectNoDifference(stated.font(for: .code), .system(.body, design: .monospaced))
-        let missing = Typography(styles: [.body: .init(face: .custom(postScriptName: "NonExistentFontXYZ-Regular"))])
-        expectNoDifference(missing.font(for: .body), .system(.body))
+    @Test(
+        arguments: [
+            (false, .custom("Example", size: 13, relativeTo: .body), .system(.body, design: .monospaced)),
+            (true, .custom("Example", size: 13, relativeTo: .body), .custom("Example", size: 13, relativeTo: .body)), (nil, .system(.body), .system(.body, design: .monospaced))
+        ] as [(Bool?, Font, Font)]) func aMissingFaceFallsBackAndAProportionalFaceStaysOutOfCode(isFixedPitch: Bool?, body: Font, code: Font)
+    {
+        let stated = Typography(styles: [.body: .init(face: .custom(postScriptName: "Example")), .code: .init(face: .custom(postScriptName: "Example"))])
+        expectNoDifference([Typography.Role.body, .code].map { role in stated.font(for: role) { _ in isFixedPitch } }, [body, code])
     }
 
     @Test(arguments: [(0.85, .caption2, 10), (0.85, .title, 0.85 * 22), (2, .caption2, 20)] as [(Double, Typography.Role, CGFloat)]) func smallTextNeverShrinksBelowTheSmallestLegibleSize(
@@ -90,13 +89,13 @@ struct TokensTests {
 
     @MainActor @Test func aChangeOfTheThemeSolvesItsPaletteOnceHoweverOftenItsViewUpdates() {
         let changed = ChangedTheme()
-        let revisions = (0..<3).map { _ in changed.applying({ $0.colors.accentSource = .fixed(AdaptiveColor(.orange)) }, to: .default).colors.resolved(for: .dark).revision }
+        let revisions = (0..<3).map { _ in changed.applying({ $0.colors.accentSource = .fixed(AdaptiveColor(.orange)) }, to: Theme()).colors.resolved(for: .dark).revision }
         expectNoDifference(Set(revisions).count, 1)
     }
 
     @Test func aStoredDensityReplacesSpacingAndRadiiAheadOfStatedLengthsAndShadows() {
-        expectNoDifference(Theme.default.spacing, .compact)
-        expectNoDifference(Theme.default.radii, .compact)
+        expectNoDifference(Theme().spacing, .compact)
+        expectNoDifference(Theme().radii, .compact)
         var theme = Theme(spacing: .comfortable, radii: .comfortable)
         theme.apply(MetricsOverride(density: .compact, itemSpacing: 7, radii: [.control: 3], shadows: [.modal: []]))
         expectNoDifference(theme.spacing, SpacingScale(sm: 6, md: 8, lg: 12, xl: 16, xxl: 24, item: 7, section: 12, contentPadding: 8))
@@ -260,7 +259,7 @@ struct TokensTests {
     @Test(arguments: [(ColorSchemeContrast.standard, CGFloat(2), Float(1), Float(0.5)), (.increased, 4, 1.75, 0.5)]) func anEffectReadsTheThemeOfItsView(
         contrast: ColorSchemeContrast, displayScale: CGFloat, contrastScale: Float, hairline: Float
     ) {
-        var theme = Theme.default
+        var theme = Theme()
         theme.radii.panel = 14
         let shown = ResolvedAppearance(colorScheme: .dark, contrast: contrast, displayScale: displayScale).environmentValues
         let uniforms = theme.uniforms(in: shown, increasedContrastScale: 1.75)
@@ -332,8 +331,9 @@ struct TokensTests {
     @Test func aStoredThemeReplacesATokenInItsOwnSchemeAlone() throws {
         let mark = ColorToken(name: "note.mark", source: .role(.success), requirement: nil)
         let ink = PerceptualColor(gamut: .sRGB, encoded: SIMD3(1, 0, 0))
-        let stored = try JSONDecoder().decode(ThemeDocument.self, from: ThemeDocument(name: "Paper", tokens: [.dark: [mark.name: ink]]).encoded())
-        let colors = try stored.resolve { _ in nil }.applying(to: .default).colors
+        let paper = #"{"schemaVersion":1,"id":"5A9F2D0E-7C61-4B7C-9C0B-0D6C3E1A2B4F","name":"Paper","tokens":{"dark":{"note.mark":[1,0,0,1]}}}"#
+        let stored = try JSONDecoder().decode(ThemeDocument.self, from: Data(paper.utf8))
+        let colors = try stored.resolve { _ in nil }.applying(to: Theme()).colors
         #expect(colors.resolved(for: .dark)[mark].deltaE(to: ink) < PerceptualColor.jnd)
         expectNoDifference(colors.resolved(for: .light)[mark], Palette.default.resolved(for: .light)[.success])
     }
@@ -355,19 +355,13 @@ struct TokensTests {
     }
 
     @Test func aVibrantSampleLeavesTheCanonicalCanvasAvailableForReuse() throws {
-        let colors = SystemColors()
+        let colors = SystemColors { _, appearance in appearance.name == .vibrantDark ? .white : .black }
         let values = ResolvedAppearance(colorScheme: .dark).environmentValues
         let (standard, vibrant) = try (#require(NSAppearance(named: .darkAqua)), #require(NSAppearance(named: .vibrantDark)))
         var samples: [SystemColors.Sample] = []
-        var expected: [PerceptualColor?] = []
-        [standard, vibrant, standard].forEach { appearance in
-            appearance.performAsCurrentDrawingAppearance {
-                samples.append(colors.sample(in: values))
-                expected.append(PerceptualColor(cgColor: NSColor.textBackgroundColor.cgColor))
-            }
-        }
+        [standard, vibrant, standard].forEach { appearance in appearance.performAsCurrentDrawingAppearance { samples.append(colors.sample(in: values)) } }
         expectNoDifference(samples.map(\.isReusable), [true, false, true])
-        expectNoDifference(samples.map { $0.colors[.canvas] }, expected)
+        expectNoDifference(samples.map { sample in sample.colors[.canvas] }, [.black, .white, .black])
         expectNoDifference(samples[0].colors, samples[2].colors)
     }
 

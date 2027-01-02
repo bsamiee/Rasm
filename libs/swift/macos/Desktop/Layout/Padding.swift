@@ -12,21 +12,39 @@ internal import MemberwiseInit
     public var left: Double = 0
     public var right: Double = 0
 
-    public static func uniform(_ inset: Double) -> Self { Self(top: inset, bottom: inset, left: inset, right: inset) }
+    public init(_ gap: CGSize) { self.init(top: gap.height, bottom: gap.height, left: gap.width, right: gap.width) }
+
+    public static func uniform(_ inset: Double) -> Self { Self(CGSize(width: inset, height: inset)) }
+
+    public subscript(edge: Direction) -> Double {
+        get { self[keyPath: edge.inset] }
+        set { self[keyPath: edge.inset] = newValue }
+    }
 
     public func insetting(_ rect: CGRect, minimumSize: CGSize = .zero) -> CGRect {
         CGRect(x: rect.minX + left, y: rect.minY + top, width: max(minimumSize.width, rect.width - left - right), height: max(minimumSize.height, rect.height - top - bottom))
     }
 }
 
+extension Direction {
+    fileprivate var inset: WritableKeyPath<PaddingInsets, Double> {
+        switch self {
+        case .left: \.left
+        case .right: \.right
+        case .up: \.top
+        case .down: \.bottom
+        }
+    }
+}
+
 @DefaultedCodable @MemberwiseInit(.public) public struct PaddingPolicy: Hashable, Sendable {
     public var outer: PaddingInsets = .zero
-    public var externalBar: Double = 0
-    public var windowGap: Double = 0
+    public var externalBars: PaddingInsets = .zero
+    public var windowGap: CGSize = .zero
     public var ignoreNotch: Bool = false
     public var minimumDiagonalInches: Double = 0
-    public var stageManagerStrip: Double = 190
-    public var stageManagerGap: Double = 8
+    public var stageManagerStrip: Double = 0
+    public var stageManagerGap: Double = 0
     public var skipInnerGapForCentering: Bool = true
 }
 
@@ -37,13 +55,12 @@ extension Display {
         let bounds = configuration.bounds
         let top = policy.ignoreNotch ? visibleBounds.minY : usableBounds.minY
         let base = top < usableBounds.minY ? CGRect(x: usableBounds.minX, y: top, width: usableBounds.width, height: usableBounds.maxY - top) : usableBounds
-        let strip = { (edge: Direction, margin: Double) -> Double in
-            let measured = stageManagerExtent.map { extent in max(0, extent + policy.stageManagerGap - margin) }
-            return edge == stageManagerEdge ? measured ?? policy.stageManagerStrip : 0
+        let padding = Direction.allCases.reduce(into: policy.outer) { insets, edge in
+            let margin = bounds.facing(edge).maxX - base.facing(edge).maxX
+            let strip = stageManagerExtent.map { max(0, $0 + policy.stageManagerGap - margin) } ?? policy.stageManagerStrip
+            insets[edge] += policy.externalBars[edge] + (edge == stageManagerEdge ? strip : 0)
         }
-        let (left, right) = (strip(.left, base.minX - bounds.minX), strip(.right, bounds.maxX - base.maxX))
-        return configuration.diagonalInches >= policy.minimumDiagonalInches
-            ? PaddingInsets(top: policy.outer.top + policy.externalBar, bottom: policy.outer.bottom, left: policy.outer.left + left, right: policy.outer.right + right).insetting(base) : base
+        return configuration.diagonalInches >= policy.minimumDiagonalInches ? padding.insetting(base) : base
     }
 
     public func measuring(stageManagerWindows windows: some Sequence<CGRect>, minimumThumbnail: Double = 16, maximumFraction: Double = 0.25, last: Double? = nil) -> Self {

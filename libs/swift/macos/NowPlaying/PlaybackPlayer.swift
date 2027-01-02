@@ -230,7 +230,7 @@ extension Playback.Player {
                 default: throw .invalidReply
                 }
             let id = state == .stopped ? nil : try await text(.track(player.source == .music ? "persistent ID" : "id"))
-            try ApplicationError.require(expected == nil || id == expected, .itemNotFound)
+            try ApplicationError.require(expected == nil || id == expected, .absent)
             return switch (state, id) {
             case (.stopped, _): nil
             case (_, let id?): Selection(state: state, id: id, fallback: nil)

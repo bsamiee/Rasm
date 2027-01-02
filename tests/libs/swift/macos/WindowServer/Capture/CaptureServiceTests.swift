@@ -27,10 +27,9 @@ struct CaptureServiceTests {
         expectNoDifference(requested.elements, calls)
     }
 
-    @Test(arguments: [true, false]) func cancellationStopsTheAlternateCapture(beforeAttempt: Bool) async {
+    @Test(arguments: [nil, Task.cancelCurrent] as [(@Sendable () -> Void)?]) func cancellationStopsTheAlternateCapture(beforeAttempt: (@Sendable () -> Void)?) async {
         let result = await Task {
-            let cancel = beforeAttempt ? Task.cancelCurrent : nil
-            cancel?()
+            beforeAttempt?()
             func attempt() throws(WindowServerError) -> Int {
                 Task.cancelCurrent()
                 throw .noBackingStore

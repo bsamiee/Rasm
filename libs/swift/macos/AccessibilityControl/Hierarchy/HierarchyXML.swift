@@ -1,69 +1,55 @@
 internal import Algorithms
-internal import AppKit
+public import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import CasePathsCore
 internal import DequeModule
 internal import Encoding
-internal import Foundation
+public import Foundation
+internal import MemberwiseInit
 internal import OrderedCollections
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-private let metadataRelationships: Set<NSAccessibility.Attribute> = [.children, .childrenInNavigationOrderAttribute, .selectedChildren, .rows, .columns, .tabs, .windows]
-private let metadataFlags: Set<NSAccessibility.Attribute> = [.enabled, .focused, .selected, .expanded, .containsProtectedContent]
-
-private let metadataActions: Set<NSAccessibility.Action> = [
-    .press, .increment, .decrement, .confirm, .cancel, .delete, .showMenu, .pick, .raise, .scrollToVisibleAction, .showAlternateUI, .showDefaultUI
-]
-
-private let metadataRoles: Set<NSAccessibility.Role> = [
-    .unknown, .button, .radioButton, .checkBox, .slider, .tabGroup, .textField, .staticText, .textArea, .scrollArea, .popUpButton, .menuButton, .table, .application, .group, .radioGroup, .list,
-    .scrollBar, .valueIndicator, .image, .menuBar, .menuBarItem, .menu, .menuItem, .column, .row, .toolbar, .busyIndicator, .progressIndicator, .window, .drawer, .systemWide, .outline, .incrementor,
-    .browser, .comboBox, .splitGroup, .splitter, .colorWell, .growArea, .sheet, .helpTag, .matte, .ruler, .rulerMarker, .link, .disclosureTriangle, .grid, .relevanceIndicator, .dateTimeAreaRole,
-    .levelIndicator, .cell, .popover, .pageRole, .headingRole, .listMarkerRole, .webAreaRole, .layoutArea, .layoutItem, .handle, .dateField, .timeField, .dockItem, .imageMap
-]
-
-private let metadataSubroles = Set<NSAccessibility.Subrole>([
-    .unknown, .closeButton, .zoomButton, .minimizeButton, .toolbarButton, .tableRow, .outlineRow, .secureTextField, .standardWindow, .dialog, .systemDialog, .floatingWindow, .systemFloatingWindow,
-    .incrementArrow, .decrementArrow, .incrementPage, .decrementPage, .searchField, .textAttachment, .textLink, .timeline, .sortButton, .ratingIndicator, .contentList, .definitionList,
-    .fullScreenButton, .toggle, .switch, .descriptionList, .tabButtonSubrole, .collectionListSubrole, .sectionListSubrole, .suggestionSubrole, .applicationDialog, .applicationAlertDialog, .segment,
-    .applicationDockItem, .dockExtraDockItem, .documentDockItem, .folderDockItem, .minimizedWindowDockItem, .processSwitcherList, .separatorDockItem, .trashDockItem, .urlDockItem
-]).union(
-    [
-        kAXDecorativeSubrole, kAXApplicationAlertSubrole, kAXApplicationGroupSubrole, kAXApplicationLogSubrole, kAXApplicationMarqueeSubrole, kAXApplicationStatusSubrole, kAXApplicationTimerSubrole,
-        kAXAudioSubrole, kAXCodeStyleGroupSubrole, kAXDefinitionSubrole, kAXDeleteStyleGroupSubrole, kAXDetailsSubrole, kAXDocumentArticleSubrole, kAXDocumentMathSubrole, kAXDocumentNoteSubrole,
-        kAXEmptyGroupSubrole, kAXFieldsetSubrole, kAXFileUploadButtonSubrole, kAXInsertStyleGroupSubrole, kAXLandmarkBannerSubrole, kAXLandmarkComplementarySubrole, kAXLandmarkContentInfoSubrole,
-        kAXLandmarkMainSubrole, kAXLandmarkNavigationSubrole, kAXLandmarkRegionSubrole, kAXLandmarkSearchSubrole, kAXMathFenceOperatorSubrole, kAXMathFencedSubrole, kAXMathFractionSubrole,
-        kAXMathIdentifierSubrole, kAXMathMultiscriptSubrole, kAXMathNumberSubrole, kAXMathOperatorSubrole, kAXMathRootSubrole, kAXMathRowSubrole, kAXMathSeparatorOperatorSubrole,
-        kAXMathSquareRootSubrole, kAXMathSubscriptSuperscriptSubrole, kAXMathTableCellSubrole, kAXMathTableRowSubrole, kAXMathTableSubrole, kAXMathTextSubrole, kAXMathUnderOverSubrole,
-        kAXMeterSubrole, kAXRubyInlineSubrole, kAXRubyTextSubrole, kAXSubscriptStyleGroupSubrole, kAXSummarySubrole, kAXSuperscriptStyleGroupSubrole, kAXTabPanelSubrole, kAXTermSubrole,
-        kAXTimeGroupSubrole, kAXUserInterfaceTooltipSubrole, kAXVideoSubrole, kAXWebApplicationSubrole
-    ].map(NSAccessibility.Subrole.init(rawValue:)))
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 extension Hierarchy {
-    public enum XMLContent: Equatable, Sendable { case all, metadata, unprotected }
+    public enum Redaction: Sendable { case protected, unconfirmed }
+
+    @MemberwiseInit(.public) public struct Metadata: Sendable {
+        public var relationships: Set<NSAccessibility.Attribute> = []
+        public var flags: Set<NSAccessibility.Attribute> = []
+        public var actions: Set<NSAccessibility.Action> = []
+        public var roles: Set<NSAccessibility.Role> = []
+        public var subroles: Set<NSAccessibility.Subrole> = []
+        public var geometry: Set<NSAccessibility.Attribute> = [.position, .size]
+    }
+
+    public enum XMLContent: Sendable {
+        case all
+        case metadata(Metadata)
+    }
 
     private struct Projection {
         let node: Node
         let depth: Int
-        let isDisclosed: Bool
         let includesContent: Bool
         let fields: [ElementSnapshot<Reference>.Field]
         let edges: [Edge]
+        let actions: [NSAccessibility.Action]
 
-        init(_ node: Node, depth: Int, content: XMLContent, includingField: ((Reference, Int) -> Bool)?) {
-            let isDisclosed = node.snapshot.protection.map { $0 == .success(false) } ?? (content != .unprotected)
-            let includesContent = isDisclosed && content != .metadata
-            (self.node, self.depth, self.isDisclosed, self.includesContent) = (node, depth, isDisclosed, includesContent)
-            let fields = node.fields.enumerated().compactMap { index, field in
-                let isPermitted = includesContent || field.isMetadata && (isDisclosed || !metadataRelationships.contains(field.name))
-                return isPermitted && includingField?(node.id, index) != false ? field : nil
+        init(_ node: Node, depth: Int, content: XMLContent, redaction: Redaction, includingField: ((Reference, Int) -> Bool)?) {
+            let disclosed = node.snapshot.protection.map { $0 == .success(false) } ?? (redaction == .protected)
+            let policy: Metadata? =
+                switch content {
+                case .all: disclosed ? nil : Metadata(flags: Set(contentProtectionAttributes))
+                case .metadata(let policy): policy
+                }
+            (self.node, self.depth, includesContent) = (node, depth, policy == nil)
+            let selected = node.fields.enumerated().compactMap { index, field -> ElementSnapshot<Reference>.Field? in
+                let permitted = policy.map { field.isMetadata($0) && (disclosed || !$0.relationships.contains(field.name)) } ?? true
+                return permitted && includingField?(node.id, index) != false ? field : nil
             }
-            self.fields = fields
-            edges =
-                isDisclosed ? fields.compactMap { field in node.relationships.contains(field.name) && (includesContent || metadataRelationships.contains(field.name)) ? Edge(field: field) : nil } : []
+            fields = selected
+            edges = selected.compactMap { field in disclosed && node.relationships.contains(field.name) && policy?.relationships.contains(field.name) != false ? Edge(field: field) : nil }
+            actions = node.snapshot.actions.filter { disclosed && policy?.actions.contains($0) != false }
         }
     }
 }
@@ -71,37 +57,33 @@ extension Hierarchy {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Hierarchy {
-    public func writeXML(
-        to output: inout some TextOutputStream, content: XMLContent = .unprotected, prettyPrinted: Bool = true, including: @escaping (Reference) -> Bool = { _ in true },
-        includingField: ((Reference, Int) -> Bool)? = nil, file: StaticString = #fileID, line: UInt = #line
-    ) throws(AccessibilityError) {
-        do throws(AccessibilityError) {
-            try AccessibilityError.require(including(root), .absent)
-            let (selected, identifiers) = projections(content, including: including, includingField: includingField)
-            let encoder = JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes])
-            let separator = prettyPrinted ? "\n" : ""
-            let reported = content == .all && selected.count == nodes.count ? visited : selected.count
-            let origin = identifiers.firstIndex(of: root).map { " root=\"\($0)\"" } ?? ""
-            output.write("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\(separator)<hierarchy\(origin) visited=\"\(reported)\">")
-            output.write(limits.lazy.map { separator + Self.xml("limit", attributes: ["kind": $0.rawValue]).xmlString }.joined())
-            output = try AccessibilityError.catching {
-                try selected.enumerated().reduce(into: output) { stream, entry throws(AccessibilityError) in
-                    let element = try Self.xml(entry.element, at: entry.offset, among: selected.count, identifiers: identifiers, encoder: encoder)
-                    stream.write(separator + element.xmlString(options: prettyPrinted ? .nodePrettyPrint : []))
-                }
-            }
-            output.write(separator + "</hierarchy>")
-        } catch { throw error.located(file: file, line: line) }
+    public func xml(
+        content: XMLContent = .all, redaction: Redaction = .unconfirmed, options: XMLNode.Options = .nodePrettyPrint, including: (Reference) -> Bool = { _ in true },
+        includingField: ((Reference, Int) -> Bool)? = nil
+    ) throws(AccessibilityError) -> String {
+        try AccessibilityError.require(including(root), .absent)
+        let (selected, identifiers) = projections(content, redaction: redaction, including: including, includingField: includingField)
+        let encoder = JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes])
+        let reported = redaction == .protected && selected.count == nodes.count ? visited : selected.count
+        let origin = identifiers.firstIndex(of: root).map { ["root": String($0)] } ?? [:]
+        let elements = try selected.enumerated().map { index, projection throws(AccessibilityError) in
+            try Self.xml(projection, at: index, among: selected.count, identifiers: identifiers, encoder: encoder)
+        }
+        let cuts = limits.map { Self.xml("limit", attributes: ["kind": $0.rawValue]) }
+        let fields = origin.merging(["visited": String(reported)]) { first, _ in first }
+        let document = XMLDocument(rootElement: Self.xml("hierarchy", attributes: fields, children: cuts + elements))
+        document.characterEncoding = "UTF-8"
+        return document.xmlString(options: options)
     }
 
-    private func projections(_ content: XMLContent, including: (Reference) -> Bool, includingField: ((Reference, Int) -> Bool)?) -> ([Projection], OrderedSet<Reference>) {
+    private func projections(_ content: XMLContent, redaction: Redaction, including: (Reference) -> Bool, includingField: ((Reference, Int) -> Bool)?) -> ([Projection], OrderedSet<Reference>) {
         var seen: Set<Reference> = [root]
         var pending: Deque<(Reference, Int)> = [(root, 0)]
         var selected: [Projection] = []
         var boundary: [Reference] = []
         func admit(_ id: Reference) -> Bool { seen.insert(id).inserted && including(id) }
         while let (id, depth) = pending.popFirst(), let node = self[id] {
-            let projection = Projection(node, depth: depth, content: content, includingField: includingField)
+            let projection = Projection(node, depth: depth, content: content, redaction: redaction, includingField: includingField)
             selected.append(projection)
             let references: [Reference] = projection.edges.lazy.flatMap(\.elements).filter(admit)
             let (unbound, children) = references.partitioned { self[$0] != nil }
@@ -125,8 +107,7 @@ extension Hierarchy {
             }
             return xml("relationship", attributes: ["name": edge.attribute.rawValue], count: edge.count, offset: edge.offset, children: links)
         }
-        let names = (metadata.actions?.success ?? []).filter { projection.isDisclosed && (projection.includesContent || metadataActions.contains($0)) }
-        let actions = names.sorted { left, right in left.rawValue < right.rawValue }.map { name in
+        let actions = projection.actions.sorted { left, right in left.rawValue < right.rawValue }.map { name in
             let description = projection.includesContent ? metadata.descriptions?[name] : nil
             let state: [String: String?] = [
                 "name": name.rawValue, "descriptionError": description?.failure.map(String.init(describing:)), "descriptionState": description?.success.map { $0 == nil ? "absent" : "value" }
@@ -150,7 +131,7 @@ extension Hierarchy {
         let (state, payload): ([String: String], String?) =
             switch field.observation.resolving(identifiers.firstIndex(of:)) {
             case .value(let projected):
-                switch projected.xmlState {
+                switch projected.sentinel?.xml {
                 case let state?: (state, nil)
                 case nil: (["state": "value", "encoding": "json"], try AccessibilityError.catching { try String(decoding: encoder.encode(projected), as: UTF8.self) })
                 }
@@ -193,14 +174,7 @@ extension ElementMetadata {
     }
 }
 
-extension AccessibilityError {
-    fileprivate var code: String? {
-        switch cause {
-        case .accessibility(let status): String(status.errorCode)
-        default: nil
-        }
-    }
-}
+extension AccessibilityError { fileprivate var code: String? { self[case: \.accessibility].map { String($0.errorCode) } } }
 
 extension Hierarchy.Edge {
     fileprivate func slot(_ position: Int) -> [String: String] {
@@ -210,35 +184,22 @@ extension Hierarchy.Edge {
         return switch member {
         case nil, .element?: ["state": "unresolved"]
         case .record? where attribute == .sections: ["state": "unresolved"]
-        case let value?: value.xmlState ?? ["state": "malformed"]
-        }
-    }
-}
-
-extension AttributeValue {
-    fileprivate var xmlState: [String: String]? {
-        switch self {
-        case .refused(let status): ["state": "refused", "code": String(status.rawValue)]
-        case .unresolved: ["state": "unresolved"]
-        case .truncated: ["state": "truncated"]
-        case .malformed: ["state": "malformed"]
-        case .null: ["state": "null"]
-        default: nil
+        case let value?: value.sentinel?.xml ?? ["state": "malformed"]
         }
     }
 }
 
 extension ElementSnapshot.Field {
-    fileprivate var isMetadata: Bool {
-        let known = metadataRelationships.contains(name) || metadataFlags.contains(name) || [.role, .subrole, .position, .size].contains(name)
+    fileprivate func isMetadata(_ policy: Hierarchy<Reference>.Metadata) -> Bool {
+        let known = policy.relationships.contains(name) || policy.flags.contains(name) || policy.geometry.contains(name) || [.role, .subrole].contains(name)
         return switch (name, observation) {
-        case (.role, .value(.text(let role))): metadataRoles.contains(.init(rawValue: role))
-        case (.subrole, .value(.text(let subrole))): metadataSubroles.contains(.init(rawValue: subrole))
-        case (.position, .value(.point)), (.size, .value(.size)): true
-        case (_, .value(let value)) where value.flag != nil: metadataFlags.contains(name)
-        case (_, .value(.list(let values))): metadataRelationships.contains(name) && values.allSatisfy { $0.element != nil || $0.xmlState != nil }
-        case (_, .value(let value)): known && value.xmlState != nil
-        default: known
+        case (.role, .value(.text(let role))): policy.roles.contains(.init(rawValue: role))
+        case (.subrole, .value(.text(let subrole))): policy.subroles.contains(.init(rawValue: subrole))
+        case (.position, .value(.point)), (.size, .value(.size)): policy.geometry.contains(name)
+        case (_, .value(let value)) where value.flag != nil: policy.flags.contains(name)
+        case (_, .value(.list(let values))): policy.relationships.contains(name) && values.allSatisfy { $0.element != nil || $0.sentinel?.xml != nil }
+        case (_, .value(let value)): known && value.sentinel?.xml != nil
+        case (_, .refused), (_, .missing), (_, .malformed), (_, .unanswered), (_, .null): known
         }
     }
 }

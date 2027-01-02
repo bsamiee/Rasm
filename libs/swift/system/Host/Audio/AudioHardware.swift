@@ -1,4 +1,5 @@
 internal import AudioToolbox
+private import CDarwin.CoreAudio
 internal import CoreAudio
 internal import Dispatch
 public import Encoding
@@ -43,11 +44,10 @@ struct AudioHardware: Sendable {
         }
 
         fileprivate var accessorySize: Int? {
-            switch self {
-            case AudioDevice.ListeningMode.address(on: objectID), AudioDevice.ListeningMode.capabilities(on: objectID), AudioDevice.EarPlacement.detection(on: objectID),
-                AudioDevice.EarPlacement.side(on: objectID):
-                MemoryLayout<UInt32>.size
-            case AudioDevice.EarPlacement.status(on: objectID): MemoryLayout<SIMD2<UInt32>>.size
+            let global = property == PropertyAddress(property.mSelector)
+            return switch global ? property.mSelector : nil {
+            case kAudioDevicePropertyListeningMode, kAudioDevicePropertyListeningModeCapabilities, kAudioDevicePropertyInEarDetection, kAudioDevicePropertyPrimarySide: MemoryLayout<UInt32>.size
+            case kAudioDevicePropertyInEarStatus: MemoryLayout<SIMD2<UInt32>>.size
             default: nil
             }
         }
@@ -137,7 +137,7 @@ struct AudioHardware: Sendable {
 
     var write: @Sendable (Address, Data) async throws(any Error) -> Data = { address, data in
         switch (address.route, address) {
-        case (.some, _), (_, AudioDevice.ListeningMode.address(on: address.objectID)):
+        case (.some, _), (_, Address(kAudioDevicePropertyListeningMode, of: address.objectID)):
             try address.object.setPropertyData(address: address.property, data: data)
             return data
         default:
@@ -268,7 +268,7 @@ struct AudioHardware: Sendable {
             try HostError.require((summary?.uid ?? device.uid) == target.uid, .superseded(.audioDevices))
             try HostError.require(summary?.isAlive ?? device.isAlive, .absent(.audioDevices))
             let supported =
-                try !bluetooth || ((summary?.transportType ?? device.transportType) == kAudioDeviceTransportTypeBluetooth && (summary?.classID ?? device.classID) != kAudioAggregateDeviceClassID)
+                try !bluetooth || (Accessory.Transport(audio: summary?.transportType ?? device.transportType).isBluetooth && (summary?.classID ?? device.classID) != kAudioAggregateDeviceClassID)
             func channelCount(_ direction: AudioHardwareDirection) throws(any Error) -> Int {
                 try unsafe AudioDevice.channels(direction == .input ? device.inputStreamConfiguration : device.outputStreamConfiguration)
             }
@@ -286,19 +286,6 @@ struct AudioHardware: Sendable {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension AudioDevice.ListeningMode {
-    static func address(on objectID: AudioObjectID) -> AudioHardware.Address { AudioHardware.Address(0x6C73_746D, of: objectID) }
-    static func capabilities(on objectID: AudioObjectID) -> AudioHardware.Address { AudioHardware.Address(0x6C73_6D73, of: objectID) }
-}
-
-extension AudioDevice.EarPlacement {
-    static let directions: [AudioHardwareDirection] = [.output, .input]
-
-    static func detection(on objectID: AudioObjectID) -> AudioHardware.Address { AudioHardware.Address(0x6965_6465, of: objectID) }
-    static func side(on objectID: AudioObjectID) -> AudioHardware.Address { AudioHardware.Address(0x7072_6973, of: objectID) }
-    static func status(on objectID: AudioObjectID) -> AudioHardware.Address { AudioHardware.Address(0x6965_7362, of: objectID) }
-}
 
 extension HostQuery {
     func readAudio<Value>(_ body: () throws(any Error) -> Value) throws(HostError) -> Value { do { return try body() } catch { throw refusal(error) } }

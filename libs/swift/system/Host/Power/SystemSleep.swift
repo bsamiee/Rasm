@@ -129,14 +129,22 @@ public struct SystemSleep: Equatable, Sendable {
         func connect(_ context: UnsafeMutableRawPointer?) throws(HostError) -> (connection: io_connect_t, port: UInt, notifier: io_object_t) {
             let opened = unsafe open(context)
             try HostError.require(opened.connection != IO_OBJECT_NULL, .absent(.powerManagement))
-            switch (opened.port, opened.notifier) {
-            case (0, IO_OBJECT_NULL): break
-            case (0, let notifier): deregister(notifier)
-            case (let port, IO_OBJECT_NULL): destroy(port)
-            default: return opened
+            func failure() -> HostError {
+                close(opened.connection)
+                return .absent(.powerManagement)
             }
-            close(opened.connection)
-            throw .absent(.powerManagement)
+            let port = opened.port == 0 ? nil : opened.port
+            let notifier = opened.notifier == IO_OBJECT_NULL ? nil : opened.notifier
+            switch (port, notifier) {
+            case (.some, .some): return opened
+            case (let port?, nil):
+                destroy(port)
+                throw failure()
+            case (nil, let notifier?):
+                deregister(notifier)
+                throw failure()
+            case (nil, nil): throw failure()
+            }
         }
     }
 
@@ -208,7 +216,7 @@ extension SystemSleep {
                     continuation.yield(change)
                 }
                 delivery.withLock { $0 = deliver }
-                let queue = DispatchQueue(label: String(reflecting: PowerChange.self))
+                let queue = DispatchSerialQueue(label: String(reflecting: PowerChange.self))
                 calls.schedule(opened.port, queue)
                 return CollectionOfOne(
                     Registration {
@@ -225,7 +233,7 @@ extension SystemSleep {
     static func receive(_ message: UInt32, _ id: Int, in context: UnsafeMutableRawPointer?) {
         switch SystemPowerMessage(rawValue: message) {
         case let event?: unsafe handlers[context]?(event, id)
-        case nil: break
+        case nil: return
         }
     }
 }

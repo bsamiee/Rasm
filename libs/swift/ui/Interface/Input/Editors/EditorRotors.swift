@@ -13,15 +13,15 @@ extension EditorBehavior {
         case folds
         case headings
 
-        var label: LocalizedStringResource {
+        var traits: (label: LocalizedStringResource, isHeading: Bool) {
             switch self {
-            case .matches: LocalizedStringResource.matches
-            case .problems: LocalizedStringResource.problems
-            case .breakpoints: LocalizedStringResource.breakpoints
-            case .changes: LocalizedStringResource.changes
-            case .marks: LocalizedStringResource.marks
-            case .folds: LocalizedStringResource.folds
-            case .headings: LocalizedStringResource.headings
+            case .matches: (.matches, false)
+            case .problems: (.problems, false)
+            case .breakpoints: (.breakpoints, false)
+            case .changes: (.changes, false)
+            case .marks: (.marks, false)
+            case .folds: (.folds, false)
+            case .headings: (.headings, true)
             }
         }
     }
@@ -42,13 +42,11 @@ extension BidirectionalCollection where Element == EditorLandmark {
         func match(_ group: (Int, SubSequence)) -> Element? {
             let (place, entries) = group
             let stops = entries.uniqued(on: \.self)
-            let available: ArraySlice<Element> =
-                switch place {
-                case offset: current.flatMap(stops.firstIndex(of:)).map { index in forward ? stops[(index + 1)...] : stops[..<index] } ?? []
-                default: stops[...]
-                }
             func matches(_ stop: Element) -> Bool { filter.isEmpty || text(stop).localizedStandardContains(filter) }
-            return forward ? available.first(where: matches) : available.last(where: matches)
+            let index = current.flatMap(stops.firstIndex(of:))
+            return forward
+                ? stops[(place == offset ? index.map { $0 + 1 } ?? stops.endIndex : stops.startIndex)...].first(where: matches)
+                : stops[..<(place == offset ? index ?? stops.startIndex : stops.endIndex)].last(where: matches)
         }
         return forward
             ? groups.drop { place, _ in offset != NSNotFound && place < offset }.firstNonNil(match)

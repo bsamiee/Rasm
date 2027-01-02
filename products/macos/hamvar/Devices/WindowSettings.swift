@@ -1,8 +1,8 @@
 internal import Desktop
 internal import Encoding
+internal import Files
 internal import Foundation
 internal import Interface
-internal import Pointer
 internal import SwiftUI
 internal import WindowControl
 
@@ -15,15 +15,19 @@ internal import WindowControl
         case quarters
         case grid
 
-        var title: LocalizedStringResource {
+        var definition: (title: LocalizedStringResource, cells: (columns: Int, rows: Int)?) {
             switch self {
-            case .halves: "Halves"
-            case .thirds: "Thirds"
-            case .quarters: "Quarters"
-            case .grid: "Grid"
+            case .halves: ("Halves", (2, 1))
+            case .thirds: ("Thirds", (3, 1))
+            case .quarters: ("Quarters", (2, 2))
+            case .grid: ("Grid", nil)
             }
         }
     }
+
+    static let standard = Self()
+    static let gaps = NumericScale(in: 0...24, step: 2)
+    static let counts = NumericScale(in: 1...Double(UInt8.max), step: 1)
 
     var focusFollowsPointer = false
     var clickThrough = false
@@ -34,62 +38,54 @@ internal import WindowControl
     var rows: UInt8 = 3
 
     func apply(to settings: inout WindowControl::WindowSettings) {
-        let (width, height): (Int, Int) =
-            switch layout {
-            case .halves: (2, 1)
-            case .thirds: (3, 1)
-            case .quarters: (2, 2)
-            case .grid: (Int(columns), Int(rows))
-            }
-        var (policy, input) = (settings.policy, settings.input)
-        policy.gestureBindings = [:]
-        policy.hoverFocus = focusFollowsPointer ? HoverFocusPolicy() : nil
-        policy.padding.windowGap = gap
-        var drag = input.eventTap.drag ?? .default
-        drag.snapMode = .areas(EdgeSnap.Area.grid(columns: width, rows: height))
-        input.eventTap.drag = drag
-        input.eventTap.clickThrough = clickThrough ? [.left] : []
-        input.eventTap.scrollToRaise = scrollToRaise
-        (settings.policy, settings.input) = (policy, input)
+        let cells = layout.definition.cells ?? (Int(columns), Int(rows))
+        settings.policy.gestureBindings = [:]
+        settings.policy.hoverFocus = focusFollowsPointer ? HoverFocusPolicy() : nil
+        settings.policy.padding.windowGap = CGSize(width: gap, height: gap)
+        var drag = settings.input.eventTap.drag ?? .default
+        drag.snapMode = .areas(EdgeSnap.Area.grid(columns: cells.columns, rows: cells.rows))
+        settings.input.eventTap.drag = drag
+        settings.input.eventTap.clickThrough = clickThrough ? [.left] : []
+        settings.input.eventTap.scrollToRaise = scrollToRaise
     }
 }
 
 struct WindowOptions: View {
+    @Environment(\.theme.menu.row) private var row
     @Edited private var settings: WindowSettings
 
-    init(store: SettingsStore) {
+    init(store: DocumentModel<Preferences>) {
         @Bindable var model = store
-        _settings = Edited($model.preferences.windows, onEditingChanged: store.editingChanged)
+        _settings = Edited($model.windows, onEditingChanged: store.editing)
     }
 
     var body: some View {
         let selection = $settings.binding
-        PanelSection {
-            Toggle("Focus follows the pointer", isOn: selection.focusFollowsPointer).help("Focus the window under the pointer without raising it").panelRow()
-            Toggle("Click through", isOn: selection.clickThrough).help("Act on a background window with the first click").panelRow()
-            Toggle("Scroll to raise", isOn: selection.scrollToRaise).help("Raise a background window when scrolling over it").panelRow()
+        let gap = $settings.part(\.gap)
+        PanelSection(rows: row) {
+            Toggle("Focus follows the pointer", isOn: selection.focusFollowsPointer).help("Focus the window under the pointer without raising it")
+            Toggle("Click through", isOn: selection.clickThrough).help("Act on a background window with the first click")
+            Toggle("Scroll to raise", isOn: selection.scrollToRaise).help("Raise a background window when scrolling over it")
         }
-        PanelSection {
-            Picker("Snap layout", selection: selection.layout) { ForEach(WindowSettings.Layout.allCases, id: \.self) { layout in Text(layout.title) } }.pickerStyle(.menu).help(
-                "Drag a window to a display edge to snap it into the nearest edge cell"
-            ).panelRow()
-            if settings.layout == .grid {
-                dimension("Columns", \.columns)
-                dimension("Rows", \.rows)
-            }
-            let gap = $settings.part(\.gap)
-            ValueSlider("Gap", value: gap, scale: NumericScale(in: 0...24, step: 2), unit: Text("pt")).reset("Reset gap") { gap.set(WindowSettings().gap) }.help("Space between snapped windows")
-                .panelRow()
+        PanelSection(rows: row) {
+            Picker("Snap layout", selection: selection.layout) { ForEach(WindowSettings.Layout.allCases, id: \.self) { layout in Text(layout.definition.title) } }.pickerStyle(.menu).help(
+                "Drag a window to a display edge to snap it into the nearest edge cell")
+            settings.layout == .grid
+                ? Group {
+                    count("Columns", \.columns)
+                    count("Rows", \.rows)
+                } : nil
+            ValueSlider("Gap", selection: .value(gap), scale: WindowSettings.gaps, unit: Text("pt"), reset: (Text("Reset gap"), { gap.set(WindowSettings.standard.gap) })).help(
+                "Space between snapped windows")
         }.editCommit(.atEnd).undoable(nil)
     }
 
-    private func dimension(_ title: LocalizedStringResource, _ field: WritableKeyPath<WindowSettings, UInt8>) -> some View {
-        let count = $settings.part(field).map(Double.init, { next, current in UInt8(exactly: next) ?? current })
-        return LabeledContent(title) {
-            HStack {
-                NumberField(title, value: count, scale: NumericScale(in: 1...Double(UInt8.max), step: 1))
-                Stepper(title, value: $settings.binding[dynamicMember: field], in: 1 ... .max).labelsHidden()
-            }
-        }.panelRow()
+    private func count(_ title: LocalizedStringResource, _ field: WritableKeyPath<WindowSettings, UInt8>) -> some View {
+        let value = $settings.part(field).map(Double.init, { next, current in UInt8(exactly: next) ?? current })
+        return LabeledContent {
+            NumberField(title, value: value, scale: WindowSettings.counts, showsStepper: true)
+        } label: {
+            Text(title)
+        }
     }
 }

@@ -19,13 +19,13 @@ public struct SliderPicker<ID: Hashable, Options: View>: View {
             let tagged = options.lazy.compactMap { option in option.containerValues.tag(for: ID.self).map { ($0, option) } }
             let choices = OrderedDictionary(tagged, uniquingKeysWith: { first, next in first.containerValues.unavailableOption != nil && next.containerValues.unavailableOption == nil ? next : first })
             let current = choices[selection]
-            let explain = (current ?? choices.values.first)?.containerValues.unavailableOption
+            let explain = (current ?? (choices.count == 1 ? choices.values.first : nil))?.containerValues.unavailableOption
+            let isLocked = explain != nil
             LabeledContent {
                 switch choices.count {
                 case 0: Text(.noOptions).foregroundStyle(.theme(.secondary))
                 case 1:
                     let only = choices.elements[0]
-                    current == nil ? unavailable : nil
                     switch (current, explain) {
                     case (nil, nil):
                         Button {
@@ -33,13 +33,13 @@ public struct SliderPicker<ID: Hashable, Options: View>: View {
                         } label: {
                             only.value
                         }
-                    default: only.value.disabled(explain != nil)
+                    case (.some, _), (_, .some): only.value.disabled(isLocked)
                     }
                 default:
                     slider(over: choices, at: choices.index(forKey: selection))
-                    current?.allowsHitTesting(false).focusable(false).disabled(explain != nil).accessibilityHidden(true)
-                    current == nil ? unavailable : nil
+                    current?.allowsHitTesting(false).focusable(false).disabled(isLocked).accessibilityHidden(true)
                 }
+                !choices.isEmpty && current == nil ? unavailable : nil
                 explain.map { Button(.unavailable, action: $0.value) }
             } label: {
                 Text(title)
@@ -58,7 +58,8 @@ public struct SliderPicker<ID: Hashable, Options: View>: View {
             set: { @MainActor value, transaction in
                 let target = value.rounded()
                 let next = target < Double(place) ? enabled.last { Double($0) <= target } : enabled.first { Double($0) >= target }
-                (next ?? (current == nil ? enabled.first : nil)).map { index in $selection.transaction(transaction).commit(choices.keys[index]) }
+                let index = next ?? (current == nil ? enabled.first : nil)
+                $selection.transaction(transaction).commit(index.map { choices.keys[$0] } ?? selection)
             })
         return Slider(value: position, in: 0...Double(choices.count - 1), step: 1) {
             Text(title)
@@ -69,7 +70,7 @@ public struct SliderPicker<ID: Hashable, Options: View>: View {
             SliderTick(value)
         }.labelsHidden().disabled(enabled.isEmpty).accessibilityAdjustableAction { direction in
             let next = direction == .increment ? enabled.first { $0 > (current ?? -1) } : enabled.last { $0 < (current ?? choices.count) }
-            next.map { index in $selection.commit(choices.keys[index]) }
+            $selection.commit(next.map { choices.keys[$0] } ?? selection)
         }
     }
 }

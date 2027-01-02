@@ -47,12 +47,17 @@ public struct SurfaceTransitionConfiguration: Equatable, Sendable {
         }
     }
 
-    func duration(for phase: SurfaceTransitionPhase) -> TimeInterval { phase == .opening ? openDuration : closeDuration }
-
-    func sample(phase: SurfaceTransitionPhase, progress: Double, from interruption: SurfaceTransitionSample? = nil) -> SurfaceTransitionSample {
+    func course(of phase: SurfaceTransitionPhase) -> (duration: TimeInterval, start: SurfaceTransitionSample, end: SurfaceTransitionSample) {
         let visible = SurfaceTransitionSample(opacity: 1, scale: 1)
         let hidden = SurfaceTransitionSample(opacity: 0, scale: closedScale)
-        let (start, end) = phase == .opening ? (hidden, visible) : (visible, hidden)
+        return switch phase {
+        case .opening: (openDuration, hidden, visible)
+        case .closing: (closeDuration, visible, hidden)
+        }
+    }
+
+    func sample(phase: SurfaceTransitionPhase, progress: Double, from interruption: SurfaceTransitionSample? = nil) -> SurfaceTransitionSample {
+        let (_, start, end) = course(of: phase)
         let initial = interruption ?? start
         let fraction = curve.value(at: min(max(progress, 0), 1))
         let opacity = initial.opacity.addingProduct(end.opacity - initial.opacity, fraction)
@@ -62,18 +67,19 @@ public struct SurfaceTransitionConfiguration: Equatable, Sendable {
 
 @MainActor final class SurfaceTransitionAnimator {
     @MainActor private struct Transition {
-        let id: UUID
         weak var window: NSWindow?
         weak var layer: CALayer?
         let transform: CATransform3D
         let pacer: FramePacer
-        let anchor: UnitPoint?
-        let final: SurfaceTransitionSample
+        let configuration: SurfaceTransitionConfiguration
+        let phase: SurfaceTransitionPhase
+        let initial: SurfaceTransitionSample
         let onComplete: (@MainActor () -> Void)?
-        var sample: SurfaceTransitionSample
+        private(set) var sample: SurfaceTransitionSample
 
-        func apply() {
-            layer?.apply(transform, scale: sample.scale, anchor: anchor)
+        mutating func advance(to progress: Double) {
+            sample = configuration.sample(phase: phase, progress: progress, from: initial)
+            layer?.apply(transform, scale: sample.scale, anchor: configuration.anchor)
             window?.alphaValue = sample.opacity
         }
 
@@ -84,7 +90,7 @@ public struct SurfaceTransitionConfiguration: Equatable, Sendable {
 
         func finish() {
             stop()
-            window?.alphaValue = final.opacity
+            window?.alphaValue = configuration.course(of: phase).end.opacity
             onComplete?()
         }
     }
@@ -94,43 +100,38 @@ public struct SurfaceTransitionConfiguration: Equatable, Sendable {
     isolated deinit { cancel() }
 
     func stage(_ window: NSWindow?, for configuration: SurfaceTransitionConfiguration) {
-        let staged = active?.window === window ? nil : window
-        staged?.alphaValue = configuration.openDuration > 0 ? 0 : 1
+        let drawn = active?.window === window ? active?.sample.opacity : nil
+        window?.alphaValue = drawn ?? (configuration.openDuration > 0 ? 0 : 1)
     }
 
     func animate(window: NSWindow?, phase: SurfaceTransitionPhase, configuration: SurfaceTransitionConfiguration, activity: RenderActivity = .active, onComplete: (@MainActor () -> Void)? = nil) {
         let interruption = active?.window === window ? active?.sample : nil
         cancel()
 
-        let duration = configuration.duration(for: phase)
-        let final = configuration.sample(phase: phase, progress: 1)
+        let (duration, start, end) = configuration.course(of: phase)
 
         switch (window, window?.screen) {
         case (let window?, let screen?) where duration > 0 && !activity.isPaused:
-            let initial = interruption ?? configuration.sample(phase: phase, progress: 0)
-            let start = CACurrentMediaTime()
-            let id = UUID()
+            let initial = interruption ?? start
+            let began = CACurrentMediaTime()
             let content = window.contentView
             content?.wantsLayer = true
             let layer = content?.layer
             let pacer = FramePacer(activity: activity) { [weak self] tick in
-                let progress = (tick.targetTimestamp - start) / duration
-                switch (self?.active?.id, self?.active?.window) {
-                case (id?, nil): self?.cancel()
-                case (id?, .some) where progress >= 1: self?.active.take()?.finish()
-                case (id?, .some):
-                    self?.active?.sample = configuration.sample(phase: phase, progress: progress, from: initial)
-                    self?.active?.apply()
-                default: ()
+                let progress = (tick.targetTimestamp - began) / duration
+                switch self?.active?.window {
+                case nil: self?.cancel()
+                case .some where progress >= 1: self?.active.take()?.finish()
+                case .some: self?.active?.advance(to: progress)
                 }
             }
             active = Transition(
-                id: id, window: window, layer: layer, transform: layer?.transform ?? CATransform3DIdentity, pacer: pacer, anchor: configuration.anchor, final: final, onComplete: onComplete,
+                window: window, layer: layer, transform: layer?.transform ?? CATransform3DIdentity, pacer: pacer, configuration: configuration, phase: phase, initial: initial, onComplete: onComplete,
                 sample: initial)
-            pacer.attach(to: screen)
-            active?.apply()
+            pacer.attach(to: .screen(screen))
+            active?.advance(to: 0)
         default:
-            window?.alphaValue = final.opacity
+            window?.alphaValue = end.opacity
             onComplete?()
         }
     }

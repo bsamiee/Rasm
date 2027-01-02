@@ -12,6 +12,42 @@ internal import SystemConfiguration
 // --- [TYPES] ---------------------------------------------------------------------------
 
 extension ProcessInfo {
+    public struct Hardware: Sendable {
+        public private(set) var code: String?
+        public private(set) var model: String?
+        public private(set) var chip: String?
+        public private(set) var system: String?
+        public private(set) var startupDisk: String?
+        public private(set) var serialNumber: String?
+        public private(set) var memory: UInt64?
+
+        public init() {}
+
+        @concurrent public static func current() async -> (facts: Self, title: String?, failures: [any Error]) {
+            let process = ProcessInfo.processInfo
+            var failures: [any Error] = []
+            func read(_ operation: () throws(any Error) -> String?) -> String? {
+                do { return try operation() } catch {
+                    failures.append(error)
+                    return nil
+                }
+            }
+            var facts = Self()
+            facts.code = read { try process.modelIdentifier }
+            facts.model = read { try process.marketingModelName } ?? facts.code
+            facts.chip = read { try process.chipBrand }
+            facts.system = read { try process.operatingSystemProductVersion }
+            facts.serialNumber = read { try process.serialNumber }
+            facts.memory = process.physicalMemory
+            facts.startupDisk = read {
+                let system = try FileManager.default.url(for: .libraryDirectory, in: .systemDomainMask, appropriateFor: nil, create: false)
+                return try system.resourceValues(forKeys: [.volumeNameKey]).volumeName
+            }
+            let title = read { try process.computerName } ?? facts.model ?? read { try process.nodeName }
+            return (facts, title, failures)
+        }
+    }
+
     public struct Clamshell: Equatable, Sendable {
         fileprivate static let service = "IOPMrootDomain"
 
@@ -21,7 +57,10 @@ extension ProcessInfo {
 
         fileprivate static func read(_ entry: RegistryEntry?) throws(HostError) -> Self? {
             let query = HostQuery.registry(service)
-            let properties = try query.require(entry).properties(for: query)
+            return try reading(query.require(entry).properties(for: query))
+        }
+
+        static func reading(_ properties: [String: Any]) -> Self? {
             var fields = HostQuery.Fields(values: properties, query: HostQuery.registry)
             let closed: Bool? = fields.read(kAppleClamshellStateKey)
             let sleeps: Bool? = fields.read(kAppleClamshellCausesSleepKey)

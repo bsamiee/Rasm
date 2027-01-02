@@ -1,4 +1,3 @@
-internal import Clocks
 internal import Encoding
 internal import MemberwiseInit
 public import SwiftUI
@@ -67,7 +66,7 @@ struct MarqueeLaps: Equatable {
 
     func current(_ run: Run?) -> Run? { run.flatMap { $0 == finished || $0.travelTime <= .zero || $0.repeats != nil && $0.duration == nil ? nil : $0 } }
 
-    mutating func finish(_ run: Run) { finished = run }
+    mutating func finish(_ run: Run?) { finished = run ?? finished }
 
     mutating func ask(_ isWanted: Bool) { finished = isWanted ? nil : finished }
 }
@@ -75,7 +74,6 @@ struct MarqueeLaps: Equatable {
 private struct MarqueeModifier: ViewModifier {
     @Environment(\.theme.marquee) private var marquee
     @Environment(\.theme.spacing) private var spacing
-    @Environment(\.continuousClock) private var clock
     @Environment(\.motionPolicy) private var motionPolicy
     @Environment(\.renderActivity) private var renderActivity
     @Environment(\.multilineTextAlignment) private var textAlignment
@@ -121,7 +119,7 @@ private struct MarqueeModifier: ViewModifier {
         let (pause, seconds) = ((current?.pause ?? .zero) / .seconds(1), (current?.travelTime ?? .zero) / .seconds(1))
         let legs = [(0.0, pause), (1.0, seconds)] + (travel == .bounce ? [(1.0, pause), (0.0, seconds)] : [])
 
-        let row = KeyframeAnimator(initialValue: 0.0, repeating: current != nil) { travelled in
+        KeyframeAnimator(initialValue: 0.0, repeating: current != nil) { travelled in
             MarqueeRow(content: content, gap: current == nil ? nil : gap, distance: current?.distance ?? 0, travelled: current == nil ? 0 : travelled, isWhole: current != nil || fades) { width in
                 contentWidth = width
             }
@@ -136,16 +134,7 @@ private struct MarqueeModifier: ViewModifier {
         }.onGeometryChange(for: CGFloat.self, of: \.size.width) { width in containerWidth = width }.onHoverIntent { hovered in
             isHovered = hovered
             laps.ask(hovered && (trigger == .automatic || trigger == .hover))
-        }.onChange(of: trigger) { laps.ask(isTriggered) }.task(id: current) {
-            switch (current, current?.duration) {
-            case (let run?, let duration?) where (try? await clock.sleep(for: duration)) != nil && !Task.isCancelled: laps.finish(run)
-            case (_, _): ()
-            }
-        }
-        switch help {
-        case let help? where isCutOff: row.help(help)
-        default: row
-        }
+        }.onChange(of: trigger) { laps.ask(isTriggered) }.task(id: current, after: current?.duration) { laps.finish(current) }.help(isCutOff ? help ?? Text(verbatim: "") : Text(verbatim: ""))
     }
 }
 

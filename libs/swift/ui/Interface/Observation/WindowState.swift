@@ -66,4 +66,6 @@ public import SwiftUI
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension NSWindow { var isInteractiveForInput: Bool { isVisible && isOnActiveSpace && occlusionState.contains(.visible) && !isBlockedByModalInput } }
+
 extension EnvironmentValues { @Entry public var windowObserver: WindowObserver? }

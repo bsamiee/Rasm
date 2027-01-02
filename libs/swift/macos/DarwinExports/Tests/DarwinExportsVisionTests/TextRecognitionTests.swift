@@ -46,7 +46,7 @@ private struct Transcript: Decodable { let text: String }
 
 private func recognitionResponse<Response: Decodable>(
     to options: String, for image: CGImage, from recognize: (CGImage, Span<UInt8>, UnsafeMutablePointer<CFString?>) -> RecognitionStatus
-) throws -> Response {
+) throws(any Error) -> Response {
     let bytes = Array(options.utf8) + [0xFF]
     let (status, reply) = withUnsafeTemporaryAllocation(of: CFString?.self, capacity: 1) { slot in
         let result = unsafe slot.baseAddress.unsafelyUnwrapped
@@ -58,9 +58,9 @@ private func recognitionResponse<Response: Decodable>(
     return try JSONDecoder().decode(Response.self, from: Data(json.utf8))
 }
 
-private func renderTextImage(_ text: String, height: Int = 160) throws -> CGImage {
+private func renderTextImage(_ text: String, height: Int = 160) throws(any Error) -> CGImage {
     let width = 640
-    let space = CGColorSpaceCreateDeviceRGB()
+    let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
     let maybeContext = unsafe CGContext(
         data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue))
     let context = try #require(maybeContext)
@@ -79,7 +79,7 @@ private func renderTextImage(_ text: String, height: Int = 160) throws -> CGImag
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct TextRecognitionTests {
-    @Test(arguments: [("", true), (#","detectsData":false"#, false)]) func recognizesSmallTextWithinTheCountedBuffer(option: String, holdsDetectedData: Bool) throws {
+    @Test(arguments: [("", true), (#","detectsData":false"#, false)]) func recognizesSmallTextWithinTheCountedBuffer(option: String, holdsDetectedData: Bool) throws(any Error) {
         let image = try renderTextImage("FOLIO 2026", height: 1600)
         let options = #"{"languages":["en-US"],"words":["FOLIO"],"minimumTextHeightFraction":0,"level":null\#(option)}"#
         let found: DocumentResult = try unsafe recognitionResponse(to: options, for: image, from: DarwinExportsABI.recognizeDocument)
@@ -87,14 +87,14 @@ struct TextRecognitionTests {
         #expect(document.text.holdsDetectedData == holdsDetectedData)
     }
 
-    @Test func aLanguageVisionReadsNoneOfIsNamedEvenBesideAnEscapedNul() throws {
+    @Test func aLanguageVisionReadsNoneOfIsNamedEvenBesideAnEscapedNul() throws(any Error) {
         let options = #"{"languages":["en-US","tlh"],"words":["a\u0000b"]}"#
         let refusal: Refusal = try unsafe recognitionResponse(to: options, for: renderTextImage("FOLIO"), from: DarwinExportsABI.recognizeText)
         #expect(refusal.failure.reason == "unsupported")
         #expect(refusal.failure.values.elementsEqual(["tlh"]))
     }
 
-    @Test(arguments: ["Accurate", "Fast"]) func recognizesRenderedText(level: String) throws {
+    @Test(arguments: ["Accurate", "Fast"]) func recognizesRenderedText(level: String) throws(any Error) {
         let image = try renderTextImage("FOLIO 2026")
         let options = #"{"languages":["en-US"],"words":["FOLIO"],"level":"\#(level)","detectsData":null}"#
         let transcripts: [Transcript] = try unsafe recognitionResponse(to: options, for: image, from: DarwinExportsABI.recognizeText)

@@ -209,7 +209,7 @@ private struct RegionStrand: Equatable, Sendable {
             return stretched
         case .running(let tolerance):
             let pieces = VectorSegment.contours(of: path.cgPath.flattened(threshold: tolerance / drawing.scale)).joined().lazy.filter(\.isFinite).map(\.endpoints)
-            let length = pieces.reduce(0.0) { length, piece in length + Double(simd_distance(piece.start, piece.end)) }
+            let length = pieces.reduce(0.0) { length, piece in length + Double(simd.distance(piece.start, piece.end)) }
             let period = max(Double(wave.period) * Double(line.width.y), 1 / Double(drawing.scale))
             let count = wave.period > 0 ? max(1, (length / period).rounded()) : max(abs(Double(wave.turns.y)), 1)
             let (turn, laps) = (length / count, wave.period > 0 ? Double(way) : Double(way) / count)
@@ -280,11 +280,16 @@ private struct OutlinedLines<Outline: InsettableShape>: ViewModifier {
     }
 
     @ContentBuilder private func lines(over bounds: CGRect) -> some View {
-        let activity = policy.budget.activity
         let moves = policy.motion.permitsMotion && environment.accessibilityPlayAnimatedImages && !environment.accessibilityDimFlashingLights && !environment.accessibilityReduceHighlightingEffects
         let held = policy.heldTime ?? (moves ? nil : 0)
-        let context = EffectContext(resolving: environment, authoredColors: styles.flatMap(\.colors), time: held ?? 0).with { context in context.headroom = policy.headroom }
-        switch RegionLineLayer.Drawing(styles, in: bounds.size, along: outline, over: bounds, context: context, frameRate: held == nil ? frameRate : nil, activity: activity, sampling: sampling) {
+        let drawing =
+            sampling == RegionLineLayer.Sampling()
+            ? nil
+            : RegionLineLayer.Drawing(
+                styles, in: bounds.size, along: outline, over: bounds,
+                context: EffectContext(resolving: environment, authoredColors: styles.flatMap(\.colors), time: held ?? 0).with { context in context.headroom = policy.headroom },
+                frameRate: held == nil ? frameRate : nil, activity: policy.budget.activity, sampling: sampling)
+        switch drawing {
         case let drawing?: LineLayerView(drawing: drawing)
         case nil:
             let transform = outline.layoutDirectionBehavior.transform(in: bounds, for: environment.layoutDirection)

@@ -10,6 +10,13 @@ internal import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+private struct Inventory: Codable, Equatable {
+    let sources: [String]
+    let paths: [String: String]
+
+    var identity: String { fingerprint([paths.sorted { left, right in left.key < right.key }.flatMap { name, path in [name, path] }]) }
+}
+
 private struct Checkpoint: Codable, Equatable, Sendable {
     let inventory: String
     let files: [String]
@@ -47,7 +54,9 @@ private struct Inputs: Sendable {
         files = Dictionary(uniqueKeysWithValues: observed)
     }
 
-    func including(_ names: Set<String>) throws(any Error) -> Self { try names.allSatisfy { files[$0] != nil } ? self : Self(names.union(files.keys), in: directory, layout: layout, reusing: self) }
+    func including(_ names: Set<String>) throws(CompilerError) -> Self {
+        try CompilerError.catching { try names.allSatisfy { files[$0] != nil } ? self : Self(names.union(files.keys), in: directory, layout: layout, inventory: Set(paths.keys), reusing: self) }
+    }
 
     func key(_ source: String, reading dependencies: [String]) -> String? {
         let names = [source] + dependencies
@@ -67,54 +76,55 @@ private struct Inputs: Sendable {
 
     func dependencies(
         of units: [String], using driver: Configuration, flags: [String], excluding roots: [FilePath], settings: [String], compiling output: FilePath? = nil
-    ) async throws(any Error) -> [String: [String]] {
+    ) async throws(CompilerError) -> [String: [String]] {
         let mode = output.map { ["-c", "-o", $0.string, "-MD", "-MF", "-"] } ?? ["-M", "-MG"]
         let report = try await driver.run(flags + mode + dependencyOptions + units, output: .bytes(limit: .max))
         let sources = Set(units)
         let physical = Dictionary(grouping: units) { paths[$0] }
-        do {
-            let selections = try rules(report, for: units).map { names in
-                let candidates = names.lazy.map { FilePath($0) }.filter { file in !file.isLexicallyNormal || !roots.contains(where: file.starts(with:)) || file.string == layout }
-                let included = try candidates.compactMap { file -> (lookup: String, path: FilePath)? in
+        do throws(CompilerError) {
+            return try CompilerError.catching {
+                func resolved(_ file: FilePath) throws(CompilerError) -> (lookup: String, path: FilePath) {
                     let lookup = file.string == layout ? layout : file.relative(to: directory)
                     let absolute = directory.pushing(file)
-                    let path = try paths[lookup] ?? FileError.ifPresent(absolute.resolved) ?? absolute
-                    return lookup == layout || !roots.contains(where: path.starts(with:)) ? (lookup, path) : nil
+                    return try CompilerError.catching { (lookup, try paths[lookup] ?? FileError.ifPresent(absolute.resolved) ?? absolute) }
                 }
-                var failure: CompilerError { .invalidReport(units + names) }
-                let main = try CompilerError.require(included.first { sources.contains($0.lookup) || physical[$0.path] != nil }, or: failure)
-                let matches = sources.contains(main.lookup) ? [main.lookup] : physical[main.path] ?? []
-                try CompilerError.require(matches.count == 1, failure)
-                let headers = included.filter { $0.lookup != main.lookup }
-                let linked = Set(headers.map(\.path)).flatMap { aliases[$0] ?? [] }
-                return (matches[0], Set(headers.map(\.lookup)).union(linked).union(settings).sorted())
+                let selections = try rules(report, for: units).map { names in
+                    var failure: CompilerError { .invalidReport(units + names) }
+                    let candidates = names.lazy.map { FilePath($0) }.filter { file in !file.isLexicallyNormal || !roots.contains(where: file.starts(with:)) || file.string == layout }
+                    let included = try candidates.map(resolved)
+                    let main = try CompilerError.require(included.first { sources.contains($0.lookup) || physical[$0.path] != nil }, or: failure)
+                    let matches = sources.contains(main.lookup) ? [main.lookup] : physical[main.path] ?? []
+                    try CompilerError.require(matches.count == 1, failure)
+                    let headers = included.filter { $0.lookup != main.lookup && ($0.lookup == layout || !roots.contains(where: $0.path.starts(with:))) }
+                    let linked = Set(headers.map(\.path)).flatMap { aliases[$0] ?? [] }
+                    return (matches[0], Set(headers.map(\.lookup)).union(linked).union(settings).sorted())
+                }
+                return try Dictionary(selections) { _, _ in throw CompilerError.invalidReport(units) }
             }
-            return try Dictionary(selections) { _, _ in throw CompilerError.invalidReport(units) }
-        } catch CompilerError.invalidReport where output == nil { return [:] }
+        } catch .invalidReport where output == nil { return [:] }
     }
 
-    func compile(
+    mutating func compile(
         _ source: String, to stage: URL, using driver: Configuration, flags: [String], excluding roots: [FilePath], settings: [String]
-    ) async throws(any Error) -> (files: [String], key: String) {
-        let output = try stage.localPath
-        func run() async throws(any Error) -> [String] {
-            let inputs = try await dependencies(of: [source], using: driver, flags: flags, excluding: roots, settings: settings, compiling: output)
-            return try CompilerError.require(inputs[source], or: .invalidReport([source]))
+    ) async throws(CompilerError) -> (files: [String], key: String) {
+        let output = try CompilerError.catching { try stage.localPath }
+        func run(_ inputs: Self) async throws(CompilerError) -> [String] {
+            let report = try await inputs.dependencies(of: [source], using: driver, flags: flags, excluding: roots, settings: settings, compiling: output)
+            return try CompilerError.require(report[source], or: .invalidReport([source]))
         }
-        let names = try await run()
+        let names = try await run(self)
         let active = Set(names).union([source])
+        let signature: String
         switch key(source, reading: names) {
-        case let key?:
-            try compare(active)
-            return (names, key)
+        case let known?: signature = known
         case nil:
-            let observed = try Self(active, in: directory, layout: layout, reusing: self)
-            let key = try CompilerError.require(observed.key(source, reading: names), or: .modifiedInputs(active.subtracting(observed.files.keys).sorted()))
-            try output.unlink()
-            try CompilerError.require(try await run() == names, .modifiedInputs(names))
-            try observed.compare(active)
-            return (names, key)
+            self = try including(active)
+            signature = try CompilerError.require(key(source, reading: names), or: .modifiedInputs(active.subtracting(files.keys).sorted()))
+            try CompilerError.catching { try output.unlink() }
+            try CompilerError.require(try await run(self) == names, .modifiedInputs(names))
         }
+        try CompilerError.catching { try compare(active) }
+        return (names, signature)
     }
 }
 
@@ -132,9 +142,7 @@ private func fingerprint(_ groups: [[String]], _ digests: [Data] = []) -> String
     return hash.finalize().withBytes { $0.hexEncodedString() }
 }
 
-extension JSONFile {
-    fileprivate func cached() throws(FileError) -> Value? { do throws(FileError) { return try url.nonemptyFile == nil ? nil : readWithRevision()?.value } catch .decoding { return nil } }
-}
+extension CodableFile { fileprivate func cached() throws(FileError) -> Value? { do throws(FileError) { return try url.nonemptyFile == nil ? nil : read() } catch .decoding { return nil } } }
 
 extension FilePath {
     fileprivate consuming func relative(to directory: FilePath) -> String {
@@ -168,14 +176,14 @@ extension FilePath {
 extension URL {
     fileprivate var nonemptyFile: Stat? { get throws(FileError) { try status(followingLinks: false).flatMap { $0.type == .regular && $0.size > 0 ? $0 : nil } } }
 
-    fileprivate func locked(_ name: String, _ body: (URL) async throws(any Error) -> Void) async throws(CompilerError) {
+    fileprivate func locked(_ name: String, _ body: (URL) async throws(CompilerError) -> Void) async throws(CompilerError) {
         let lock = try await CompilerError.catching {
             try createDirectory()
             return try await OwnedFileDescriptor.openLocked(at: appending(component: name).localPath).relinquish()
         }
         try await CompilerError.withCleanup { () async throws(CompilerError) in
             try CompilerError.checkCancellation()
-            try await withTemporaryDirectory { scratch async throws(CompilerError) in try await CompilerError.catching { try await body(scratch) } }
+            try await withTemporaryDirectory(body)
         } cleanup: { () async throws(CompilerError) in
             try CompilerError.catching { try lock.close() }
         }
@@ -215,10 +223,12 @@ extension URL {
         let destination = try matches(self) ? nil : deletingLastPathComponent()
         try await destination?.withTemporaryDirectory { scratch async throws(CompilerError) in
             try await CompilerError.catching {
-                let stage = scratch.appending(component: lastPathComponent)
+                var stage = scratch.appending(component: lastPathComponent)
                 try await source.localPath.copy(to: stage.localPath, options: .clone)
                 try CompilerError.require(try matches(stage), .missingObject(source.lastPathComponent))
-                try FileManager.default.setAttributes([.modificationDate: Date.now], ofItemAtPath: stage.localPath.string)
+                var attributes = URLResourceValues()
+                attributes.contentModificationDate = .now
+                try stage.setResourceValues(attributes)
                 try CompilerError.checkCancellation()
                 try stage.localPath.rename(to: localPath)
             }
@@ -355,9 +365,10 @@ private func rules(_ report: [UInt8], for sources: [String]) throws(CompilerErro
         let overrides = math + (environment["MTL_OPTIMIZATION_LEVEL"] == "s" ? ["-Os"] : [])
 
         let key = fingerprint([tools.identity, configuration, options, overrides, debug("./"), textures, [target]])
-        var path = [CChar](repeating: 0, count: Int(PATH_MAX))
-        let count = unsafe confstr(_CS_DARWIN_USER_CACHE_DIR, &path, Int(PATH_MAX))
-        let userCache = (1...path.count).contains(count) ? String(validating: path.prefix(count - 1), as: UTF8.self) : nil
+        let userCache: String? = withUnsafeTemporaryAllocation(of: CChar.self, capacity: Int(PATH_MAX)) { path in
+            let count = unsafe confstr(_CS_DARWIN_USER_CACHE_DIR, path.baseAddress, path.count)
+            return (1...path.count).contains(count) ? unsafe path.baseAddress.flatMap { bytes in unsafe String(validatingCString: bytes) } : nil
+        }
         let roots = [environment["METAL_AIR_CACHE_DIR"], userCache, environment["CCHROOT"], environment["XDG_CACHE_HOME"]]
         let base = roots.compactMap(\.self).first { !$0.isEmpty }.map { URL(filePath: $0, directoryHint: .isDirectory) } ?? URL.cachesDirectory
         let store = try CompilerError.catching {
@@ -366,111 +377,132 @@ private func rules(_ report: [UInt8], for sources: [String]) throws(CompilerErro
             return try folder.canonical()
         }
         let cache = store.appending(path: "libraries/\(key)", directoryHint: .isDirectory)
-        try await cache.locked("Library.lock") { scratch in
-            let generated = scratch.appending(component: "layout.metal")
-            let stamp = try generated.localPath.string
-            let layout = ["-Dinterface_output:STRING=\(stamp)", "-Dinterface_content:STRING=[[visible]] void layout_@digest@() {}", "-P", digest.script]
-            try await tools.cmake.run(digest.arguments + layout, output: .discarded)
-            try CompilerError.require(try generated.nonemptyFile != nil, .missingObject(stamp))
-            let order = sources + [stamp]
-            try CompilerError.require(Set(order).count == order.count, .invalidArguments)
+        try await cache.locked("Library.lock") { scratch async throws(CompilerError) in
+            try await CompilerError.catching {
+                let generated = scratch.appending(component: "layout.metal")
+                let stamp = try generated.localPath.string
+                let layout = ["-Dinterface_output:STRING=\(stamp)", "-Dinterface_content:STRING=[[visible]] void layout_@digest@() {}", "-P", digest.script]
+                try await tools.cmake.run(digest.arguments + layout, output: .discarded)
+                try CompilerError.require(try generated.nonemptyFile != nil, .missingObject(stamp))
+                let order = sources + [stamp]
+                try CompilerError.require(Set(order).count == order.count, .invalidArguments)
 
-            let records = order.map { source in
-                let name = fingerprint([source == stamp ? [] : [source]])
-                return (source, JSONFile<Checkpoint>(cache.appending(component: name).appendingPathExtension("json"), durability: .atomic))
-            }
-            let previous = try Dictionary(uniqueKeysWithValues: records.compactMap { source, file in try file.cached().map { (source, $0) } })
-            let required = Set(order + settings)
-            let listed = headers.union(sources)
-            let active = required.union(previous.values.lazy.flatMap(\.files))
-            let initial = try Inputs(active, in: directory, layout: stamp, inventory: listed)
-            let inventory = fingerprint([listed.sorted().flatMap { name in initial.paths[name].map { [name, $0.relative(to: directory)] } ?? [] }])
-            try CompilerError.require(required.isSubset(of: initial.files.keys), .modifiedInputs(required.subtracting(initial.files.keys).sorted()))
+                let records = order.map { source in
+                    let name = fingerprint([source == stamp ? [] : [source]])
+                    return (source, CodableFile<Checkpoint>(cache.appending(component: name).appendingPathExtension("json"), durability: .atomic))
+                }
+                let manifest = CodableFile<Inventory>(cache.appending(component: "inventory.json"), durability: .atomic)
+                let last = try manifest.cached()
+                let prior = last?.identity
+                let (required, listed) = (Set(order + settings), headers.union(sources))
+                let removed = Set(last?.paths.keys.filter { !listed.contains($0) } ?? [])
+                let previous = try Dictionary(
+                    uniqueKeysWithValues: records.compactMap { source, file in
+                        try file.cached().flatMap { unit in unit.inventory == prior && removed.isDisjoint(with: unit.files) ? (source, unit) : nil }
+                    })
+                let active = required.union(previous.values.lazy.flatMap(\.files))
+                let initial = try Inputs(active, in: directory, layout: stamp, inventory: listed)
+                let paths = Dictionary(uniqueKeysWithValues: listed.map { ($0, initial.paths[$0]?.relative(to: directory) ?? "") })
+                let currentInventory = Inventory(sources: sources, paths: paths)
+                let inventory = currentInventory.identity
+                let discover = paths.contains { name, path in last?.paths[name] != path }
+                try CompilerError.require(required.isSubset(of: initial.files.keys), .modifiedInputs(required.subtracting(initial.files.keys).sorted()))
 
-            @Sendable func air(_ key: String) -> URL { cache.appending(component: key).appendingPathExtension("air") }
-            let name = output.lastPathComponent
-            func library(_ units: [Checkpoint]) -> URL {
-                let key = fingerprint([compression, [name], units.map(\.key)])
-                return cache.appending(component: key).appendingPathExtension("metallib")
-            }
-            func cached(_ source: String, reading files: [String], in inputs: Inputs) throws(any Error) -> Checkpoint? {
-                try inputs.key(source, reading: files).flatMap { key in
-                    let prior = previous[source]
-                    let size = prior?.key == key ? prior?.size : nil
-                    return try air(key).nonemptyFile.flatMap { file in size == nil || size == file.size ? Checkpoint(inventory: inventory, files: files, key: key, size: file.size) : nil }
+                @Sendable func air(_ key: String) -> URL { cache.appending(component: key).appendingPathExtension("air") }
+                let name = output.lastPathComponent
+                func library(_ units: [Checkpoint]) -> URL {
+                    let key = fingerprint([compression, [name], units.map(\.key)])
+                    return cache.appending(component: key).appendingPathExtension("metallib")
                 }
-            }
-            let available = try previous.compactMapKeyedValues { source, prior in try cached(source, reading: prior.files, in: initial) }
-            let ready = order.compactMap { available[$0] }
-            let complete = ready.count == order.count && available == previous ? library(ready) : nil
-            switch (complete, try complete?.verified()) {
-            case (let result?, let hit?):
-                try initial.compare(active)
-                return try await output.install(from: result, content: hit)
-            default: break
-            }
-            let candidates = try available.filter { try air($0.value.key).verified() != nil }
+                func cached(_ source: String, reading files: [String], in inputs: Inputs) throws(any Error) -> Checkpoint? {
+                    try inputs.key(source, reading: files).flatMap { key in
+                        let prior = previous[source]
+                        let size = prior?.key == key ? prior?.size : nil
+                        return try air(key).nonemptyFile.flatMap { file in size == nil || size == file.size ? Checkpoint(inventory: inventory, files: files, key: key, size: file.size) : nil }
+                    }
+                }
+                let available = try previous.compactMapKeyedValues { source, prior in try cached(source, reading: prior.files, in: initial) }
+                let ready = order.compactMap { available[$0] }
+                try CompilerError.checkCancellation()
+                let complete = last == currentInventory && Set(ready.map(\.key)).count == order.count && available == previous ? library(ready) : nil
+                switch (complete, try complete?.verified()) {
+                case (let result?, let hit?):
+                    try initial.compare(active)
+                    return try await output.install(from: result, content: hit)
+                default: break
+                }
+                let candidates = try available.filter { try air($0.value.key).verified() != nil }
 
-            let scan = sources.filter { source in
-                switch (previous[source], candidates[source]) {
-                case (let prior?, let candidate?): prior != candidate
-                case (let prior?, nil): prior.files.contains { initial.files[$0] == nil }
-                default: false
+                let scan = sources.filter { source in
+                    switch (previous[source], candidates[source]) {
+                    case (let prior?, let candidate?): discover || prior.key != candidate.key
+                    case (let prior?, nil): prior.files.contains { initial.files[$0] == nil }
+                    default: false
+                    }
                 }
-            }
-            let ordinary = !scan.isEmpty || sources.contains { candidates[$0] == nil }
-            let observed = try ordinary ? initial.including(headers) : initial
-            let identity = tools.identity + [tools.sdk.string, tools.resources.string, try store.localPath.string]
-            let module = try await ordinary ? textureModule(in: store, metal: tools.metal, identity: identity, overrides: overrides, inputs: observed) : []
-            let excluded = try [tools.sdk, tools.resources, store.appending(component: "pcm").localPath, scratch.localPath]
-            let flags = try arguments(options, in: scratch) + overrides
-            let compile = flags + debug(directory.string + "/")
-            let scanFlags = compile + module
-            let scanned = try await scan.isEmpty ? [:] : observed.dependencies(of: scan, using: tools.metal, flags: scanFlags, excluding: excluded, settings: settings)
-            let inputs = try observed.including(Set(scanned.values.joined()))
-            let confirmed = try scanned.compactMapKeyedValues { source, files in
-                let candidate = candidates[source]
-                switch candidate {
-                case let hit? where hit.files == files: return hit
-                default: return try cached(source, reading: files, in: inputs).flatMap { unit in try air(unit.key).verified() == nil ? nil : unit }
+                let ordinary = !scan.isEmpty || sources.contains { candidates[$0] == nil }
+                let observed = try ordinary ? initial.including(headers) : initial
+                let identity = tools.identity + [tools.sdk.string, tools.resources.string, try store.localPath.string]
+                let module = try await ordinary ? textureModule(in: store, metal: tools.metal, identity: identity, overrides: overrides, inputs: observed) : []
+                let excluded = try [tools.sdk, tools.resources, store.appending(component: "pcm").localPath, scratch.localPath]
+                let flags = try arguments(options, in: scratch) + overrides
+                let compile = flags + debug(directory.string + "/")
+                let scanFlags = compile + module
+                let scanned = try await scan.isEmpty ? [:] : observed.dependencies(of: scan, using: tools.metal, flags: scanFlags, excluding: excluded, settings: settings)
+                var inputs = try observed.including(Set(scanned.values.joined()))
+                let confirmed = try scanned.compactMapKeyedValues { source, files in
+                    switch candidates[source] {
+                    case let hit? where hit.files == files: return hit
+                    default: return try cached(source, reading: files, in: inputs).flatMap { unit in try air(unit.key).verified() == nil ? nil : unit }
+                    }
                 }
-            }
-            let pending = Set(scan)
-            let products = candidates.filter { !pending.contains($0.key) }.merging(confirmed) { _, scanned in scanned }
-            let units = try await Array(
-                records.async.map { source, file async throws(any Error) -> Checkpoint in
+                let pending = Set(scan)
+                let products = candidates.filter { !pending.contains($0.key) }.merging(confirmed) { _, scanned in scanned }
+                try CompilerError.checkCancellation()
+                try (last == currentInventory ? nil : manifest)?.write(currentInventory)
+                var units: [Checkpoint] = []
+                var keys = Set<String>()
+                try await records.async.forEach { source, file async throws(CompilerError) in
+                    try CompilerError.checkCancellation()
                     let unit: Checkpoint
-                    switch (products[source], previous[source]) {
-                    case (let hit?, let prior?) where hit == prior: return hit
-                    case (let hit?, _): unit = hit
-                    case (nil, _):
+                    switch products[source] {
+                    case let hit?: unit = hit
+                    case nil:
                         let stage = scratch.appending(component: UUID().uuidString).appendingPathExtension("air")
                         let flags = source == stamp ? compile : scanFlags
                         let (files, key) = try await inputs.compile(source, to: stage, using: tools.metal, flags: flags, excluding: excluded, settings: settings)
-                        try CompilerError.require(try stage.nonemptyFile != nil, .missingObject(source))
-                        let destination = air(key)
-                        let object = try destination.verified() ?? destination.publish(stage)
-                        unit = Checkpoint(inventory: inventory, files: files, key: key, size: object.version.size)
+                        unit = try CompilerError.catching {
+                            try CompilerError.require(try stage.nonemptyFile != nil, .missingObject(source))
+                            let destination = air(key)
+                            let object = try destination.verified() ?? destination.publish(stage)
+                            return Checkpoint(inventory: inventory, files: files, key: key, size: object.version.size)
+                        }
                     }
-                    try file.write(unit)
-                    return unit
-                })
-            try CompilerError.checkCancellation()
-            let result = library(units)
-            let stage = scratch.appending(component: name)
-            let linked = try result == complete ? nil : result.verified()
-            switch linked {
-            case .some: break
-            case nil:
-                let link = try compression.isEmpty ? flags : arguments(options, in: scratch, defaults: compression) + overrides
-                let objects = try units.map { try air($0.key).localPath.string }
-                try await tools.metal.run(link + recording + objects + ["-o", try stage.localPath.string], output: .discarded)
-            }
+                    try CompilerError.catching {
+                        let size = try air(unit.key).nonemptyFile?.size
+                        try CompilerError.require(size == unit.size && keys.insert(unit.key).inserted, .missingObject(source))
+                        try (previous[source] == unit ? nil : file)?.write(unit)
+                    }
+                    units.append(unit)
+                }
+                try CompilerError.checkCancellation()
+                try order.dropFirst(units.count).first.map(CompilerError.missingObject)?.raise()
+                let result = library(units)
+                let stage = scratch.appending(component: name)
+                let linked = try result == complete ? nil : result.verified()
+                switch linked {
+                case .some: break
+                case nil:
+                    let link = try compression.isEmpty ? flags : arguments(options, in: scratch, defaults: compression) + overrides
+                    let objects = try units.map { try air($0.key).localPath.string }
+                    try await tools.metal.run(link + recording + objects + ["-o", try stage.localPath.string], output: .discarded)
+                }
 
-            let current = try Inputs(required.union(units.lazy.flatMap(\.files)), in: directory, layout: stamp)
-            let changed = zip(order, units).compactMap { source, unit in current.key(source, reading: unit.files) == unit.key ? nil : source }
-            try CompilerError.require(changed.isEmpty, .modifiedInputs(changed))
-            try await output.install(from: result, content: linked ?? result.publish(stage))
+                let current = try Inputs(required.union(units.lazy.flatMap(\.files)), in: directory, layout: stamp)
+                let changed = zip(order, units).compactMap { source, unit in current.key(source, reading: unit.files) == unit.key ? nil : source }
+                try CompilerError.require(changed.isEmpty, .modifiedInputs(changed))
+                try await output.install(from: result, content: linked ?? result.publish(stage))
+            }
         }
     }
 
@@ -491,44 +523,46 @@ private func rules(_ report: [UInt8], for sources: [String]) throws(CompilerErro
         let module = folder.appending(component: "textures.pcm")
         let modulePath = module.path(percentEncoded: false)
         let load = modules(in: folder.appending(component: "Modules").path(percentEncoded: false))
-        try await folder.locked("module.lock") { scratch in
-            try inputs.compare(Set(settings))
-            let manifest = JSONFile<[String: Data]>(module.appendingPathExtension("json"), durability: .atomic)
-            let copies = names.map { folder.appending(path: $0) }
-            let paths = copies.map { $0.path(percentEncoded: false) }
-            let supplied = Dictionary(uniqueKeysWithValues: zip(paths, digests.suffix(textures.count)))
-            func matches(_ files: [String: Data]) throws(any Error) -> Bool {
-                try files.allSatisfy { path, expected in
-                    let file = directory.pushing(FilePath(path))
-                    return try file.status(followingLinks: false)?.type == .regular && file.content().digest == expected
-                }
-            }
-            switch try manifest.cached() {
-            case let files? where try files[modulePath] != nil && matches(supplied) && matches(files): break
-            default:
-                let staged = try zip(textures, copies).map { source, copy in
-                    let bytes = try directory.pushing(FilePath(source)).url.contents(maximumBytes: .max)
-                    let data = try CompilerError.require(bytes, or: .modifiedInputs([source]))
-                    try CompilerError.require(Data(SHA256.hash(data: data)) == inputs.files[source]?.digest, .modifiedInputs([source]))
-                    try copy.writeAtomically(data, durability: .atomic)
-                    return try copy.localPath.string
-                }
-                let stage = scratch.appending(component: module.lastPathComponent)
-                let output = try stage.localPath.string
-                let command = try arguments(flags, in: scratch) + overrides + load + emit + [staged[0], "-o", output]
-                let report = try await metal.run(command, output: .bytes(limit: .max))
-                let prerequisites = try rules(report, for: [staged[0]])[0]
-                try CompilerError.require(prerequisites.contains(staged[0]), .invalidReport(prerequisites))
-                let loaded = Set(prerequisites.filter { $0 != output && FilePath($0).extension == "pcm" })
-                let recorded = try loaded.map { path in (path, try directory.pushing(FilePath(path)).content().digest) }
+        try await folder.locked("module.lock") { scratch async throws(CompilerError) in
+            try await CompilerError.catching {
                 try inputs.compare(Set(settings))
-                try CompilerError.require(try matches(supplied), .modifiedInputs(paths))
-                let signature = try stage.localPath.content()
-                try CompilerError.require(signature.version.size > 0, .missingObject(output))
-                try CompilerError.checkCancellation()
-                try stage.localPath.rename(to: module.localPath)
-                let imports = Dictionary(uniqueKeysWithValues: recorded).merging([modulePath: signature.digest]) { _, current in current }
-                try manifest.write(imports)
+                let manifest = CodableFile<[String: Data]>(module.appendingPathExtension("json"), durability: .atomic)
+                let copies = names.map { folder.appending(path: $0) }
+                let paths = copies.map { $0.path(percentEncoded: false) }
+                let supplied = Dictionary(uniqueKeysWithValues: zip(paths, digests.suffix(textures.count)))
+                func matches(_ files: [String: Data]) throws(any Error) -> Bool {
+                    try files.allSatisfy { path, expected in
+                        let file = directory.pushing(FilePath(path))
+                        return try file.status(followingLinks: false)?.type == .regular && file.content().digest == expected
+                    }
+                }
+                switch try manifest.cached() {
+                case let files? where try files[modulePath] != nil && matches(supplied) && matches(files): break
+                default:
+                    let staged = try zip(textures, copies).map { source, copy in
+                        let bytes = try directory.pushing(FilePath(source)).url.contents(maximumBytes: .max)
+                        let data = try CompilerError.require(bytes, or: .modifiedInputs([source]))
+                        try CompilerError.require(Data(SHA256.hash(data: data)) == inputs.files[source]?.digest, .modifiedInputs([source]))
+                        try copy.writeAtomically(data, durability: .atomic)
+                        return try copy.localPath.string
+                    }
+                    let stage = scratch.appending(component: module.lastPathComponent)
+                    let output = try stage.localPath.string
+                    let command = try arguments(flags, in: scratch) + overrides + load + emit + [staged[0], "-o", output]
+                    let report = try await metal.run(command, output: .bytes(limit: .max))
+                    let prerequisites = try rules(report, for: [staged[0]])[0]
+                    try CompilerError.require(prerequisites.contains(staged[0]), .invalidReport(prerequisites))
+                    let loaded = Set(prerequisites.filter { $0 != output && FilePath($0).extension == "pcm" })
+                    let recorded = try loaded.map { path in (path, try directory.pushing(FilePath(path)).content().digest) }
+                    try inputs.compare(Set(settings))
+                    try CompilerError.require(try matches(supplied), .modifiedInputs(paths))
+                    let signature = try stage.localPath.content()
+                    try CompilerError.require(signature.version.size > 0, .missingObject(output))
+                    try CompilerError.checkCancellation()
+                    try stage.localPath.rename(to: module.localPath)
+                    let imports = Dictionary(uniqueKeysWithValues: recorded).merging([modulePath: signature.digest]) { _, current in current }
+                    try manifest.write(imports)
+                }
             }
         }
         return load + ["-Xclang", "-fmodule-file=\(modulePath)"]

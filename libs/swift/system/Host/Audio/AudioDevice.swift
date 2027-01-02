@@ -110,6 +110,24 @@ extension AudioDevice {
 
     public func channelCount(in direction: AudioHardwareDirection) -> Result<Int, HostError> { channelCounts[direction] ?? .failure(.unsupported(.audioDevices)) }
 
+    public var symbol: String {
+        switch Accessory.Transport(audio: transportType) {
+        case .builtIn: "speaker.wave.2.fill"
+        case .bluetooth, .bluetoothLE, .bluetoothAACP: DeviceModel.Category.headphones.symbol
+        case .airPlay: "airplay.audio"
+        case .hdmi, .displayPort: "tv"
+        case .continuityCaptureWired, .continuityCaptureWireless: DeviceModel.Category.phone.symbol
+        default: DeviceModel.Category.speaker.symbol
+        }
+    }
+
+    public var isInputMuted: Result<Bool, HostError>? {
+        switch controls {
+        case .success(let controls): controls.lazy.filter { $0.direction == .input }.compactMap(\.isMuted).first
+        case .failure(let error): .failure(error)
+        }
+    }
+
     public func isUsable(in direction: AudioHardwareDirection) -> Result<Bool, HostError> { isAlive ? channelCount(in: direction).map { $0 > 0 } : .success(false) }
 
     public func canBeDefault(for route: Route) -> Result<Bool, HostError> {
@@ -140,6 +158,15 @@ extension AudioDevice.Route {
     }
 
     public func select(uid: String, until deadline: ContinuousClock.Instant) async throws(HostError) -> AudioDevice {
-        try await AudioSystem.shared.select(uid, for: self, until: deadline, clock: ContinuousClock())
+        try await AudioSystem.shared.share(.init(route: self, uid: uid), until: deadline, clock: ContinuousClock())
+    }
+
+    public func keep(_ preferences: [AudioDevice.ID], within limit: Duration, onChange: @Sendable (Result<AudioDevice, HostError>) async -> Void = { _ in }) async {
+        await AudioSystem.shared.keep(preferences, on: self, within: limit, clock: ContinuousClock(), onChange: onChange)
+    }
+
+    @concurrent public func select(_ device: AudioDevice, respecting preferences: [AudioDevice.ID], until deadline: ContinuousClock.Instant) async throws(HostError) -> AudioDevice {
+        let kept = AudioSystem.shared.destination(for: self, preferring: preferences)
+        return try await kept == nil || kept == device.uid ? select(uid: device.uid, until: deadline) : device
     }
 }

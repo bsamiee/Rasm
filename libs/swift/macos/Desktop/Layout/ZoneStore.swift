@@ -47,13 +47,11 @@ public struct ZoneStore: Hashable, Codable, Sendable {
 
     private static func distinct(_ zones: [Int]) -> [Int] { Array(zones.lazy.filter { zone in zone >= 0 }.uniqued()) }
 
-    // --- [REGISTRATION] ----------------------------------------------------------------
+    // --- [REGISTRATION]
 
     public consuming func registering(_ layout: ZoneLayout) -> Self {
-        switch layout.quickHotkey.flatMap(self.layout(forQuickHotkey:)) {
-        case let previous? where previous.id != layout.id: layouts[previous.id]?.quickHotkey = nil
-        default: break
-        }
+        let previous = layout.quickHotkey.flatMap(self.layout(forQuickHotkey:))
+        layouts[previous?.id ?? layout.id]?.quickHotkey = nil
         layouts[layout.id] = layout
         return self
     }
@@ -72,13 +70,10 @@ public struct ZoneStore: Hashable, Codable, Sendable {
         return self
     }
 
-    // --- [SURFACES] --------------------------------------------------------------------
+    // --- [SURFACES]
 
     public consuming func assigning(_ layoutID: UUID, to surface: ZoneSurfaceKey) -> Self {
-        switch layouts[layoutID] {
-        case .some where activeLayouts[surface] != layoutID: activeLayouts[surface] = layoutID
-        default: break
-        }
+        activeLayouts[surface] = layouts[layoutID]?.id ?? activeLayouts[surface]
         return self
     }
 
@@ -88,16 +83,7 @@ public struct ZoneStore: Hashable, Codable, Sendable {
     }
 
     public func rememberedZones(for app: AppZoneKey, in layout: ZoneLayout.Resolved) -> [Int] {
-        func usable(_ key: AppZoneKey) -> [Int]? {
-            let indices = appMemory[key, default: []].filter { index in layout.rect(at: index) != nil }
-            return indices.isEmpty ? nil : indices
-        }
-        var application: [Int] { usable(AppZoneKey(bundleID: app.bundleID, surface: app.surface)) ?? [] }
-        switch (app.role, app.subrole) {
-        case _ where app.bundleID.isEmpty: return []
-        case (nil, nil): return application
-        case (let role?, .some): return usable(app) ?? usable(AppZoneKey(bundleID: app.bundleID, surface: app.surface, role: role)) ?? application
-        default: return usable(app) ?? application
-        }
+        let keys = app.bundleID.isEmpty ? [] : [app, AppZoneKey(bundleID: app.bundleID, surface: app.surface, role: app.role), AppZoneKey(bundleID: app.bundleID, surface: app.surface)]
+        return keys.lazy.map { key in appMemory[key, default: []].filter { index in layout.rect(at: index) != nil } }.first { indices in !indices.isEmpty } ?? []
     }
 }

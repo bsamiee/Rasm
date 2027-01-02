@@ -1,5 +1,6 @@
 public import CasePaths
 internal import MemberwiseInit
+public import OrderedCollections
 internal import Pointer
 public import SwiftUI
 
@@ -9,6 +10,14 @@ public import SwiftUI
     case unselected
     case mixed
     case selected
+
+    var controlState: ControlState {
+        switch self {
+        case .unselected: []
+        case .mixed: .mixed
+        case .selected: .selected
+        }
+    }
 }
 
 @CasePathable public enum ExecutionState<Failure>: Sendable where Failure: Sendable {
@@ -16,6 +25,23 @@ public import SwiftUI
     case running(progress: Double? = nil)
     case succeeded
     case failed(Failure)
+
+    var controlState: ControlState {
+        switch self {
+        case .idle, .succeeded: []
+        case .running: .running
+        case .failed: .failed
+        }
+    }
+
+    func mapFailure<Other: Sendable>(_ transform: (Failure) -> Other) -> ExecutionState<Other> {
+        switch self {
+        case .idle: .idle
+        case .running(let progress): .running(progress: progress)
+        case .succeeded: .succeeded
+        case .failed(let error): .failed(transform(error))
+        }
+    }
 }
 
 extension ExecutionState: Equatable where Failure: Equatable {}
@@ -37,40 +63,12 @@ public enum ValidationStatus: Hashable, CaseIterable, Sendable {
     public var validation: ValidationStatus = .valid
 
     public var controlState: ControlState {
-        let pointer: ControlState =
-            switch self.pointer {
-            case .idle: []
-            case .hovered: .hovered
-            case .pressed: [.hovered, .pressed]
-            case .dragging: [.hovered, .pressed, .dragged]
-            }
-        let selection: ControlState =
-            switch self.selection {
-            case .unselected: []
-            case .mixed: .mixed
-            case .selected: .selected
-            }
-        let execution: ControlState =
-            switch self.execution {
-            case .idle, .succeeded: []
-            case .running: .running
-            case .failed: .failed
-            }
-        let focus: ControlState = self.focus?.showsFocusRing(isFocused: true) == true ? .focused : []
-        return [pointer, focus, selection, execution, isEnabled ? [] : .disabled]
+        [pointer.controlState, execution.controlState, ControlState(isEnabled: isEnabled, isFocused: focus?.showsFocusRing(isFocused: true) == true, selection: selection)]
     }
-}
 
-extension InteractionState {
     fileprivate var outcome: InteractionState<Never?> {
-        let outcome: ExecutionState<Never?> =
-            switch execution {
-            case .idle: .idle
-            case .running(let progress): .running(progress: progress)
-            case .succeeded: .succeeded
-            case .failed: .failed(nil)
-            }
-        return InteractionState<Never?>(isEnabled: isEnabled, appearsActive: appearsActive, pointer: pointer, focus: focus, selection: selection, execution: outcome, validation: validation)
+        InteractionState<Never?>(
+            isEnabled: isEnabled, appearsActive: appearsActive, pointer: pointer, focus: focus, selection: selection, execution: execution.mapFailure { _ in nil }, validation: validation)
     }
 }
 
@@ -183,6 +181,38 @@ private struct SelectionCue<Outline: View>: View {
         }
     }
 }
+
+public struct ControlState: OptionSet, Hashable, Sendable {
+    public static let hovered = Self(rawValue: 1)
+    public static let focused = Self(rawValue: 2)
+    public static let pressed = Self(rawValue: 4)
+    public static let dragged = Self(rawValue: 8)
+    public static let mixed = Self(rawValue: 16)
+    public static let selected = Self(rawValue: 32)
+    public static let filled = Self(rawValue: 64)
+    public static let running = Self(rawValue: 128)
+    public static let failed = Self(rawValue: 256)
+    public static let disabled = Self(rawValue: 512)
+
+    public let rawValue: Int
+
+    public init(rawValue: Int) { self.rawValue = rawValue }
+
+    public init(isEnabled: Bool = true, isHovered: Bool = false, isFocused: Bool = false, isPressed: Bool = false, isDragged: Bool = false, selection: SelectionState = .unselected) {
+        self = [isEnabled ? [] : .disabled, isHovered ? .hovered : [], isFocused ? .focused : [], isPressed ? .pressed : [], isDragged ? .dragged : [], selection.controlState]
+    }
+}
+
+@MemberwiseInit(.public) public struct StateValue<Value> {
+    @Init(label: "_") public var rest: Value
+    @Init(label: "_") public var overrides: OrderedDictionary<ControlState, Value> = [:]
+
+    public subscript(state: ControlState) -> Value { overrides.elements.last { held, _ in state.isSuperset(of: held) }?.value ?? rest }
+}
+
+extension StateValue: Equatable where Value: Equatable {}
+extension StateValue: Hashable where Value: Hashable {}
+extension StateValue: Sendable where Value: Sendable {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

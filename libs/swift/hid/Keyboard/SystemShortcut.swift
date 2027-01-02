@@ -1,9 +1,11 @@
 public import AppKit
 internal import Carbon.HIToolbox
+public import Concurrency
 internal import CoreFoundation
 public import CoreGraphics
-internal import Encoding
-internal import HIDDevices
+public import Encoding
+internal import Foundation
+internal import Host
 internal import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -109,3 +111,75 @@ internal import MemberwiseInit
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension CGEventSource { @MainActor public static var isSecureInputEnabled: Bool { IsSecureEventInputEnabled() } }
+
+// --- [RESERVATIONS] --------------------------------------------------------------------
+
+extension SystemShortcut {
+    @MemberwiseInit(.public) public struct Reservation: Codable, Hashable, Sendable {
+        public let id: UInt32
+        public let wasEnabled: Bool
+    }
+
+    @MainActor public struct Reservations<Failure: AggregateError & CancellableError> {
+        private let read: @MainActor (UInt32) throws(Failure) -> Bool
+        private let write: @MainActor (UInt32, Bool) throws(Failure) -> Void
+        private let pending: @MainActor () throws(Failure) -> [Reservation]
+        private let record: @MainActor ([Reservation], Bool) throws(Failure) -> Void
+        private let refused: Failure
+
+        public init(
+            read: @escaping @MainActor (UInt32) throws(Failure) -> Bool, write: @escaping @MainActor (UInt32, Bool) throws(Failure) -> Void,
+            pending: @escaping @MainActor () throws(Failure) -> [Reservation], record: @escaping @MainActor ([Reservation], Bool) throws(Failure) -> Void, refused: Failure
+        ) { (self.read, self.write, self.pending, self.record, self.refused) = (read, write, pending, record, refused) }
+
+        public func claiming<Value>(_ desired: Set<UInt32>, _ install: (_ isRewritten: Bool) throws(Failure) -> Value) throws(Failure) -> Value {
+            let saved = try Dictionary(pending().map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let captured = try desired.union(saved.keys).sorted().map { id throws(Failure) in try Reservation(id: id, wasEnabled: read(id)) }
+            let provisional = captured.map { current in saved[current.id] ?? current }
+            let edits = zip(captured, provisional).compactMap { current, original -> (Reservation, Bool)? in
+                let enabled = !desired.contains(original.id) && original.wasEnabled
+                return enabled != current.wasEnabled ? (current, enabled) : nil
+            }
+            var attempted: [Reservation] = []
+            do throws(Failure) {
+                try record(provisional, true)
+                try edits.forEach { current, enabled throws(Failure) in
+                    try Failure.checkCancellation()
+                    attempted.append(current)
+                    try set(current.id, enabled: enabled)
+                }
+                try record(provisional.filter { entry in desired.contains(entry.id) }, false)
+                return try install(!attempted.isEmpty)
+            } catch {
+                let failed = withTaskCancellationShield { attempted.compactMap(revert) }
+                let retainedIDs = Set(saved.keys).union(failed.lazy.map(\.0.id))
+                let retained = provisional.filter { entry in retainedIDs.contains(entry.id) }
+                throw error.adding(failed.map(\.1) + [recording(retained)])
+            }
+        }
+
+        public func restore() -> (restored: [UInt32], failures: [Failure]) {
+            do throws(Failure) {
+                let prior = try pending().sorted(using: KeyPathComparator(\.id))
+                let failed = prior.compactMap(revert)
+                let failedIDs = Set(failed.lazy.map(\.0.id))
+                let restored = prior.compactMap { entry in failedIDs.contains(entry.id) ? nil : entry.id }
+                return (restored, failed.map(\.1) + [recording(failed.map(\.0))].compactMap(\.self))
+            } catch { return ([], [error]) }
+        }
+
+        private func recording(_ entries: [Reservation]) -> Failure? { Failure.failure { () throws(Failure) in try record(entries, false) } }
+
+        private func set(_ id: UInt32, enabled: Bool) throws(Failure) {
+            try write(id, enabled)
+            try Failure.require(try read(id) == enabled, refused)
+        }
+
+        private func revert(_ entry: Reservation) -> (Reservation, Failure)? {
+            Failure.failure { () throws(Failure) in
+                let set = try read(entry.id) == entry.wasEnabled ? nil : set
+                try set?(entry.id, entry.wasEnabled)
+            }.map { failure in (entry, failure) }
+        }
+    }
+}

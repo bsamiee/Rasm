@@ -4,8 +4,8 @@ public import Encoding
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@CasePathable @DomainError public enum PointerError: AggregateError, CancellableError, Hashable {
-    public enum TableFault: Hashable, Sendable {
+@CasePathable @DomainError @TaggedCodable public enum PointerError: AggregateError, CancellableError, Hashable {
+    public enum TableFault: Codable, Hashable, Sendable {
         case truncated
         case signature
         case empty

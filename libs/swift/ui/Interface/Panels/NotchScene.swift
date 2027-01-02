@@ -12,7 +12,7 @@ public enum NotchSlot: Hashable, CaseIterable, Sendable {
     case after
     case below
 
-    static let companions = [Self.before, .after, .below]
+    static let accessories = [Self.before, .after, .below]
 }
 
 public enum NotchStage: Hashable, Sendable {
@@ -44,7 +44,7 @@ struct NotchScene: Equatable, Sendable {
     var openSize: CGSize? { didSet { openSize = openSize.flatMap { $0.isPositiveFinite ? $0 : nil } } }
     var bleed: CGFloat = 0
     var style = SurfaceStyle.Notch()
-    var spacing = SpacingScale.regular.sm { didSet { spacing = spacing.nonnegativeFinite ?? 0 } }
+    var spacing = SpacingScale().sm { didSet { spacing = spacing.nonnegativeFinite ?? 0 } }
     var isRightToLeft = false
 
     var barHeight: CGFloat { max(geometry.notchHeight, geometry.menuBarHeight).rounded(.up) }
@@ -88,7 +88,7 @@ struct NotchScene: Equatable, Sendable {
         let reach = style.exteriorShadow.reach
         let whole = stages.reduce(CGRect.null) { bounds, stage in
             let region = frame(in: stage)
-            return companions(in: stage, around: region).reduce(bounds.union(region)) { envelope, companion in envelope.union(companion) }
+            return accessories(in: stage, around: region).reduce(bounds.union(region)) { envelope, accessory in envelope.union(accessory) }
         }
         return whole.insetBy(dx: -reach.width, dy: -reach.height).intersection(geometry.screenFrame).pixelAligned(scale: geometry.backingScaleFactor)
     }
@@ -126,9 +126,9 @@ struct NotchScene: Equatable, Sendable {
         }
     }
 
-    func companions(in stage: NotchStage, around region: CGRect? = nil) -> [CGRect] {
+    func accessories(in stage: NotchStage, around region: CGRect? = nil) -> [CGRect] {
         let region = region ?? frame(in: stage)
-        return NotchSlot.companions.compactMap { frame(of: $0, in: stage, around: region) }
+        return NotchSlot.accessories.compactMap { frame(of: $0, in: stage, around: region) }
     }
 
     func shape(in stage: NotchStage) -> NotchIslandShape {
@@ -148,7 +148,7 @@ struct NotchScene: Equatable, Sendable {
     func contains(_ point: CGPoint, in stage: NotchStage, of window: CGRect) -> Bool {
         let region = frame(in: stage)
         return window.isFiniteNonEmpty
-            && (shape(in: stage).path(in: region.flippedTopLeft(in: window)).contains(point) || companions(in: stage, around: region).contains { $0.flippedTopLeft(in: window).contains(point) })
+            && (shape(in: stage).path(in: region.flipped(in: window)).contains(point) || accessories(in: stage, around: region).contains { $0.flipped(in: window).contains(point) })
     }
 }
 

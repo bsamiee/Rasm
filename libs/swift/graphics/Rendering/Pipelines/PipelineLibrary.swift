@@ -1,7 +1,6 @@
 internal import Algorithms
 internal import Concurrency
 internal import Containers
-internal import Dispatch
 internal import Encoding
 internal import Files
 public import Foundation
@@ -44,7 +43,6 @@ public actor PipelineLibrary {
     nonisolated let records: ReflectedRecords
     private nonisolated let signatures: Mutex<BoundedCache<String, [Int: (type: MTLDataType, required: Bool)]>>
 
-    private let executor = DispatchSerialQueue(label: String(reflecting: PipelineLibrary.self))
     private let compiler: any MTL4Compiler
     private var lookupArchives: [any MTL4Archive]
     private let recording: MTL4PipelineDataSetSerializerConfiguration
@@ -97,8 +95,6 @@ public actor PipelineLibrary {
         recording = capture
         self.lookupArchives = lookupArchives
     }
-
-    public nonisolated var unownedExecutor: UnownedSerialExecutor { unsafe executor.asUnownedSerialExecutor() }
 
     // --- [SHADERS] ---------------------------------------------------------------------
 

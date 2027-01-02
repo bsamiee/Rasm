@@ -20,7 +20,6 @@ public final class ClipPlayer: Sendable {
         var demand: Demand?
         var prefetch: Worker<Void>?
         var upcoming: [ClipEdit.Source] = []
-        var failed: (source: ClipEdit.Source, error: RenderingError)?
         var revision: UInt = 0
     }
 
@@ -54,7 +53,6 @@ public final class ClipPlayer: Sendable {
                 ? source.flatMap { source -> Demand? in
                     switch previous.demand {
                     case let current? where current.source.shows(source): current
-                    case _ where previous.failed?.source.shows(source) == true: nil
                     default: Demand(source: source)
                     }
                 } : nil
@@ -66,41 +64,34 @@ public final class ClipPlayer: Sendable {
         case let selected? where selected.outcome !== previous.demand?.outcome:
             previous.demand?.task?.cancel()
             start(selected, on: channel)
-        case nil:
-            previous.demand?.task?.cancel()
-            switch (cached, source, previous.failed) {
-            case (nil, let source?, let failed?) where source.shows(failed.source): throw failed.error
-            default: break
-            }
+        case nil: previous.demand?.task?.cancel()
         default: break
         }
-        let upcoming = try source == nil ? [] : coming(on: channel, after: time, by: time - (previous.asked ?? time))
+        let upcoming = source == nil ? [] : (try? coming(on: channel, after: time, by: time - (previous.asked ?? time))) ?? []
         let worker = upcoming.isEmpty ? nil : previous.prefetch ?? prefetch(on: channel)
         let answer = source.flatMap { source in demand?.outcome.result?.map { made in ClipEdit.Shot(picture: made.picture, pace: source.pace) } ?? (cached ?? source.made).map(Result.success) }
-        let (ready, retired, decoder) = tracks.withLock { tracks -> (Worker<Void>?, Worker<Void>?, ClipDecoder?) in
+        let (ready, retired, displaced) = tracks.withLock { tracks -> (Worker<Void>?, Worker<Void>?, ClipEdit.Shot?) in
             switch tracks[channel] {
             case var track? where track.revision == previous.revision &+ 1:
                 track.prefetch = worker
                 track.upcoming = upcoming
-                switch answer {
-                case .success(let shot)?: track.shown = shot
-                case .failure?: track.demand = nil
-                case nil: break
-                }
+                let accepted = answer?.success
+                track.shown = accepted ?? track.shown
+                track.demand = answer?.failure == nil ? track.demand : nil
+                let displaced = accepted.flatMap { shot in source?.clip.show(shot, on: channel) }
                 tracks[channel] = track
-                return (worker, worker == nil ? previous.prefetch : nil, source?.clip)
+                return (worker, worker == nil ? previous.prefetch : nil, displaced)
             default: return (nil, nil, nil)
             }
         }
+        extendLifetime(displaced)
         retired?.cancel()
         ready?.yield(())
         switch (source, answer) {
         case (nil, _): return (nil, true)
         case (_, .failure(let error)?): throw error
         case (let source?, nil): return (previous.shown ?? source.clip.latest(on: channel), false)
-        case (.some, .success(let shot)?):
-            decoder?.show(shot, on: channel)
-            return (shot, true)
+        case (.some, .success(let shot)?): return (shot, true)
         }
     }
 
@@ -123,17 +114,7 @@ public final class ClipPlayer: Sendable {
             let pending = (work?.sources ?? []).async.prefix { [weak self] _ in !Task.isCancelled && self?.tracks.withLock { tracks in tracks[channel]?.revision } == work?.revision }.filter {
                 source in source.made == nil
             }
-            var failures = pending.compactMap { source in await Result(catching: source.shot).failure.map { error in (source, error) } }.makeAsyncIterator()
-            switch await failures.next() {
-            case let failure? where !Task.isCancelled:
-                self?.tracks.withLock { tracks in
-                    switch tracks[channel] {
-                    case let track? where track.revision == work?.revision: tracks[channel]?.failed = failure
-                    default: break
-                    }
-                }
-            default: break
-            }
+            await pending.forEach { source in _ = await Result(catching: source.shot) }
         }
     }
 

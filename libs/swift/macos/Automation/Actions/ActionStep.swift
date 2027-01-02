@@ -6,10 +6,14 @@ public import CoreGraphics
 public import Desktop
 internal import Encoding
 internal import Foundation
+public import Interface
 public import Keyboard
 internal import MemberwiseInit
+internal import OrderedCollections
 public import Pointer
+public import SwiftUI
 public import WindowServer
+internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -37,16 +41,19 @@ public import WindowServer
         public var textStrokeSpacing: Duration = .milliseconds(1)
         public var dragStepPoints: Double = 24
         public var dragStepRange: ClosedRange<Int> = 3...12
+        public var dragCurve: UnitCurve = .easeInOut
         public var settle: Duration = .milliseconds(250)
     }
 
+    public var selectAllShortcut: KeyChord = KeyChord(.character("a"), [.command])
+    public var confirmShortcut: KeyChord = KeyChord(.special(.return))
     public var stepLimit = 256
     public var rowSearchBudget = 256
     public var menuDepth = 64
     public var hostDepth = 16
-    public var landingTolerance: CGFloat = 4
-    public var frameWrite: FrameWritePolicy = .init(readBackTolerance: 1)
-    public var stash: StashPolicy = .init()
+    public var windowFrameTolerance: CGFloat = 4
+    public var frameWrite: FrameWritePolicy = .init(tolerance: CGRect(x: 1, y: 1, width: 1, height: 1))
+    public var edgeHiding: EdgeHidePolicy = .init()
     public var resizeMargin: CGFloat = 4
     public var observations: Set<Observation> = []
     public var through: InputRoute.Kind?
@@ -61,7 +68,7 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
 
     init(_ action: Action, on target: ElementReference? = nil, from: InputRoute.Kind? = nil) { (self.action, self.target, self.from) = (action, target, from) }
 
-    public var aimed: ElementReference? { target ?? action[case: \.input]?.0.path.first?.element }
+    public var element: ElementReference? { target ?? action[case: \.input]?.0.path.first?.element }
 
     public var description: String {
         switch action {
@@ -81,7 +88,7 @@ extension ActionStep {
     // --- [ACTION_TARGETS]
 
     @CasePathable enum Action: Sendable {
-        case arrange(WindowLayoutAction, motion: WindowMotion)
+        case arrange(WindowLayoutAction, motion: FrameMotion)
         case press(NSAccessibility.Action)
         case set(AttributeScalar)
         case copy(Pasteboard.Content)
@@ -116,11 +123,6 @@ extension ActionStep {
         }
     }
 
-    public enum WindowMotion: Sendable {
-        case immediate
-        case animated
-    }
-
     // --- [POINTER_INPUT]
 
     public enum Edge: String, CaseIterable, Decodable, Hashable, Sendable {
@@ -128,26 +130,115 @@ extension ActionStep {
         case up
     }
 
-    @MemberwiseInit(.public) public struct Sample: Hashable, Sendable, CustomStringConvertible {
+    @MemberwiseInit(.public) public struct Sample: Decodable, Hashable, Sendable, CustomStringConvertible {
+        private enum CodingKeys: CodingKey { case at, pressure, tilt, rotation, tangentialPressure, absoluteZ }
+
         public let at: SIMD2<Double>
         public var pressure: Double? = nil
         public var tilt: SIMD2<Double>? = nil
+        public var rotation: Double? = nil
+        public var tangentialPressure: Double? = nil
+        public var absoluteZ: Double? = nil
 
-        var usesPen: Bool { pressure != nil || tilt != nil }
+        public init(from decoder: any Decoder) throws(any Error) {
+            switch try decoder.singleValueContainer().decodeIfMatching([Double].self) {
+            case let numbers? where [2, 3, 5].contains(numbers.count):
+                self.init(at: SIMD2(numbers[0], numbers[1]), pressure: numbers.dropFirst(2).first, tilt: numbers.dropFirst(3).first.map { SIMD2($0, numbers[4]) })
+            case let numbers?: throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "\(numbers) is not [x, y, pressure?, tiltX?, tiltY?]"))
+            case nil:
+                let fields = try decoder.container(keyedBy: CodingKeys.self)
+                try self.init(
+                    at: fields.decode(SIMD2<Double>.self, forKey: .at), pressure: fields.decodeIfPresent(Double.self, forKey: .pressure),
+                    tilt: fields.decodeIfPresent(SIMD2<Double>.self, forKey: .tilt), rotation: fields.decodeIfPresent(Double.self, forKey: .rotation),
+                    tangentialPressure: fields.decodeIfPresent(Double.self, forKey: .tangentialPressure), absoluteZ: fields.decodeIfPresent(Double.self, forKey: .absoluteZ))
+            }
+        }
+
+        var usesPen: Bool { pressure != nil || tilt != nil || rotation != nil || tangentialPressure != nil || absoluteZ != nil }
         var point: CGPoint { CGPoint(x: at.x, y: at.y) }
+
+        fileprivate var isWithinPenRange: Bool {
+            (0...1).contains(pressure ?? 0) && [tilt?.x, tilt?.y, tangentialPressure].allSatisfy { (-1...1).contains($0 ?? 0) } && (rotation ?? 0).isFinite
+                && Int32(exactly: (absoluteZ ?? 0).rounded()) != nil
+        }
 
         public var description: String { at.coordinates }
 
-        static func aimed(within frame: CGRect?, at activation: CGPoint?) -> Self? {
+        static func center(of frame: CGRect?, preferring activation: CGPoint?) -> Self? {
             switch (frame, activation) {
             case (let frame?, let point?) where frame.isFiniteNonEmpty && frame.contains(point) && Float(point.x).isFinite && Float(point.y).isFinite: Self(at: SIMD2(point.x, point.y))
             case (let frame?, _) where frame.isFiniteNonEmpty && Float(frame.midX).isFinite && Float(frame.midY).isFinite: Self(at: SIMD2(frame.midX, frame.midY))
-            default: nil
+            case (.some, _), (nil, _): nil
             }
+        }
+
+        func touching(at pressure: Double) -> Self {
+            Self(at: at, pressure: self.pressure ?? pressure, tilt: tilt ?? .zero, rotation: rotation, tangentialPressure: tangentialPressure, absoluteZ: absoluteZ)
+        }
+
+        func mixed(with other: Self, by fraction: Double) -> Self {
+            func mix(_ field: KeyPath<Self, Double?>) -> Double? { self[keyPath: field].flatMap { start in other[keyPath: field].map { end in simd_mix(start, end, fraction) } } }
+            let weight = SIMD2(repeating: fraction)
+            return Self(
+                at: simd_mix(at, other.at, weight), pressure: mix(\.pressure), tilt: tilt.flatMap { start in other.tilt.map { end in simd_mix(start, end, weight) } }, rotation: mix(\.rotation),
+                tangentialPressure: mix(\.tangentialPressure), absoluteZ: mix(\.absoluteZ))
         }
     }
 
-    @MemberwiseInit(.public, optionalsDefaultNil: true) public struct Pacing: Hashable, Sendable {
+    @MemberwiseInit(.public) @DefaultedCodable public struct Stylus: Hashable, Sendable {
+        public enum PointingDevice: String, Codable, Sendable {
+            case unknown
+            case pen
+            case cursor
+            case eraser
+
+            fileprivate var type: NSEvent.PointingDeviceType {
+                switch self {
+                case .unknown: .unknown
+                case .pen: .pen
+                case .cursor: .cursor
+                case .eraser: .eraser
+                }
+            }
+        }
+
+        public var pointingDevice: PointingDevice = .pen
+        public var deviceID: Int64 = 1
+        public var pointingDeviceID: Int64 = 0
+        public var tabletID: Int64 = 0
+        public var systemTabletID: Int64 = 0
+        public var vendorID: Int64 = 0
+        public var vendorPointingDeviceType: Int64 = 0
+        public var pointingDeviceSerialNumber: Int64 = 0
+        public var uniqueID: Int64 = 0
+
+        func point(_ sample: Sample, buttons: Int64, pressure: Double) -> (integers: [(CGEventField, Int64)], numbers: [(CGEventField, Double)]) {
+            let tilt = sample.tilt ?? .zero
+            let stated: [(CGEventField, Double?)] = [(.tabletEventRotation, sample.rotation), (.tabletEventTangentialPressure, sample.tangentialPressure)]
+            return (
+                [
+                    (.mouseEventSubtype, Int64(CGEventMouseSubtype.tabletPoint.rawValue)), (.tabletEventDeviceID, deviceID), (.tabletEventPointButtons, buttons),
+                    (.tabletEventPointZ, Int64((sample.absoluteZ ?? 0).rounded()))
+                ], [(.tabletEventPointPressure, pressure), (.tabletEventTiltX, tilt.x), (.tabletEventTiltY, tilt.y)] + stated.compactMap { field, value in value.map { (field, $0) } }
+            )
+        }
+
+        func proximity(_ edge: Edge, reporting samples: [Sample]) -> [(CGEventField, Int64)] {
+            func reports(_ field: KeyPath<Sample, Double?>, _ mask: Int32) -> Int32 { samples.contains { $0[keyPath: field] != nil } ? mask : 0 }
+            let capabilities =
+                NX_TABLET_CAPABILITY_ABSXMASK | NX_TABLET_CAPABILITY_ABSYMASK | NX_TABLET_CAPABILITY_PRESSUREMASK | NX_TABLET_CAPABILITY_TILTXMASK | NX_TABLET_CAPABILITY_TILTYMASK
+                | reports(\.absoluteZ, NX_TABLET_CAPABILITY_ABSZMASK) | reports(\.rotation, NX_TABLET_CAPABILITY_ROTATIONMASK)
+                | reports(\.tangentialPressure, NX_TABLET_CAPABILITY_TANGENTIALPRESSUREMASK)
+            return [
+                (.tabletProximityEventEnterProximity, edge == .down ? 1 : 0), (.tabletProximityEventPointerType, Int64(pointingDevice.type.rawValue)), (.tabletProximityEventDeviceID, deviceID),
+                (.tabletProximityEventCapabilityMask, Int64(capabilities)), (.tabletProximityEventPointerID, pointingDeviceID), (.tabletProximityEventTabletID, tabletID),
+                (.tabletProximityEventSystemTabletID, systemTabletID), (.tabletProximityEventVendorID, vendorID), (.tabletProximityEventVendorPointerType, vendorPointingDeviceType),
+                (.tabletProximityEventVendorPointerSerialNumber, pointingDeviceSerialNumber), (.tabletProximityEventVendorUniqueID, uniqueID)
+            ]
+        }
+    }
+
+    @MemberwiseInit(.public, optionalsDefaultNil: true) public struct PressTiming: Hashable, Sendable {
         public static let once = Self()
 
         @Init(default: Duration.zero) public let hold: Duration
@@ -167,64 +258,12 @@ extension ActionStep {
         var isSinglePress: Bool { edge == nil && count == 1 && hold == .zero }
     }
 
-    public enum Button: RawRepresentable, Decodable, Hashable, Sendable {
-        case mouse(MouseButton)
-        case hover
-
-        public static let left = Self.mouse(.left)
-        public static let right = Self.mouse(.right)
-        public static let center = Self.mouse(.center)
-
-        public init?(rawValue: String) {
-            switch [Self.left, .right, .center, .hover].first(where: { $0.rawValue == rawValue }) ?? Int(rawValue).flatMap(MouseButton.init(rawValue:)).map(Self.mouse) {
-            case let button?: self = button
-            case nil: return nil
-            }
-        }
-
-        public init(from decoder: any Decoder) throws(any Error) {
-            let value = try decoder.singleValueContainer()
-            self =
-                switch try value.decodeIfMatching(Int.self).flatMap(MouseButton.init(rawValue:)).map(Self.mouse) ?? value.decodeIfMatching(String.self).flatMap(Self.init(rawValue:)) {
-                case let button?: button
-                case nil: throw DecodingError.dataCorruptedError(in: value, debugDescription: "Expected left, right, middle, none, or a native button index")
-                }
-        }
-
-        public var rawValue: String {
-            switch self {
-            case .mouse(.left): "left"
-            case .mouse(.right): "right"
-            case .mouse(.center): "middle"
-            case .mouse(let button): String(button.rawValue)
-            case .hover: "none"
-            }
-        }
-
-        var contact: InputContact {
-            switch self {
-            case .hover: .hover
-            case .mouse(let button): .button(button)
-            }
-        }
-    }
-
     @CasePathable @dynamicMemberLookup public enum PointerTarget: Decodable, Hashable, Sendable {
         case element(ElementReference)
         case point(Sample)
 
         public init(from decoder: any Decoder) throws(any Error) {
-            let value = try decoder.singleValueContainer()
-            self =
-                switch try value.decodeIfMatching(ElementReference.self) {
-                case let reference?: .element(reference)
-                case nil:
-                    switch try value.decode([Double].self) {
-                    case let numbers where [2, 3, 5].contains(numbers.count):
-                        .point(Sample(at: SIMD2(numbers[0], numbers[1]), pressure: numbers.dropFirst(2).first, tilt: numbers.dropFirst(3).first.map { SIMD2($0, numbers[4]) }))
-                    case let numbers: throw DecodingError.dataCorruptedError(in: value, debugDescription: "\(numbers) is not a ref or [x, y, pressure?, tiltX?, tiltY?]")
-                    }
-                }
+            self = try decoder.singleValueContainer().decodeIfMatching(ElementReference.self).map(Self.element) ?? .point(Sample(from: decoder))
         }
     }
 
@@ -360,7 +399,6 @@ extension ActionStep {
     }
 
     public enum Rule: Hashable, Sendable, CustomStringConvertible {
-        case disallowedAction(NSAccessibility.Action)
         case textRequiredForReplacement
         case negativeRangeStart
         case invalidRowRange
@@ -375,16 +413,16 @@ extension ActionStep {
         case multiCharacterSingleEdge
         case multiCharacterHold
         case emptyHoldModifiers
-        case pathIncompatibleWithScrollOrRepeat(pointCount: Int)
+        case pathIncompatibleWithScroll(pointCount: Int)
         case coordinatesOutOfRange(limit: Int32)
         case wheelDeltaOutOfRange(Double, limit: Int32)
-        case penRequiresLeftButton
+        case buttonOutOfRange(Int, limit: Int)
         case incompletePenPath
+        case penIncompatibleWithScroll
         case penMetricsOutOfRange
 
         public var description: String {
             switch self {
-            case .disallowedAction(let action): "\(action.rawValue) takes focus and is not allowed in press"
             case .textRequiredForReplacement: "range replacement requires text"
             case .negativeRangeStart: "the start of the character range must be nonnegative"
             case .invalidRowRange: "row offset and count must describe a nonnegative range within Int"
@@ -399,12 +437,13 @@ extension ActionStep {
             case .multiCharacterSingleEdge: "multi-character text cannot specify a single edge"
             case .multiCharacterHold: "multi-character text cannot specify hold"
             case .emptyHoldModifiers: "hold requires at least one modifier"
-            case .pathIncompatibleWithScrollOrRepeat(let count): "path of \(count) points cannot be combined with wheel scroll or repeat"
+            case .pathIncompatibleWithScroll(let count): "path of \(count) points cannot be combined with wheel scroll"
             case .coordinatesOutOfRange(let limit): "pointer coordinates exceed \(limit)"
             case .wheelDeltaOutOfRange(let delta, let limit): "wheel delta \(delta) must be in 1..<\(limit)"
-            case .penRequiresLeftButton: "pen data requires left mouse button"
+            case .buttonOutOfRange(let button, let limit): "button \(button) must be in 0..<\(limit)"
             case .incompletePenPath: "pen data must be present on every point in path"
-            case .penMetricsOutOfRange: "pen pressure must be in 0...1 and tilt in -1...1"
+            case .penIncompatibleWithScroll: "pen data cannot be combined with wheel scroll"
+            case .penMetricsOutOfRange: "pen pressure must be in 0...1, tilt and tangential pressure in -1...1, rotation finite and absolute z within \(Int32.max)"
             }
         }
     }
@@ -423,11 +462,40 @@ extension ActionStep {
         case key(key: Key?, text: String?, at: ElementReference?, modifiers: Set<Modifier> = [], from: InputRoute.Kind?)
 
         case pointer(
-            pointer: ActionStep.PointerTarget, path: [ActionStep.PointerTarget] = [], by: SIMD2<Double>?, button: ActionStep.Button = .left, unit: ActionStep.ScrollUnit = .pixel,
-            modifiers: Set<Modifier> = [], windows: [CGWindowID] = [], from: InputRoute.Kind?)
+            pointer: ActionStep.PointerTarget, path: [ActionStep.PointerTarget] = [], by: ActionStep.ScrollDistance?, button: ActionStep.PressedButton = .init(button: .left),
+            unit: ActionStep.ScrollUnit = .pixel, modifiers: Set<Modifier> = [], stylus: ActionStep.Stylus = .init(), windows: [CGWindowID] = [], from: InputRoute.Kind?)
 
         case press(at: ElementReference, action: String?, to: ActionStep.WireValue?, range: ActionStep.TextRange?, from: InputRoute.Kind?)
-        case hold(modifiers: Set<Modifier>, hold: ActionStep.Milliseconds)
+        case hold(modifiers: Set<Modifier>, hold: Milliseconds)
+    }
+
+    fileprivate struct ScrollDistance: Decodable {
+        let axes: SIMD3<Double>
+
+        init(from decoder: any Decoder) throws(any Error) {
+            let value = try decoder.singleValueContainer()
+            let numbers = try value.decode([Double].self)
+            try DecodingError.require((2...3).contains(numbers.count), .dataCorruptedError(in: value, debugDescription: "\(numbers) is not [horizontal, vertical, depth?]"))
+            axes = SIMD3(numbers[0], numbers[1], numbers.dropFirst(2).first ?? 0)
+        }
+    }
+
+    fileprivate struct PressedButton: Decodable {
+        private static let hover = "none"
+
+        let button: MouseButton?
+
+        init(button: MouseButton?) { self.button = button }
+
+        init(from decoder: any Decoder) throws(any Error) {
+            let value = try decoder.singleValueContainer()
+            let name = try value.decodeIfMatching(String.self)
+            let number = try name.flatMap { Int($0) } ?? value.decodeIfMatching(Int.self)
+            button = name.flatMap { MouseButton.names[$0] } ?? number.flatMap(MouseButton.init(rawValue:))
+            try DecodingError.require(
+                button != nil || name == Self.hover,
+                .dataCorruptedError(in: value, debugDescription: "Expected \(MouseButton.names.keys.joined(separator: ", ")), \(Self.hover), or a native button index"))
+        }
     }
 
     fileprivate enum ScrollUnit: String, Decodable {
@@ -441,12 +509,12 @@ extension ActionStep {
             }
         }
     }
+}
 
-    fileprivate struct Milliseconds: Decodable {
-        let duration: Duration
+struct Milliseconds: Decodable, Sendable {
+    let duration: Duration
 
-        init(from decoder: any Decoder) throws(any Error) { duration = .milliseconds(try decoder.decode(within: 0...Double(Int.max))) }
-    }
+    init(from decoder: any Decoder) throws(any Error) { duration = .milliseconds(try decoder.decode(within: 0...Double(Int.max))) }
 }
 
 extension ActionStep {
@@ -455,26 +523,26 @@ extension ActionStep {
         do {
             switch try Wire(from: decoder) {
             case .key(let key, let text, let target, let modifiers, let route):
-                let pacing = try Pacing(from: decoder)
+                let timing = try PressTiming(from: decoder)
                 self =
                     switch (key, text) {
                     case (_?, _?): throw Field.text.refusal("key and text cannot both be set", at: at)
                     case (nil, nil): throw DecodingError.keyNotFound(Field.key, DecodingError.Context(codingPath: at, debugDescription: "No value associated with key \(Field.key.rawValue)"))
-                    case (let key?, nil): try .key(key, modifiers, pacing: pacing, into: target, from: route)
-                    case (nil, let text?): try .type(text, modifiers, pacing: pacing, into: target, from: route)
+                    case (let key?, nil): try .key(key, modifiers, timing: timing, into: target, from: route)
+                    case (nil, let text?): try .type(text, modifiers, timing: timing, into: target, from: route)
                     }
-            case .pointer(let head, let tail, let distance, let button, let unit, let modifiers, let windows, let route):
-                let pacing = try Pacing(from: decoder)
+            case .pointer(let head, let tail, let distance, let pressed, let unit, let modifiers, let stylus, let windows, let route):
+                let timing = try PressTiming(from: decoder)
                 self =
                     switch distance {
-                    case let distance?: try .scroll(by: distance, at: head, unit: unit.unit, through: tail, modifiers: modifiers, pacing: pacing, windows: windows, from: route)
-                    case nil: try .pointer(at: head, button: button, through: tail, modifiers: modifiers, pacing: pacing, windows: windows, from: route)
+                    case let distance?: try .scroll(by: distance.axes, at: head, unit: unit.unit, through: tail, modifiers: modifiers, timing: timing, windows: windows, from: route)
+                    case nil: try .pointer(at: head, button: pressed.button, through: tail, modifiers: modifiers, timing: timing, stylus: stylus, windows: windows, from: route)
                     }
             case .press(let target, let name, let value, let range, let route):
                 let action = name.map(NSAccessibility.Action.init(rawValue:)) ?? .press
                 self =
                     switch (action, value, range) {
-                    case (.raise, _, _), (_, nil, nil): try .press(target, action: action, from: route)
+                    case (.raise, _, _), (_, nil, nil): .press(target, action: action, from: route)
                     case (_, .scalar(.text(let text))?, let range?): try .replace(range, in: target, with: text, from: route)
                     case (_, _?, _?): throw AutomationError.invalidStep(field: .to, rules: [.textRequiredForReplacement])
                     case (_, nil, let range?): try .select(range, in: target, from: route)
@@ -483,26 +551,21 @@ extension ActionStep {
                     }
             case .hold(let modifiers, let hold): self = try .hold(modifiers, for: hold.duration)
             }
-            try requireTiming(.standard)
+            try requireDuration(within: ActionPolicy.InputTiming.standard.replyLimit)
         } catch AutomationError.invalidStep(let field, let rules) { throw field.refusal(rules.map(\.description).joined(separator: "; "), at: at) } catch let failure as AutomationError {
             throw DecodingError.dataCorrupted(DecodingError.Context(codingPath: at, debugDescription: failure.localizedDescription, underlyingError: failure))
         }
     }
 
-    func requireTiming(_ timing: ActionPolicy.InputTiming) throws(AutomationError) { try action[case: \.input]?.0.pacing.requireDuration(within: timing.replyLimit) }
+    func requireDuration(within limit: Duration) throws(AutomationError) { try action[case: \.input]?.0.timing.requireDuration(within: limit) }
 
     // --- [ELEMENTS]
 
-    public static func arrange(_ arrangement: WindowLayoutAction, at target: ElementReference, motion: WindowMotion = .immediate) -> Self {
+    public static func arrange(_ arrangement: WindowLayoutAction, at target: ElementReference, motion: FrameMotion = .instant) -> Self {
         Self(.arrange(arrangement, motion: motion), on: target, from: .accessibility)
     }
 
-    public static func press(_ target: ElementReference, action: NSAccessibility.Action = .press, from route: InputRoute.Kind? = nil) throws(AutomationError) -> Self {
-        switch action {
-        case .raise: throw .invalidStep(field: .action, rules: [.disallowedAction(.raise)])
-        case let action: Self(.press(action), on: target, from: route)
-        }
-    }
+    public static func press(_ target: ElementReference, action: NSAccessibility.Action = .press, from route: InputRoute.Kind? = nil) -> Self { Self(.press(action), on: target, from: route) }
 
     public static func set(_ target: ElementReference, to value: AttributeScalar, from route: InputRoute.Kind? = nil) -> Self { Self(.set(value), on: target, from: route) }
     public static func copy(_ content: Pasteboard.Content, to target: ElementReference, from route: InputRoute.Kind? = nil) -> Self { Self(.copy(content), on: target, from: route) }
@@ -518,25 +581,28 @@ extension ActionStep {
     // --- [INPUT]
 
     public static func key(
-        _ key: Key, _ modifiers: Set<Modifier> = [], pacing: Pacing = .once, into target: ElementReference? = nil, from route: InputRoute.Kind? = nil
-    ) throws(AutomationError) -> Self { try Input<PointerTarget>(.key(key), modifiers: modifiers, pacing: pacing).step(on: target, from: route) }
+        _ key: Key, _ modifiers: Set<Modifier> = [], timing: PressTiming = .once, into target: ElementReference? = nil, from route: InputRoute.Kind? = nil
+    ) throws(AutomationError) -> Self { try Input<PointerTarget>(.key(key), modifiers: modifiers, timing: timing).step(on: target, from: route) }
 
     public static func type(
-        _ text: String, _ modifiers: Set<Modifier> = [], pacing: Pacing = .once, into target: ElementReference? = nil, from route: InputRoute.Kind? = nil
-    ) throws(AutomationError) -> Self { try Input<PointerTarget>(.text(text), modifiers: modifiers, pacing: pacing).step(on: target, from: route) }
+        _ text: String, _ modifiers: Set<Modifier> = [], timing: PressTiming = .once, into target: ElementReference? = nil, from route: InputRoute.Kind? = nil
+    ) throws(AutomationError) -> Self { try Input<PointerTarget>(.text(text), modifiers: modifiers, timing: timing).step(on: target, from: route) }
 
     public static func pointer(
-        at target: PointerTarget, button: Button = .left, through path: [PointerTarget] = [], modifiers: Set<Modifier> = [], pacing: Pacing = .once, windows: [CGWindowID] = [],
-        from route: InputRoute.Kind? = nil
-    ) throws(AutomationError) -> Self { try Input<PointerTarget>(button.contact, along: [target] + path, modifiers: modifiers, pacing: pacing).step(windows: windows, from: route) }
+        at target: PointerTarget, button: MouseButton? = .left, through path: [PointerTarget] = [], modifiers: Set<Modifier> = [], timing: PressTiming = .once, stylus: Stylus = .init(),
+        windows: [CGWindowID] = [], from route: InputRoute.Kind? = nil
+    ) throws(AutomationError) -> Self {
+        let contact = button.map(InputContact.button) ?? .hover
+        return try Input<PointerTarget>(contact, along: [target] + path, modifiers: modifiers, timing: timing, stylus: stylus).step(windows: windows, from: route)
+    }
 
     public static func scroll(
-        by distance: SIMD2<Double>, at target: PointerTarget, unit: CGScrollEventUnit = .pixel, through path: [PointerTarget] = [], modifiers: Set<Modifier> = [], pacing: Pacing = .once,
+        by distance: SIMD3<Double>, at target: PointerTarget, unit: CGScrollEventUnit = .pixel, through path: [PointerTarget] = [], modifiers: Set<Modifier> = [], timing: PressTiming = .once,
         windows: [CGWindowID] = [], from route: InputRoute.Kind? = nil
-    ) throws(AutomationError) -> Self { try Input<PointerTarget>(.wheel(by: distance, unit: unit), along: [target] + path, modifiers: modifiers, pacing: pacing).step(windows: windows, from: route) }
+    ) throws(AutomationError) -> Self { try Input<PointerTarget>(.wheel(by: distance, unit: unit), along: [target] + path, modifiers: modifiers, timing: timing).step(windows: windows, from: route) }
 
     public static func hold(_ modifiers: Set<Modifier>, for duration: Duration) throws(AutomationError) -> Self {
-        try Input<PointerTarget>(.modifiers, modifiers: modifiers, pacing: Pacing(hold: duration)).step()
+        try Input<PointerTarget>(.modifiers, modifiers: modifiers, timing: PressTiming(hold: duration)).step()
     }
 }
 
@@ -551,7 +617,7 @@ extension ActionStep.TextRange {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension ActionStep.Pacing {
+extension ActionStep.PressTiming {
     fileprivate func violations(outside allowed: ClosedRange<Duration>) -> [(key: ActionStep.Field, rule: ActionStep.Rule)] {
         let fields: [(ActionStep.Field, Duration)] = [(.hold, hold), (.every, every ?? .zero), (.jitter, jitter)]
         return fields.compactMap { key, value in allowed.contains(value) ? nil : (key, .durationOutOfRange(field: key, value: value, allowed: allowed)) }
@@ -572,42 +638,41 @@ extension ActionStep.Pacing {
 extension Input<ActionStep.PointerTarget> {
     fileprivate func step(on target: ElementReference? = nil, windows: [CGWindowID] = [], from route: InputRoute.Kind? = nil) throws(AutomationError) -> ActionStep {
         let shortcut = !modifiers.isDisjoint(with: [.command, .control])
-        let keyed = pacing.edge != nil || pacing.hold > .zero || shortcut
+        let keyed = timing.edge != nil || timing.hold > .zero || shortcut
         let typed: InputContact =
             switch contact {
             case .key(.code(Key.unmappedCode)): throw .invalidValue(.number(Double(Key.unmappedCode)))
-            case .text(let text) where keyed && !text.isEmpty && text.dropFirst().isEmpty: .key(pacing.edge == nil ? Key(Character(text)) : .character(Character(text)))
+            case .text(let text) where keyed && !text.isEmpty && text.dropFirst().isEmpty: .key(timing.edge == nil ? Key(Character(text)) : .character(Character(text)))
             case .button, .hover, .wheel, .key, .text, .modifiers: contact
             }
         let durations = Duration.zero...Duration.milliseconds(Int.max)
-        let spacing = min(max(pacing.hold, .zero), durations.upperBound) + min(max(pacing.jitter, .zero), durations.upperBound)
+        let spacing = min(max(timing.hold, .zero), durations.upperBound) + min(max(timing.jitter, .zero), durations.upperBound)
         let multi = keyed && typed.text?.isEmpty == false
-        let samples = path.compactMap { $0.point }
+        let samples = path.compactMap(\.point)
         let penned = samples.count(where: \.usesPen)
         let plane = Double(Int32.max)
-        let reach: Double? =
-            switch typed {
-            case .wheel(let delta, _) where delta.x.isFinite && delta.y.isFinite: max(delta.x.magnitude, delta.y.magnitude).rounded()
-            case .wheel: .infinity
-            default: nil
-            }
-        let isEndingScroll = isPixelLift && reach == 0 && contact.wheel?.by == .zero
+        let turn = typed.wheel?.by
+        let reach = turn.map { by in by.indices.map { by[$0].magnitude }.reduce(0) { widest, axis in axis.isFinite ? max(widest, axis) : .infinity }.rounded() }
+        let isEndingScroll = isPixelLift && turn == .zero
         let offPlane = samples.contains { sample in !(-plane...plane).contains(sample.at.x) || !(-plane...plane).contains(sample.at.y) }
-        let offPen = samples.contains { sample in !(0...1).contains(sample.pressure ?? 0) || !(-1...1).contains(sample.tilt?.x ?? 0) || !(-1...1).contains(sample.tilt?.y ?? 0) }
+        let isOversized = reach.map { reach in !(1..<plane).contains(reach) } == true
+        let every = timing.every ?? spacing
+        let (isScroll, usesPen) = (reach != nil, penned > 0)
+        let unmapped = typed.button.flatMap { button in button.cgMouseButton == nil ? button.rawValue : nil }
         let violations: [(broken: Bool, key: ActionStep.Field, rule: ActionStep.Rule)] = [
-            (pacing.count < 1, .count, .countOutOfRange(pacing.count, allowed: 1...Int.max)),
-            ((pacing.every ?? spacing) < spacing, .every, .intervalShorterThanHoldAndJitter(every: pacing.every ?? spacing, minimum: spacing)),
-            (pacing.every == nil && pacing.jitter > .zero, .jitter, .jitterRequiresInterval(pacing.jitter)), (typed.text?.isEmpty == true, .text, .emptyText),
-            (multi && shortcut, .modifiers, .multiCharacterShortcutModifiers), (multi && pacing.edge != nil, .edge, .multiCharacterSingleEdge),
-            (multi && pacing.hold > .zero, .hold, .multiCharacterHold), (typed == .modifiers && modifiers.isEmpty, .modifiers, .emptyHoldModifiers),
-            (path.count > 1 && (reach != nil || pacing.count > 1), .path, .pathIncompatibleWithScrollOrRepeat(pointCount: path.count)), (offPlane, .pointer, .coordinatesOutOfRange(limit: Int32.max)),
-            (!isEndingScroll && reach.map { !(1..<plane).contains($0) } == true, .by, .wheelDeltaOutOfRange(reach ?? 0, limit: Int32.max)),
-            (penned > 0 && typed != .button(.left), .button, .penRequiresLeftButton), (penned > 0 && penned < path.count, .path, .incompletePenPath), (offPen, .pointer, .penMetricsOutOfRange)
+            (timing.count < 1, .count, .countOutOfRange(timing.count, allowed: 1...Int.max)), (every < spacing, .every, .intervalShorterThanHoldAndJitter(every: every, minimum: spacing)),
+            (timing.every == nil && timing.jitter > .zero, .jitter, .jitterRequiresInterval(timing.jitter)), (typed.text?.isEmpty == true, .text, .emptyText),
+            (multi && shortcut, .modifiers, .multiCharacterShortcutModifiers), (multi && timing.edge != nil, .edge, .multiCharacterSingleEdge),
+            (multi && timing.hold > .zero, .hold, .multiCharacterHold), (typed == .modifiers && modifiers.isEmpty, .modifiers, .emptyHoldModifiers),
+            (isScroll && path.count > 1, .path, .pathIncompatibleWithScroll(pointCount: path.count)), (offPlane, .pointer, .coordinatesOutOfRange(limit: Int32.max)),
+            (isOversized && !isEndingScroll, .by, .wheelDeltaOutOfRange(reach ?? 0, limit: Int32.max)),
+            (unmapped != nil, .button, .buttonOutOfRange(unmapped ?? 0, limit: MouseButton.quartzButtons.count)), (usesPen && penned < path.count, .path, .incompletePenPath),
+            (usesPen && isScroll, .by, .penIncompatibleWithScroll), (!samples.allSatisfy(\.isWithinPenRange), .pointer, .penMetricsOutOfRange)
         ]
-        let refused = pacing.violations(outside: durations) + violations.compactMap { $0.broken ? (key: $0.key, rule: $0.rule) : nil }
+        let refused = timing.violations(outside: durations) + violations.compactMap { $0.broken ? (key: $0.key, rule: $0.rule) : nil }
         return switch refused.first {
         case let first?: throw .invalidStep(field: first.key, rules: refused.map(\.rule))
-        case nil: ActionStep(.input(Self(typed, along: path, modifiers: modifiers, pacing: pacing), windows: windows), on: target, from: route)
+        case nil: ActionStep(.input(Self(typed, along: path, modifiers: modifiers, timing: timing, stylus: stylus), windows: windows), on: target, from: route)
         }
     }
 }

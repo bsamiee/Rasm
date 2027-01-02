@@ -3,27 +3,30 @@ public import SwiftUI
 // --- [TYPES] ---------------------------------------------------------------------------
 
 extension Overlay {
-    public enum Handoff: Hashable, Sendable {
+    public enum ReplacementTransition: Hashable, Sendable {
         case ownTransitions
         case crossfade
         case fadeIn
         case fadeOut
         case cut
 
-        var keepsLeavingCard: Bool {
+        var descriptor: (keepsLeavingCard: Bool, fadesLeavingCard: Bool, insertion: Insertion) {
             switch self {
-            case .crossfade, .fadeIn, .fadeOut: true
-            case .ownTransitions, .cut: false
+            case .ownTransitions: (false, false, .original)
+            case .crossfade: (true, true, .fade)
+            case .fadeIn: (true, false, .fade)
+            case .fadeOut: (true, true, .immediate)
+            case .cut: (false, false, .immediate)
             }
         }
 
-        var fadesLeavingCard: Bool { self == .crossfade || self == .fadeOut }
+        enum Insertion { case original, fade, immediate }
 
-        @MainActor func transition(insteadOf own: AnyTransition) -> AnyTransition {
-            switch self {
-            case .ownTransitions: own
-            case .crossfade, .fadeIn: unsafe .asymmetric(insertion: .opacity, removal: own)
-            case .fadeOut, .cut: .asymmetric(insertion: .identity, removal: own)
+        @MainActor func transition(insteadOf own: some Transition) -> any Transition {
+            switch descriptor.insertion {
+            case .original: own
+            case .fade: AsymmetricTransition(insertion: OpacityTransition(), removal: own)
+            case .immediate: AsymmetricTransition(insertion: IdentityTransition(), removal: own)
             }
         }
     }

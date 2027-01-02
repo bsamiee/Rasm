@@ -123,15 +123,7 @@ extension View {
     }
 }
 
-extension Set {
-    package func selecting(_ hits: Self, modifiers: EventModifiers) -> Self {
-        switch modifiers.intersection([.command, .shift]) {
-        case []: hits
-        case .shift: union(hits)
-        default: symmetricDifference(hits)
-        }
-    }
-}
+extension Set { package func selecting(_ hits: Self, modifiers: EventModifiers) -> Self { modifiers.contains(.command) ? symmetricDifference(hits) : modifiers.contains(.shift) ? union(hits) : hits } }
 
 extension GeometryProxy {
     fileprivate func local(_ rect: CGRect, in space: some CoordinateSpaceProtocol) -> CGRect? {

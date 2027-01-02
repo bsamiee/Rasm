@@ -307,7 +307,7 @@ struct ActivityMarks: View {
             let day = selected?.wrappedValue
             let target = day.flatMap(projected.week(of:))
             let visible = target.flatMap { week in capacity.map { size in Double(week + 1 - size)...Double(week) } }?.clamped(to: limits) ?? limits
-            let reveal = { scroll.commit(left[within: visible]) }
+            let reveal: () -> Void = { scroll.commit(left[within: visible]) }
             let position = Binding(get: { left }, set: { next, transaction in scroll.transaction(transaction).wrappedValue = next.isFinite ? next[within: limits] : left })
             chart.chartScrollableAxes(count < weeks.count ? .horizontal : []).chartXVisibleDomain(length: Double(count)).chartScrollPosition(x: position).chartInspection(
                 projected, selection: selected,

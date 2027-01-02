@@ -1,168 +1,153 @@
 internal import Algorithms
-internal import AppKit
-internal import CoreHID
+internal import Applications
+internal import CasePaths
 internal import CoreTransferable
 internal import Desktop
-internal import Encoding
+internal import Files
 internal import Foundation
-internal import IdentifiedCollections
 internal import InputMapping
 internal import Interface
-internal import Keyboard
-internal import Pointer
-internal import Search
 internal import SwiftUI
 internal import Tagged
 internal import UniformTypeIdentifiers
-internal import WindowControl
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct ActionCatalog: View {
-    nonisolated enum Item: String, Codable, Sendable, Transferable {
-        case wait = "Wait"
-        case onlyIf = "Only if"
-        case times = "Repeat"
-        case folder = "Folder"
-        case value = "Value"
+enum CatalogEntry {
+    case actions([ActionValue])
+    case items([ActionCatalog.Item])
+}
 
-        var symbol: String {
+struct ActionCatalog: View {
+    nonisolated enum Item: Codable, Hashable, Sendable, Transferable {
+        case wait, onlyIf, times, submenu, value
+
+        var label: (title: LocalizedStringResource, symbol: String) {
             switch self {
-            case .wait: "hourglass"
-            case .onlyIf: "line.3.horizontal.decrease.circle"
-            case .times: "repeat"
-            case .folder: "folder"
-            case .value: "slider.horizontal.3"
+            case .wait: ("Wait", "hourglass")
+            case .onlyIf: ("Only if", "line.3.horizontal.decrease.circle")
+            case .times: ("Repeat", "repeat")
+            case .submenu: ("Submenu", "menucard")
+            case .value: ("Value", "slider.horizontal.3")
             }
         }
 
         static var transferRepresentation: some TransferRepresentation { CodableRepresentation(for: Self.self, contentType: .json).visibility(.ownProcess) }
     }
 
-    enum Tools {
-        case flow((Item) -> Void)
-        case slot(allowsFolder: Bool, (Item) -> Void)
+    struct Tools {
+        fileprivate let root: Entry
+        fileprivate let insert: (Item) -> Void
 
-        var section: (title: LocalizedStringResource, items: [Item], insert: (Item) -> Void) {
-            switch self {
-            case .flow(let insert): ("Flow", [.wait, .onlyIf, .times], insert)
-            case .slot(let allowsFolder, let insert): ("Slot", allowsFolder ? [.folder, .value] : [.value], insert)
-            }
+        private static func section(_ id: Entry.ID, _ title: LocalizedStringResource, _ items: [Item]) -> Entry {
+            Entry(
+                id: id, title: title,
+                children: items.map { item in
+                    let label = item.label
+                    return Entry(id: .item(item), title: label.title, symbol: label.symbol)
+                })
         }
+
+        static func flow(_ insert: @escaping (Item) -> Void) -> Self { Self(root: section(.flow, "Flow", [.wait, .onlyIf, .times]), insert: insert) }
+        static func slot(_ insert: @escaping (Item) -> Void) -> Self { Self(root: section(.slot, "Slot", [.submenu, .value]), insert: insert) }
+    }
+
+    fileprivate struct Entry: Identifiable {
+        enum ID: Hashable, Sendable {
+            case flow, slot
+            case group(ActionValue.Group)
+            case item(Item)
+            case action(ActionValue)
+        }
+
+        let id: ID
+        let title: LocalizedStringResource
+        var symbol: String?
+        var children: [Self]?
     }
 
     var tools: Tools? = nil
     var excluding: Set<UUID> = []
     let select: (ActionValue) -> Void
     @Environment(Session.self) private var session
-    @Environment(\.theme.spacing) private var spacing
+    @Environment(\.theme) private var theme
+    @Environment(\.locale) private var locale
 
     var body: some View {
-        let entries = session.actionChoices.filter { action in
-            switch (tools, action) {
-            case (.slot, .ring): false
-            default: action.canInsert(excluding: excluding)
-            }
+        let offered = session.actionChoices.filter { action in action[case: \.sequence].map { excluding.contains($0.rawValue) } != true && (action != .radialMenu || tools?.root.id != .slot) }
+        let entries = offered.map { action in
+            let descriptor = action.descriptor
+            return (group: descriptor.kind.group, item: Entry(id: .action(action), title: descriptor.label(session), symbol: descriptor.symbol))
         }
-        ActionSearch(entries) { action in
-            SearchableCandidate(title: session.catalogTitle(for: action), keywords: [action.kind.title, action.kind.group.rawValue])
-        } results: { matches, matcher in
-            let groups = Dictionary(grouping: matches, by: \.kind.group)
-            let items = matcher.ranked(tools?.section.items ?? []) { SearchableCandidate(title: $0.rawValue) }
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: spacing.section) {
-                    if matches.isEmpty, items.isEmpty { ContentUnavailableView.search }
-                    if let section = tools?.section, !items.isEmpty {
-                        PanelSection(section.title) { ForEach(items, id: \.self) { item in Button(item.rawValue, systemImage: item.symbol) { section.insert(item) }.draggable(item) } }
-                    }
-                    ForEach(ActionValue.Group.allCases, id: \.self) { group in
-                        if let actions = groups[group] {
-                            PanelSection("\(group.rawValue)") {
-                                ForEach(actions, id: \.self) { action in
-                                    let title = session.catalogTitle(for: action)
-                                    Button(title, systemImage: action.symbol) { select(action) }.draggable(action).help(title)
-                                }
-                            }
-                        }
-                    }
-                }.buttonStyle(.menuRow(dismissesPanel: false))
+        let groups = Dictionary(grouping: entries, by: \.group)
+        let sections = ActionValue.Group.allCases.compactMap { group in groups[group].map { Entry(id: .group(group), title: group.title, children: $0.map(\.item)) } }
+        let roots = [tools?.root].compactMap(\.self) + sections
+        SearchPicker("Actions", roots, children: \.children, selection: .init(onSelect: insert)) { entry in
+            PickerOption(entry.title.resolved(in: locale), icon: entry.symbol.map { .system($0) }) { label in
+                switch entry.id {
+                case .item(let item): label.draggable(item)
+                case .action(let action): label.draggable(action)
+                case .flow, .slot, .group: label
+                }
             }
-        }.padding(spacing.lg).frame(width: 220)
-    }
-}
-
-struct ActionSearch<Entry, Results: View>: View {
-    private let index: SearchIndex<Entry>
-    private let results: ([Entry], SearchMatcher) -> Results
-    @State private var query = ""
-    @Environment(\.theme.spacing) private var spacing
-
-    init(_ entries: [Entry], candidate: (Entry) -> SearchableCandidate, @ViewBuilder results: @escaping ([Entry], SearchMatcher) -> Results) {
-        index = SearchIndex(entries) { candidate($0) }
-        self.results = results
+        }.searchPickerStyle(.inline(isExpanded: true)).transformEnvironment(\.searchPickerMetrics) { $0.maximumHeight = .infinity }.padding(theme.spacing.lg).frame(width: theme.panels.sidebarWidth)
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: spacing.item) {
-            SearchField("Search actions", text: $query)
-            let matcher = index.matcher(for: query)
-            results(index.ranked(matcher) ?? [], matcher)
-        }
+    private func insert(_ id: Entry.ID) {
+        let perform: (() -> Void)? =
+            switch id {
+            case .item(let item): { tools?.insert(item) }
+            case .action(let action): { select(action) }
+            case .flow, .slot, .group: nil
+            }
+        perform?()
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension View {
+    func catalogDrop(_ receive: @escaping (CatalogEntry) -> Void) -> some View {
+        dropDestination(for: ActionValue.self, isEnabled: true) { actions, _ in receive(.actions(actions)) }.dropDestination(for: ActionCatalog.Item.self, isEnabled: true) { items, _ in
+            receive(.items(items))
+        }
+    }
+}
+
 extension Session {
+    var placementGrid: GridCell {
+        let settings = store.windows
+        return GridCell(columns: Int(settings.columns), rows: Int(settings.rows))
+    }
+
+    var shortcuts: Applications.Shortcuts { .init(shutDownWithin: devices.timing.request) }
+
+    func configuration(for reference: URL?) -> URL? {
+        reference.flatMap { url in
+            switch url.scheme {
+            case .some: return url
+            case nil:
+                let matches = store.documents.filter { $0.name == url.path(percentEncoded: false) }
+                return switch matches.count {
+                case 1: matches.first?.url
+                default: nil
+                }
+            }
+        }
+    }
+
     var actionChoices: [ActionValue] {
-        let settings = store.preferences.windows
-        let grid = GridCell(columns: Int(settings.columns), rows: Int(settings.rows))
-        let source = KeyboardLayout.InputSource.current?.id ?? KeyboardLayout.InputSource.selectable.first?.id ?? ""
-        let keys: [ActionValue] = [
-            .key(.init(.special(.escape))), .usage(page: HIDUsage.KeyboardOrKeypadUsage.page, usage: HIDUsage.KeyboardOrKeypadUsage.keyboardEscape.rawValue), .modifiers([.command]), .sticky([.shift]),
-            .capsLockLED(true), .text(""), .click(.left), .move(.init(x: store.preferences.input.timing.dragDistance, y: 0)), .scroll(.init(x: 0, y: Motion.pointsPerLine))
-        ]
-        let open: [ActionValue] = [
-            .application(motion.application ?? ""), .file(.homeDirectory), .shortcut(""), .transformSelection(""), .command(""), .inputSource(source),
-            .configuration(store.url.deletingPathExtension().lastPathComponent), .message(""), .variable("", 1), .window(.place(.grid(grid)))
-        ]
-        let urls = URL(string: "https://").map { [ActionValue.url($0)] } ?? []
-        let levels = ActionValue.Level.allCases.map { ActionValue.level($0, ActionValue.Level.scale.value(at: 0.5)) }
-        let macros = store.preferences.macros.entries.map { ActionValue.sequence($0.id) }
-        return (keys + open + urls + levels + actions.catalog + macros).uniqued(on: \.self)
+        let favorite = store.devices.favorite
+        let choices = ActionValue.catalog.definitions.flatMap { $0.choices(self) }
+        let (others, preferred) = choices.partitioned { action in (action[case: \.connect] ?? action[case: \.disconnect]).map { $0 == favorite } == true }
+        return preferred + others
     }
 
-    fileprivate func catalogTitle(for action: ActionValue) -> String {
-        switch action {
-        case .window(.place(.grid)): action.kind.title
-        case .window, .sequence, .connect, .disconnect: title(for: action)
-        default: action.kind.title
-        }
-    }
+    func title(for action: ActionValue) -> LocalizedStringResource { action.descriptor.name(self) }
 
-    func title(for content: Ring.Slot.Content) -> String {
-        switch content {
-        case .action(let action): title(for: action)
-        default: content.title
-        }
-    }
+    func title(for content: SlotContent) -> String { content[case: \.action].map { String(localized: title(for: $0)) } ?? content.label.title }
 
-    func title(for operation: Macro.Step.Operation) -> String {
-        switch operation {
-        case .action(let action, _, _, _): title(for: action)
-        default: operation.title
-        }
-    }
-
-    func title(for action: ActionValue) -> String {
-        switch action {
-        case .sequence(let id): return store.preferences.macros.entries[id: id]?.known.name ?? "Missing macro"
-        case .connect(let id), .disconnect(let id): return devices.all.first { $0.id.rawValue == id }.map { "\(action.kind.title) \($0.name)" } ?? action.kind.title
-        case .usage(let page, let usage): return InputTrigger.key(page: page, usage: usage).title
-        case .application(let bundle, let placement):
-            let name = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle).map { FileManager.default.displayName(atPath: $0.path(percentEncoded: false)) } ?? action.title
-            return placement.map { "\(name) · \(ActionValue.window(.place($0)).title)" } ?? name
-        default: return action.title
-        }
+    func title(for operation: Macro<ActionValue, ActionConcurrencyPolicy>.Step.Operation) -> String {
+        operation[case: \.action].map { String(localized: title(for: $0.0.action)) } ?? operation.label.title
     }
 }

@@ -24,16 +24,69 @@ extension WheelCapture: Sendable where Owner: Sendable {}
 
 public struct WheelRoutingPolicy: Codable, Equatable, Sendable {
     @Seconds public var momentumHandoff: Duration { didSet { momentumHandoff = max(.zero, momentumHandoff) } }
-    public var admitsOrphanChange: Bool
+    public var admitsChangeWithoutBegan: Bool
 
-    public init(momentumHandoff: Duration = .milliseconds(100), admitsOrphanChange: Bool = true) {
+    public init(momentumHandoff: Duration = .milliseconds(100), admitsChangeWithoutBegan: Bool = true) {
         self.momentumHandoff = max(.zero, momentumHandoff)
-        self.admitsOrphanChange = admitsOrphanChange
+        self.admitsChangeWithoutBegan = admitsChangeWithoutBegan
     }
 
     public init(from decoder: any Decoder) throws(any Error) {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(momentumHandoff: try fields.decode(Seconds<Duration>.self, forKey: .momentumHandoff).wrappedValue, admitsOrphanChange: try fields.decode(Bool.self, forKey: .admitsOrphanChange))
+        self.init(
+            momentumHandoff: try fields.decode(Seconds<Duration>.self, forKey: .momentumHandoff).wrappedValue, admitsChangeWithoutBegan: try fields.decode(Bool.self, forKey: .admitsChangeWithoutBegan)
+        )
+    }
+}
+
+public struct ScrollGesture: Sendable {
+    public struct Sample: Equatable, Sendable {
+        public let axis: WheelEvent.Axis
+        public let phase: GesturePhase?
+        public let releaseVelocity: SIMD3<Double>?
+        public let isReplacedMomentum: Bool
+    }
+
+    private struct Track: Sendable {
+        let axis: WheelEvent.Axis
+        var velocity: SIMD3<Double>?
+        var replacesMomentum: Bool
+    }
+
+    private let policy: WheelRoutingPolicy
+    private var held: WheelCapture<Track>?
+
+    public init(policy: WheelRoutingPolicy = WheelRoutingPolicy()) { self.policy = policy }
+
+    public mutating func receive(_ delta: SIMD3<Double>, at timing: WheelEvent.Timing, replacingMomentum: Bool = false) -> Sample? {
+        let prior = held
+        let route = timing.route(prior, policy: policy) { _ in delta == .zero ? nil : Track(axis: .dominant(in: delta), velocity: nil, replacesMomentum: replacingMomentum) }
+        let speed = Self.velocity(delta, at: timing, after: prior, policy: policy)
+        held = route.capture?.map { track in Track(axis: track.axis, velocity: speed ?? track.velocity, replacesMomentum: track.replacesMomentum) }
+        let phase: GesturePhase? =
+            switch timing.stage {
+            case .gesture(.began), .gesture(.changed): route.startsSequence ? .began : .changed
+            case .momentum(.began), .momentum(.changed): prior?.phase == .handoff ? .began : .changed
+            case .gesture(let phase), .momentum(let phase): phase
+            case .impulse, .ignored, .preview: nil
+            }
+        return route.owner.map { track in
+            let releases = timing.stage == .gesture(.ended) && track.replacesMomentum
+            return Sample(axis: track.axis, phase: phase, releaseVelocity: releases ? speed ?? track.velocity ?? .zero : nil, isReplacedMomentum: timing.isMomentum && track.replacesMomentum)
+        }
+    }
+
+    public mutating func keepMomentum() { held = held?.map { track in Track(axis: track.axis, velocity: nil, replacesMomentum: false) } }
+
+    public mutating func cancel() { held = nil }
+
+    private static func velocity(_ delta: SIMD3<Double>, at timing: WheelEvent.Timing, after prior: WheelCapture<Track>?, policy: WheelRoutingPolicy) -> SIMD3<Double>? {
+        switch (timing.stage, prior) {
+        case (.gesture(.changed), let held?) where held.phase == .gesture, (.gesture(.ended), let held?) where held.phase == .gesture:
+            let gap = timing.timestamp - held.timestamp
+            return timing.timestamp > held.handoffDeadline(policy: policy) ? .zero : delta == .zero || gap <= .zero ? nil : delta / (gap / .seconds(1))
+        default: return nil
+        }
     }
 }
 
@@ -54,7 +107,7 @@ extension WheelEvent.Timing {
             let owner = admit(nil)
             return (capture, owner, owner != nil)
         case (.gesture(.began), _),
-            (.gesture(.changed), nil) where policy.admitsOrphanChange && direct.contains(.changed):
+            (.gesture(.changed), nil) where policy.admitsChangeWithoutBegan && direct.contains(.changed):
             let owner = admit(capture?.owner)
             return (owner.map { owner in WheelCapture(owner: owner, phase: .gesture, timestamp: timestamp) }, owner, owner != nil)
         case _ where isEarlier: return (capture, nil, false)

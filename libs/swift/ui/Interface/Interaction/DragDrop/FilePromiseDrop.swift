@@ -90,31 +90,39 @@ private final class FilePromiseDropReceiver: NSView {
         case promise(NSFilePromiseReceiver)
     }
 
-    var policy = FileDropPolicy() { didSet { (oldValue == policy ? nil : invalidate)?() } }
-    var isDropEnabled = true { didSet { (isDropEnabled ? nil : invalidate)?() } }
+    private struct Drag {
+        let sequence: Int
+        let indices: IndexSet
+        var hiddenPreviews: [Int: () -> [NSDraggingImageComponent]] = [:]
+        var lastUpdate: TimeInterval?
+    }
+
+    private var policy = FileDropPolicy()
+    private var isDropEnabled = true
+    private var drag: Drag?
+
+    func configure(policy: FileDropPolicy, isEnabled: Bool) {
+        let keep = isEnabled && self.policy == policy
+        (self.policy, isDropEnabled) = (policy, isEnabled)
+        drag = keep ? drag : nil
+        receives = keep ? receives : [:]
+        reportTarget?(drag?.lastUpdate != nil)
+    }
+
     var reportTarget: (@MainActor (Bool) -> Void)?
     var admit: (@MainActor () -> (@MainActor (any Error) -> Void)?)?
     var importFiles: (@MainActor ([URL]) -> Bool)?
 
-    private var admitted: (sequence: Int, indices: IndexSet)?
-    private var hiddenPreviews: [Int: () -> [NSDraggingImageComponent]] = [:]
     private var receives: [UUID: (work: Task<Void, Never>, failure: (@MainActor (any Error) -> Void)?)] = [:]
-    private var isTargeted = false
-    private var lastUpdate: TimeInterval?
 
     // --- [REGISTRATION]
 
     func registerForFileAndPromiseDrops() { registerForDraggedTypes([.fileURL] + NSFilePromiseReceiver.readableDraggedTypes.map(NSPasteboard.PasteboardType.init(rawValue:))) }
 
     func detach() {
-        invalidate()
+        configure(policy: policy, isEnabled: false)
         (reportTarget, admit, importFiles) = (nil, nil, nil)
         unregisterDraggedTypes()
-    }
-
-    private func invalidate() {
-        clearTarget()
-        receives.removeAll()
     }
 
     // --- [DRAGGING]
@@ -129,24 +137,24 @@ private final class FilePromiseDropReceiver: NSView {
         let target = indices.isEmpty ? nil : sender
         let now = ProcessInfo.processInfo.systemUptime
         target?.numberOfValidItemsForDrop = indices.count
-        target.map { enclosingScrollView?.scroll(atDragEdge: $0.draggingLocation, elapsed: now - (lastUpdate ?? now), rate: policy.edgeScrollRate) }
-        lastUpdate = target.map { _ in now }
-        publishTarget(target != nil)
+        enclosingScrollView?.scroll(atDragEdge: target?.draggingLocation, elapsed: now - (drag?.lastUpdate ?? now), rate: policy.edgeScrollRate)
+        drag?.lastUpdate = target.map { _ in now }
+        reportTarget?(target != nil)
         return target == nil ? [] : .copy
     }
 
     override func draggingExited(_: (any NSDraggingInfo)?) { clearTarget() }
     override func draggingEnded(_: any NSDraggingInfo) { clearTarget() }
 
-    override func wantsPeriodicDraggingUpdates() -> Bool { isTargeted && policy.edgeScrollRate.positiveFinite != nil && enclosingScrollView != nil }
+    override func wantsPeriodicDraggingUpdates() -> Bool { drag?.lastUpdate != nil && policy.edgeScrollRate.positiveFinite != nil && enclosingScrollView != nil }
 
     override func updateDraggingItemsForDrag(_ sender: (any NSDraggingInfo)?) {
         let indices = sender.map(admittedIndices) ?? []
-        unsafe (indices.isEmpty ? nil : sender)?.enumerateDraggingItems(options: [], for: self, classes: [NSFilePromiseReceiver.self, NSURL.self, NSPasteboardItem.self], searchOptions: [:]) {
-            item, index, _ in
-            let hidden = self.hiddenPreviews.removeValue(forKey: index) ?? item.imageComponentsProvider
-            self.hiddenPreviews[index] = indices.contains(index) ? nil : hidden
-            item.imageComponentsProvider = indices.contains(index) ? hidden : nil
+        unsafe sender?.enumerateDraggingItems(options: [], for: self, classes: [NSFilePromiseReceiver.self, NSURL.self, NSPasteboardItem.self], searchOptions: [:]) { item, index, _ in
+            let provider = self.drag?.hiddenPreviews[index] ?? item.imageComponentsProvider
+            let visible = indices.isEmpty || indices.contains(index)
+            self.drag?.hiddenPreviews[index] = visible ? nil : provider
+            item.imageComponentsProvider = visible ? provider : nil
         }
     }
 
@@ -195,15 +203,9 @@ private final class FilePromiseDropReceiver: NSView {
         return expected > 0
     }
 
-    private func publishTarget(_ targeted: Bool) {
-        let changed = targeted != isTargeted ? reportTarget : nil
-        isTargeted = targeted
-        changed?(targeted)
-    }
-
     private func clearTarget() {
-        (admitted, lastUpdate, hiddenPreviews) = (nil, nil, [:])
-        publishTarget(false)
+        drag = nil
+        reportTarget?(false)
     }
 
     // --- [CANDIDATES]
@@ -212,8 +214,8 @@ private final class FilePromiseDropReceiver: NSView {
 
     private func admittedIndices(in sender: any NSDraggingInfo) -> IndexSet {
         let sequence = sender.draggingSequenceNumber
-        admitted = admitted?.sequence == sequence ? admitted : (sequence, IndexSet(candidates(in: sender).map(\.index).prefix(policy.allowsMultiple ? .max : 1)))
-        return acceptsCopy(from: sender) ? admitted?.indices ?? [] : []
+        drag = drag?.sequence == sequence ? drag : Drag(sequence: sequence, indices: IndexSet(candidates(in: sender).map(\.index).prefix(policy.allowsMultiple ? .max : 1)))
+        return acceptsCopy(from: sender) ? drag?.indices ?? [] : []
     }
 
     private func candidates(in sender: any NSDraggingInfo) -> [(index: Int, candidate: Candidate)] {
@@ -261,7 +263,7 @@ private struct FilePromiseDropRepresentable: NSViewRepresentable {
 
     func updateNSView(_ receiver: FilePromiseDropReceiver, context _: Context) {
         (receiver.reportTarget, receiver.admit, receiver.importFiles) = (reportTarget, admit, importFiles)
-        (receiver.policy, receiver.isDropEnabled) = (policy, isEnabled)
+        receiver.configure(policy: policy, isEnabled: isEnabled)
     }
 
     static func dismantleNSView(_ receiver: FilePromiseDropReceiver, coordinator _: Void) { receiver.detach() }
@@ -294,16 +296,17 @@ extension URL {
 }
 
 extension NSScrollView {
-    fileprivate func scroll(atDragEdge windowLocation: CGPoint, elapsed: TimeInterval, rate: CGFloat) {
+    fileprivate func scroll(atDragEdge windowLocation: CGPoint?, elapsed: TimeInterval, rate: CGFloat) {
         let clip = contentView
-        let (visible, point) = (clip.bounds, clip.convert(windowLocation, from: nil))
+        let visible = clip.bounds
+        let point = windowLocation.map { clip.convert($0, from: nil) } ?? visible.origin
         func origin(_ point: CGFloat, from start: CGFloat, over length: CGFloat, line: CGFloat) -> CGFloat {
             let band = min(line.positiveFinite ?? 1, length / 2)
             let (before, after) = (min(max(1 - (point - start) / band, 0), 1), min(max(1 - (start + length - point) / band, 0), 1))
             return start + (after * after - before * before) * min(band, rate * length * elapsed)
         }
         let isNear = visible.insetBy(dx: -horizontalLineScroll, dy: -verticalLineScroll).contains(point)
-        let canScroll = isNear && visible.size.isPositiveFinite && rate.positiveFinite != nil && elapsed > 0
+        let canScroll = windowLocation != nil && isNear && visible.size.isPositiveFinite && rate.positiveFinite != nil && elapsed > 0
         let moved =
             canScroll
             ? CGPoint(x: origin(point.x, from: visible.minX, over: visible.width, line: horizontalLineScroll), y: origin(point.y, from: visible.minY, over: visible.height, line: verticalLineScroll))
@@ -313,7 +316,7 @@ extension NSScrollView {
         case _ where canScroll && next != visible.origin:
             clip.scroll(to: next)
             reflectScrolledClipView(clip)
-        default: ()
+        default: return
         }
     }
 }

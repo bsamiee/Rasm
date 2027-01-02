@@ -77,12 +77,7 @@ public import SwiftUI
 
     var layer: KeyPath<SurfaceStyle, SurfaceStyle.Layer> { glassStyle == .clear ? \.clearPanel : \.panel }
 
-    var cornersDependOnSize: Bool {
-        switch (cornerPolicy, cornerRadii) {
-        case (.capsule, .some): true
-        case (.capsule, nil), (.themed, _), (.concentric, _), (.concentricMinimum, _), (.fixed, _): false
-        }
-    }
+    var cornersDependOnSize: Bool { cornerRadii != nil && cornerPolicy.corner(in: .zero).followsSize }
 
     func resolved(in theme: Theme) -> Self {
         Self(
@@ -95,8 +90,8 @@ public import SwiftUI
         return glassStyle != nil && theme.surface.usesGlass(reduceTransparency: reduceTransparency) && layer.backdrop == nil && layer.glass == SurfaceStyle()[keyPath: self.layer].glass
     }
 
-    func outline(in direction: LayoutDirection) -> ConcentricRectangle {
-        let uniform = cornerPolicy.edgeCornerStyle
+    func outline(in direction: LayoutDirection, theme: Theme) -> ConcentricRectangle {
+        let uniform = cornerPolicy.edgeCornerStyle(in: theme)
         func style(_ radius: CGFloat?) -> Edge.Corner.Style { radius.map { .fixed(max(0, $0)) } ?? uniform }
         return switch cornerRadii?.logical(in: direction) {
         case let radii?:
@@ -108,24 +103,11 @@ public import SwiftUI
     }
 
     func resolvedCornerRadii(in theme: Theme, direction: LayoutDirection, size: CGSize = .zero) -> RectangleCornerRadii {
-        let uniform: CGFloat =
-            switch cornerPolicy.resolved(in: theme) {
-            case .fixed(let radius), .concentricMinimum(let radius): radius
-            case .themed(let tier): theme.radii[tier]
-            case .concentric: theme.radii.sheet
-            case .capsule(let maximum): min(maximum ?? .infinity, size.width * 0.5, size.height * 0.5)
-            }
-        return (cornerRadii ?? SurfaceCornerRadii()).resolved(in: direction, otherwise: uniform)
+        (cornerRadii ?? SurfaceCornerRadii()).resolved(in: direction, otherwise: cornerPolicy.resolved(in: theme).corner(in: size).radius ?? theme.radii.sheet)
     }
 
     func cornerConfiguration(in size: CGSize) -> NSViewCornerConfiguration {
-        let uniform: NSViewCornerRadius =
-            switch cornerPolicy {
-            case .themed, .concentric: .containerConcentric
-            case .concentricMinimum(let minimum): .containerConcentric(max(0, minimum))
-            case .fixed(let radius): .fixed(max(0, radius))
-            case .capsule(let maximum): .fixed(max(0, min(maximum ?? .infinity, size.width * 0.5, size.height * 0.5)))
-            }
+        let uniform = cornerPolicy.corner(in: size).appKit
         func corner(_ radius: CGFloat?) -> NSViewCornerRadius { radius.map { .fixed(max(0, $0)) } ?? uniform }
         return switch (cornerPolicy, cornerRadii) {
         case (.capsule(let maximum), nil): maximum.map { .capsule(maximumRadius: max(0, $0)) } ?? .capsule
@@ -187,4 +169,18 @@ public enum KeyFocus: Hashable, Sendable {
     public var hoverSlop: CGFloat = 12
     public var pressDelay: Duration = .milliseconds(400)
     public var swipeDistance: CGFloat? = 30
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension CornerRadii.Style {
+    fileprivate func corner(in size: CGSize) -> (radius: CGFloat?, appKit: NSViewCornerRadius, followsSize: Bool) {
+        let half = min(size.width, size.height) * 0.5
+        return switch self {
+        case .themed, .concentric: (nil, .containerConcentric, false)
+        case .concentricMinimum(let minimum): (minimum, .containerConcentric(max(0, minimum)), false)
+        case .fixed(let radius): (radius, .fixed(max(0, radius)), false)
+        case .capsule(let maximum): (min(maximum ?? half, half), .fixed(max(0, min(maximum ?? half, half))), true)
+        }
+    }
 }

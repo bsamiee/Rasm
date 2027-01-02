@@ -103,10 +103,6 @@ public struct PointerCalibration: Codable, Equatable, Sendable {
         (self.dpi, self.reportRate, self.pointsPerMillimeter, self.backingScale) = (dpi, reportRate, pointsPerMillimeter, backingScale)
     }
 
-    public init(dpi: some BinaryInteger, reportRate: Double? = nil, pointsPerMillimeter: Double? = nil, backingScale: Double? = nil) throws(PointerError) {
-        try self.init(dpi: PointerError.require(Double(exactly: dpi), or: .unrepresentable(Double(dpi))), reportRate: reportRate, pointsPerMillimeter: pointsPerMillimeter, backingScale: backingScale)
-    }
-
     public init(from decoder: any Decoder) throws(any Error) {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         try self.init(
@@ -122,7 +118,12 @@ public struct PointerCalibration: Codable, Equatable, Sendable {
         return moving.isEmpty ? nil : Double(Duration.seconds(2).attoseconds) / Double(interval((moving.count - 1) / 2) + interval(moving.count / 2))
     }
 
-    public var countSpeed: Double { get throws(PointerError) { try countScale(dividedBy: dpi) } }
+    public var countSpeed: Double { get throws(PointerError) { try countSpeed(dpi: dpi) } }
+
+    public func countSpeed(dpi: Double) throws(PointerError) -> Double {
+        try Range.positive.check(dpi)
+        return try countScale(dividedBy: dpi)
+    }
 
     public static func measure(_ counts: SIMD2<Int64>, horizontal: Self, vertical: Self, elapsed: Duration?) throws(PointerError) -> (millimeters: SIMD2<Double>, centimetersPerSecond: Double?) {
         let travel = SIMD2<Double>(counts) * millimetersPerInch / SIMD2(horizontal.dpi, vertical.dpi)
@@ -195,8 +196,8 @@ public struct PointerCalibration: Codable, Equatable, Sendable {
 
     public func guides(pixelsPerCount range: ClosedRange<Double> = 0.25...4) throws(PointerError) -> [(pixelsPerCount: Double, gain: Double)] {
         try Range.positive.check(range.lowerBound, range.upperBound)
-        switch (backingScale, density) {
-        case (let scale?, let density?):
+        switch backingScale.flatMap({ scale in density.map { density in (scale, density) } }) {
+        case (let scale, let density)?:
             func denominator(_ pixels: Double) -> Double { Self.position(1 / pixels) { 1 / $0 - pixels } }
             let denominators = try Self.wholes(in: denominator(range.upperBound)...denominator(range.lowerBound)).drop { $0 == 1 }
             let integers = try Self.wholes(in: range)
@@ -206,7 +207,7 @@ public struct PointerCalibration: Codable, Equatable, Sendable {
             return try chain(reciprocals, integers.lazy.map { Double($0) }).map { pixels throws(PointerError) in
                 (pixels, try (pixels / scale).scaled(by: density.counts, dividedBy: density.points).finite)
             }
-        default: return []
+        case nil: return []
         }
     }
 

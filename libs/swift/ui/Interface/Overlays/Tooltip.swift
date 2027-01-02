@@ -1,4 +1,5 @@
 public import AppKit
+internal import CasePathsCore
 internal import Observation
 public import SwiftUI
 
@@ -59,10 +60,8 @@ private struct TooltipModifier<Card: View>: ViewModifier {
     private var session: HoverSession { shared ?? own }
 
     private var placed: Overlay {
-        switch (overlay.placement, place, placement) {
-        case (.panel(let profile, _, let size), let place?, let placement?): Overlay(overlay) { $0.placement = .panel(profile, at: placement(place), size: size) }
-        default: overlay
-        }
+        let position = place.flatMap { frame in placement.map { $0(frame) } }
+        return overlay.placement.panel.flatMap { profile, _, size in position.map { point in Overlay(overlay) { $0.placement = .panel(profile, at: point, size: size) } } } ?? overlay
     }
 
     func body(content: Content) -> some View {
@@ -71,7 +70,13 @@ private struct TooltipModifier<Card: View>: ViewModifier {
         let events = followsPointer && place != nil ? interruptions : []
         let label = content.windowAnchor(anchor.follow).onHoverIntent(dwell: { session.dwell(dwell) }, isEnabled: followsPointer, { isInside in hover(label: isInside) })
         return label.overlay(
-            placed, item: $place, id: \.self, onEnd: { _ in (place == nil ? isPresented : nil)?.wrappedValue = false },
+            placed, item: $place, id: \.self,
+            onEnd: { _ in
+                switch place {
+                case .some: return
+                case nil: isPresented?.wrappedValue = false
+                }
+            },
             content: { _ in
                 TooltipCard(insets: insets, role: role, content: card).onHoverIntent(
                     dwell: { HoverDwell(exitDelay: dwell.exitDelay) }, isEnabled: followsPointer, { isInside in hover(card: isInside) })
@@ -96,17 +101,10 @@ private struct TooltipModifier<Card: View>: ViewModifier {
     }
 
     private func watch(_ event: NSEvent) -> NSEvent? {
-        switch event.type {
-        case .keyDown: interrupt()
-        case _ where event.window === anchor.window: interrupt()
-        default: ()
-        }
+        let interrupted = event.type == .keyDown || event.window === anchor.window
+        place = interrupted ? nil : place
+        session.reset(interrupted: interrupted)
         return event
-    }
-
-    private func interrupt() {
-        place = nil
-        session.reset()
     }
 }
 
@@ -114,7 +112,7 @@ private struct TooltipModifier<Card: View>: ViewModifier {
 
 extension View {
     public func tooltip<Card: View>(
-        placement: (@MainActor (CGRect) -> PanelPlacement)? = { .anchored(rect: $0) }, dwell: HoverDwell = .tooltip, overlay: Overlay = Overlay(.tooltip) { $0.handoff = .cut },
+        placement: (@MainActor (CGRect) -> PanelPlacement)? = { .anchored(rect: $0) }, dwell: HoverDwell = .tooltip, overlay: Overlay = Overlay(.tooltip) { $0.replacementTransition = .cut },
         isPresented: Binding<Bool>? = nil, interruptions: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown, .scrollWheel], insets: EdgeInsets? = nil,
         role: Typography.Role = .caption, @ContentBuilder content: @escaping @MainActor () -> Card
     ) -> some View {

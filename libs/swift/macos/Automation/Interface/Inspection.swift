@@ -16,10 +16,10 @@ extension InterfaceQuery {
             case metadata
             case unprotected
 
-            fileprivate var content: Hierarchy<Element>.XMLContent {
+            fileprivate func content(relating relationships: [NSAccessibility.Attribute]) -> Hierarchy<Element>.XMLContent {
                 switch self {
-                case .metadata: .metadata
-                case .unprotected: .unprotected
+                case .metadata: .metadata(.init(relationships: Set(relationships), flags: [.containsProtectedContent], actions: [.press]))
+                case .unprotected: .all
                 }
             }
         }
@@ -59,79 +59,62 @@ extension InterfaceQuery {
             public let xml: String?
         }
 
-        public var attributes: [String]? = nil
-        public var relationships: [String]? = nil
-        public var excludedAttributes: [String]? = nil
-        public var excludedRoles: [String]? = nil
+        public var attributes: [NSAccessibility.Attribute]? = nil
+        public var relationships: [NSAccessibility.Attribute]? = nil
+        public var excludedAttributes: Set<NSAccessibility.Attribute> = []
+        public var excludedRoles: Set<NSAccessibility.Role> = []
         public var maxDepth: Int? = nil
         public var maxNodes: Int? = nil
         public var maxArrayCount: Int? = nil
-        public var arrayOffsets: [String: Int]? = nil
+        public var arrayOffsets: [NSAccessibility.Attribute: Int] = [:]
         public var details: Set<ElementSnapshotRequest.Detail>? = nil
         public var includingAllAttributes = false
-        public var checkingSettable: [String]? = nil
+        public var checkingSettable: [NSAccessibility.Attribute] = []
         public var xml: XML? = nil
 
         public init(from decoder: any Decoder) throws(any Error) {
             let fields = try decoder.container(keyedBy: CodingKeys.self)
-            var names = try fields.decodeIfPresent(Set<String>.self, forKey: .details)
-            let includingAllAttributes = names?.remove(CodingKeys.allAttributes) != nil
-            let details = try names.map { values in Set(try values.map { try ElementSnapshotRequest.Detail(rawValue: $0).required() }) }
+            var requested = try fields.decodeIfPresent(Set<String>.self, forKey: .details)
+            let includingAllAttributes = requested?.remove(CodingKeys.allAttributes) != nil
+            let details = try requested.map { values in Set(try values.map { try ElementSnapshotRequest.Detail(rawValue: $0).required() }) }
+            func names(_ key: CodingKeys) throws(any Error) -> [NSAccessibility.Attribute]? { try fields.decodeIfPresent([String].self, forKey: key)?.map(NSAccessibility.Attribute.init(rawValue:)) }
             try self.init(
-                attributes: fields.decode(forKey: .attributes), relationships: fields.decode(forKey: .relationships), excludedAttributes: fields.decode(forKey: .excludedAttributes),
-                excludedRoles: fields.decode(forKey: .excludedRoles), maxDepth: fields.decode(forKey: .maxDepth), maxNodes: fields.decode(forKey: .maxNodes),
-                maxArrayCount: fields.decode(forKey: .maxArrayCount), arrayOffsets: fields.decode(forKey: .arrayOffsets), details: details, includingAllAttributes: includingAllAttributes,
-                checkingSettable: fields.decode(forKey: .checkingSettable), xml: fields.decode(forKey: .xml))
+                attributes: names(.attributes), relationships: names(.relationships), excludedAttributes: Set(names(.excludedAttributes) ?? []),
+                excludedRoles: Set(fields.decode(forKey: .excludedRoles, as: [String].self, default: []).map(NSAccessibility.Role.init(rawValue:))), maxDepth: fields.decode(forKey: .maxDepth),
+                maxNodes: fields.decode(forKey: .maxNodes), maxArrayCount: fields.decode(forKey: .maxArrayCount),
+                arrayOffsets: fields.decode(forKey: .arrayOffsets, as: [String: Int].self, default: [:]).keyed(as: NSAccessibility.Attribute.init(rawValue:)), details: details,
+                includingAllAttributes: includingAllAttributes, checkingSettable: names(.checkingSettable) ?? [], xml: fields.decode(forKey: .xml))
         }
 
         fileprivate func hierarchyRequest(for root: Root, policy: SessionPolicy) throws(AutomationError) -> Hierarchy<Element>.Request {
             let identity: [NSAccessibility.Attribute] = [.role, .subrole, .identifier, .title, .description]
-            let defaults: (attributes: [NSAccessibility.Attribute], details: Set<ElementSnapshotRequest.Detail>) =
+            let (attributes, details, depth): ([NSAccessibility.Attribute], Set<ElementSnapshotRequest.Detail>, Int) =
                 switch root {
-                case .point: (identity + [.help, .position, .size, .enabled, .focused], [.actionDescriptions])
-                default: (identity, [])
+                case .point: (identity + [.help, .position, .size, .enabled, .focused], [.actionDescriptions], relationships == nil ? 0 : 1)
+                case .application, .window, .focused, .element: (identity, [], 1)
                 }
-            let depth =
-                switch (maxDepth, root, relationships) {
-                case (nil, .point, nil): 0
-                default: maxDepth ?? 1
-                }
+            let levels = maxDepth ?? depth
             let limit = maxNodes ?? InterfaceQuery.defaultLimit
-            let page = min(policy.limits.walk, maxArrayCount ?? InterfaceQuery.defaultLimit)
+            let page = min(policy.limits.nodes, maxArrayCount ?? InterfaceQuery.defaultLimit)
             let maximum = policy.limits.projectedAttributes
-            let details = details ?? defaults.details
-            let writable = checkingSettable?.map(NSAccessibility.Attribute.init(rawValue:)) ?? []
-            let excluded = Set(excludedAttributes?.map(NSAccessibility.Attribute.init(rawValue:)) ?? [])
-            let (navigation, boundary): ([NSAccessibility.Attribute], Int) =
-                switch (relationships, depth) {
-                case (let names?, _): (names.map(NSAccessibility.Attribute.init(rawValue:)), page)
-                case (nil, 0): ([], 0)
-                case (nil, _): ([.children], 0)
-                }
-            let links = navigation.filter { !excluded.contains($0) }
-            let roles = Set(excludedRoles?.map(NSAccessibility.Role.init(rawValue:)) ?? [])
-            let offsets = Dictionary(uniqueKeysWithValues: (arrayOffsets ?? [:]).map { (NSAccessibility.Attribute(rawValue: $0.key), $0.value) })
-            let probes = contentProtectionAttributes.elements + (roles.isEmpty ? [] : [.role])
+            let links = (relationships ?? (levels == 0 ? [] : [.children])).filter { !excludedAttributes.contains($0) }
+            let probes = contentProtectionAttributes.elements + (excludedRoles.isEmpty ? [] : [.role])
             let reserved = Set(probes).union(links)
-            let invalid = AutomationError.invalidStep(field: .range, rules: [.invalidQueryBounds(maxProjectedAttributes: maximum)])
-            let selected: [NSAccessibility.Attribute]? =
-                switch attributes {
-                case .some where includingAllAttributes: throw invalid
-                case let names?: names.map(NSAccessibility.Attribute.init(rawValue:))
-                case nil: includingAllAttributes ? nil : defaults.attributes
-                }
-            return switch (depth, limit, page, policy.limits.handles) {
-            case (_, _, _, ...0): throw AutomationError(AccessibilityError.incomplete(.results))
-            case _ where policy.limits.walk == 0: throw AutomationError(AccessibilityError.incomplete(.nodes))
-            case (0..., 1..., 0..., _)
-            where max(reserved.count, writable.count) <= maximum && offsets.values.allSatisfy({ $0 >= 0 }) && Set(links).isDisjoint(with: contentProtectionAttributes.elements + [.role]):
-                .init(
-                    element: .init(attributes: selected, details: details, checkingSettable: writable, excludingProtectedContent: true), requiredAttributes: probes, relationships: links,
-                    excludingAttributes: excluded, excludingRoles: roles, arrayOffsets: offsets,
-                    bounds: .init(depth: depth, nodes: min(policy.limits.walk, policy.limits.handles, limit), attributes: maximum - reserved.count, items: page, boundaryReferences: boundary),
-                    timeout: policy.timing.messaging)
-            default: throw invalid
+            let isBounded = levels >= 0 && limit >= 1 && page >= 0 && max(reserved.count, checkingSettable.count) <= maximum && arrayOffsets.values.allSatisfy { $0 >= 0 }
+            try AutomationError.catching {
+                try AccessibilityError.require(policy.limits.references > 0, .incomplete(.results))
+                try AccessibilityError.require(policy.limits.nodes != 0, .incomplete(.nodes))
             }
+            try AutomationError.require(
+                isBounded && Set(links).isDisjoint(with: contentProtectionAttributes.elements + [.role]) && (self.attributes == nil || !includingAllAttributes),
+                .invalidStep(field: .range, rules: [.invalidQueryBounds(maxProjectedAttributes: maximum)]))
+            return .init(
+                element: .init(
+                    attributes: includingAllAttributes ? nil : self.attributes ?? attributes, details: self.details ?? details, checkingSettable: checkingSettable, excludingProtectedContent: true),
+                requiredAttributes: probes, relationships: links, excludingAttributes: excludedAttributes, excludingRoles: excludedRoles, arrayOffsets: arrayOffsets,
+                bounds: .init(
+                    depth: levels, nodes: min(policy.limits.nodes, policy.limits.references, limit), attributes: maximum - reserved.count, items: page,
+                    boundaryReferences: relationships == nil ? 0 : page), timeout: policy.requests.messagingTimeout)
         }
     }
 }
@@ -139,7 +122,7 @@ extension InterfaceQuery {
 extension InterfaceQuery.Match {
     fileprivate func bindReferences(_ references: [Element: ElementReference], inspecting node: Hierarchy<Element>.Node) -> InterfaceQuery.Inspection.Result.Node? {
         references[target].map { reference in
-            let frame = node.snapshot.frame.flatMap { $0.isFiniteNonEmpty ? $0 : nil }
+            let frame = node.snapshot.frame?.finiteNonEmpty
             let (values, edges) = attributes.partitioned { node.relationships.contains($0.name) }
             let match = InterfaceQuery.Results.Match(reference: reference, attributes: values.map { $0.bind(references) }, metadata: metadata)
             return .init(
@@ -196,13 +179,11 @@ extension ApplicationSession {
         let (references, cuts) = bind(identities)
         let reference = try AutomationError.require(references[graph.root], or: .system(.noSuchProcess))
         let xml = try inspection.xml.map { selection throws(AutomationError) in
-            var output = ""
             try AutomationError.catching {
-                try graph.writeXML(
-                    to: &output, content: selection.content, prettyPrinted: false, including: { references[$0] != nil },
+                try graph.xml(
+                    content: selection.content(relating: request.relationships), options: [], including: { references[$0] != nil },
                     includingField: { element, position in graph[element].map { !hidden.contains($0.fields[position].name) } == true })
             }
-            return output
         }
         let nodes = zip(graph.nodes, projected).compactMap { node, match in match.bindReferences(references, inspecting: node) }
         let limits = OrderedSet(graph.limits).union(cuts)

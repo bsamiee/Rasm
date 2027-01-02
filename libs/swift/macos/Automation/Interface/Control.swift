@@ -6,6 +6,7 @@ internal import CasePathsCore
 public import CoreGraphics
 public import Foundation
 public import Keyboard
+internal import MacOSSPI
 internal import OrderedCollections
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -70,15 +71,35 @@ extension Control {
         case region
         case label
 
-        var traits: (valued: Bool, holdsValueAttribute: Bool, defaultActions: Set<NSAccessibility.Action>) {
+        struct Traits: Sendable {
+            enum LabelSource: Sendable { case content, row, title, description }
+            enum SelectionSource: Sendable { case attribute, menuMark, tabGroup }
+
+            var valued = false
+            var holdsValueAttribute = false
+            var isEditable = false
+            var tracksCharacters = false
+            var tracksRows = false
+            var acceptsGeneratedLabel = false
+            var label = LabelSource.description
+            var selection = SelectionSource.tabGroup
+            var defaultActions: Set<NSAccessibility.Action> = []
+        }
+
+        var traits: Traits {
             switch self {
-            case .action: (false, false, [.press])
-            case .toggle: (true, true, [.press])
-            case .choice: (true, false, [.press, .showMenu])
-            case .number: (true, true, [.increment, .decrement])
-            case .measure, .text, .color, .date: (true, true, [])
-            case .item: (false, true, [.press])
-            case .collection, .row, .region, .label: (false, false, [])
+            case .action: Traits(acceptsGeneratedLabel: true, label: .title, defaultActions: [.press])
+            case .toggle: Traits(valued: true, holdsValueAttribute: true, acceptsGeneratedLabel: true, label: .title, defaultActions: [.press])
+            case .choice: Traits(valued: true, acceptsGeneratedLabel: true, defaultActions: [.press, .showMenu])
+            case .number: Traits(valued: true, holdsValueAttribute: true, defaultActions: [.increment, .decrement])
+            case .measure, .date: Traits(valued: true, holdsValueAttribute: true, isEditable: true)
+            case .text: Traits(valued: true, holdsValueAttribute: true, isEditable: true, tracksCharacters: true)
+            case .color: Traits(valued: true, holdsValueAttribute: true)
+            case .item: Traits(holdsValueAttribute: true, acceptsGeneratedLabel: true, label: .title, selection: .menuMark, defaultActions: [.press])
+            case .collection: Traits(tracksRows: true)
+            case .row: Traits(label: .row, selection: .attribute)
+            case .region: Traits()
+            case .label: Traits(label: .content)
             }
         }
     }
@@ -376,6 +397,12 @@ public struct Container: Encodable, Equatable, Sendable {
 }
 
 extension Container {
+    func replacingControls(_ moved: [Int: Control], removing removed: Set<Int>) -> Self {
+        var container = self
+        container.controls = controls.compactMap { held in removed.contains(held.ref) ? nil : moved[held.ref] ?? held }
+        return container
+    }
+
     func replacing(_ replacements: [Int: Control], withholding withheld: Set<ElementID>) -> Self {
         let lines = zip(textSources, text).filter { source, _ in !withheld.contains(source) }
         var container = self
@@ -401,17 +428,13 @@ extension Container.Kind {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension TextRun {
-    private static var attachmentKey: String { NSAttributedString.Key.accessibilityAttachment.rawValue }
-
-    var attachment: Reference? { attributes[Self.attachmentKey]?.element }
-}
+extension TextRun { var attachment: Reference? { attributes[.accessibilityAttachment]?.element } }
 
 extension TextRun<ElementID> {
     func referring(to refs: [ElementID: Int], in held: [ElementID: ElementSnapshot<ElementID>]) -> TextRun<Int> {
         let named = resolving { refs[$0] }
         let title = attachment.flatMap { held[$0] }.flatMap { item in item.canDisclose ? item.text(.title) : nil }
-        let titles = title.map { [Self.attachmentKey: AttributeValue<Int>.text(value: $0)] } ?? [:]
+        let titles = title.map { [NSAttributedString.Key.accessibilityAttachment: AttributeValue<Int>.text(value: $0)] } ?? [:]
         return TextRun<Int>(range: range, text: text, attributes: named.attributes.merging(titles) { _, title in title }, frame: frame)
     }
 }
@@ -454,6 +477,15 @@ extension ElementSnapshot {
         } ?? ordered
     }
 
+    var childRelationships: [NSAccessibility.Attribute] {
+        switch role {
+        case .table?, .outline?: values[.visibleRows]?.elements.isEmpty == false ? [.visibleRows, .header, .visibleColumns] : [.children, .visibleRows]
+        case .list?: [.children, .visibleChildren]
+        case .tabGroup?: [.children, .tabs]
+        case .some, nil: [.children]
+        }
+    }
+
     var columns: [ID] { (values[.header]?.elements ?? []) + (values[.visibleColumns]?.elements ?? []) }
     var position: Int? { values[.ariaPosInSet]?.index.flatMap { place in place > 0 ? place - 1 : nil } }
 
@@ -486,7 +518,7 @@ extension ElementSnapshot {
 
     var composing: AccessibilityControl.TextRange? {
         let marked = values[.textInputMarkedRangeAttribute]?.characterRange
-        return marked.flatMap { range in !range.isEmpty && range.upperBound <= (values[.numberOfCharacters]?.index ?? NSNotFound) ? AccessibilityControl.TextRange(range) : nil }
+        return marked.flatMap { range in !range.isEmpty && range.upperBound <= (values[.numberOfCharacters]?.index ?? Int.max) ? AccessibilityControl.TextRange(range) : nil }
     }
 
     var shortcut: KeyChord? {
@@ -496,7 +528,7 @@ extension ElementSnapshot {
             switch (code, glyph) {
             case (let code?, _) where Key.keypad.contains(code): .code(code)
             case (_, let special?) where special != .capsLock: .special(special)
-            default:
+            case (_, _):
                 text(.menuItemCmdChar).flatMap { text in text.count == 1 ? text.first : nil }.map(Key.init(_:))
                     ?? code.flatMap { code in code == Key.unmappedCode ? nil : Key.Special.byCode[code].map(Key.special) ?? .code(code) }
             }
@@ -511,31 +543,20 @@ extension ElementSnapshot {
 
     func visibleValue(scrollable: Bool) -> AttributeValue<Reference>? {
         let value = contentValue
-        return switch (role, value?.string, values[.visibleCharacterRange]) {
-        case (.textArea, let text?, let visible?):
-            visible.characterRange.flatMap { range in
-                switch (scrollable, range.lowerBound) {
-                case (false, 0): value
-                default: Range(NSRange(range), in: text).map { .text(value: String(text[$0])) }
-                }
-            }
-        default: value
+        return switch (value?.string, role == .textArea ? values[.visibleCharacterRange]?.characterRange : nil) {
+        case (let text?, let range?) where scrollable || range.lowerBound > 0: Range(NSRange(range), in: text).map { .text(value: String(text[$0])) }
+        case (_, _): value
         }
     }
 
     func scroll(in held: [ID: Self]) -> Control.Scroll? {
-        switch role {
-        case .scrollArea:
-            let (content, shown): (CGSize?, CGSize?) = (values[.contentSize]?.size, frame?.size)
-            func offset(_ bar: NSAccessibility.Attribute, along axis: KeyPath<CGSize, CGFloat>) -> Double? {
-                switch (content, shown) {
-                case (let content?, let shown?) where content[keyPath: axis] <= shown[keyPath: axis]: nil
-                default: values[bar]?.element.flatMap { held[$0]?.contentValue?.number }
-                }
-            }
-            return Control.Scroll(contentSize: content, horizontalScrollBar: offset(.horizontalScrollBar, along: \.width), verticalScrollBar: offset(.verticalScrollBar, along: \.height))
-        default: return nil
+        let (content, shown): (CGSize?, CGSize?) = (values[.contentSize]?.size, frame?.size)
+        func offset(_ bar: NSAccessibility.Attribute, along axis: KeyPath<CGSize, CGFloat>) -> Double? {
+            let fits = content.flatMap { content in shown.map { shown in content[keyPath: axis] <= shown[keyPath: axis] } } == true
+            return fits ? nil : values[bar]?.element.flatMap { held[$0]?.contentValue?.number }
         }
+        return role == .scrollArea
+            ? Control.Scroll(contentSize: content, horizontalScrollBar: offset(.horizontalScrollBar, along: \.width), verticalScrollBar: offset(.verticalScrollBar, along: \.height)) : nil
     }
 
     // --- [IDENTIFICATION]
@@ -549,11 +570,7 @@ extension ElementSnapshot {
     }
 
     func labelled(_ attribute: NSAccessibility.Attribute) -> Control.Label? {
-        let field: AttributeValue<Reference>? =
-            switch attribute {
-            case .value: contentValue
-            default: values[attribute]
-            }
+        let field = attribute == .value ? contentValue : values[attribute]
         return (field.map { $0.list ?? [$0] } ?? []).lazy.compactMap { $0.string?.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty }.map { text in
             Control.Label(text: text, source: Control.Label.Source.named[attribute])
         }
@@ -589,18 +606,14 @@ extension ElementSnapshot<ElementID> {
     func rowIndex(in indices: [ID: Int]) -> Int? { values[.index]?.index ?? position ?? indices[id] }
 
     var totalRows: Int? {
-        let attribute: NSAccessibility.Attribute =
-            switch role {
-            case .list: .children
-            default: .rows
-            }
+        let attribute: NSAccessibility.Attribute = role == .list ? .children : .rows
         let field = observations.first { $0.name == attribute }
         let offset = field?.offset ?? 0
         let size = values[attribute]?.list?.count
         return switch rows ?? field?.count {
-        case let count? where (0..<NSNotFound).contains(count) && (0...count).contains(offset) && (size ?? 0) <= count - offset: count
+        case let count? where (0..<Int.max).contains(count) && (0...count).contains(offset) && (size ?? 0) <= count - offset: count
         case nil where offset == 0: size
-        default: nil
+        case .some, nil: nil
         }
     }
 
@@ -608,16 +621,16 @@ extension ElementSnapshot<ElementID> {
         let (offset, slots): (Int?, [ID?]) =
             switch page {
             case let page? where page.collection == id: (page.offset, page.rows.map(Optional.some))
-            default:
+            case .some, nil:
                 [NSAccessibility.Attribute.rows, .children].firstNonNil { attribute in
                     values[attribute]?.list.map { slots in (observations.first { $0.name == attribute }?.offset, slots.map(\.element)) }
                 } ?? (nil, [])
             }
         let indices: [ID: Int] =
             switch offset {
-            case let offset? where (0...(NSNotFound - slots.count)).contains(offset):
+            case let offset? where (0...(Int.max - slots.count)).contains(offset):
                 Dictionary(omittingRepeatedKeysIn: slots.enumerated().lazy.compactMap { index, slot in slot.map { ($0, offset + index) } })
-            default: [:]
+            case .some, nil: [:]
             }
         return members.compactMap { held[$0] }.compactMap { member in (member.position ?? indices[member.id]).map { (member.id, $0) } }
     }
@@ -645,7 +658,7 @@ extension ElementSnapshot<ElementID> {
         case (let page?, _, _, _) where page.collection == id: page.rows + columns
         case (_, let role?, let rows?, _) where (role == .table || role == .outline) && !rows.isEmpty: rows + columns
         case (_, .list, _, let visible?) where !visible.isEmpty && (children.isEmpty || visible.count < children.count): visible
-        default: elementChildren
+        case (_, _, _, _): elementChildren
         }
     }
 

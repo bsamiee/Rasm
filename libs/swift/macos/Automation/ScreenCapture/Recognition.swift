@@ -4,7 +4,7 @@ public import CoreGraphics
 @unsafe @preconcurrency internal import CoreImage
 internal import Desktop
 internal import Encoding
-internal import Foundation
+public import Foundation
 internal import Imaging
 internal import MemberwiseInit
 public import Vision
@@ -20,6 +20,10 @@ public struct Recognition: Sendable {
         public var minimumEnabledContrast: Float = 0.08
         public var labelCandidateCount: Int = 10
         public var minimumTextHeightFraction: Float? = 0
+        public var languages: [Locale.Language] = []
+        public var customWords: [String] = []
+        public var usesLanguageCorrection: Bool? = nil
+        public var symbologies: [BarcodeSymbology]? = nil
     }
 
     enum Purpose: Sendable {
@@ -35,18 +39,19 @@ public struct Recognition: Sendable {
 extension Recognition {
     static func recognize(in image: CGImage, frame: CGRect, language: Locale.Language, purpose: Purpose, policy: Policy = .standard) async throws(AutomationError) -> Self {
         var request = RecognizeDocumentsRequest()
-        let (labels, delivered, capture): (Set<String>, CGSize, Bool)
-        switch purpose {
-        case .capture(let size): (labels, delivered, capture) = ([], size, true)
-        case .labels(let targets):
-            request.textRecognitionOptions.useLanguageCorrection = false
-            (labels, delivered, capture) = (targets, CGSize(width: image.width, height: image.height), false)
-        }
+        let (labels, delivered, capture): (Set<String>, CGSize, Bool) =
+            switch purpose {
+            case .capture(let size): ([], size, true)
+            case .labels(let targets): (targets, CGSize(width: image.width, height: image.height), false)
+            }
         let candidates = labels.isEmpty ? 1 : RecognizedTextObservation.candidateCount(policy.labelCandidateCount)
         request.textRecognitionOptions.maximumCandidateCount = candidates
         request.textRecognitionOptions.minimumTextHeightFraction = policy.minimumTextHeightFraction ?? request.textRecognitionOptions.minimumTextHeightFraction
+        request.textRecognitionOptions.useLanguageCorrection = capture ? policy.usesLanguageCorrection ?? request.textRecognitionOptions.useLanguageCorrection : false
+        request.customWords = policy.customWords
         request.barcodeDetectionOptions.enabled = capture
-        let unsupported = request.preferLanguages([language])
+        request.barcodeDetectionOptions.symbologies = policy.symbologies ?? request.barcodeDetectionOptions.symbologies
+        let unsupported = request.preferLanguages([language] + policy.languages)
         request.textRecognitionOptions.automaticallyDetectLanguage = !unsupported.isEmpty
         let documents: [DocumentObservation.Container]
         do throws(RecognitionError) { documents = try await request.observations(in: .image(image)).map(\.document) } catch .cancelled { throw .cancelled } catch .vision(let cause) {
@@ -71,25 +76,25 @@ extension Recognition {
         _ original: (text: String, box: NormalizedRect), labels: Set<String>, reach: Int, candidates: @autoclosure () -> [Candidate], text keyPath: KeyPath<Candidate, String>,
         boundingBox: (Candidate, Range<String.Index>) -> NormalizedRect?
     ) -> [(text: String, box: NormalizedRect)] {
-        switch reach {
-        case _ where original.text.allSatisfy(\.isWhitespace) || !original.box.cgRect.isFiniteNonEmpty: return []
-        case 0: return [original]
-        case _ where labels.contains(original.text): return [original]
-        default: break
-        }
-        return candidates().firstNonNil { candidate -> [(text: String, box: NormalizedRect)]? in
-            let text = candidate[keyPath: keyPath]
-            let words = text.split(whereSeparator: \.isWhitespace)
-            let hits: [(range: Range<String.Index>, box: NormalizedRect)] = words.indices.compactMap { first in
-                words.indices[first...].prefix(reach).reversed().firstNonNil { last in
-                    let span = words[first].startIndex..<words[last].endIndex
-                    return labels.contains(String(text[span])) ? boundingBox(candidate, span).flatMap { $0.cgRect.isFiniteNonEmpty ? (range: span, box: $0) : nil } : nil
-                }
-            }
-            let ends = hits.lazy.reductions(text.startIndex) { end, hit in max(end, hit.range.upperBound) }
-            let outermost = zip(hits, ends).compactMap { hit, end in hit.range.upperBound > end ? (text: String(text[hit.range]), box: hit.box) : nil }
-            return outermost.nonEmpty
-        } ?? [original]
+        let isPlaced = !original.text.allSatisfy(\.isWhitespace) && original.box.cgRect.isFiniteNonEmpty
+        let isWhole = reach == 0 || labels.contains(original.text)
+        return !isPlaced
+            ? []
+            : isWhole
+                ? [original]
+                : candidates().firstNonNil { candidate -> [(text: String, box: NormalizedRect)]? in
+                    let text = candidate[keyPath: keyPath]
+                    let words = text.split(whereSeparator: \.isWhitespace)
+                    let hits: [(range: Range<String.Index>, box: NormalizedRect)] = words.indices.compactMap { first in
+                        words.indices[first...].prefix(reach).reversed().firstNonNil { last in
+                            let span = words[first].startIndex..<words[last].endIndex
+                            return labels.contains(String(text[span])) ? boundingBox(candidate, span).flatMap { $0.cgRect.isFiniteNonEmpty ? (range: span, box: $0) : nil } : nil
+                        }
+                    }
+                    let ends = hits.lazy.reductions(text.startIndex) { end, hit in max(end, hit.range.upperBound) }
+                    let outermost = zip(hits, ends).compactMap { hit, end in hit.range.upperBound > end ? (text: String(text[hit.range]), box: hit.box) : nil }
+                    return outermost.nonEmpty
+                } ?? [original]
     }
 
     static func place(

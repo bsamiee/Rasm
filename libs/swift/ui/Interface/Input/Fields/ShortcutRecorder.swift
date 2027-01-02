@@ -1,13 +1,61 @@
-internal import AppKit
+public import AppKit
+internal import CasePathsCore
 internal import Color
 internal import Concurrency
-internal import CoreGraphics
+public import CoreGraphics
 public import Foundation
 public import Keyboard
 internal import Observation
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+public struct ModifierPicker<Summary: View>: View {
+    private let title: LocalizedStringResource
+    @Binding private var flags: CGEventFlags
+    private let summary: (CGEventFlags) -> Summary
+
+    public init(_ title: LocalizedStringResource, selection: Binding<CGEventFlags>, @ContentBuilder summary: @escaping (CGEventFlags) -> Summary) {
+        (self.title, _flags, self.summary) = (title, selection, summary)
+    }
+
+    private func selection(of flag: CGEventFlags) -> Binding<Bool> { Binding(get: { flags.contains(flag) }, set: { flags = $0 ? flags.union(flag) : flags.subtracting(flag) }) }
+
+    public var body: some View {
+        DisclosureGroup {
+            Toggle(isOn: selection(of: .maskAlphaShift)) { Text("\(Key.Special.capsLock.label) Caps Lock", bundle: .module) }
+            ForEach(Modifier.allCases, id: \.self) { modifier in
+                let name: LocalizedStringResource =
+                    switch modifier {
+                    case .command: .init("\(modifier.symbol) Command", bundle: .module)
+                    case .control: .init("\(modifier.symbol) Control", bundle: .module)
+                    case .option: .init("\(modifier.symbol) Option", bundle: .module)
+                    case .shift: .init("\(modifier.symbol) Shift", bundle: .module)
+                    case .function: .init("\(modifier.symbol) Function", bundle: .module)
+                    }
+                switch modifier.rightKey {
+                case let right?:
+                    let sides = modifier.key.flag.union(right.flag)
+                    let side = Binding(get: { flags.intersection(sides).rawValue }, set: { flags = flags.subtracting(sides).union(CGEventFlags(rawValue: $0)) })
+                    Picker(name, selection: side) {
+                        Text("Off", bundle: .module).tag(UInt64.zero)
+                        Text("Either", bundle: .module).tag(modifier.flag.rawValue)
+                        Text("Left", bundle: .module).tag(modifier.key.flag.rawValue)
+                        Text("Right", bundle: .module).tag(right.flag.rawValue)
+                        Text("Both", bundle: .module).tag(sides.rawValue)
+                    }.pickerStyle(.segmented)
+                case nil: Toggle(name, isOn: selection(of: modifier.flag))
+                }
+            }
+        } label: {
+            LabeledContent {
+                summary(flags)
+            } label: {
+                Text(title)
+            }
+        }
+    }
+}
 
 public enum ShortcutRecorderValidation: Equatable, Sendable {
     case valid
@@ -33,10 +81,51 @@ public enum ShortcutRecorderValidation: Equatable, Sendable {
     }
 }
 
+private enum LayoutSource {
+    case live
+    case fixed(KeyboardLayout?)
+}
+
+@MainActor public struct ShortcutRecording<Value> {
+    fileprivate let isPhysical: Bool
+    fileprivate let format: (Value, KeyboardLayout?) -> String
+    fileprivate let resolve: (NSEvent, PhysicalShortcut) -> Value?
+    fileprivate var layoutSource = LayoutSource.live
+
+    public init(isPhysical: Bool = false, format: @escaping (Value, KeyboardLayout?) -> String, resolve: @escaping (NSEvent, PhysicalShortcut) -> Value?) {
+        (self.isPhysical, self.format, self.resolve) = (isPhysical, format, resolve)
+    }
+}
+
+extension ShortcutRecording where Value == KeyChord {
+    public static var chord: Self { Self(format: ShortcutDisplayFormatter.format) { event, physical in KeyChord(event: event, functionHeld: physical.modifiers.contains(.function)) } }
+}
+
+extension ShortcutRecording where Value == SystemShortcut {
+    public static var system: Self { Self(format: ShortcutDisplayFormatter.format) { event, physical in SystemShortcut(event: event, functionHeld: physical.modifiers.contains(.function)) } }
+}
+
+extension ShortcutRecording where Value == PhysicalShortcut {
+    public static var physical: Self {
+        Self(isPhysical: true, format: { shortcut, layout in ShortcutDisplayFormatter.display(.physical(shortcut), on: layout).printed }, resolve: { _, physical in physical })
+    }
+}
+
+extension ShortcutRecording where Value == CommandShortcut {
+    static func command(_ current: Value?, on layout: KeyboardLayout?) -> Self {
+        let physical = current?.is(\.physical) == true
+        var recording = Self(
+            isPhysical: physical, format: { shortcut, layout in ShortcutDisplayFormatter.display(shortcut, on: layout).printed },
+            resolve: { event, keys in physical ? .physical(keys) : KeyChord(event: event, functionHeld: keys.modifiers.contains(.function)).flatMap { CommandShortcut($0, on: layout) } })
+        recording.layoutSource = .fixed(layout)
+        return recording
+    }
+}
+
 public struct ShortcutRecorder: View {
     private let title: LocalizedStringResource
     private let destination: ShortcutDestination
-    private var sharedLayout: KeyboardLayout??
+    private let layoutSource: LayoutSource
 
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
@@ -48,74 +137,51 @@ public struct ShortcutRecorder: View {
     @State private var ownLayout: KeyboardLayout?
     @State private var session = ShortcutCaptureSession()
 
-    public init(_ title: LocalizedStringResource, shortcut: Binding<KeyChord?>, requiresPrimaryModifier: Bool = true, validate: (@MainActor (KeyChord) -> ShortcutRecorderValidation)? = nil) {
-        self.init(title, shortcut: shortcut, requiresPrimaryModifier: requiresPrimaryModifier, validate: validate, format: ShortcutDisplayFormatter.format) { event, physical in
-            KeyChord(event: event, functionHeld: physical.modifiers.contains(.function))
-        }
-    }
-
     public init(
-        _ title: LocalizedStringResource, shortcut: Binding<SystemShortcut?>, requiresPrimaryModifier: Bool = true, validate: (@MainActor (SystemShortcut) -> ShortcutRecorderValidation)? = nil
-    ) {
-        self.init(title, shortcut: shortcut, requiresPrimaryModifier: requiresPrimaryModifier, validate: validate, format: ShortcutDisplayFormatter.format) { event, physical in
-            SystemShortcut(event: event, functionHeld: physical.modifiers.contains(.function))
-        }
-    }
+        _ title: LocalizedStringResource, shortcut: Binding<KeyChord?>, requiresPrimaryModifier: Bool = true,
+        uptime: @escaping @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }, validate: (@MainActor (KeyChord) -> ShortcutRecorderValidation)? = nil
+    ) { self.init(title, shortcut: shortcut, recording: .chord, requiresPrimaryModifier: requiresPrimaryModifier, uptime: uptime, validate: validate) }
 
-    public init(
-        _ title: LocalizedStringResource, shortcut: Binding<PhysicalShortcut?>, requiresPrimaryModifier: Bool = true, validate: (@MainActor (PhysicalShortcut) -> ShortcutRecorderValidation)? = nil
-    ) {
-        self.init(title, shortcut: shortcut, requiresPrimaryModifier: requiresPrimaryModifier, validate: validate, isPhysical: true, format: ShortcutDisplayFormatter.format) { _, physical in physical
-        }
-    }
-
-    init(
-        _ title: LocalizedStringResource, shortcut: Binding<CommandShortcut?>, layout: KeyboardLayout?, requiresPrimaryModifier: Bool = true,
-        validate: (@MainActor (CommandShortcut) -> ShortcutRecorderValidation)? = nil
-    ) {
-        let isPhysical =
-            switch shortcut.wrappedValue {
-            case .physical?: true
-            case .keyboard?, nil: false
-            }
-        self.init(title, shortcut: shortcut, requiresPrimaryModifier: requiresPrimaryModifier, validate: validate, isPhysical: isPhysical, format: ShortcutDisplayFormatter.format) { event, physical in
-            isPhysical ? .physical(physical) : KeyChord(event: event, functionHeld: physical.modifiers.contains(.function)).flatMap { CommandShortcut($0, on: layout) }
-        }
-        sharedLayout = .some(layout)
-    }
-
-    private init<Value>(
-        _ title: LocalizedStringResource, shortcut: Binding<Value?>, requiresPrimaryModifier: Bool, validate: (@MainActor (Value) -> ShortcutRecorderValidation)?, isPhysical: Bool = false,
-        format: @escaping @MainActor (Value, KeyboardLayout?) -> String, resolve: @escaping @MainActor (NSEvent, PhysicalShortcut) -> Value?
+    public init<Value>(
+        _ title: LocalizedStringResource, shortcut: Binding<Value?>, recording: ShortcutRecording<Value>, requiresPrimaryModifier: Bool = true,
+        uptime: @escaping @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }, validate: (@MainActor (Value) -> ShortcutRecorderValidation)? = nil
     ) {
         self.title = title
+        layoutSource = recording.layoutSource
         destination = ShortcutDestination(
-            requiresPrimaryModifier: requiresPrimaryModifier, isPhysical: isPhysical, label: { layout in shortcut.wrappedValue.map { format($0, layout) } },
+            requiresPrimaryModifier: requiresPrimaryModifier, uptime: uptime, isPhysical: recording.isPhysical, label: { layout in shortcut.wrappedValue.map { recording.format($0, layout) } },
             assignment: { event, physical in
-                resolve(event, physical).map { value in ShortcutDestination.Assignment(validate: { validate?(value) ?? .valid }, store: { shortcut.wrappedValue = value }) }
+                recording.resolve(event, physical).map { value in ShortcutDestination.Assignment(validate: { validate?(value) ?? .valid }, store: { shortcut.wrappedValue = value }) }
             }, clear: { shortcut.wrappedValue = nil })
     }
 
     public var body: some View {
         let recording = session.isRecording
-        let layout = sharedLayout ?? ownLayout
+        let layout =
+            switch layoutSource {
+            case .live: ownLayout
+            case .fixed(let layout): layout
+            }
         let label = recording ? session.preview(on: layout) : destination.label(layout)
-        let display = label.map { Text(verbatim: $0) } ?? Text(recording ? "Press shortcut" : "Record shortcut", bundle: .module)
+        let (placeholder, role, hint): (LocalizedStringResource, SolvedColorScheme.Role, LocalizedStringResource) =
+            recording
+            ? (.init("Press shortcut", bundle: .module), .accent, .pressAShortcutOrEscapeToCancel)
+            : (.init("Record shortcut", bundle: .module), label == nil ? .secondary : .primary, .activateToRecordAShortcut)
+        let display = label.map { Text(verbatim: $0) } ?? Text(placeholder)
 
         return HStack(spacing: theme.spacing.xs) {
             Button {
                 isFocused = true
-                recording ? session.stop() : session.start(in: windowNumber.flatMap(NSApp.window(withWindowNumber:)), for: destination, suspending: commandCenter)
+                session.toggle(in: windowNumber.flatMap(NSApp.window(withWindowNumber:)), for: destination, suspending: commandCenter)
             } label: {
-                display.font(theme.typography.code).foregroundStyle(theme.colors[recording ? .accent : label == nil ? .secondary : .primary]).padding(.horizontal, theme.spacing.sm)
-            }.buttonStyle(.plain).focused($isFocused).focusEffectDisabled().accessibilityLabel(Text(title)).accessibilityValue(display).accessibilityHint(
-                recording ? Text(.pressAShortcutOrEscapeToCancel) : Text(.activateToRecordAShortcut))
+                display.font(theme.typography.code).foregroundStyle(theme.colors[role]).padding(.horizontal, theme.spacing.sm)
+            }.buttonStyle(.plain).focused($isFocused).focusEffectDisabled().accessibilityLabel(Text(title)).accessibilityValue(display).accessibilityHint(Text(hint))
 
             FieldClearButton(LocalizedStringResource.clearShortcut, isVisible: !recording && label != nil) { session.clear(destination) }
-        }.fieldFrame(isActive: recording, pointerStyle: nil).fieldValidation(session.validation.fieldValidation).task(id: sharedLayout == nil) {
-            switch sharedLayout {
-            case .some: ()
-            case nil: await KeyboardLayout.inputSourceChanges(from: .asciiCapable).forEach { ownLayout = $0 }
+        }.fieldFrame(isActive: recording, pointerStyle: nil).fieldValidation(session.validation.fieldValidation).background {
+            switch layoutSource {
+            case .live: SwiftUI.Color.clear.task { await KeyboardLayout.inputSourceChanges(from: .asciiCapable).forEach { ownLayout = $0 } }
+            case .fixed: EmptyView()
             }
         }.observeWindow { event, state in
             session.keep(while: WindowInputInterruption.classify(event, state: state, window: nil) == nil)
@@ -133,6 +199,7 @@ private struct ShortcutDestination {
     }
 
     let requiresPrimaryModifier: Bool
+    let uptime: @MainActor () -> TimeInterval
     let isPhysical: Bool
     let label: @MainActor (KeyboardLayout?) -> String?
     let assignment: @MainActor (NSEvent, PhysicalShortcut) -> Assignment?
@@ -153,7 +220,7 @@ private struct ShortcutDestination {
     }
 }
 
-private struct ShortcutRecording: Equatable {
+private struct ShortcutCapture: Equatable {
     enum Answer {
         case passes
         case absorbs
@@ -194,34 +261,26 @@ private struct ShortcutRecording: Equatable {
 }
 
 @MainActor @Observable private final class ShortcutCaptureSession {
-    private final class Capture {
-        let monitor: EventMonitor
-        let panel: SurfacePanelWindow?
-        let suspensions: (GlobalHotKey.Suspension, SystemShortcut.Suspension, ShortcutSuspension?)
+    @ObservationIgnored private var capture: (monitor: EventMonitor, panel: SurfacePanelWindow?, suspensions: (GlobalHotKey.Suspension, SystemShortcut.Suspension, ShortcutSuspension?))?
 
-        init(_ monitor: EventMonitor, in panel: SurfacePanelWindow?, suspending suspensions: (GlobalHotKey.Suspension, SystemShortcut.Suspension, ShortcutSuspension?)) {
-            (self.monitor, self.panel, self.suspensions) = (monitor, panel, suspensions)
-        }
-    }
-
-    @ObservationIgnored private var capture: Capture?
-
-    private var recording: ShortcutRecording?
+    private var recording: ShortcutCapture?
     private(set) var validation: ShortcutRecorderValidation = .valid
 
     var isRecording: Bool { recording != nil }
 
     func preview(on layout: KeyboardLayout?) -> String? {
         recording.flatMap { recording in
-            let preview = recording.candidate.map { ShortcutDisplayFormatter.format($0, on: layout) } ?? ShortcutDisplayFormatter.symbols(recording.keys.modifiers)
+            let preview = recording.candidate.map { ShortcutDisplayFormatter.display(.physical($0), on: layout).printed } ?? ShortcutDisplayFormatter.display(recording.keys.modifiers).printed
             return preview.isEmpty ? nil : preview
         }
     }
 
-    func start(in window: NSWindow?, for destination: ShortcutDestination, suspending center: CommandCenter?) {
+    func toggle(in window: NSWindow?, for destination: ShortcutDestination, suspending center: CommandCenter?) {
+        let ends = isRecording
         stop()
         validation =
             switch window {
+            case _ where ends: validation
             case let window? where window.isKeyWindow && !window.isBlockedByModalInput && RunLoop.current.currentMode != .eventTracking: arm(in: window, for: destination, suspending: center)
             case .some, nil: .unavailable
             }
@@ -238,21 +297,21 @@ private struct ShortcutRecording: Equatable {
 
     private func arm(in window: NSWindow, for destination: ShortcutDestination, suspending center: CommandCenter?) -> ShortcutRecorderValidation {
         let system = SystemShortcut.Suspension()
-        let start = ProcessInfo.processInfo.systemUptime
+        let start = destination.uptime()
         let monitor = EventMonitor.local(matching: [.keyDown, .keyUp, .flagsChanged]) { [weak self, weak window] event in
             let isAdmitted = window != nil && (event.window ?? NSApp.keyWindow) === window && event.timestamp >= start && event.keyCode != Key.unmappedCode
             return isAdmitted && self?.receive(event, for: destination) == true ? nil : event
         }
-        switch monitor {
-        case _ where !system.hasRequest: return .cannotSuspend
-        case let monitor where monitor.isActive:
+        switch (system.hasRequest, monitor.isActive) {
+        case (false, _): return .cannotSuspend
+        case (true, true):
             let panel = window as? SurfacePanelWindow
             panel?.registerEscapeMonitor(monitor, for: .recording) { [weak window] event in window.map { EventMonitor.isEscape(event, in: $0, since: start) } == true }
             FocusModalityTracker.for(window).unmodifiedShortcutMonitor = destination.requiresPrimaryModifier ? nil : monitor
-            capture = Capture(monitor, in: panel, suspending: (GlobalHotKey.Suspension(), system, center.map(ShortcutSuspension.init(of:))))
-            recording = ShortcutRecording()
+            capture = (monitor, panel, (GlobalHotKey.Suspension(), system, center.map(ShortcutSuspension.init(of:))))
+            recording = ShortcutCapture()
             return .valid
-        default: return .unavailable
+        case (true, false): return .unavailable
         }
     }
 
@@ -273,15 +332,13 @@ private struct ShortcutRecording: Equatable {
     }
 
     private func settle(_ candidate: PhysicalShortcut, by event: NSEvent, for destination: ShortcutDestination) {
-        let proposed = capture
+        let proposed = capture?.monitor
         let assignment = destination.assignment(event, candidate)
         let outcome = assignment.map { destination.validation(of: candidate, as: $0) } ?? .unmapped
-        validation = capture === proposed ? outcome : validation
-        switch (outcome, assignment) {
-        case (.valid, let assignment?) where capture === proposed, (.conflict, let assignment?) where capture === proposed:
-            stop()
-            assignment.store()
-        default: ()
-        }
+        let isCurrent = proposed != nil && capture?.monitor === proposed
+        validation = isCurrent ? outcome : validation
+        let accepted = isCurrent && !outcome.fieldValidation.isInvalid ? assignment : nil
+        keep(while: accepted == nil)
+        accepted?.store()
     }
 }

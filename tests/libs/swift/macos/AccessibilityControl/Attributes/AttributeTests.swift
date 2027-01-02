@@ -34,7 +34,7 @@ struct AttributeTests {
         expectNoDifference(AttributeValue.observe(boxed), .malformed)
         let parameter = AttributeValue<AXElementHandle>.list(values: [.range(location: 0, length: 0), .range(location: location, length: length)])
         #expect(parameter.accessibility == nil)
-        #expect(throws: AccessibilityError.malformed) { try Element.Names().selectedTextRanges.value(parameter, in: client) }
+        #expect(throws: AccessibilityError.malformed) { try Element.Names().selectedTextRanges.value(parameter, on: client.systemWide) }
     }
 
     @Test func aBatchKeepsTheOutcomeOfEverySlot() throws {
@@ -76,8 +76,8 @@ struct AttributeTests {
         let size = try #require(AXValue.encode(CGSize(width: 4, height: 0)))
         let valid = try #require(AttributeValue.decode([caret, span] as CFArray))
         let mixed = try #require(AttributeValue.decode([caret, size, span] as CFArray))
-        expectNoDifference(try selected.value(valid, in: client), [4..<4, 8..<11])
-        #expect(throws: AccessibilityError.malformed) { try selected.value(mixed, in: client) }
+        expectNoDifference(try selected.value(valid, on: client.systemWide), [4..<4, 8..<11])
+        #expect(throws: AccessibilityError.malformed) { try selected.value(mixed, on: client.systemWide) }
     }
 
     @Test(
@@ -120,10 +120,62 @@ struct AttributeTests {
         expectNoDifference(value.compactMap { handles[$0] }, .list(values: [.element(id: 11), .record(fields: ["SectionObject": .malformed])]))
     }
 
-    @Test(
-        arguments: [
-            ("Name:Mark as Read\nTarget:0x600\nSelector:(null)", "Mark as Read"), ("Name:\nTarget:0x600\nSelector:open:", ""), (NSAccessibility.Action.press.rawValue, nil), ("Name:Mark as Read", nil),
-            ("Name:Two\nLines\nTarget:0x600\nSelector:open:", nil)
-        ] as [(String, String?)]) func aCustomActionIsNamedByItsOwnText(text: String, expected: String?)
-    { expectNoDifference(NSAccessibility.Action(rawValue: text).customName, expected) }
+    @Test func nativeMarkerEndpointsAndColorSpaceSurviveAnAttributeRead() throws {
+        let start = Data([0, 3, 5])
+        let end = Data([7, 11, 13])
+        let span = AttributeValue<AXElementHandle>.textMarkerRange(start: start, end: end)
+        expectNoDifference(try AttributeValue.observe(span.encoded()), .value(span))
+        let gray = CGColor(gray: 0.25, alpha: 0.75)
+        expectNoDifference(AttributeValue.observe(gray), .value(.color(value: gray)))
+    }
+
+    @Test func layoutChangesCarryTheirOwnPriorityAndAffectedElements() {
+        let receiver = ProcessRequests(pid: 501).application
+        let fields: [String: Any] = [NSAccessibility.NotificationUserInfoKey.priority.rawValue: AXPriority.high.rawValue, NSAccessibility.NotificationUserInfoKey.uiElements.rawValue: [receiver]]
+        let event = ElementNotification<AXElementHandle>(receiver, name: NSAccessibility.Notification.layoutChanged.rawValue as CFString, info: fields as CFDictionary, target: receiver)
+        expectNoDifference(event.priority, .high)
+        expectNoDifference(event.elements(), [AXElementHandle(receiver)])
+        #expect(event.announcement == nil)
+    }
+
+    @Test func aMarkerKeepsItsBytesAndBelongsToTheElementThatIssuedIt() async throws {
+        let process = ProcessInstance(pid: 501, started: 100)
+        let client = AccessibilityClient(clock: HeldClock.stopped, calls: .synthetic(process))
+        defer { await client.finish() }
+        let (owner, stranger) = (try client.application(process), client.systemWide)
+        let bytes: [[UInt8]] = [[0, 3, 5], [7]]
+        let markers = bytes.map { TextMarker(bytes: $0.span, on: owner) }
+        let encoded = try markers.map { marker throws(AccessibilityError) in try TextMarker.attributeCodec.encode(marker, owner) }
+        expectNoDifference(encoded, bytes.map { .textMarker(bytes: Data($0)) })
+        expectNoDifference(try encoded.map { value throws(AccessibilityError) in try TextMarker.attributeCodec.decode(value, owner) }, markers)
+        #expect(throws: AccessibilityError.notOpen) { try TextMarker.attributeCodec.encode(markers[0], stranger) }
+    }
+
+    @Test func aSearchStatesItsAnchorInTheFormsTheAccessibilityInterfaceCarries() async throws {
+        let process = ProcessInstance(pid: 501, started: 100)
+        let client = AccessibilityClient(clock: HeldClock.stopped, calls: .synthetic(process))
+        defer { await client.finish() }
+        let element = try client.application(process)
+        let predicate = SearchPredicate(keys: [.headingSearchKey], direction: .previous, start: element, range: .indexed(3..<7), limit: 2, visibleOnly: true)
+        let fields: [String: AttributeValue<Element>] = [
+            NSAccessibilitySearchIdentifiersKey: .list(values: [.text(value: NSAccessibilitySearchKey.headingSearchKey.rawValue)]), NSAccessibilitySearchCurrentElementKey: .element(id: element),
+            NSAccessibilitySearchCurrentRangeKey: .range(location: 3, length: 4), NSAccessibilitySearchDirectionKey: .text(value: NSAccessibilitySearchDirectionPrevious),
+            NSAccessibilitySearchResultsLimitKey: .integer(value: 2), "AXVisibleOnly": .bool(value: true)
+        ]
+        expectNoDifference(try SearchPredicate.attributeCodec.encode(predicate, element), .record(fields: fields))
+        #expect(throws: AccessibilityError.accessibility(AccessibilityStatus(.illegalArgument))) { try SearchPredicate.attributeCodec.encode(SearchPredicate(limit: -1), element) }
+    }
+
+    @Test func anElementReadFromAnotherKeepsItsRequestSettings() async throws {
+        let process = ProcessInstance(pid: 501, started: 100)
+        let parent = ProcessRequests(pid: 502).application
+        let client = AccessibilityClient(clock: HeldClock.stopped, calls: .synthetic(process) { _, names in names.map { _ in parent } })
+        defer { await client.finish() }
+        let child = try client.application(process).requesting(priority: .low, timeout: .milliseconds(80))
+        let found = try await child.observations(\.parent).get()
+        expectNoDifference(AXElementHandle(found.rawValue), AXElementHandle(parent))
+        expectNoDifference(found.priority, .low)
+        expectNoDifference(found.messagingTimeout, .milliseconds(80))
+        expectNoDifference(found.requesting(timeout: .zero).messagingTimeout, .zero)
+    }
 }

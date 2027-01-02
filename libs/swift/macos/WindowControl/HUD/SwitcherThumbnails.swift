@@ -16,6 +16,13 @@ struct SwitcherThumbnail: Hashable, Sendable {
     enum Quality: CaseIterable, Sendable {
         case preview
         case tile
+
+        fileprivate var policy: (priority: TaskPriority, pinned: Bool, limit: KeyPath<SwitcherConfiguration, CGFloat>, delay: KeyPath<SwitcherThumbnailDemand.Limits, Duration>?) {
+            switch self {
+            case .preview: (.userInitiated, true, \.previewMaxPixelDimension, \.previewDelay)
+            case .tile: (.utility, false, \.tileMaxPixelDimension, nil)
+            }
+        }
     }
 
     struct Source: Hashable, Sendable {
@@ -48,8 +55,7 @@ struct SwitcherThumbnail: Hashable, Sendable {
         let fits = box.isPositiveFinite && size.isPositiveFinite && displayScale.isFinite && displayScale > 0 && source.isCurrent
         let fit = fits ? min(box.width / size.width, box.height / size.height) : 0
         let dimension = max(source.bounds.width, source.bounds.height) * fit * displayScale
-        let maximum = quality == .preview ? configuration.previewMaxPixelDimension : configuration.tileMaxPixelDimension
-        let limit = min(maximum, dimension.rounded(.up)).rounded(.down)
+        let limit = min(configuration[keyPath: quality.policy.limit], dimension.rounded(.up)).rounded(.down)
         switch Int(exactly: limit) {
         case let side? where dimension.isFinite && side > 0:
             longestSide = side
@@ -70,6 +76,12 @@ struct SwitcherThumbnail: Hashable, Sendable {
 }
 
 struct SwitcherThumbnailDemand: Equatable {
+    struct Scope: Equatable {
+        let session: UInt64
+        let limits: Limits
+        let destination: Display?
+    }
+
     struct Limits: Equatable {
         let tiles: Int
         let bytes: Int
@@ -82,6 +94,8 @@ struct SwitcherThumbnailDemand: Equatable {
     let limits: Limits
     var destination: Display?
     var isActive = false
+
+    var scope: Scope { Scope(session: session, limits: limits, destination: destination) }
 }
 
 @MainActor @Observable final class SwitcherThumbnails {
@@ -108,7 +122,7 @@ struct SwitcherThumbnailDemand: Equatable {
 
     init(clock: any Clock<Duration> = ContinuousClock()) { self.clock = clock }
 
-    var isDenied: Bool { missing?.isRefusal == true }
+    var isDenied: Bool { missing.map { error in error.isRefusal || asked != nil } == true }
 
     func picture(of target: SwitcherCandidate.Target, _ quality: SwitcherThumbnail.Quality) -> Picture {
         let slot = SwitcherThumbnail.Slot(target: target, quality: quality)
@@ -129,7 +143,7 @@ struct SwitcherThumbnailDemand: Equatable {
         listing list: @escaping @Sendable () async -> @Sendable (SwitcherThumbnail) async throws(PrivacyError) -> Outcome
     ) async {
         switch next.requests.first {
-        case _ where Task.isCancelled: ()
+        case _ where Task.isCancelled: return
         case nil: update(next, missing: nil, listing: list)
         case .some:
             let revision = UUID()
@@ -142,7 +156,7 @@ struct SwitcherThumbnailDemand: Equatable {
                 let decision = asks ? await request() : missing
                 switch current() {
                 case revision?: receive(decision)
-                default: ()
+                case .some, nil: return
                 }
             }
         }
@@ -150,13 +164,7 @@ struct SwitcherThumbnailDemand: Equatable {
 
     @concurrent private nonisolated static func observeAccess(_ receive: @MainActor @Sendable (PrivacyError?) async -> Void) async {
         let permission = Permission.screenCapture
-        do throws(PrivacyError) {
-            let source = try Permission.observe([permission])
-            await source.changes.prefix { _ in !Task.isCancelled }.forEach { readings in
-                let missing = permission.missing(when: readings[permission] ?? .unavailable)
-                await receive(missing)
-            }
-        } catch { await receive(permission.missing) }
+        await permission.statuses().forEach { status in await receive(permission.missing(when: status)) }
     }
 
     func update(_ next: SwitcherThumbnailDemand, missing: PrivacyError?, listing list: @escaping @Sendable () async -> @Sendable (SwitcherThumbnail) async throws(PrivacyError) -> Outcome) {
@@ -165,24 +173,27 @@ struct SwitcherThumbnailDemand: Equatable {
         receive(missing)
     }
 
-    private func prepare(_ next: SwitcherThumbnailDemand, listing list: @escaping @Sendable () async -> @Sendable (SwitcherThumbnail) async throws(PrivacyError) -> Outcome) {
-        switch demand?.value {
-        case let current? where current.session == next.session && current.limits == next.limits && current.destination == next.destination: ()
+    private func open(_ scope: SwitcherThumbnailDemand.Scope) {
+        switch demand?.value.scope {
+        case scope?: return
         case .some, nil:
             forget()
-            held = BoundedCache(capacity: min(next.limits.tiles, Int.max - 1) + 1, costLimit: next.limits.bytes) { slot, picture in (picture.bytes, slot.quality == .preview) }
+            held = BoundedCache(capacity: min(scope.limits.tiles, Int.max - 1) + 1, costLimit: scope.limits.bytes) { slot, picture in (picture.bytes, slot.quality.policy.pinned) }
         }
+    }
+
+    private func prepare(_ next: SwitcherThumbnailDemand, listing list: @escaping @Sendable () async -> @Sendable (SwitcherThumbnail) async throws(PrivacyError) -> Outcome) {
+        open(next.scope)
         let wanted = (requests: Set(next.requests), slots: Set(next.requests.lazy.map(\.slot)))
         let obsolete = Set(demand?.value.sources.subtracting(next.sources).map(\.target) ?? [])
         demand = (next, list)
         running.filter { _, job in !wanted.requests.contains(job.request) }.keys.forEach(cancel)
-        switch listing {
-        case let current? where running.isEmpty && (!failed.isEmpty || next.requests.isEmpty || !current.sources.isSuperset(of: next.sources)): listing.take()?.capture.cancel()
-        case .some, nil: ()
-        }
+        let isStale = running.isEmpty && (!failed.isEmpty || next.requests.isEmpty || listing?.sources.isSuperset(of: next.sources) == false)
+        let retired = isStale ? listing.take() : nil
+        retired?.capture.cancel()
         failed.formIntersection(wanted.requests)
         let removed = obsolete.subtracting(next.sources.map(\.target))
-        pictures.keys.filter { slot in obsolete.contains(slot.target) || (slot.quality == .preview && !wanted.slots.contains(slot)) }.forEach { slot in
+        pictures.keys.filter { slot in obsolete.contains(slot.target) || (slot.quality.policy.pinned && !wanted.slots.contains(slot)) }.forEach { slot in
             held.removeValue(forKey: slot)
             pictures[slot]?.outcome = nil
             pictures[slot] = removed.contains(slot.target) ? nil : pictures[slot]
@@ -196,25 +207,23 @@ struct SwitcherThumbnailDemand: Equatable {
         let previous = exchange(&self.missing, with: missing)
         let decided = missing == nil || missing?.isRefusal == true
         asked = !requests.isEmpty && decided ? nil : asked
-        switch missing {
-        case .some:
+        switch (missing, previous) {
+        case (.some, _):
             forget()
             requests.forEach { request in picture(of: request.source.target, request.quality).outcome = isDenied ? .noPermission : .noFrame }
-        case nil:
-            switch previous {
-            case .some: clear(pictures.keys)
-            case nil: ()
-            }
+        case (nil, .some):
+            clear(pictures.keys)
             SwitcherThumbnail.Quality.allCases.forEach(advance)
+        case (nil, nil): SwitcherThumbnail.Quality.allCases.forEach(advance)
         }
     }
 
     func reset(session: UInt64) {
         switch demand?.value.session {
-        case session:
+        case session?:
             forget()
             (demand, missing, pictures, reading, asked) = (nil, nil, [:], nil, nil)
-        default: ()
+        case .some, nil: return
         }
     }
 
@@ -233,28 +242,26 @@ struct SwitcherThumbnailDemand: Equatable {
     // --- [CAPTURE]
 
     private func advance(_ quality: SwitcherThumbnail.Quality) {
-        switch demand?.value.requests {
-        case let requests? where running[quality] == nil && missing == nil && reading?.pending != true:
-            let next = requests.first { request in request.quality == quality && held.peek(request.slot)?.request != request && !failed.contains(request) }
-            running[quality] = next.map { request in
-                let task = Task(priority: quality == .preview ? .userInitiated : .utility) { [weak self] in
+        let waits = running[quality] != nil || missing != nil || reading?.pending == true
+        let next = waits ? nil : demand?.value.requests.first { request in request.quality == quality && held.peek(request.slot)?.request != request && !failed.contains(request) }
+        running[quality] =
+            next.map { request in
+                let task = Task(priority: quality.policy.priority) { [weak self] in
                     let outcome = await self?.outcome(of: request)
                     try Task.checkCancellation()
                     self?.finish(request, with: outcome)
                 }
                 return (request, task)
-            }
-        case .some, nil: ()
-        }
+            } ?? running[quality]
     }
 
     private func outcome(of request: SwitcherThumbnail) async -> Result<Outcome, PrivacyError>? {
         do {
-            switch (request.quality, demand?.value.limits.previewDelay) {
-            case (.preview, let delay?): try await clock.sleep(for: delay)
-            case (_, _): ()
+            let delay = request.quality.policy.delay.flatMap { key in demand?.value.limits[keyPath: key] }
+            switch delay {
+            case let delay? where delay > .zero: try await clock.sleep(for: delay)
+            case .some, nil: try Task.checkCancellation()
             }
-            try Task.checkCancellation()
         } catch { return nil }
         switch demand {
         case let demand?:

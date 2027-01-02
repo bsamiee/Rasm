@@ -26,13 +26,12 @@ extension Overlay {
         @ObservationIgnored private var onEnd: (@MainActor (EndReason) -> Void)?
         @ObservationIgnored private var wording: (@Sendable (Locale) -> AttributedString)?
         @ObservationIgnored private var readers: Set<UUID?> = []
-        @ObservationIgnored private var mounts: [UUID: Bool]?
+        @ObservationIgnored private var mounts: [UUID: Bool] = [:]
         @ObservationIgnored let shown = Deferred<Bool, Never>()
         @ObservationIgnored private let end = Deferred<EndReason, Never>()
 
         init(_ overlay: Overlay, controller: OverlayController, announcing wording: (@Sendable (Locale) -> AttributedString)? = nil, onEnd: (@MainActor (EndReason) -> Void)? = nil) {
             (self.overlay, self.controller, self.wording, self.onEnd, origin) = (overlay, controller, wording, onEnd, controller.pressOrigin)
-            mounts = overlay.observesTimeout ? [:] : nil
         }
 
         var announces: Bool { overlay.announcement != nil || wording != nil }
@@ -44,12 +43,7 @@ extension Overlay {
 
         // --- [CONTROL]
 
-        public func update<Content: View>(@ContentBuilder _ content: @escaping @MainActor () -> Content) {
-            switch phase {
-            case .finished: ()
-            case .queued, .presenting, .presented, .confirmingClose, .dismissing: self.content.update(content)
-            }
-        }
+        public func update<Content: View>(@ContentBuilder _ content: @escaping @MainActor () -> Content) { self.content.update(content) }
 
         public func dismiss(_ reason: DismissReason = .programmatic, animated: Bool = true) { controller?.send(.dismiss(id, reason, animated: animated)) }
         public func dismissUnlessReplaced() { controller?.send(.dismissUnlessReplaced(id)) }
@@ -62,11 +56,8 @@ extension Overlay {
         }
 
         func holdAutomaticTimeout(_ isHeld: Bool?, by source: UUID) {
-            mounts?[source] = isHeld
-            switch mounts {
-            case let visible?: controller?.send(.automaticTimeoutHeld(id, visible.isEmpty || visible.values.contains(true)))
-            case nil: ()
-            }
+            mounts[source] = isHeld
+            controller?.send(.automaticTimeoutHeld(id, mounts.isEmpty || mounts.values.contains(true)))
         }
 
         func takeAnnouncement(in locale: Locale) -> AttributedString? {
@@ -90,23 +81,32 @@ extension Overlay {
         func enter(_ next: Phase, replying: Bool = false) {
             switch next {
             case phase: return
-            default: break
+            case .queued, .presenting, .presented, .confirmingClose, .dismissing, .finished:
+                let isConfirming = next.confirmingClose != nil
+                let superseded = phase.confirmingClose != nil || isConfirming || phase.isLive && next == .queued || phase.endReason == nil && next.endReason != nil
+                answer = !replying && superseded ? nil : answer
+                let settled = isConfirming ? nil : confirmation.take()
+                settled?.cancel()
+                phase = next
+                switch next {
+                case .dismissing(let reason): onEnd.take()?(reason)
+                case .finished(let reason):
+                    content.close()
+                    wording = nil
+                    shown.resolve(false)
+                    end.resolve(reason)
+                    onEnd.take()?(reason)
+                case .queued, .presenting, .presented, .confirmingClose: return
+                }
             }
-            let isConfirming = next.confirmingClose != nil
-            let superseded = phase.confirmingClose != nil || isConfirming || phase.isLive && next == .queued || phase.endReason == nil && next.endReason != nil
-            answer = !replying && superseded ? nil : answer
-            let settled = isConfirming ? nil : confirmation.take()
-            settled?.cancel()
-            phase = next
-            switch next {
-            case .dismissing(let reason): onEnd.take()?(reason)
-            case .finished(let reason):
-                content.update { EmptyView() }
-                wording = nil
-                shown.resolve(false)
-                end.resolve(reason)
-                onEnd.take()?(reason)
-            case .queued, .presenting, .presented, .confirmingClose: ()
+        }
+
+        fileprivate func reply(_ output: some Sendable) {
+            switch (phase, answer) {
+            case (.queued, nil), (.presenting, nil), (.presented, nil):
+                answer = output
+                controller?.send(.reply(id))
+            case (.confirmingClose, _), (.dismissing, _), (.finished, _), (_, .some): return
             }
         }
     }
@@ -114,14 +114,7 @@ extension Overlay {
     @MainActor public struct Reply<Output: Sendable> {
         public let presentation: Presentation
 
-        public func callAsFunction(_ output: Output) {
-            switch (presentation.phase, presentation.answer) {
-            case (.queued, nil), (.presenting, nil), (.presented, nil):
-                presentation.answer = output
-                presentation.controller?.send(.reply(presentation.id))
-            case (_, _): ()
-            }
-        }
+        public func callAsFunction(_ output: Output) { presentation.reply(output) }
 
         func value() async -> Output? {
             defer { presentation.answer = nil }
@@ -137,9 +130,14 @@ extension Overlay {
 }
 
 @MainActor @Observable final class OverlayContent {
-    private(set) var view: @MainActor () -> AnyView = { AnyView(EmptyView()) }
+    private var render: (@MainActor () -> AnyView)? = { AnyView(EmptyView()) }
 
-    func update<Content: View>(_ content: @escaping @MainActor () -> Content) { view = { AnyView(content()) } }
+    func view() -> AnyView { render?() ?? AnyView(EmptyView()) }
+    func close() { render = nil }
+    func update<Content: View>(_ content: @escaping @MainActor () -> Content) {
+        let next: @MainActor () -> AnyView = { AnyView(content()) }
+        render = render.map { _ in next }
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

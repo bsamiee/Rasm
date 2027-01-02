@@ -49,14 +49,14 @@ private struct OwnedRoot<Content: View>: View {
 // --- [CLAIMS]
 
 private struct WindowPage: ViewModifier {
-    @MainActor private final class Claim {
+    @MainActor private final class Registration {
         private var held: (page: NavigationPage, id: UUID)?
 
         isolated deinit { move(to: nil, in: nil) }
 
         func move(to page: NavigationPage?, in attachment: WindowAttachment?) {
             held?.page.releaseWindow(held?.id)
-            held = page.flatMap { page in attachment.flatMap(page.claimWindow).map { (page, $0) } }
+            held = page.flatMap { page in attachment.flatMap(page.registerWindow).map { (page, $0) } }
         }
     }
 
@@ -67,14 +67,13 @@ private struct WindowPage: ViewModifier {
 
     @Environment(WindowAttachment.self) private var attachment: WindowAttachment?
 
-    @State private var claim = Claim()
+    @State private var registration = Registration()
 
     let page: NavigationPage
 
     func body(content: Content) -> some View {
-        content.environment(\.navigationPage, page).onChange(of: Site(page: ObjectIdentifier(page), attachment: attachment?.id), initial: true) { claim.move(to: page, in: attachment) }.onDisappear {
-            claim.move(to: nil, in: nil)
-        }
+        content.environment(\.navigationPage, page).onChange(of: Site(page: ObjectIdentifier(page), attachment: attachment?.id), initial: true) { registration.move(to: page, in: attachment) }
+            .onDisappear { registration.move(to: nil, in: nil) }
     }
 }
 
@@ -86,13 +85,13 @@ private struct WindowPage: ViewModifier {
     isolated deinit { controller?.mount(nil, exposure: .hidden, from: token) }
 
     func mount(_ next: OverlayController, in attachment: WindowAttachment?, exposure: OverlaySchedule.Exposure) {
+        defer { next.mount(attachment?.window, exposure: exposure, from: token) }
         switch controller {
-        case let current? where current === next && attachmentID == attachment?.id: ()
+        case let current? where current === next && attachmentID == attachment?.id: return
         case let previous:
             previous?.mount(nil, exposure: .hidden, from: token)
             (controller, attachmentID, token) = (next, attachment?.id, UUID())
         }
-        next.mount(attachment?.window, exposure: exposure, from: token)
     }
 
     func withdraw() {
@@ -190,20 +189,20 @@ private struct OverlayCanvas: View {
     let takesKeys: Bool
 
     var body: some View {
-        let groups = OrderedDictionary(grouping: controller.cards) { OverlayGroup(band: $0.lane.band, placement: $0.placement) }
+        let groups = OrderedDictionary(grouping: controller.cards) { OverlayGroup(level: $0.queue.level, placement: $0.placement) }
         ZStack {
-            controller.backdrop.map { backdrop in OverlayBackdrop(controller: controller, backdrop: backdrop).zIndex(Double(Overlay.Band.backdrop.rawValue) - 0.5).transition(.opacity) }
+            controller.backdrop.map { backdrop in OverlayBackdrop(controller: controller, backdrop: backdrop).zIndex(Double(Overlay.Level.backdrop.rawValue) - 0.5).transition(.opacity) }
             ForEach(groups.elements, id: \.key) { group, cards in
                 Placed(placement: group.placement, bars: bars, gap: theme.spacing.sm) {
                     OverlayStack(controller: controller, placement: group.placement, cards: cards, focusStack: focusStack, takesKeys: takesKeys)
-                }.zIndex(Double(group.band.rawValue))
+                }.zIndex(Double(group.level.rawValue))
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity).windowAnchor(controller.canvas.follow).coordinateSpace(.named(OverlaySpace.canvas))
     }
 }
 
 private struct OverlayGroup: Hashable {
-    let band: Overlay.Band
+    let level: Overlay.Level
     let placement: UnitPoint
 }
 
@@ -241,68 +240,65 @@ struct OverlayStack: View {
     var body: some View {
         let slots = OrderedDictionary(grouping: cards, by: \.slot).elements
         let front = cards.last { !$0.isLeaving && !$0.isBlocked }
-        let arrangement = front?.lane.arrangement ?? cards.last?.lane.arrangement ?? .column()
-        let isFolded = arrangement.deck != nil && !isHovered && !holdsFocus && reading.isEmpty
+        let arrangement = front?.queue.arrangement ?? cards.last?.queue.arrangement ?? .column()
+        let isFolded = arrangement.collapsedStack != nil && !isHovered && !holdsFocus && reading.isEmpty
         let layout = arrangement.layout(at: placement, isFolded: isFolded)
         let anchor = arrangement.foldAnchor(at: placement)
         let liesAtTop = placement.y < 0.5
         let (behind, foremost) = slots.partitioned { $0.key == front?.slot }
         let newestFirst = isFolded || arrangement.placesNewestFirst(at: placement)
         let shown = newestFirst ? Array(chain(foremost, behind.reversed())) : behind + foremost
-        let lanes = OrderedDictionary(grouping: cards, by: \.lane.id).values.compactMap(\.last?.lane)
-        let held = backlog(lanes.filter { $0.expandedCapacity != nil }, blocked: cards.allSatisfy(\.isBlocked))
+        let queues = OrderedDictionary(grouping: cards, by: \.queue.id).values.compactMap(\.last?.queue)
+        let held = backlog(queues.filter { $0.expandedCapacity != nil }, blocked: cards.allSatisfy(\.isBlocked))
 
         VStack(alignment: placement.alignment.horizontal, spacing: theme.spacing.xs) {
             liesAtTop ? nil : held
             layout {
                 ForEach(shown.enumerated(), id: \.element.key) { index, slot in
-                    stack(slot.value, depth: newestFirst ? index : shown.count - 1 - index, front: front?.id, foldedIn: isFolded ? arrangement.deck : nil, anchor: anchor)
+                    stack(slot.value, depth: newestFirst ? index : shown.count - 1 - index, front: front?.id, foldedIn: isFolded ? arrangement.collapsedStack : nil, anchor: anchor)
                 }
-            }.onHoverIntent(dwell: HoverDwell(exitDelay: arrangement.deck?.foldDelay ?? .zero)) { isHovered = $0 }.focused($holdsFocus)
+            }.onHoverIntent(dwell: HoverDwell(exitDelay: arrangement.collapsedStack?.foldDelay ?? .zero)) { isHovered = $0 }.focused($holdsFocus)
             liesAtTop ? held : nil
-        }.motionAnimation(arrangement.deck?.foldTiming ?? .snappy, value: isFolded).onChange(of: !isFolded && arrangement.deck != nil ? front?.id : nil, initial: true) { previous, next in
+        }.motionAnimation(arrangement.collapsedStack?.foldTiming ?? .snappy, value: isFolded).onChange(of: !isFolded && arrangement.collapsedStack != nil ? front?.id : nil, initial: true) {
+            previous, next in
             switch (previous, next) {
             case (_, let id?): controller.send(.unfolded(id, true))
             case (let id?, nil): controller.send(.unfolded(front?.id ?? id, false))
-            case (nil, nil): ()
+            case (nil, nil): return
             }
         }
     }
 
-    private func stack(_ cards: [OverlayController.Card], depth: Int, front: Overlay.Presentation.ID?, foldedIn deck: Overlay.Deck?, anchor: UnitPoint) -> some View {
+    private func stack(_ cards: [OverlayController.Card], depth: Int, front: Overlay.Presentation.ID?, foldedIn collapsedStack: Overlay.CollapsedStack?, anchor: UnitPoint) -> some View {
         SlotLayout {
             ForEach(cards) { card in
                 let isFront = (card.panel == nil ? controller.modal : front) == card.id
                 controller.presentation(card.id).map { presentation in body(for: card, presentation: presentation, isFront: isFront) }.transaction { transaction in
-                    switch transaction.overlayAnimations[card.id] {
-                    case let animation?:
-                        transaction.animation = animation
-                        transaction.disablesAnimations = transaction.disablesAnimations || animation == nil
-                    case nil: ()
-                    }
-                }.zIndex(card.isLeaving && card.handoff == .fadeOut ? 1 : 0).layoutValue(key: LeavingCard.self, value: card.isLeaving)
+                    transaction.applyOverlayAnimation(for: card.id)
+                }.zIndex(card.isLeaving && card.replacementTransition == .fadeOut ? 1 : 0).layoutValue(key: LeavingCard.self, value: card.isLeaving)
             }
-        }.scaleEffect(deck?.scale(at: depth) ?? 1, anchor: anchor).opacity(deck?.shows(depth) == false ? 0 : 1).zIndex(-Double(depth))
+        }.scaleEffect(collapsedStack?.scale(at: depth) ?? 1, anchor: anchor).opacity(collapsedStack?.shows(depth) == false ? 0 : 1).zIndex(-Double(depth))
     }
 
     private func body(for card: OverlayController.Card, presentation: Overlay.Presentation, isFront: Bool) -> some View {
-        let own = presentation.overlay.transition.map { motionPolicy.transition($0(), reduced: AnyTransition(OpacityTransition()), disabled: .identity) } ?? .identity
-        let transition = card.isLeaving ? AnyTransition.identity : card.handoff?.transition(insteadOf: own) ?? own
+        let own: any Transition =
+            presentation.overlay.transition.map { transition in motionPolicy.transition(transition(), reduced: OpacityTransition(), disabled: IdentityTransition()) } ?? IdentityTransition()
+        let transition: any Transition = card.isLeaving ? IdentityTransition() : card.replacementTransition?.transition(insteadOf: own) ?? own
         return OverlayBody(presentation: presentation, focus: (focusStack, isFront, takesKeys)).onGeometryChange(for: CGRect.self) { [isInPanel = card.panel != nil] proxy in
             isInPanel ? proxy.frame(in: .global) : proxy.frame(in: .named(OverlaySpace.canvas))
         } action: { frame in
             controller.place(card.id, at: frame)
-        }.opacity(card.isLeaving && card.handoff?.fadesLeavingCard == true ? 0 : 1).transition(transition).environment(\.overlayPresentation, presentation)
+        }.opacity(card.isLeaving && card.replacementTransition?.descriptor.fadesLeavingCard == true ? 0 : 1).transition(AnyTransition(transition)).environment(\.overlayPresentation, presentation)
     }
 
-    private func backlog(_ lanes: [Overlay.Lane], blocked: Bool) -> some View {
-        ForEach(lanes) { lane in
-            controller.heldBack[lane.id].map { count in
+    private func backlog(_ queues: [Overlay.Queue], blocked: Bool) -> some View {
+        ForEach(queues) { queue in
+            controller.heldBack[queue.id].map { count in
                 Button {
-                    controller.send(.expand(lane.id))
+                    controller.send(.expand(queue.id))
                 } label: {
                     Text("\(count) more", bundle: .module).textRole(.caption).monospacedDigit()
-                }.disabled(blocked || lane.capacity >= lane.expandedCapacity ?? 0).transition(.opacity)
+                }.disabled(blocked || queue.capacity >= queue.expandedCapacity ?? 0).transition(.opacity)
             }
         }
     }
@@ -345,4 +341,12 @@ private struct OverlayBackdrop: View {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension EnvironmentValues { @Entry fileprivate var overlayFocusStack: FocusRestoreStack? }
-extension Transaction { @Entry var overlayAnimations: [Overlay.Presentation.ID: Animation?] = [:] }
+extension Transaction {
+    @Entry var overlayAnimations: [Overlay.Presentation.ID: Animation?] = [:]
+
+    fileprivate mutating func applyOverlayAnimation(for id: Overlay.Presentation.ID) {
+        let assigned = overlayAnimations[id]
+        animation = assigned ?? animation
+        disablesAnimations = disablesAnimations || assigned.map { $0 == nil } == true
+    }
+}

@@ -37,11 +37,17 @@ public import CasePaths
         case .source, .unexpectedByte, .oddLength, .prettyPrinted, .nullInMergePatch: nil
         }
     }
+
+    public var formattedCodingPath: String? { codingPath.flatMap { path in path.isEmpty ? nil : path.map { $0.intValue.map(String.init) ?? $0.stringValue }.joined(separator: "/") } }
+
+    func describingField(_ message: String) -> String { formattedCodingPath.map { "\($0) · \(message)" } ?? message }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension DecodingError {
+    public var fieldDescription: String { CodingError.decoding(self).describingField(context?.debugDescription ?? String(describing: self)) }
+
     public var codingPath: [any CodingKey] {
         switch self {
         case .keyNotFound(let key, let context): context.codingPath + [key]
@@ -49,7 +55,7 @@ extension DecodingError {
         }
     }
 
-    var context: Context? {
+    public var context: Context? {
         switch self {
         case .typeMismatch(_, let context), .valueNotFound(_, let context), .keyNotFound(_, let context), .dataCorrupted(let context): context
         @unknown default: nil

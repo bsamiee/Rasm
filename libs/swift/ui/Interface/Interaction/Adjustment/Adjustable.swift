@@ -1,4 +1,5 @@
 internal import AppKit
+internal import CasePaths
 internal import Foundation
 internal import MemberwiseInit
 internal import Pointer
@@ -7,7 +8,7 @@ public import SwiftUI
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Adjusting: ViewModifier {
-    private struct Press {
+    fileprivate struct Press {
         let id = UUID()
         let contact: Contact
         let revision: UUID?
@@ -18,15 +19,24 @@ struct Adjusting: ViewModifier {
         var part: Int { hold.parts.first ?? 0 }
     }
 
-    private struct Grip {
+    fileprivate struct Grip {
         let session: EditSession<SIMD2<Double>>
         let hold: Adjustment.Hold
-        let wheel: EventModifiers?
+
+        @MainActor func end(reverting: Bool, clearing cursor: ((Int, Double?) -> Void)?) {
+            hold.parts.forEach { cursor?($0, nil) }
+            session.end(reverting: reverting)
+        }
     }
 
-    private enum Hand {
+    @CasePathable @dynamicMemberLookup fileprivate enum Hand {
+        case idle
         case press(Press)
-        case grip(Grip)
+        case pending(press: Press, deadline: SuspendingClock.Instant)
+        case dragging(Grip)
+        case scrolling(Grip, EventModifiers)
+
+        var grip: Grip? { self[case: \.dragging] ?? self[case: \.scrolling]?.0 }
     }
 
     private struct Subject: Equatable {
@@ -63,35 +73,31 @@ struct Adjusting: ViewModifier {
     @Environment(\.motionPolicy) private var motionPolicy
 
     @State private var size: CGSize = .zero
-    @State private var hand: Hand?
-    @State private var awaited: (press: Press, deadline: SuspendingClock.Instant)?
+    @State private var hand = Hand.idle
     @State private var touch = Touch()
 
     private var adjustment: Adjustment { Adjustment(parts, pointer: pointer, theme: theme, size: size, layoutDirection: layoutDirection, thumbRadius: thumbRadius) }
     private var isAvailable: Bool { isEnabled && parts.contains { $0.admitted.canMove } }
 
     func body(content: Content) -> some View {
-        let style: PointerStyle? =
-            switch pointer {
-            case .position: nil
-            case .steps(_, movesScale: true): hand == nil ? .grabIdle : .grabActive
-            case .steps: parts.allSatisfy { $0.axis == .horizontal } ? .columnResize : parts.allSatisfy { $0.axis == .vertical } ? .rowResize : .rectSelection
-            }
+        let style = adjustment.pointerStyle(isActive: !hand.is(\.idle))
         let value = session.value
         let subject = Subject(isAvailable: isAvailable, scales: parts.map(\.admitted), revision: session.revision, value: SIMD2(value.x.bitPattern, value.y.bitPattern))
         let activation: @MainActor (Contact) -> Void = click
-        let onClick = pointer.isPositional ? activation : nil
+        let onClick = pointer.is(\.position) ? activation : nil
         let target = content.contentShape(movesWithThumb ? [] : .interaction, .rect).onGeometryChange(for: CGSize.self, of: \.size) { size = $0 }
         let styled = target.pointerStyle(isAvailable ? style : nil)
         let tracked = styled.pointerDrag(theme.adjustment.drag, isEnabled: isAvailable && receivesPointer, shouldBegin: admit, onClick: onClick, onTransition: drag)
         let held = tracked.onRoutedWheel(scroll)
         let felt = held.sensoryFeedback(trigger: touch) { old, new -> SensoryFeedback? in motionPolicy.permitsCrossfade && new.isFelt(after: old) ? .alignment : nil }
-        return felt.task(id: awaited?.press.id) { [awaited] in
-            switch awaited {
-            case let due? where (try? await SuspendingClock().sleep(until: due.deadline)) != nil: step(due.press)
-            default: ()
+        return felt.background {
+            hand.pending.map { due in
+                SwiftUI.Color.clear.allowsHitTesting(false).task(id: due.press.id) {
+                    let elapsed = (try? await SuspendingClock().sleep(until: due.deadline)) != nil
+                    step(due.press, elapsed: elapsed)
+                }
             }
-        }.onHoverIntent { isInside in awaited = isInside ? awaited : nil }.onAdjustmentCancel(isEnabled: hand != nil || awaited != nil, cancel).onChange(of: subject) { old, new in
+        }.onHoverIntent { isInside in hand = isInside || hand.pending == nil ? hand : .idle }.onAdjustmentCancel(isEnabled: !hand.is(\.idle), cancel).onChange(of: subject) { old, new in
             reconcile(from: old, to: new)
         }.onDisappear { cancel() }
     }
@@ -102,100 +108,96 @@ struct Adjusting: ViewModifier {
     private func matches(_ grip: Grip) -> Bool { isAvailable && grip.session.isCurrent(for: session) && grip.session.isUndisturbed }
 
     private func reconcile(from old: Subject, to new: Subject) {
-        awaited = awaited.flatMap { old.scales == new.scales && matches($0.press) ? $0 : nil }
-        switch hand {
-        case .press(let press) where old.scales != new.scales || !matches(press): hand = nil
-        case .grip(let grip) where !matches(grip) || old.scales.count != new.scales.count || grip.hold.parts.contains(where: { old.scales[$0] != new.scales[$0] }): cancel()
-        default: ()
-        }
+        let next: Hand =
+            switch hand {
+            case .idle: .idle
+            case .press(let press), .pending(let press, _): old.scales == new.scales && matches(press) ? hand : .idle
+            case .dragging(let grip), .scrolling(let grip, _): matches(grip) && old.scales.count == new.scales.count && grip.hold.parts.allSatisfy { old.scales[$0] == new.scales[$0] } ? hand : .idle
+            }
+        let retired = next.is(\.idle) ? hand.grip : nil
+        hand = next
+        retired?.end(reverting: true, clearing: onCursor)
     }
 
     @discardableResult private func begin(_ hold: Adjustment.Hold, moving moved: (hold: Adjustment.Hold, values: SIMD2<Double>), wheel: EventModifiers? = nil, ending: Bool = false) -> Bool {
-        (hand, awaited) = (nil, nil)
+        hand = .idle
         switch session.claim() {
         case let claim?:
-            advance(Grip(session: claim, hold: hold, wheel: wheel), to: moved, isLanding: true, ending: ending)
+            advance(Grip(session: claim, hold: hold), to: moved, wheel: wheel, isLanding: true, ending: ending)
             return true
         case nil: return false
         }
     }
 
-    private func advance(_ grip: Grip, to moved: (hold: Adjustment.Hold, values: SIMD2<Double>), isLanding: Bool = false, ending: Bool = false) {
-        hand = .grip(Grip(session: grip.session, hold: moved.hold, wheel: grip.wheel))
+    private func advance(_ grip: Grip, to moved: (hold: Adjustment.Hold, values: SIMD2<Double>), wheel: EventModifiers? = nil, isLanding: Bool = false, ending: Bool = false) {
+        let next = Grip(session: grip.session, hold: moved.hold)
+        hand = wheel.map { .scrolling(next, $0) } ?? .dragging(next)
         grip.session.adjust(to: moved.values)
         let accepted = grip.session.value
         touch = Touch(marks: moved.hold.parts.map { feedback.mark(at: accepted[$0], on: parts[$0].admitted) }, isLanding: isLanding)
         moved.hold.parts.forEach { onCursor?($0, moved.hold.cursor[$0]) }
         moved.hold.parts.lazy.filter { isLanding || !grip.hold.parts.contains($0) }.forEach(onHold)
         let finished = ending && grip.session.isCurrent(for: session)
-        release(finished ? hand.take() : nil)
-    }
-
-    private func release(_ previous: Hand?, reverting: Bool = false) {
-        switch previous {
-        case .grip(let grip)?:
-            grip.hold.parts.forEach { onCursor?($0, nil) }
-            grip.session.end(reverting: reverting)
-        case .press?, nil: ()
-        }
+        let retired = finished ? hand.grip : nil
+        hand = finished ? .idle : hand
+        retired?.end(reverting: false, clearing: onCursor)
     }
 
     @discardableResult private func cancel() -> Bool {
-        let pending = awaited.take()
-        let active = hand.take()
-        release(active, reverting: true)
-        return pending != nil || active != nil
+        let previous = hand
+        hand = .idle
+        previous.grip?.end(reverting: true, clearing: onCursor)
+        return !previous.is(\.idle)
     }
 
     // --- [PRESS]
 
     private func admit(_ contact: Contact) -> Bool {
-        let first = awaited.take()?.press
+        let first = hand.pending?.press
         let values = session.value
         let canPress = isAvailable && !session.isActive && (!needsThumb || adjustment.thumb(near: contact.start, values: values) != nil)
         switch hand {
-        case .grip: return false
-        case .press, nil:
+        case .dragging, .scrolling: return false
+        case .press, .pending, .idle:
             let hold = canPress ? adjustment.hold(at: contact.start, values: values, movesWithThumb: movesWithThumb) : nil
             let isRepeat = contact.clickCount == 2 && first.map { matches($0) && $0.hold.parts == hold?.parts && $0.contact.modifiers == contact.modifiers } == true
-            hand = hold.map { .press(Press(contact: contact, revision: session.revision, values: values, hold: $0, isRepeat: isRepeat)) }
+            hand = hold.map { .press(Press(contact: contact, revision: session.revision, values: values, hold: $0, isRepeat: isRepeat)) } ?? .idle
             return canPress
         }
     }
 
     private func drag(_ transition: Drag.Transition) {
         switch (hand, transition.phase, transition.sample) {
-        case (.press(let press)?, .active, let sample?) where matches(press) && adjustment.runsAlong(sample.translation):
-            let moved = adjustment.move(press.hold, by: sample.translation, modifiers: sample.modifiers, values: press.values)
-            begin(press.hold, moving: moved)
-        case (.grip(let grip)?, _, _) where grip.wheel != nil: break
-        case (.grip(let grip)?, _, _) where !matches(grip): cancel()
-        case (.grip(let grip)?, .active, let sample?), (.grip(let grip)?, .ended, let sample?):
+        case (.press(let press), .active, let sample?) where matches(press) && adjustment.runsAlong(sample.translation):
+            begin(press.hold, moving: adjustment.move(press.hold, by: sample.translation, modifiers: sample.modifiers, values: press.values))
+        case (.dragging(let grip), _, _) where !matches(grip): cancel()
+        case (.dragging(let grip), .active, let sample?), (.dragging(let grip), .ended, let sample?):
             advance(grip, to: adjustment.move(grip.hold, by: sample.delta, modifiers: sample.modifiers, values: grip.session.value), ending: transition.phase == .ended)
-        case (.press?, .cancelled, _), (.press?, .ended, _): hand = nil
-        case (.grip?, .cancelled, _): cancel()
-        default: ()
+        case (.press, .cancelled, _), (.press, .ended, _): hand = .idle
+        case (.dragging, .cancelled, _): cancel()
+        case (.idle, _, _), (.press, _, _), (.pending, _, _), (.dragging, _, _), (.scrolling, _, _): return
         }
     }
 
     // --- [ACTIVATION]
 
     private func click(_ contact: Contact) {
-        switch hand {
-        case .press(let press)? where press.contact == contact:
-            hand = nil
-            let action =
-                matches(press)
+        let press = hand.press.flatMap { $0.contact == contact ? $0 : nil }
+        let activation = press.flatMap { press in
+            matches(press)
                 ? theme.adjustment.activation(for: contact, isRepeat: press.isRepeat, canEdit: onEdit != nil, canReset: onReset != nil, doubleClickInterval: NSEvent.doubleClickInterval) : nil
-            switch action {
-            case .reset: onReset?()
-            case .edit: onEdit?(press.part)
-            case .place: place(press)
-            case .step(let deadline): awaited = SuspendingClock().instant(atUptime: deadline).map { (press, $0) }
-            case nil: ()
-            }
-        default: ()
         }
+        let (next, action): (Hand, (@MainActor () -> Void)?) =
+            switch (press, activation) {
+            case (nil, _): (hand, nil)
+            case (.some, nil): (.idle, nil)
+            case (.some, .reset): (.idle, onReset)
+            case (let press?, .edit): (.idle, { @MainActor in onEdit?(press.part) })
+            case (let press?, .place): (.idle, { @MainActor in place(press) })
+            case (let press?, .step(let deadline)): (SuspendingClock().instant(atUptime: deadline).map { .pending(press: press, deadline: $0) } ?? .idle, nil)
+            }
+        hand = next
+        action?()
     }
 
     private func place(_ press: Press) {
@@ -205,39 +207,39 @@ struct Adjusting: ViewModifier {
         session.adjust(to: next)
     }
 
-    private func step(_ press: Press) {
-        switch awaited?.press.id {
-        case let id? where id == press.id && !Task.isCancelled && matches(press):
-            awaited = nil
+    private func step(_ press: Press, elapsed: Bool) {
+        let due = hand.pending.flatMap { pending in elapsed && !Task.isCancelled && pending.press.id == press.id && matches(press) ? pending.press : nil }
+        hand = due == nil ? hand : .idle
+        let proposal = due.flatMap { press in
             let (factor, bypass) = theme.adjustment.response(to: press.contact.modifiers)
-            let next = adjustment.step(press.part, toward: press.contact.start, factor: factor, bypass: bypass, values: press.values)
-            session.adjust(to: next)
-        default: ()
+            return adjustment.step(press.part, toward: press.contact.start, factor: factor, bypass: bypass, values: press.values)
         }
+        session.adjust(to: proposal)
     }
 
     // --- [WHEEL]
 
     private func scroll(_ delivery: WheelDelivery) -> Bool {
         switch (delivery, hand) {
-        case (.packet(let event, _, let location, let onset?), .press?), (.packet(let event, _, let location, let onset?), nil):
+        case (.packet(let event, _, let location, let onset?), .press), (.packet(let event, _, let location, let onset?), .idle), (.packet(let event, _, let location, let onset?), .pending):
             let modifiers = EventModifiers(appKitFlags: onset.modifiers)
             let values = session.value
             let stage = event.timing.stage.traits
             let accepts = isAvailable && !session.isActive && theme.adjustment.respondsToScroll && stage.begins && event.hasMotion
             let move = accepts ? adjustment.scroll(at: location, by: event, modifiers: modifiers, values: values) : nil
             return move.map { begin($0.hold, moving: $0, wheel: modifiers, ending: stage.ends) } ?? false
-        case (.packet(let event, _, _, _), .grip(let grip)?) where grip.wheel != nil && event.timing.phase.contains(.cancelled):
+        case (.packet(let event, _, _, _), .scrolling) where event.timing.phase.contains(.cancelled):
             cancel()
             return true
-        case (.packet(let event, _, _, nil), .grip(let grip)?) where event.timing.stage != .impulse && grip.wheel != nil && matches(grip):
+        case (.packet(let event, _, _, nil), .scrolling(let grip, let held)) where event.timing.stage != .impulse && matches(grip):
             let stage = event.timing.stage.traits
-            let modifiers = event.timing.isMomentum ? grip.wheel ?? [] : EventModifiers(appKitFlags: event.modifiers)
+            let modifiers = event.timing.isMomentum ? held : EventModifiers(appKitFlags: event.modifiers)
             let moved = stage.moves ? adjustment.scroll(grip.hold, by: event, modifiers: modifiers, values: grip.session.value) : (grip.hold, grip.session.value)
-            advance(Grip(session: grip.session, hold: grip.hold, wheel: modifiers), to: moved, ending: stage.ends)
+            advance(grip, to: moved, wheel: modifiers, ending: stage.ends)
             return true
-        case (.interrupted, .grip(let grip)?) where grip.wheel != nil:
-            release(hand.take())
+        case (.interrupted, .scrolling(let grip, _)):
+            hand = .idle
+            grip.end(reverting: false, clearing: onCursor)
             return false
         default: return false
         }
@@ -274,13 +276,7 @@ struct AdjustingByKey: ViewModifier {
         let keys: Set<KeyEquivalent> = RovingDelta.keys.union([.escape])
         let input = content.focused($focused).onFieldKey(keys, phases: .all) { press in receive(press) }
         let escape: (@MainActor () -> Bool)? = held.map { _ in cancel }
-        return input.escapeAction(escape).onChange(of: focused ? scales : nil) { previous, next in
-            switch (previous, next) {
-            case (.some, nil): end(reverting: !isAvailable)
-            case (.some, .some): end(reverting: true)
-            case (nil, _): break
-            }
-        }.onDisappear { end(reverting: true) }
+        return input.escapeAction(escape).onChange(of: focused ? scales : nil) { _, next in end(reverting: next != nil || !isAvailable) }.onDisappear { end(reverting: true) }
     }
 
     @discardableResult private func end(reverting: Bool = false) -> Bool { held.take()?.session.end(reverting: reverting) != nil }
@@ -370,9 +366,9 @@ struct AdjustableElement: View {
             case nil: axis.title
             }
         }.accessibilityValue(reading).accessibilityActions {
-            ForEach(actions.enumerated(), id: \.offset) { _, choice in
+            ForEach(actions.enumerated().filter { _ in isOpen() }, id: \.offset) { _, choice in
                 Button {
-                    (isOpen() ? choice.action : nil)?()
+                    session.perform(choice.action, at: revision, isEnabled: isEnabled)
                 } label: {
                     choice.title
                 }
@@ -419,12 +415,10 @@ private struct AdjustmentMarker<Marker: View>: View {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension EditSession {
-    fileprivate func adjust(to proposed: Value?, transaction: Transaction? = nil) {
-        let change = proposed.flatMap { Edit.matches($0, value) ? nil : $0 }
-        switch (change, transaction) {
-        case (let next?, let transaction?): binding.transaction(transaction).wrappedValue = next
-        case (let next?, nil): set(next)
-        case (nil, _): break
+    @discardableResult fileprivate func adjust(to proposed: Value?, transaction: Transaction? = nil) -> Value? {
+        switch proposed {
+        case let next? where !Edit.matches(next, value): return (transaction.map { binding.transaction($0) } ?? binding).commit(next)
+        default: return nil
         }
     }
 }
@@ -432,11 +426,7 @@ extension EditSession {
 extension Adjustment {
     init(_ parts: [AdjustableAxis], pointer: AdjustmentPointer, theme: Theme, size: CGSize, layoutDirection: LayoutDirection, thumbRadius: CGFloat = 0) {
         let standard = theme.adjustment.distance.map { distance in max(distance.positiveFinite ?? 1, 1) } ?? (theme.spacing.lg + theme.spacing.xs).positiveFinite ?? 1
-        let distance: CGFloat =
-            switch pointer {
-            case .steps(let every?, _) where every.positiveFinite != nil: every
-            case .steps, .position: standard
-            }
+        let distance = pointer.steps?.every?.positiveFinite ?? standard
         self.init(parts: parts, pointer: pointer, metrics: theme.adjustment, distance: distance, size: size, layoutDirection: layoutDirection, thumbRadius: thumbRadius)
     }
 }

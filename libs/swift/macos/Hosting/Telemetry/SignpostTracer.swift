@@ -33,7 +33,7 @@ final class SignpostTracer: Tracer {
             self.intervals = intervals
         }
 
-        deinit { (intervals == nil ? nil : finish())?.end() }
+        deinit { finish(releasing: true)?.end() }
 
         var context: InstrumentationContext {
             var context = span.context
@@ -63,12 +63,14 @@ final class SignpostTracer: Tracer {
 
         func end<Instant: TracerInstant>(at instant: @autoclosure () -> Instant) { finish()?.end(at: instant()) }
 
-        private func finish() -> (any Tracing.Span)? {
-            let active = !ended.exchange(true, ordering: .acquiringAndReleasing)
-            let open = active ? intervals : nil
-            open?.points?.end()
-            open?.metrics?.end()
-            return active ? span : nil
+        private func finish(releasing: Bool = false) -> (any Tracing.Span)? {
+            switch (ended.exchange(true, ordering: .acquiringAndReleasing), intervals, releasing) {
+            case (true, _, _), (false, nil, true): return nil
+            case (false, let open, _):
+                open?.points?.end()
+                open?.metrics?.end()
+                return span
+            }
         }
     }
 

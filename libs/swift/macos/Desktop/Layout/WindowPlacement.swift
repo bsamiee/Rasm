@@ -16,27 +16,28 @@ internal import MemberwiseInit
         case bottomLeading
         case bottom
         case bottomTrailing
-        case macOSCenter
 
-        public var unit: CGPoint {
+        private var traits: (unit: CGPoint, opposite: Self?) {
             switch self {
-            case .topLeading: .zero
-            case .top: CGPoint(x: 0.5, y: 0)
-            case .topTrailing: CGPoint(x: 1, y: 0)
-            case .leading: CGPoint(x: 0, y: 0.5)
-            case .center: CGPoint(x: 0.5, y: 0.5)
-            case .trailing: CGPoint(x: 1, y: 0.5)
-            case .bottomLeading: CGPoint(x: 0, y: 1)
-            case .bottom: CGPoint(x: 0.5, y: 1)
-            case .bottomTrailing: CGPoint(x: 1, y: 1)
-            case .macOSCenter: CGPoint(x: 0.5, y: 0.25)
+            case .topLeading: (.zero, .bottomTrailing)
+            case .top: (CGPoint(x: 0.5, y: 0), .bottom)
+            case .topTrailing: (CGPoint(x: 1, y: 0), .bottomLeading)
+            case .leading: (CGPoint(x: 0, y: 0.5), .trailing)
+            case .center: (CGPoint(x: 0.5, y: 0.5), nil)
+            case .trailing: (CGPoint(x: 1, y: 0.5), .leading)
+            case .bottomLeading: (CGPoint(x: 0, y: 1), .topTrailing)
+            case .bottom: (CGPoint(x: 0.5, y: 1), .top)
+            case .bottomTrailing: (CGPoint(x: 1, y: 1), .topLeading)
             }
         }
+
+        public var unit: CGPoint { traits.unit }
+        fileprivate var opposite: Self? { traits.opposite }
     }
 
     @TaggedCodable public enum Position: Hashable, Sendable {
         case anchor(anchor: CustomPlacement.Anchor)
-        case coordinates(point: CGPoint)
+        case coordinates(point: CGPoint, alignment: CGPoint = .zero)
     }
 
     @TaggedCodable public enum Size: Hashable, Sendable {
@@ -55,8 +56,16 @@ internal import MemberwiseInit
     public let position: Position
     @Init(default: Size.preserve) public let size: Size
     @Init(default: Unit.points) public let unit: Unit
+    @Init(default: false) public let rightToLeft: Bool
 
-    fileprivate func placement(in bounds: CGRect, current: CGSize?, initial: CGSize?, centerGap: Double) -> WindowPlacement? {
+    fileprivate var opposite: Self? {
+        switch position {
+        case .anchor(let anchor): anchor.opposite.map { Self(position: .anchor(anchor: $0), size: size, unit: unit, rightToLeft: rightToLeft) }
+        case .coordinates: nil
+        }
+    }
+
+    fileprivate func placement(in bounds: CGRect, current: CGSize?, initial: CGSize?, centerGap: CGSize) -> WindowPlacement? {
         let measured: CGSize? =
             switch size {
             case .fixed(let size): CGSize(width: unit.measure(size.width, along: bounds.width), height: unit.measure(size.height, along: bounds.height))
@@ -65,10 +74,10 @@ internal import MemberwiseInit
             }
         return measured.flatMap { size in
             switch position {
-            case .anchor(let anchor): WindowPlacement(size, at: anchor, in: bounds, centerGap: centerGap)
-            case .coordinates(let point):
+            case .anchor(let anchor): WindowPlacement(size, at: anchor, in: bounds, centerGap: centerGap, rightToLeft: rightToLeft)
+            case .coordinates(let point, let alignment):
                 WindowPlacement(
-                    size, at: CGPoint(x: bounds.minX + unit.measure(point.x, along: bounds.width), y: bounds.minY + unit.measure(point.y, along: bounds.height)), alignment: .zero, in: bounds)
+                    size, at: CGPoint(x: bounds.minX + unit.measure(point.x, along: bounds.width), y: bounds.minY + unit.measure(point.y, along: bounds.height)), alignment: alignment, in: bounds)
             }
         }
     }
@@ -78,16 +87,32 @@ internal import MemberwiseInit
     case region(rect: CGRect)
     case aligned(size: CGSize, at: CGPoint, alignment: CGPoint)
     case custom(placement: CustomPlacement)
-    case reasonableSize(ratio: Double = 0.6, maximum: CGSize = CGSize(width: 1025, height: 900))
-    case maximizeAxis(axis: LayoutAxis)
+    case defaultSize(ratio: CGSize, maximum: CGSize)
+    case maximize(axes: Set<LayoutAxis>)
     case move(delta: CGVector)
     case resize(edges: Set<Direction>, delta: CGVector, pinThreshold: Double = 0)
-    case adjustSize(axis: LayoutAxis, delta: Double, pinThreshold: Double = 0)
-    case scale(axes: Set<LayoutAxis>, factor: Double, minimum: CGSize? = nil)
+    case adjustSize(delta: CGSize, pinThreshold: Double = 0)
+    case scale(factors: CGSize, minimum: CGSize? = nil)
     case proportional(from: CGRect)
     case fill(avoiding: [CGRect])
 
+    public static func grid(cell: GridCell) -> Self { .region(rect: cell.region) }
+    public static func inset(margins: PaddingInsets) -> Self { .region(rect: margins.insetting(GridCell().region)) }
+    public static func edgeStrip(edge: Direction, fraction: Double) -> Self { .region(rect: GridCell().region.divided(atDistance: min(max(fraction, 0), 1), from: edge.rectEdge).slice) }
+    public static func anchor(anchor: CustomPlacement.Anchor) -> Self { .custom(placement: CustomPlacement(position: .anchor(anchor: anchor))) }
     public static func resize(edge: Direction, delta: Double, pinThreshold: Double = 0) -> Self { .resize(edges: [edge], delta: edge.displacement(delta), pinThreshold: pinThreshold) }
+
+    public var opposite: Self? {
+        switch self {
+        case .region(let rect): rect.midX == 0.5 && rect.midY == 0.5 ? self : .region(rect: CGRect(x: 1 - rect.maxX, y: 1 - rect.maxY, width: rect.width, height: rect.height))
+        case .custom(let placement): placement.opposite.map(Self.custom(placement:))
+        case .move(let delta): .move(delta: CGVector(dx: -delta.dx, dy: -delta.dy))
+        case .resize(let edges, let delta, let pin): .resize(edges: edges, delta: CGVector(dx: -delta.dx, dy: -delta.dy), pinThreshold: pin)
+        case .adjustSize(let delta, let pin): .adjustSize(delta: CGSize(width: -delta.width, height: -delta.height), pinThreshold: pin)
+        case .scale(let factors, let minimum): factors.isPositiveFinite ? .scale(factors: CGSize(width: 1 / factors.width, height: 1 / factors.height), minimum: minimum) : nil
+        case .aligned, .defaultSize, .maximize, .proportional, .fill: nil
+        }
+    }
 }
 
 @MemberwiseInit(.public) public struct WindowPlacement: Hashable, Codable, Sendable {
@@ -102,185 +127,173 @@ internal import MemberwiseInit
             alignment: CGPoint(x: frame.maxX == original.maxX && frame.minX != original.minX ? 1 : 0, y: frame.maxY == original.maxY && frame.minY != original.minY ? 1 : 0))
     }
 
+    public init(region unit: CGRect, in bounds: CGRect, gaps: PaddingInsets) {
+        let rect = unit.denormalized(in: bounds)
+        let interior = { (distance: CGFloat, gap: Double) in distance <= .ulpOfOne ? 0 : max(0, gap) / 2 }
+        let padding = PaddingInsets(top: interior(unit.minY, gaps.top), bottom: interior(1 - unit.maxY, gaps.bottom), left: interior(unit.minX, gaps.left), right: interior(1 - unit.maxX, gaps.right))
+        self.init(frame: padding.insetting(rect, minimumSize: CGSize(width: 1, height: 1)).clamped(to: rect), bounds: bounds)
+    }
+
     public init?(
-        _ action: WindowAction, in workArea: CGRect, current: CGRect? = nil, initial: CGRect? = nil, lastApplied: CGRect? = nil, padding: PaddingPolicy = PaddingPolicy(),
-        minimumSize: CGSize = CGSize(width: 100, height: 100)
+        _ action: WindowAction, in workArea: CGRect, current: CGRect? = nil, initial: CGRect? = nil, lastApplied: CGRect? = nil, padding: PaddingPolicy = PaddingPolicy(), minimumSize: CGSize = .zero
     ) {
-        var present: CGRect? { current.flatMap { $0.isFiniteNonEmpty ? $0 : nil } }
-        var latest: CGRect? { lastApplied?.isFiniteNonEmpty == true ? lastApplied : present }
-        let gap = padding.windowGap.isFinite ? max(0, padding.windowGap) : 0
-        let centerGap = padding.skipInnerGapForCentering ? 0 : gap
+        let present = current?.finiteNonEmpty
+        let latest = lastApplied?.finiteNonEmpty ?? present
+        let gap = padding.windowGap.nonnegative
+        let centerGap = padding.skipInnerGapForCentering ? CGSize.zero : gap
+        func centered(_ frame: CGRect, along axes: Set<LayoutAxis>) -> Self {
+            Self(frame: frame.clamped(to: workArea), bounds: workArea, alignment: CGPoint(x: axes.contains(.horizontal) ? 0.5 : 0, y: axes.contains(.vertical) ? 0.5 : 0))
+        }
         let placed: Self? =
             switch action {
-            case _ where !workArea.isFiniteNonEmpty: nil
-            case .reasonableSize(let ratio, _) where !ratio.isFinite || ratio <= 0: nil
-            case .scale(_, let factor, _) where !factor.isFinite || factor <= 0: nil
-            case .move(let delta) where !delta.isFinite, .resize(_, let delta, _) where !delta.isFinite: nil
-            case .adjustSize(_, let delta, _) where !delta.isFinite: nil
-            case .region(let unit): unit.clippedToUnitSquare.map { region in Self(region: region, in: workArea, gap: gap) }
+            case .region(let unit): unit.clippedToUnitSquare.map { region in Self(region: region, in: workArea, gaps: PaddingInsets(gap)) }
             case .aligned(let size, let point, let alignment): Self(size, at: point, alignment: alignment, in: workArea)
             case .custom(let placement): placement.placement(in: workArea, current: current?.size, initial: initial?.size, centerGap: centerGap)
-            case .reasonableSize(let ratio, let maximum):
-                Self(CGSize(width: min(workArea.width * ratio, maximum.width), height: min(workArea.height * ratio, maximum.height)), at: .center, in: workArea, centerGap: centerGap)
-            case .maximizeAxis(let axis):
+            case .defaultSize(let ratio, let maximum):
+                Self(CGSize(width: workArea.width * ratio.width, height: workArea.height * ratio.height).capped(to: maximum), at: .center, in: workArea, centerGap: centerGap)
+            case .maximize(let axes):
                 present.map { current in
-                    let frame = current.spanning(max(1, workArea.size[keyPath: axis.length] - gap), along: axis, centeredOn: workArea[keyPath: axis.center])
-                    return Self(frame: frame.clamped(to: workArea), bounds: workArea, alignment: axis.point(0.5))
+                    let frame = axes.reduce(current) { rect, axis in
+                        rect.spanning(max(1, workArea.size[keyPath: axis.length] - gap[keyPath: axis.length]), along: axis, centeredOn: workArea[keyPath: axis.center])
+                    }
+                    return centered(frame, along: axes)
                 }
-            case .move(let delta): latest.map { latest in Self(frame: latest.offsetBy(dx: delta.dx, dy: delta.dy).clamped(to: workArea), bounds: workArea) }
+            case .move(let delta): delta.isFinite ? latest.map { latest in centered(latest.offsetBy(dx: delta.dx, dy: delta.dy), along: []) } : nil
             case .resize(let edges, let delta, let pin):
-                latest.map { latest in
-                    Self(
-                        frame: Self.resized(latest, edges: edges, delta: delta, pin: pin, minimum: minimumSize, in: workArea), bounds: workArea,
-                        alignment: CGPoint(x: edges.contains(.left) && !edges.contains(.right) ? 1 : 0, y: edges.contains(.up) && !edges.contains(.down) ? 1 : 0))
-                }
-            case .adjustSize(let axis, let delta, let pin):
-                latest.map { latest in
-                    let (near, far) = axis.edges
-                    let alignment = Self.pinnedAlignment(of: latest, along: axis, in: workArea, threshold: pin)
-                    let grown = { (edge: Direction) in Self.resized(latest, edges: [edge], delta: edge.displacement(delta), pin: pin, minimum: minimumSize, in: workArea) }
-                    let frame =
-                        switch alignment {
-                        case 0: grown(far)
-                        case 1: grown(near)
-                        default: Self.rescaled(latest, along: [axis], minimum: minimumSize, in: workArea) { length in length + delta }
-                        }
-                    return Self(frame: frame, bounds: workArea, alignment: axis.point(alignment))
-                }
-            case .scale(let axes, let factor, let minimum):
-                latest.map { latest in
-                    Self(
-                        frame: Self.rescaled(latest, along: axes, minimum: minimum ?? minimumSize, in: workArea) { length in length * factor }, bounds: workArea,
-                        alignment: CGPoint(x: axes.contains(.horizontal) ? 0.5 : 0, y: axes.contains(.vertical) ? 0.5 : 0))
-                }
-            case .proportional(let source): current?.mapped(from: source, to: workArea).map { frame in Self(frame: frame.clamped(to: workArea), bounds: workArea) }
+                delta.isFinite
+                    ? latest.map { latest in
+                        Self(
+                            frame: latest.resized(at: edges, by: delta, pinnedWithin: pin, minimum: minimumSize, in: workArea), bounds: workArea,
+                            alignment: CGPoint(x: edges.contains(.left) && !edges.contains(.right) ? 1 : 0, y: edges.contains(.up) && !edges.contains(.down) ? 1 : 0))
+                    } : nil
+            case .adjustSize(let delta, let pin): delta.isFinite ? latest.map { latest in Self(growing: latest, by: delta, pinnedWithin: pin, minimum: minimumSize, in: workArea) } : nil
+            case .scale(let factors, let minimum):
+                factors.isPositiveFinite
+                    ? latest.map { latest in
+                        let size = CGSize(width: latest.width * factors.width, height: latest.height * factors.height)
+                        let axes = Set(LayoutAxis.allCases.filter { axis in factors[keyPath: axis.length] != 1 })
+                        return centered(latest.rescaled(to: size, along: axes, minimum: minimum ?? minimumSize, in: workArea), along: axes)
+                    } : nil
+            case .proportional(let source): current?.mapped(from: source, to: workArea).map { frame in centered(frame, along: []) }
             case .fill(let obstacles): workArea.largestEmptyRect(avoiding: obstacles, gap: gap, minimumSize: minimumSize).map { frame in Self(frame: frame, bounds: workArea) }
             }
         switch placed {
-        case let placed? where placed.frame.isFiniteNonEmpty: self = placed
+        case let placed? where workArea.isFiniteNonEmpty && placed.frame.isFiniteNonEmpty: self = placed
         case .some, nil: return nil
         }
     }
 
     public init?(
-        _ action: WindowAction, on display: Display, current: CGRect? = nil, initial: CGRect? = nil, lastApplied: CGRect? = nil, padding: PaddingPolicy = PaddingPolicy(),
-        minimumSize: CGSize = CGSize(width: 100, height: 100)
+        _ action: WindowAction, on display: Display, current: CGRect? = nil, initial: CGRect? = nil, lastApplied: CGRect? = nil, padding: PaddingPolicy = PaddingPolicy(), minimumSize: CGSize = .zero
     ) { self.init(action, in: display.paddedBounds(using: padding), current: current, initial: initial, lastApplied: lastApplied, padding: padding, minimumSize: minimumSize) }
 
-    private init(region unit: CGRect, in bounds: CGRect, gap: CGFloat) {
-        let rect = unit.denormalized(in: bounds)
-        let padding = PaddingInsets(
-            top: unit.minY > 0 ? gap / 2 : 0, bottom: unit.maxY < 1 - CGFloat.ulpOfOne ? gap / 2 : 0, left: unit.minX > 0 ? gap / 2 : 0, right: unit.maxX < 1 - CGFloat.ulpOfOne ? gap / 2 : 0)
-        let inset = padding.insetting(rect, minimumSize: CGSize(width: 1, height: 1))
-        self.init(frame: rect.contains(inset) ? inset : inset.clamped(to: rect), bounds: bounds)
+    private init(growing rect: CGRect, by delta: CGSize, pinnedWithin threshold: Double, minimum: CGSize, in bounds: CGRect) {
+        let grown = LayoutAxis.allCases.filter { axis in delta[keyPath: axis.length] != 0 }.reduce((frame: rect.clamped(to: bounds), alignment: CGPoint.zero)) { grown, axis in
+            let change = delta[keyPath: axis.length]
+            let (near, far) = axis.edges
+            let isPinned = { (edge: Direction) in abs(rect[keyPath: edge.coordinate] - bounds[keyPath: edge.coordinate]) <= threshold }
+            let extend = { (edge: Direction) in grown.frame.resized(at: [edge], by: edge.displacement(change), pinnedWithin: threshold, minimum: minimum, in: bounds) }
+            let (frame, aligned): (CGRect, CGFloat) =
+                switch (isPinned(near), isPinned(far)) {
+                case (true, false): (extend(far), 0)
+                case (false, true): (extend(near), 1)
+                case (true, true), (false, false):
+                    (grown.frame.rescaled(to: CGSize(width: rect.width + delta.width, height: rect.height + delta.height), along: [axis], minimum: minimum, in: bounds), 0.5)
+                }
+            var alignment = grown.alignment
+            alignment[keyPath: axis.coordinate] = aligned
+            return (frame, alignment)
+        }
+        self.init(frame: grown.frame, bounds: bounds, alignment: grown.alignment)
     }
 
-    fileprivate init?(_ size: CGSize, at point: CGPoint, alignment: CGPoint, in bounds: CGRect, gap: Double = 0) {
-        switch size {
-        case _ where !size.isPositiveFinite || !point.isFinite || !alignment.isFinite: return nil
-        default: break
-        }
+    fileprivate init?(_ size: CGSize, at point: CGPoint, alignment: CGPoint, in bounds: CGRect, gap: CGSize = .zero) {
         let room = size.capped(to: bounds.size)
-        let fitted = CGSize(width: max(min(1, room.width), room.width - gap), height: max(min(1, room.height), room.height - gap))
+        let fitted = CGSize(width: max(min(1, room.width), room.width - gap.width), height: max(min(1, room.height), room.height - gap.height))
         let origin = CGPoint(x: point.x - fitted.width * alignment.x, y: point.y - fitted.height * alignment.y)
-        self.init(frame: CGRect(origin: origin, size: fitted).clamped(to: bounds), bounds: bounds, alignment: alignment, at: point)
-    }
-
-    fileprivate init?(_ size: CGSize, at anchor: CustomPlacement.Anchor, in bounds: CGRect, centerGap: Double) {
-        let unit = anchor.unit
-        self.init(
-            size, at: CGPoint(x: bounds.minX + bounds.width * unit.x, y: bounds.minY + bounds.height * unit.y), alignment: unit, in: bounds,
-            gap: anchor == .center || anchor == .macOSCenter ? centerGap : 0)
-    }
-
-    // --- [RESOLUTION] ------------------------------------------------------------------
-
-    public static func gridRegion(columns: Int = 1, rows: Int = 1, column: Int = 0, row: Int = 0, columnSpan: Int = 1, rowSpan: Int = 1) -> CGRect {
-        let cell = { (count: Int, index: Int, span: Int) -> (start: Double, length: Double) in
-            let count = max(1, count)
-            let start = min(max(0, index), count - 1)
-            return (Double(start) / Double(count), Double(min(max(1, span), count - start)) / Double(count))
+        switch fitted {
+        case _ where size.isPositiveFinite && origin.isFinite: self.init(frame: CGRect(origin: origin, size: fitted).clamped(to: bounds), bounds: bounds, alignment: alignment, at: point)
+        default: return nil
         }
-        let (x, y) = (cell(columns, column, columnSpan), cell(rows, row, rowSpan))
-        return CGRect(x: x.start, y: y.start, width: x.length, height: y.length)
+    }
+
+    fileprivate init?(_ size: CGSize, at anchor: CustomPlacement.Anchor, in bounds: CGRect, centerGap: CGSize, rightToLeft: Bool = false) {
+        let unit = rightToLeft ? CGPoint(x: 1 - anchor.unit.x, y: anchor.unit.y) : anchor.unit
+        self.init(size, at: CGPoint(x: bounds.minX + bounds.width * unit.x, y: bounds.minY + bounds.height * unit.y), alignment: unit, in: bounds, gap: anchor == .center ? centerGap : .zero)
     }
 
     public func frame(accepting size: CGSize) -> CGRect? {
         let point = point ?? CGPoint(x: frame.minX + frame.width * alignment.x, y: frame.minY + frame.height * alignment.y)
-        let (x, y) = (point.x - size.width * alignment.x, point.y - size.height * alignment.y)
-        return switch (size.isPositiveFinite && bounds.isFiniteNonEmpty && frame.isFiniteNonEmpty && point.isFinite && alignment.isFinite, size == frame.size) {
-        case (false, _): nil
-        case (true, true): frame
-        case (true, false): CGRect(x: max(bounds.minX, min(x, bounds.maxX - size.width)), y: max(bounds.minY, min(y, bounds.maxY - size.height)), width: size.width, height: size.height)
-        }
-    }
-
-    // --- [RESIZING] --------------------------------------------------------------------
-
-    private static func resized(_ rect: CGRect, edges: Set<Direction>, delta: CGVector, pin: Double, minimum: CGSize, in bounds: CGRect) -> CGRect {
-        let span = { (axis: LayoutAxis, delta: CGFloat, minimum: CGFloat) -> (origin: CGFloat, length: CGFloat) in
-            let (near, far) = axis.edges
-            let (lower, upper) = (bounds[keyPath: near.coordinate], bounds[keyPath: far.coordinate])
-            let least = min(minimum.isFinite && minimum > 0 ? minimum : 1, upper - lower)
-            let moving = (near: edges.contains(near), far: edges.contains(far))
-            let moved = { (edge: Direction, limit: CGFloat, moving: Bool) -> CGFloat in
-                let value = rect[keyPath: edge.coordinate]
-                return moving ? value + delta : abs(value - limit) <= pin ? limit : value
-            }
-            let (start, end) = (moved(near, lower, moving.near), moved(far, upper, moving.far))
-            let (fixedStart, fixedEnd) = (max(lower, min(upper - least, start)), min(max(lower + least, end), upper))
-            let length = min(upper - lower, max(least, end - start))
-            let interval = { (start: CGFloat, end: CGFloat) -> (origin: CGFloat, length: CGFloat) in (start, end - start) }
-            return switch moving {
-            case (true, false): interval(max(lower, min(fixedEnd - least, start)), fixedEnd)
-            case (false, true): interval(fixedStart, min(upper, max(fixedStart + least, end)))
-            case (true, true), (false, false): (min(max(start, lower), upper - length), length)
-            }
-        }
-        let (x, y) = (span(.horizontal, delta.dx, minimum.width), span(.vertical, delta.dy, minimum.height))
-        return CGRect(x: x.origin, y: y.origin, width: x.length, height: y.length)
-    }
-
-    private static func rescaled(_ rect: CGRect, along axes: Set<LayoutAxis>, minimum: CGSize, in bounds: CGRect, _ length: (CGFloat) -> CGFloat) -> CGRect {
-        axes.reduce(rect) { (rect: CGRect, axis: LayoutAxis) -> CGRect in
-            let limit = minimum[keyPath: axis.length]
-            let least = limit.isFinite && limit >= 0 ? limit : 1
-            let span = min(bounds.size[keyPath: axis.length], max(least, length(rect.size[keyPath: axis.length])))
-            return rect.spanning(span, along: axis, centeredOn: rect[keyPath: axis.center])
-        }.clamped(to: bounds)
-    }
-
-    private static func pinnedAlignment(of rect: CGRect, along axis: LayoutAxis, in bounds: CGRect, threshold: Double) -> CGFloat {
-        let pinned = { (edge: Direction) in abs(rect[keyPath: edge.coordinate] - bounds[keyPath: edge.coordinate]) <= threshold }
-        let (near, far) = (pinned(axis.edges.near), pinned(axis.edges.far))
-        return near == far ? 0.5 : near ? 0 : 1
+        let origin = CGPoint(x: point.x - size.width * alignment.x, y: point.y - size.height * alignment.y)
+        let fitted = CGPoint(x: max(bounds.minX, min(origin.x, bounds.maxX - size.width)), y: max(bounds.minY, min(origin.y, bounds.maxY - size.height)))
+        let isPlaceable = size.isPositiveFinite && bounds.isFiniteNonEmpty && frame.isFiniteNonEmpty && point.isFinite && alignment.isFinite
+        return isPlaceable ? (size == frame.size ? frame : CGRect(origin: fitted, size: size)) : nil
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension CGRect {
+    // --- [RESIZING]
+
+    fileprivate func spanning(_ length: CGFloat, along axis: LayoutAxis, centeredOn center: CGFloat) -> CGRect {
+        var rect = self
+        rect.size[keyPath: axis.length] = length
+        rect.origin[keyPath: axis.coordinate] = center - length / 2
+        return rect
+    }
+
+    fileprivate func rescaled(to target: CGSize, along axes: Set<LayoutAxis>, minimum: CGSize, in bounds: CGRect) -> CGRect {
+        axes.reduce(self) { rect, axis in
+            let limit = minimum[keyPath: axis.length]
+            let least = limit.isFinite && limit >= 0 ? limit : 1
+            return rect.spanning(min(bounds.size[keyPath: axis.length], max(least, target[keyPath: axis.length])), along: axis, centeredOn: self[keyPath: axis.center])
+        }.clamped(to: bounds)
+    }
+
+    fileprivate func resized(at edges: Set<Direction>, by delta: CGVector, pinnedWithin threshold: Double, minimum: CGSize, in bounds: CGRect) -> CGRect {
+        LayoutAxis.allCases.reduce(into: self) { rect, axis in
+            let (near, far) = axis.edges
+            let (lower, upper) = (bounds[keyPath: near.coordinate], bounds[keyPath: far.coordinate])
+            let least = min(minimum[keyPath: axis.length].positiveFinite ?? 1, upper - lower)
+            let moved = { (edge: Direction, limit: CGFloat) -> CGFloat in
+                let value = self[keyPath: edge.coordinate]
+                return edges.contains(edge) ? value + delta[keyPath: axis.delta] : abs(value - limit) <= threshold ? limit : value
+            }
+            let (start, end) = (moved(near, lower), moved(far, upper))
+            let (fixedStart, fixedEnd) = (max(lower, min(upper - least, start)), min(max(lower + least, end), upper))
+            let interval: (start: CGFloat, end: CGFloat) =
+                switch (edges.contains(near), edges.contains(far)) {
+                case (true, false): (max(lower, min(fixedEnd - least, start)), fixedEnd)
+                case (false, true): (fixedStart, min(upper, max(fixedStart + least, end)))
+                case (true, true), (false, false):
+                    {
+                        let length = min(upper - lower, max(least, end - start))
+                        let origin = min(max(start, lower), upper - length)
+                        return (origin, origin + length)
+                    }()
+                }
+            rect.origin[keyPath: axis.coordinate] = interval.start
+            rect.size[keyPath: axis.length] = interval.end - interval.start
+        }
+    }
+
+    // --- [EMPTY_SPACE]
+
     var clippedToUnitSquare: CGRect? {
-        let unit = WindowPlacement.gridRegion()
+        let unit = GridCell().region
         let region = size.isPositiveFinite && isFiniteNonEmpty ? (unit.contains(self) ? self : intersection(unit)) : .null
         return region.isEmpty ? nil : region
     }
 
-    public func largestEmptyRect(avoiding obstacles: some Sequence<CGRect>, gap: CGFloat = 0, minimumSize: CGSize = .zero) -> CGRect? {
-        switch (width, height) {
-        case (minimumSize.width..., minimumSize.height...) where isFiniteNonEmpty: break
-        default: return nil
-        }
-        let gap = gap.isFinite ? max(0, gap) : 0
-        let occupied = obstacles.compactMap { obstacle -> CGRect? in
-            let rect = obstacle.isFiniteNonEmpty ? obstacle.insetBy(dx: -gap, dy: -gap).intersection(self) : .null
-            return rect.isFiniteNonEmpty ? rect : nil
-        }
-        switch occupied.count {
-        case 0: return standardized
-        case _ where occupied.contains(self): return nil
-        default: break
-        }
+    fileprivate func largestEmptyRect(avoiding obstacles: some Sequence<CGRect>, gap: CGSize = .zero, minimumSize: CGSize = .zero) -> CGRect? {
+        let margin = gap.nonnegative
+        let occupied = obstacles.compactMap { obstacle in obstacle.finiteNonEmpty?.insetBy(dx: -margin.width, dy: -margin.height).intersection(self).finiteNonEmpty }
+        let isRoomy = isFiniteNonEmpty && width >= minimumSize.width && height >= minimumSize.height && !occupied.contains(self)
+        return isRoomy ? (occupied.isEmpty ? standardized : largestRect(between: occupied, minimumSize: minimumSize)) : nil
+    }
+
+    private func largestRect(between occupied: [CGRect], minimumSize: CGSize) -> CGRect? {
         let xs = chain(CollectionOfOne(self), occupied).gridLines(along: .horizontal)
         var events: [(y: CGFloat, start: Int, end: Int, change: Int)] = Array(capacity: occupied.count * 2) { events in
             occupied.forEach { rect in
@@ -290,45 +303,26 @@ extension CGRect {
             }
         }
         events.sort { lhs, rhs in lhs.y < rhs.y }
-        func preferred(_ candidate: CGRect, over best: CGRect) -> Bool {
-            let (area, prior) = (candidate.width * candidate.height, best.width * best.height)
-            switch area {
-            case _ where area != prior: return area > prior
-            case _ where !area.isNormal:
-                let (lhs, rhs) = (candidate.areaMagnitude, best.areaMagnitude)
-                return lhs == rhs ? precedes(candidate, best) : lhs > rhs
-            default: return precedes(candidate, best)
-            }
+        func larger(_ best: CGRect?, _ candidate: CGRect) -> CGRect {
+            best.map { best in
+                let (area, prior) = (candidate.areaMagnitude, best.areaMagnitude)
+                let isPreferred = area == prior ? (candidate.minX, candidate.maxX, candidate.minY, candidate.maxY) < (best.minX, best.maxX, best.minY, best.maxY) : area > prior
+                return isPreferred ? candidate : best
+            } ?? candidate
         }
-        func precedes(_ lhs: CGRect, _ rhs: CGRect) -> Bool { (lhs.minX, lhs.maxX, lhs.minY, lhs.maxY) < (rhs.minX, rhs.maxX, rhs.minY, rhs.maxY) }
         var (coverage, tops) = (Array(repeating: 0, count: xs.count), Array(repeating: minY, count: xs.count - 1))
         var (bars, best): ([(start: Int, top: CGFloat)], CGRect?) = ([], nil)
-        bars.reserveCapacity(tops.count)
+        bars.reserveCapacity(tops.count + 1)
         func close(at column: Int, below top: CGFloat, to bottom: CGFloat) {
-            let previous = bars.last?.top ?? bottom
-            switch top {
-            case previous: return
-            case ..<previous:
-                bars.append((column, top))
-                return
-            default: break
-            }
             let cut = bars.startOfSuffix { bar in bar.top < top }
-            let start = bars[cut].start
             best = bars[cut...].reduce(best) { best, bar in
-                let (width, height) = (xs[column] - xs[bar.start], bottom - bar.top)
-                switch (width, height) {
-                case (minimumSize.width..., minimumSize.height...):
-                    let candidate = CGRect(x: xs[bar.start], y: bar.top, width: width, height: height)
-                    return best.map { preferred(candidate, over: $0) ? candidate : $0 } ?? candidate
-                default: return best
-                }
+                let candidate = CGRect(x: xs[bar.start], y: bar.top, width: xs[column] - xs[bar.start], height: bottom - bar.top)
+                return candidate.width >= minimumSize.width && candidate.height >= minimumSize.height ? larger(best, candidate) : best
             }
-            bars.removeLast(bars.count - cut)
-            switch bars.last?.top ?? bottom {
-            case top: break
-            default: bars.append((start, top))
-            }
+            bars.append((column, top))
+            bars[cut].top = top
+            let continues = (cut == 0 ? bottom : bars[cut - 1].top) == top
+            bars.removeLast(bars.count - cut - (continues ? 0 : 1))
         }
         func scan(to bottom: CGFloat) {
             var covering = 0
@@ -348,12 +342,5 @@ extension CGRect {
         }
         scan(to: maxY)
         return best
-    }
-
-    fileprivate func spanning(_ length: CGFloat, along axis: LayoutAxis, centeredOn center: CGFloat) -> CGRect {
-        switch axis {
-        case .horizontal: CGRect(x: center - length / 2, y: minY, width: length, height: height)
-        case .vertical: CGRect(x: minX, y: center - length / 2, width: width, height: length)
-        }
     }
 }

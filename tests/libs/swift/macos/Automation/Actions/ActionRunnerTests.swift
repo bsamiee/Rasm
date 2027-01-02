@@ -23,8 +23,8 @@ private let batches: [(batch: ActionPolicy.Batch, second: ApplicationSession.Bat
 @Suite(.timeLimit(.minutes(1))) struct ActionRunnerTests {
     private func performed(
         _ count: Int, batch: ActionPolicy.Batch = .sequential, standing: [CGWindowID] = [], attempting attempt: (Int) async -> ApplicationSession.BatchEntry
-    ) async throws -> (outcomes: [Result<ActionStep.StepOutcome, AutomationError>], stepped: [Int]) {
-        let steps = try (0..<count).map { ref in try ActionStep.press(.control(ref)) }
+    ) async -> (outcomes: [Result<ActionStep.StepOutcome, AutomationError>], stepped: [Int]) {
+        let steps = (0..<count).map { ref in ActionStep.press(.control(ref)) }
         let stepped = Recorded<Int>()
         let result = await confirmation { drained in
             await ApplicationSession.BatchEntry.perform(
@@ -37,16 +37,16 @@ private let batches: [(batch: ActionPolicy.Batch, second: ApplicationSession.Bat
         return (result.outcomes, stepped.elements)
     }
 
-    @Test(arguments: batches) func aBatchStopsOnlyWhereItsNextStepCannotStand(batch: ActionPolicy.Batch, second: ApplicationSession.BatchEntry, continues: Bool) async throws {
+    @Test(arguments: batches) func aBatchStopsOnlyWhereItsNextStepCannotStand(batch: ActionPolicy.Batch, second: ApplicationSession.BatchEntry, continues: Bool) async {
         let submitted = [delivered, second, delivered]
-        let result = try await performed(submitted.count, batch: batch) { submitted[$0] }
+        let result = await performed(submitted.count, batch: batch) { submitted[$0] }
         expectNoDifference(result.outcomes, [delivered.outcome, second.outcome, continues ? delivered.outcome : .success(.init(proof: .skipped, blockedBy: 1))])
         expectNoDifference(result.stepped, continues ? [0, 1, 2] : [0, 1])
     }
 
-    @Test func aBatchCancelledBetweenStepsFailsTheNextAndBlocksTheRestOnIt() async throws {
-        let result = try await Task {
-            try await performed(3, batch: .independent) { _ in
+    @Test func aBatchCancelledBetweenStepsFailsTheNextAndBlocksTheRestOnIt() async {
+        let result = await Task {
+            await performed(3, batch: .independent) { _ in
                 Task.cancelCurrent()
                 return delivered
             }
@@ -55,8 +55,8 @@ private let batches: [(batch: ActionPolicy.Batch, second: ApplicationSession.Bat
         expectNoDifference(result.stepped, [0])
     }
 
-    @Test func aStepNamesTheMenusItLeftOpen() async throws {
-        let result = try await performed(1, standing: [8]) { _ in .init(outcome: delivered.outcome, opened: [7, 8]) }
+    @Test func aStepNamesTheMenusItLeftOpen() async {
+        let result = await performed(1, standing: [8]) { _ in .init(outcome: delivered.outcome, opened: [7, 8]) }
         expectNoDifference(result.outcomes, [.success(.init(proof: .delivered, popUps: [.init(window: 7, closed: true), .init(window: 8, closed: false)]))])
     }
 

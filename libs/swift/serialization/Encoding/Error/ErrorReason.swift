@@ -30,9 +30,16 @@ public struct ErrorReason: CustomStringConvertible, Equatable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Error {
+    public var userMessage: String {
+        let failure = self as NSError
+        return [failure.localizedDescription, failure.localizedRecoverySuggestion].compactMap(\.self).joined(separator: " ")
+    }
+
     package var encodedMessage: String {
         switch self {
         case let failure as any DomainError: return failure.errorDescription ?? failure.reason.description
+        case let failure as DecodingError: return failure.fieldDescription
+        case let failure as EncodingError: return CodingError.encoding(failure).describingField(failure.context?.debugDescription ?? localizedDescription)
         default:
             let description = (self as? any LocalizedError)?.errorDescription ?? (hasFoundationDomain ? localizedDescription : nil)
             return description.map { stated in [stated, (self as NSError).userInfo[NSDebugDescriptionErrorKey] as? String].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: " ") }

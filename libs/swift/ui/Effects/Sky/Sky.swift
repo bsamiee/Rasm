@@ -50,7 +50,7 @@ internal import simd
         ) {
             var fog = unsafe effect_sky_fog()
             unsafe (fog.paint.extinction, fog.paint.absorbed) = (.init(x: -1, y: -1, z: -1), 1)
-            unsafe (fog.paint.forward, fog.paint.lean, fog.toward) = (sunGlow, lean, .init(simd_normalize(sun)))
+            unsafe (fog.paint.forward, fog.paint.lean, fog.toward) = (sunGlow, lean, .init(simd.normalize(sun)))
             unsafe (fog.extinction, fog.height, fog.thickness, fog.profile) = (log(20) / visibility, height, thickness, profile)
             unsafe (fog.start, fog.cutoff, fog.samples) = (start, end.isFinite ? end : 0, UInt32(clamping: samples))
             self.init(fog, in: colors)

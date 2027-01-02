@@ -1,13 +1,13 @@
 private import Accelerate
 private import Algorithms
-private import Dispatch
 private import Encoding
 public import Foundation
 private import NaturalLanguage
+private import Synchronization
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-private let embeddingAccess = DispatchSerialQueue(label: String(reflecting: NLEmbedding.self))
+private let embeddingAccess = Mutex(())
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -98,22 +98,16 @@ extension SearchIndex: Sendable where Entry: Sendable {
 }
 
 public actor SearchMeaning<Entry: Sendable> {
-    private let queue = DispatchSerialQueue(label: String(reflecting: SearchMeaning.self))
-    public nonisolated var unownedExecutor: UnownedSerialExecutor { unsafe queue.asUnownedSerialExecutor() }
-
     private let index: SearchIndex<Entry>
     private let embedding: NLEmbedding
     private let dimension: Int
     private var directions: [UTF8Key: [Double]?] = [:]
 
     @concurrent public init?(_ index: SearchIndex<Entry>) async {
-        let model =
-            Task.isCancelled
-            ? nil
-            : await withTaskExecutorPreference(embeddingAccess, isolation: nil) {
-                let language = Task.isCancelled ? nil : index.folding.locale.naturalLanguage
-                return language.flatMap { NLEmbedding.sentenceEmbedding(for: $0) }.map { (embedding: $0, dimension: $0.dimension) }
-            }
+        let model = embeddingAccess.withLock { _ in
+            let language = Task.isCancelled ? nil : index.folding.locale.naturalLanguage
+            return language.flatMap { NLEmbedding.sentenceEmbedding(for: $0) }.map { (embedding: $0, dimension: $0.dimension) }
+        }
         switch model {
         case let model? where model.dimension > 0 && !Task.isCancelled: (self.index, embedding, dimension) = (index, model.embedding, model.dimension)
         default: return nil
@@ -154,7 +148,7 @@ public actor SearchMeaning<Entry: Sendable> {
     }
 
     private func direction(for text: String) -> [Double]? {
-        let vector = embeddingAccess.sync { Task.isCancelled ? nil : embedding.vector(for: text) }
+        let vector = embeddingAccess.withLock { _ in Task.isCancelled ? nil : embedding.vector(for: text) }
         return Task.isCancelled ? nil : vector.flatMap { Self.direction($0, dimension: dimension) }
     }
 

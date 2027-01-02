@@ -360,9 +360,14 @@ extension AppleEventValue {
         case .success(let descriptor)?: return descriptor
         case .failure(.unmatched(let miss))? where miss.reason == .ambiguous: throw .unmatched(miss)
         default:
-            let value = date?.success ?? file?.success
-            try (value == nil && types.isDisjoint(with: [.primitive(.text), .primitive(.any)]) ? ApplicationError([named?.failure, date?.failure, file?.failure]) : nil)?.raise()
-            return value ?? NSAppleEventDescriptor(string: text)
+            switch date?.success ?? file?.success {
+            case let descriptor?: return descriptor
+            case nil:
+                return switch ApplicationError([named?.failure, date?.failure, file?.failure]) {
+                case let failure? where types.isDisjoint(with: [.primitive(.text), .primitive(.any)]): throw failure
+                case nil, .some: NSAppleEventDescriptor(string: text)
+                }
+            }
         }
     }
 

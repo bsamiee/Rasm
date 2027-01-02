@@ -269,11 +269,11 @@ extension Warp {
             let texel = sampleRadius * frame.pixelSpan
             let amount = axes * Float(frame.points(strength))
             let rise = amount * Float(texel) / (side * side)
-            let farthest = (simd_abs(amount) + 2 * Float(texel)) / side
+            let farthest = (simd.abs(amount) + 2 * Float(texel)) / side
             return switch source {
             case .places(let plane, let isUpward): [WarpMap(plane, reading: .places, gain: isUpward ? imaging_warp_gain_exchanged : .identity, in: frame)]
             case _ where amount == .zero: []
-            case _ where !(simd_abs(amount).max() < .infinity): [.refused(.refused(.init(.unfit, at: "strength", stating: "A displacement moves a picture by a finite length")), in: frame)]
+            case _ where !(simd.abs(amount).max() < .infinity): [.refused(.refused(.init(.unfit, at: "strength", stating: "A displacement moves a picture by a finite length")), in: frame)]
             case _ where !(texel.isNormal && texel > 0):
                 [.refused(.refused(.init(.unfit, at: "sampleRadius", value: Double(sampleRadius), stating: "The radius a displacement samples is above 0")), in: frame)]
             case .light, .field: [WarpMap(plane(at: texel), reading: .slopes, gain: .moving(by: rise), farthest: farthest, in: frame)]
@@ -336,7 +336,7 @@ extension Warp {
             let extent = frame.bounds.size.extent
             let rate = -Float(seconds) / (field.span * extent.min())
             let placed = field.laid(rows, over: extent) { way, trust in trust * rate * way }
-            let farthest = placed.texels.reduce(SIMD2<Float>.zero) { held, way in simd_max(held, simd_abs(way.lowHalf)) }
+            let farthest = placed.texels.reduce(SIMD2<Float>.zero) { held, way in pointwiseMax(held, simd.abs(way.lowHalf)) }
             return WarpMap(.grid(placed.texels, columns: placed.width), reading: .offsets, farthest: farthest, in: frame)
         }
     }

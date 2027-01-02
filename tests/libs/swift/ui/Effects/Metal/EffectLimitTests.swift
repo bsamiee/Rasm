@@ -25,6 +25,16 @@ internal import Testing
         try output.expect(matches: expected, within: 0.002)
     }
 
+    @Test func aFractionalMaskPreservesExtendedLinearChannelsAboveWhite() async throws {
+        let device = try GPU.current.device
+        let source = try device.texture(.rgba32, 3, 1) { _, _ in SIMD4<Float>(4, 2, 1, 1) }
+        let mask = try device.texture(.rgba32, 3, 1) { x, _ in SIMD4<Float>(Float(x) / 2, 0, 0, 1) }
+        let effect = Grade([.exposure(stops: -1)]).limited(to: .picture(.texture(mask), lane: .x), space: .sceneLinear())
+        let output = try await effect.drawn(over: source, as: .rgba32, context: EffectContext(destination: .extendedLinearSRGB))
+        let expected = Raster(width: 3, height: 1, values: [SIMD4<Float>(4, 2, 1, 1), SIMD4(3, 1.5, 0.75, 1), SIMD4(2, 1, 0.5, 1)])
+        try output.expect(matches: expected, within: 0.002)
+    }
+
     @Test func aMultipliedLayerDarkensByTheShareOfItsMaskInLinearLight() async throws {
         let device = try GPU.current.device
         let source = try device.texture(.rgba32, 3, 1) { _, _ in SIMD4<Float>(0.5, 0.5, 0.5, 1) }

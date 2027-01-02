@@ -5,6 +5,7 @@ internal import CoreHID
 internal import CustomDump
 internal import Darwin
 internal import Encoding
+internal import Files
 internal import Foundation
 internal import Keyboard
 internal import Pointer
@@ -93,7 +94,7 @@ extension HotkeyRegistrar {
 
     @discardableResult fileprivate func configure(bindings: BindingStore<KeyChord>) throws(WindowControlError) -> [BindingLink<SystemShortcut>] {
         var input = WindowSettings.Input()
-        (input.hyperKey, input.reservedShortcutCacheTTL) = (nil, .zero)
+        (input.userKeyMapping, input.reservedShortcutCacheTTL) = (nil, .zero)
         return try configure(bindings: bindings, input: input, layouts: []).bindings
     }
 
@@ -109,7 +110,8 @@ private func link(_ key: Key, _ command: WindowCommand = .tile(.flatten), id: UU
 @MainActor @Suite(.temporaryFolder, .timeLimit(.minutes(1))) struct HotkeyRegistrarTests {
     enum Write { case accepted, refused, unread }
 
-    private nonisolated static let (capsLock, escape, f19) = (HyperKeyPolicy.default.source, HIDUsage.keyboardOrKeypad(.keyboardEscape), HIDUsage.keyboardOrKeypad(.keyboardF19))
+    private nonisolated static let (capsLock, escape, f19) = (HIDUsage.keyboardOrKeypad(.keyboardCapsLock), HIDUsage.keyboardOrKeypad(.keyboardEscape), HIDUsage.keyboardOrKeypad(.keyboardF19))
+    private nonisolated static let remapping = UserKeyMappings.Policy(source: capsLock, destination: .keyboardOrKeypad(.keyboardF18))
 
     private let double = HotKeyDouble()
     private let journal: FilePath
@@ -117,6 +119,23 @@ private func link(_ key: Key, _ command: WindowCommand = .tile(.flatten), id: UU
     init() throws { journal = try TemporaryFolder.current.path.appending("overrides.json") }
 
     // --- [BINDINGS]
+
+    @Test func aCommittedJournalKeepsTheOtherWritersChangeAfterAFailedFlush() throws(any Error) {
+        let boot = UUID()
+        let path = journal
+        let owner = SystemOverrideJournal(at: path, boot: boot, recovery: nil) { file, value throws(FileError) in
+            try file.write(value)
+            throw .replacementCommitted(path, .ioError)
+        }
+        let keys = [SystemShortcut.Reservation(id: 27, wasEnabled: true)]
+        try owner.record(\.symbolicHotKeys, as: keys, isIntent: true)
+        let other = SystemOverrideJournal(at: path, boot: boot, recovery: nil)
+        expectNoDifference(try other.pending().symbolicHotKeys, keys)
+        let mappings = [UserKeyMappings.Claim(source: 1, stage: .submitted(2), previous: [3])]
+        try other.record(\.keyMappings, as: mappings)
+        try other.record(\.symbolicHotKeys, as: [])
+        expectNoDifference(try owner.pending(), SystemOverrides(boot: boot, keyMappings: mappings))
+    }
 
     @Test(
         arguments: [
@@ -197,7 +216,7 @@ private func link(_ key: Key, _ command: WindowCommand = .tile(.flatten), id: UU
         let clock = HeldClock()
         let registrar = double.registrar(clock: clock)
         var input = WindowSettings.Input()
-        (input.hyperKey, input.reservedShortcutCacheTTL) = (nil, .milliseconds(ttl))
+        (input.userKeyMapping, input.reservedShortcutCacheTTL) = (nil, .milliseconds(ttl))
         let links = ([123, 124, 126] as [CGKeyCode]).map { code in link(.code(code)) }
         let reads = try [0, 99, 1].enumerated().map { index, delta in
             clock.advance(by: .milliseconds(delta))
@@ -216,12 +235,12 @@ private func link(_ key: Key, _ command: WindowCommand = .tile(.flatten), id: UU
         let interrupt: () -> Void = cancelled ? { Task.cancelCurrent() } : { current.withLock { $0 = false } }
         double.beforeSubmission = submitted ? {} : interrupt
         double.afterSubmission = submitted ? interrupt : {}
-        let outcome = await Task { @MainActor in WindowControlError.failure { () throws(WindowControlError) in try owner.remap(.default, whileCurrent: { current.withLock(\.self) }) } }.value
+        let outcome = await Task { @MainActor in WindowControlError.failure { () throws(WindowControlError) in try owner.remap(Self.remapping, whileCurrent: { current.withLock(\.self) }) } }.value
         double.beforeSubmission = {}
         double.afterSubmission = {}
         expectNoDifference(outcome, cancelled ? .cancelled : .keyLayout(.mappingUnavailable))
         expectNoDifference(double.submissions, submitted ? 1 : 0)
-        expectNoDifference(double.mapped, submitted ? [Self.capsLock: [HyperKeyPolicy.default.destination]] : [:])
+        expectNoDifference(double.mapped, submitted ? [Self.capsLock: [Self.remapping.destination]] : [:])
         let recovered = double.registrar(journal: journal)
         expectNoDifference(recovered.unregisterAll(), nil)
         expectNoDifference(double.submissions, submitted ? 2 : 0)
@@ -231,8 +250,8 @@ private func link(_ key: Key, _ command: WindowCommand = .tile(.flatten), id: UU
     @Test func unregisteringGivesTheKeyItsFormerMeaningAlone() throws {
         double.mapped = [Self.capsLock: [Self.f19], Self.f19: [Self.capsLock]]
         let registrar = double.registrar()
-        try registrar.remap(.default)
-        expectNoDifference(double.mapped, [Self.capsLock: [HyperKeyPolicy.default.destination], Self.f19: [Self.capsLock]])
+        try registrar.remap(Self.remapping)
+        expectNoDifference(double.mapped, [Self.capsLock: [Self.remapping.destination], Self.f19: [Self.capsLock]])
         registrar.unregisterAll()
         expectNoDifference(double.mapped, [Self.capsLock: [Self.f19], Self.f19: [Self.capsLock]])
     }
@@ -240,31 +259,31 @@ private func link(_ key: Key, _ command: WindowCommand = .tile(.flatten), id: UU
     @Test func aMappingLostWithItsKeyboardReturnsWithTheNextOne() throws {
         double.mapped = nil
         let registrar = double.registrar()
-        try registrar.remap(.default)
+        try registrar.remap(Self.remapping)
         try registrar.setKeyboardServicePresent(false)
         double.mapped = nil
         try registrar.setKeyboardServicePresent(true)
-        try registrar.remap(.default)
-        expectNoDifference(double.mapped, [Self.capsLock: [HyperKeyPolicy.default.destination]])
+        try registrar.remap(Self.remapping)
+        expectNoDifference(double.mapped, [Self.capsLock: [Self.remapping.destination]])
         double.mapped = nil
-        #expect(throws: WindowControlError.keyLayout(.mappingUnavailable)) { try registrar.remap(.default) }
+        #expect(throws: WindowControlError.keyLayout(.mappingUnavailable)) { try registrar.remap(Self.remapping) }
     }
 
     @Test func aMappingThePersonDeletedStaysDeletedUntilThePolicyChanges() throws {
         let registrar = double.registrar()
-        try registrar.remap(.default)
+        try registrar.remap(Self.remapping)
         double.mapped = [:]
         try registrar.setKeyboardServicePresent(true)
-        try registrar.remap(.default)
+        try registrar.remap(Self.remapping)
         expectNoDifference(double.mapped, [:])
         try registrar.remap(nil)
-        try registrar.remap(.default)
-        expectNoDifference(double.mapped, [Self.capsLock: [HyperKeyPolicy.default.destination]])
+        try registrar.remap(Self.remapping)
+        expectNoDifference(double.mapped, [Self.capsLock: [Self.remapping.destination]])
     }
 
-    @Test(arguments: [HyperKeyPolicy.default, nil]) func aStartAfterACrashGivesTheKeyItsFormerMeaning(next: HyperKeyPolicy?) throws {
+    @Test(arguments: [Self.remapping, nil]) func aStartAfterACrashGivesTheKeyItsFormerMeaning(next: UserKeyMappings.Policy?) throws {
         let crashed = double.registrar(journal: journal)
-        try crashed.remap(.default)
+        try crashed.remap(Self.remapping)
         let relaunched = double.registrar(journal: journal)
         try relaunched.remap(next)
         relaunched.unregisterAll()
@@ -273,16 +292,14 @@ private func link(_ key: Key, _ command: WindowCommand = .tile(.flatten), id: UU
     }
 
     @Test(
-        arguments: [
-            (.refused, .mappingRefused, HyperKeyPolicy.default.destination),
-            (.unread, .mappingReadback(previous: [Self.capsLock: [HyperKeyPolicy.default.destination]], cause: .mappingUnavailable), Self.f19)
-        ] as [(Write, KeyboardError, HIDUsage)]) func aStartAfterAFailedChangeGivesTheKeyBackFromWhateverItWasLeftAs(write: Write, refusal: KeyboardError, standing: HIDUsage) throws
+        arguments: [(.refused, .mappingRefused, Self.remapping.destination), (.unread, .mappingReadback(previous: [Self.capsLock: [Self.remapping.destination]], cause: .mappingUnavailable), Self.f19)]
+            as [(Write, KeyboardError, HIDUsage)]) func aStartAfterAFailedChangeGivesTheKeyBackFromWhateverItWasLeftAs(write: Write, refusal: KeyboardError, standing: HIDUsage) throws
     {
         double.mapped = [Self.capsLock: [Self.escape]]
         let crashed = double.registrar(journal: journal)
-        try crashed.remap(.default)
+        try crashed.remap(Self.remapping)
         double.write = write
-        #expect(throws: WindowControlError.keyLayout(refusal)) { try crashed.remap(HyperKeyPolicy(source: Self.capsLock, destination: Self.f19)) }
+        #expect(throws: WindowControlError.keyLayout(refusal)) { try crashed.remap(UserKeyMappings.Policy(source: Self.capsLock, destination: Self.f19)) }
         expectNoDifference(double.mapped, [Self.capsLock: [standing]])
         double.write = .accepted
         double.registrar(journal: journal).unregisterAll()
@@ -292,7 +309,7 @@ private func link(_ key: Key, _ command: WindowCommand = .tile(.flatten), id: UU
 
     @Test func aStartAfterACrashLeavesAKeyThePersonRemappedSince() throws {
         let crashed = double.registrar(journal: journal)
-        try crashed.remap(.default)
+        try crashed.remap(Self.remapping)
         double.mapped = [Self.capsLock: [Self.f19]]
         double.registrar(journal: journal).unregisterAll()
         expectNoDifference(double.mapped, [Self.capsLock: [Self.f19]])
@@ -362,7 +379,7 @@ private func link(_ key: Key, _ command: WindowCommand = .tile(.flatten), id: UU
                 let scope = ProcessInstance.Scope.children(of: try .current())
                 let children = try Set(ProcessInstance.all(in: scope))
                 let registrar = HotKeyDouble().registrar(journal: FilePath(journal), recovery: ("/usr/bin/touch", [path]))
-                try registrar.remap(.default)
+                try registrar.remap(HotkeyRegistrarTests.remapping)
                 let spawned = try Set(ProcessInstance.all(in: scope)).subtracting(children)
                 let watchdog = try #require(spawned.count == 1 ? spawned.first : nil)
                 try #require((gaveBack ? registrar : nil)?.unregisterAll() == nil)

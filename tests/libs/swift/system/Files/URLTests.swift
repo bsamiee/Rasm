@@ -1,4 +1,5 @@
 internal import CasePathsCore
+internal import Concurrency
 internal import CustomDump
 internal import Encoding
 internal import Foundation
@@ -19,6 +20,17 @@ private func names(in folder: URL) throws -> [String] { try FileManager.default.
     private var link: URL { folder.appending(component: "link") }
 
     init() throws { folder = try TemporaryFolder.current.url }
+
+    @Test(arguments: [nil, 1] as [Int?]) func aDirectoryIsNeverReadAsFileContents(limit: Int?) {
+        let failure = #expect(throws: FileError.self) { try folder.contents(maximumBytes: limit) }
+        expectNoDifference(failure?[case: \.system]?.0, .isDirectory)
+    }
+
+    @Test(arguments: [[], ["first", "other"]]) func implicitGroupSelectionRequiresExactlyOneGroup(groups: [String]) throws {
+        let failure = #expect(throws: FileError.self) { try URL.applicationGroupIdentifier(in: groups) }
+        #expect(failure?.is(\.applicationGroupUnavailable) == true)
+        expectNoDifference(try URL.applicationGroupIdentifier(in: ["shared"]), "shared")
+    }
 
     // --- [REPLACEMENT]
 
@@ -98,12 +110,13 @@ private func names(in folder: URL) throws -> [String] { try FileManager.default.
         try file.writeAtomically(Data("old".utf8))
         var stage: FilePath?
         let failure = #expect(throws: FileError.self) {
-            try file.writeAtomically(
+            try file.replaceContents(
                 Data("new".utf8), durability: .persistedWithDirectory,
                 synchronize: { descriptor, flush throws(Errno) in
                     stage = try flush == .barrier ? descriptor.path() : stage
                     try Errno.require(flush != failing, .ioError)
-                })
+                }
+            ).warning?.raise()
         }
         let (temporary, path) = try (#require(stage), file.localPath)
         #expect(temporary != path)
@@ -122,7 +135,7 @@ private func names(in folder: URL) throws -> [String] { try FileManager.default.
         try Data("old".utf8).write(to: target.url)
         try Data("foreign".utf8).write(to: foreign.url)
         let failure = #expect(throws: FileError.self) {
-            try target.url.writeAtomically(Data("new".utf8), synchronize: { stage, _ throws(Errno) in try foreign.rename(to: isStage ? stage.path() : target, options: .swap) })
+            try target.url.replaceContents(Data("new".utf8), synchronize: { stage, _ throws(Errno) in try foreign.rename(to: isStage ? stage.path() : target, options: .swap) }).warning?.raise()
         }
         expectNoDifference(failure?[case: \.system]?.0, .resourceBusy)
         expectNoDifference(failure?[case: \.system]?.at, try target.url.canonical().localPath)
@@ -140,12 +153,13 @@ private func names(in folder: URL) throws -> [String] { try FileManager.default.
         try earlier.map { text in Data(text.utf8) }?.write(to: target.url)
         try FileManager.default.createSymbolicLink(atPath: link.string, withDestinationPath: "other")
         let failure = FileError.failure { () throws(FileError) in
-            try target.url.writeAtomically(
-                Data("new".utf8), synchronize: { _, _ in },
+            try target.url.replaceContents(
+                Data("new".utf8),
                 rename: { stage, name, directory, options throws(Errno) in
                     try link.rename(to: target)
                     try stage.rename(to: name, relativeTo: directory, options: options)
-                })
+                }
+            ).warning?.raise()
         }
         expectNoDifference(failure?[case: \.system]?.0, refusal)
         expectNoDifference(try [other, target].map { path in try String(contentsOf: path.url, encoding: .utf8) }, ["other", record])
@@ -178,7 +192,7 @@ private func names(in folder: URL) throws -> [String] { try FileManager.default.
                 return try outcome.get()
             }
         }
-        expectNoDifference(failure?.errors.map { error in error.is(\.cancelled) }, cancelled)
+        expectNoDifference(failure?.errors.map(\.isCancellation), cancelled)
     }
 
     // --- [ENTRIES]

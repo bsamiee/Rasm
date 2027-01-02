@@ -150,7 +150,11 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
     }
 
     private func admits(_ contact: Contact) -> Bool { host?.reservedModifiers.isDisjoint(with: contact.modifiers) != false }
-    private func resize(to size: CGSize) { onResize?(size, displayScale) ?? $viewport.commit(viewport.resized(to: size, backingScale: displayScale, within: extent)) }
+
+    private func resize(to size: CGSize) {
+        let apply: (CGSize, CGFloat) -> Void = onResize ?? { size, scale in $viewport.commit(viewport.resized(to: size, backingScale: scale, within: extent)) }
+        apply(size, displayScale)
+    }
 
     @discardableResult private func take(_ next: CanvasNavigator?, reporting report: (() -> Void)? = nil) -> Bool {
         switch next {

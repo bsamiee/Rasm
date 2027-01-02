@@ -1,4 +1,5 @@
 internal import Algorithms
+internal import CasePathsCore
 internal import Color
 internal import CoreGraphics
 internal import Desktop
@@ -41,22 +42,22 @@ struct ZoneLayoutEditorView: View {
                         Text(edit.traits.title).tag(kind).disabled(kind == .grid && gridReset != nil)
                     }
                 }.pickerStyle(.segmented)
-                switch model.mode {
-                case .grid: EmptyView()
-                case .canvas:
-                    actions([ZoneEdit.add((metrics.addedZone.isFiniteNonEmpty ? metrics.addedZone : ZoneEditorMetrics().addedZone).denormalized(in: reference)), gridReset].compactMap(\.self))
-                    Menu(LocalizedStringResource("Select Zone", bundle: .module)) {
-                        ForEach(zones.map(\.index), id: \.self) { zone in Button(LocalizedStringResource("Zone \(zone + 1)", bundle: .module)) { model.selection = [zone] } }
-                    }.disabled(zones.isEmpty)
+                model.mode.canvas.map { _ in
+                    Group {
+                        actions([ZoneEdit.add((metrics.addedZone.isFiniteNonEmpty ? metrics.addedZone : ZoneEditorMetrics().addedZone).denormalized(in: reference)), gridReset].compactMap(\.self))
+                        Menu(LocalizedStringResource("Select Zone", bundle: .module)) {
+                            ForEach(zones.map(\.index), id: \.self) { zone in Button(LocalizedStringResource("Zone \(zone + 1)", bundle: .module)) { model.selection = [zone] } }
+                        }.disabled(zones.isEmpty)
+                    }
                 }
                 Menu(LocalizedStringResource("Zone Actions", bundle: .module)) {
                     actions(merge)
                     ForEach(selected, id: \.self) { zone in Section(LocalizedStringResource("Zone \(zone + 1)", bundle: .module)) { actions(model.actions(for: zone, along: axis)) } }
                 }.disabled(merge.isEmpty && selected.isEmpty)
             }
-            HUDCanvasLayout(referenceSize: reference.size, minimumTileEdge: edge) {
+            ProportionalFrameLayout(referenceSize: reference.size, minimumSize: CGSize(width: edge, height: edge)) {
                 ForEach(zones, id: \.index) { zone, frame in
-                    zoneTile(zone, size: frame.size, merging: merge).environment(\.layoutDirection, layoutDirection).layoutValue(key: HUDTileFrame.self, value: frame.normalized(in: reference))
+                    zoneTile(zone, size: frame.size, merging: merge).environment(\.layoutDirection, layoutDirection).proportionalFrame(frame.normalized(in: reference))
                 }
             }.clipShape(outline).background(theme.colors.panel, in: outline).hairlineBorder(theme.colors.border, in: outline).overlay {
                 GeometryReader { proxy in geometryControls(size: proxy.size, edge: edge, selected: selected) }
@@ -65,21 +66,23 @@ struct ZoneLayoutEditorView: View {
                 GridRow {
                     let title = LocalizedStringResource("Show Spacing", bundle: .module)
                     Toggle(title, isOn: editing($model.showSpacing, named: title))
-                    slider(LocalizedStringResource("Spacing", bundle: .module), value: $model.spacing, scale: metrics.spacing)
+                    slider(LocalizedStringResource("Column Spacing", bundle: .module), value: $model.spacing.width.real, scale: metrics.spacing)
+                    slider(LocalizedStringResource("Row Spacing", bundle: .module), value: $model.spacing.height.real, scale: metrics.spacing)
                 }
                 GridRow {
                     let title = LocalizedStringResource("Overlap", bundle: .module)
                     Picker(title, selection: editing($model.overlappingAlgorithm, named: title)) {
                         ForEach(OverlappingZonesAlgorithm.allCases, id: \.self) { algorithm in Text(algorithm.title).tag(algorithm) }
                     }
-                    slider(LocalizedStringResource("Sensitivity", bundle: .module), value: $model.sensitivityRadius, scale: metrics.sensitivity)
+                    slider(LocalizedStringResource("Horizontal Reach", bundle: .module), value: $model.sensitivityRadius.width.real, scale: metrics.sensitivity)
+                    slider(LocalizedStringResource("Vertical Reach", bundle: .module), value: $model.sensitivityRadius.height.real, scale: metrics.sensitivity)
                 }
                 GridRow {
                     let title = LocalizedStringResource("Hotkey", bundle: .module)
                     let label = { (digit: Int?) in digit.map { value in Text(verbatim: String(value)) } ?? Text("None", bundle: .module) }
                     Text(title)
                     Menu {
-                        ForEach([Int?.none] + ZoneLayout.quickHotkeys.map(Int?.some), id: \.self) { digit in
+                        ForEach([Int?.none] + (0...9).map(Int?.some), id: \.self) { digit in
                             Button {
                                 editing($model.hotkey, named: title).wrappedValue = .chosen(digit)
                             } label: {
@@ -91,9 +94,9 @@ struct ZoneLayoutEditorView: View {
                     }.accessibilityLabel(Text(title)).accessibilityValue(label(model.quickHotkey))
                 }
             }
-        }.padding(theme.spacing.contentPadding).onModifierKeysChanged(mask: .shift) { _, keys in axis = keys.contains(.shift) ? .vertical : .horizontal }.onDisappear {
-            undoManager?.removeAllActions(withTarget: undoTarget)
-        }
+        }.padding(theme.spacing.contentPadding).onModifierKeysChanged(mask: metrics.rowSplitModifiers) { _, keys in
+            axis = !metrics.rowSplitModifiers.isEmpty && keys.isSuperset(of: metrics.rowSplitModifiers) ? .vertical : .horizontal
+        }.onDisappear { undoManager?.removeAllActions(withTarget: undoTarget) }
     }
 
     private func geometryControls(size: CGSize, edge: CGFloat, selected: [Int]) -> some View {
@@ -108,10 +111,8 @@ struct ZoneLayoutEditorView: View {
             case (.grid(let grid), _):
                 ForEach(LayoutAxis.allCases, id: \.self) { axis in
                     ForEach(grid.dividers(along: axis), id: \.index) { divider in
-                        let (unit, title): (CGPoint, Text) =
-                            axis == .horizontal
-                            ? (CGPoint(x: divider.position, y: divider.crossPosition), Text("Column divider \(divider.index + 1)", bundle: .module))
-                            : (CGPoint(x: divider.crossPosition, y: divider.position), Text("Row divider \(divider.index + 1)", bundle: .module))
+                        let unit = axis.point(divider.position, cross: divider.crossPosition)
+                        let title = axis == .horizontal ? Text("Column divider \(divider.index + 1)", bundle: .module) : Text("Row divider \(divider.index + 1)", bundle: .module)
                         handle(.divider(axis), title: title, value: Text(divider.position, format: .percent.precision(.fractionLength(1)))) { translation in
                             let delta = translation[keyPath: axis.length] / reference.size[keyPath: axis.length]
                             return .moveDivider(divider.index, along: axis, to: divider.position + delta)
@@ -124,18 +125,23 @@ struct ZoneLayoutEditorView: View {
                     .move, title: Text("Move zone \(zone + 1)", bundle: .module),
                     value: Text("\(frame.minX, format: .number.precision(.fractionLength(0))) from left, \(frame.minY, format: .number.precision(.fractionLength(0))) from top", bundle: .module)
                 ) { translation in .reshape(zone, to: frame.offsetBy(dx: translation.width, dy: translation.height)) }.position(x: frame.midX * scale.width, y: frame.midY * scale.height)
-                handle(
-                    .resize, title: Text("Resize zone \(zone + 1)", bundle: .module),
-                    value: Text("\(frame.width, format: .number.precision(.fractionLength(0))) wide, \(frame.height, format: .number.precision(.fractionLength(0))) high", bundle: .module)
-                ) { translation in
-                    let width = min(max(minimumSize.width, frame.width + translation.width), reference.maxX - frame.minX)
-                    let height = min(max(minimumSize.height, frame.height + translation.height), reference.maxY - frame.minY)
-                    return .reshape(zone, to: CGRect(origin: frame.origin, size: CGSize(width: width, height: height)))
-                }.position(x: frame.maxX * scale.width, y: frame.maxY * scale.height)
+                ForEach(Self.resizedEdges, id: \.self) { edges in
+                    let sides = edges.map { edge in String(localized: edge.edgeTitle) }.formatted(.list(type: .and, width: .narrow))
+                    handle(
+                        .resize(edges), title: Text("Resize zone \(zone + 1) at \(sides)", bundle: .module),
+                        value: Text("\(frame.width, format: .number.precision(.fractionLength(0))) wide, \(frame.height, format: .number.precision(.fractionLength(0))) high", bundle: .module)
+                    ) { translation in
+                        let action = WindowAction.resize(edges: Set(edges), delta: CGVector(dx: translation.width, dy: translation.height))
+                        return .reshape(zone, to: WindowPlacement(action, in: reference, current: frame, minimumSize: minimumSize)?.frame ?? frame)
+                    }.position(
+                        edges.reduce(CGPoint(x: frame.midX, y: frame.midY)) { point, edge in point.moved(to: edge, of: frame) }.applying(CGAffineTransform(scaleX: scale.width, y: scale.height)))
+                }
             case (.canvas, _), (nil, _): EmptyView()
             }
         }
     }
+
+    private static let resizedEdges = [[Direction.up], [.down], [.left], [.right], [.up, .left], [.up, .right], [.down, .left], [.down, .right]]
 
     private func zoneTile(_ zone: Int, size: CGSize, merging merge: [ZoneEdit]) -> some View {
         let toggle = ZoneEdit.toggle(zone)
@@ -159,10 +165,10 @@ struct ZoneLayoutEditorView: View {
             title.font(theme.typography.caption.monospacedDigit()).lineLimit(1)
         }
         let sensitivity = GeometryReader { proxy in
-            let extent = min(proxy.size.width, proxy.size.height)
-            let scale = min(proxy.size.width / max(size.width, 1), proxy.size.height / max(size.height, 1))
-            let reach = min(max(model.sensitivityRadius, 0) * scale, extent / 2)
-            tile.stroke(halo, style: pattern).padding(pixelLength / 2 - reach)
+            let scale = CGSize(width: proxy.size.width / max(size.width, 1), height: proxy.size.height / max(size.height, 1))
+            let horizontal = min(max(model.sensitivityRadius.width, 0) * scale.width, proxy.size.width / 2)
+            let vertical = min(max(model.sensitivityRadius.height, 0) * scale.height, proxy.size.height / 2)
+            tile.stroke(halo, style: pattern).padding(.horizontal, pixelLength / 2 - horizontal).padding(.vertical, pixelLength / 2 - vertical)
         }.allowsHitTesting(false)
         let label = text.frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity).clipped().background(fill, in: tile).hairlineBorder(border, in: tile, widthMultiplier: borderWidth)
             .background { sensitivity }
@@ -175,7 +181,7 @@ struct ZoneLayoutEditorView: View {
                 switch (press.key, press.phase) {
                 case (.space, .down), (.return, .down): toggle
                 case (.delete, .down), (.deleteForward, .down), (.backspace, .down): model.removal(of: zone)
-                default: Direction.allCases.first { direction in direction.editor.key == press.key }.flatMap { direction in model.moving(zone, toward: direction, by: distance) }
+                case (_, _): Direction.allCases.first { direction in direction.editor.key == press.key }.flatMap { direction in model.moving(zone, toward: direction, by: distance) }
                 }
             return press.modifiers.isDisjoint(with: [.command, .control, .option]) && apply(edit)
         }
@@ -193,7 +199,7 @@ struct ZoneLayoutEditorView: View {
     // --- [EDITING]
 
     private func slider(_ title: LocalizedStringResource, value: Binding<Double>, scale: NumericScale) -> some View {
-        ValueSlider(title, value: value, scale: scale, unit: Text("pt", bundle: .module)).undoable(title, on: undoTarget)
+        ValueSlider(title, selection: .value(value), scale: scale, unit: Text("pt", bundle: .module)).undoable(title, on: undoTarget)
     }
 
     private func editing<Value: Equatable & Sendable>(_ source: Binding<Value>, named title: LocalizedStringResource) -> Binding<Value> {
@@ -202,8 +208,7 @@ struct ZoneLayoutEditorView: View {
             set: { next, transaction in
                 let previous = source.wrappedValue
                 source.transaction(transaction).commit(next)
-                let manager = previous == source.wrappedValue ? nil : undoManager
-                manager?.registerUndo(to: previous, in: source, named: title, on: undoTarget)
+                undoManager?.register(previous, over: source.wrappedValue, in: source, named: title, on: undoTarget)
             })
     }
 
@@ -211,10 +216,7 @@ struct ZoneLayoutEditorView: View {
         let origin = draft ?? model
         let next = edit.map(origin.applying) ?? origin
         $model.commit(next)
-        switch edit {
-        case let edit? where final && origin.layout != next.layout: undoManager?.registerUndo(to: origin, in: $model, named: edit.traits.title, on: undoTarget)
-        default: ()
-        }
+        undoManager?.register(origin, over: final && edit != nil && origin.layout != next.layout ? next : origin, in: $model, named: edit?.traits.title, on: undoTarget)
         return origin != next
     }
 }
@@ -223,14 +225,21 @@ private struct ZoneGeometryHandle: View {
     enum Kind {
         case divider(LayoutAxis)
         case move
-        case resize
+        case resize([Direction])
 
         func traits(isDragging: Bool) -> (symbol: String, cursor: PointerStyle, axisLock: Drag.AxisLock, directions: [Direction]) {
             switch self {
             case .divider(.horizontal): ("arrow.left.and.right", .columnResize, .horizontal, [.left, .right])
             case .divider(.vertical): ("arrow.up.and.down", .rowResize, .vertical, [.up, .down])
             case .move: ("arrow.up.and.down.and.arrow.left.and.right", isDragging ? .grabActive : .grabIdle, .free, Direction.allCases)
-            case .resize: ("arrow.up.left.and.arrow.down.right", .frameResize(position: .bottomTrailing), .free, Direction.allCases)
+            case .resize([.up]): ("arrow.up", .frameResize(position: .top), .vertical, [.up, .down])
+            case .resize([.down]): ("arrow.down", .frameResize(position: .bottom), .vertical, [.up, .down])
+            case .resize([.left]): ("arrow.left", .frameResize(position: .leading), .horizontal, [.left, .right])
+            case .resize([.right]): ("arrow.right", .frameResize(position: .trailing), .horizontal, [.left, .right])
+            case .resize([.up, .left]): ("arrow.up.left", .frameResize(position: .topLeading), .free, Direction.allCases)
+            case .resize([.up, .right]): ("arrow.up.right", .frameResize(position: .topTrailing), .free, Direction.allCases)
+            case .resize([.down, .left]): ("arrow.down.left", .frameResize(position: .bottomLeading), .free, Direction.allCases)
+            case .resize: ("arrow.down.right", .frameResize(position: .bottomTrailing), .free, Direction.allCases)
             }
         }
     }
@@ -285,13 +294,33 @@ private struct ZoneGeometryHandle: View {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension CGPoint {
+    fileprivate func moved(to edge: Direction, of frame: CGRect) -> CGPoint {
+        switch edge {
+        case .left: CGPoint(x: frame.minX, y: y)
+        case .right: CGPoint(x: frame.maxX, y: y)
+        case .up: CGPoint(x: x, y: frame.minY)
+        case .down: CGPoint(x: x, y: frame.maxY)
+        }
+    }
+}
+
+extension UndoManager {
+    @MainActor fileprivate func register<Value: Equatable & Sendable>(_ previous: Value, over next: Value, in source: Binding<Value>, named title: LocalizedStringResource?, on target: NSObject) {
+        switch title {
+        case let title? where previous != next: registerUndo(to: previous, in: source, named: title, on: target)
+        case .some, nil: return
+        }
+    }
+}
+
 extension ZoneEditorMetrics { fileprivate func nudge(accelerated: Bool) -> CGFloat { (accelerated ? acceleratedNudgeDistance : nudgeDistance).clamped(fallback: 0) } }
 
 extension ZoneEdit {
     fileprivate var traits: (title: LocalizedStringResource, role: ButtonRole?) {
         switch self {
-        case .split(_, along: .horizontal): (LocalizedStringResource("Split into Columns", bundle: .module), nil)
-        case .split(_, along: .vertical): (LocalizedStringResource("Split into Rows", bundle: .module), nil)
+        case .split(_, along: .horizontal, _): (LocalizedStringResource("Split into Columns", bundle: .module), nil)
+        case .split(_, along: .vertical, _): (LocalizedStringResource("Split into Rows", bundle: .module), nil)
         case .merge: (LocalizedStringResource("Merge Selected", bundle: .module), nil)
         case .moveDivider: (LocalizedStringResource("Move Divider", bundle: .module), nil)
         case .add: (LocalizedStringResource("Add Zone", bundle: .module), nil)

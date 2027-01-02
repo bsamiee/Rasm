@@ -50,10 +50,15 @@ final class BluetoothLinks: Sendable {
 
         @objc func linkChanged(_ token: IOBluetoothUserNotification, device: IOBluetoothDevice) {
             let id = ObjectIdentifier(token)
-            switch coverage.withLock({ $0.registrations[id] }) {
-            case let registration? where registration.identity == nil || registration.identity == ObjectIdentifier(device): invalidate(registration.address ?? device.addressString, from: id)
-            default: break
+            let identity = ObjectIdentifier(device)
+            let signals = coverage.withLock { held -> [Broadcast<Void>] in
+                switch held.registrations[id] {
+                case let registration? where registration.identity == nil || registration.identity == identity:
+                    return held.invalidate(registration.address ?? device.addressString, retiring: registration.address != nil) + [changes]
+                case .some, nil: return []
+                }
             }
+            signals.forEach { $0.yield(()) }
         }
 
         func invalidate(_ address: String? = nil, from token: ObjectIdentifier? = nil) {
@@ -149,10 +154,11 @@ final class BluetoothLinks: Sendable {
 
         var audioDeviceID: @Sendable (AnyObject, AudioDevice.Route) -> UInt32? = { selected, route in
             (selected as? IOBluetoothDevice).flatMap { device in
-                var id = AudioObjectID(kAudioObjectUnknown)
-                let live = device.isPaired() && device.isConnected()
-                let available = unsafe live ? (route == .input ? device.getInputAudioDeviceID(&id) : device.getOutputAudioDeviceID(&id)) : false
-                return available && id != kAudioObjectUnknown && bluetoothDevice(forAudioDeviceID: id) === device ? id : nil
+                let endpoint = device.isPaired() && device.isConnected() ? (route == .input ? device.inputAudioDeviceID : device.outputAudioDeviceID) : nil
+                return endpoint.flatMap { number in
+                    let id = number.uint32Value
+                    return id != kAudioObjectUnknown && IOBluetoothDevice.forAudioDeviceID(id) === device ? id : nil
+                }
             }
         }
 
@@ -401,7 +407,7 @@ final class BluetoothLinks: Sendable {
         let matches = devices.filter { $0.objectID == objectID }
         let candidate = matches.count == 1 ? matches.first : nil
         return try candidate.flatMap { endpoint throws(HostError) in
-            let direct = endpoint.transportType == kAudioDeviceTransportTypeBluetooth && endpoint.classID != kAudioAggregateDeviceClassID && !endpoint.uid.isEmpty
+            let direct = Accessory.Transport(audio: endpoint.transportType).isBluetooth && endpoint.classID != kAudioAggregateDeviceClassID && !endpoint.uid.isEmpty
             let unique = !devices.contains { $0.uid == endpoint.uid && $0.objectID != objectID }
             let usable = try direct && unique ? endpoint.isUsable(in: route.direction).get() : false
             return usable ? endpoint : nil
@@ -453,16 +459,16 @@ final class BluetoothLinks: Sendable {
             try HostError.checkCancellation()
             switch try satisfied(current) {
             case let value?: return value
-            case nil: break
-            }
-            busy.withLock { $0[identity] = (current, Deferred()) }
-            defer {
-                busy.withLock { $0.removeValue(forKey: identity) }?.released.resolve()
-                observer.changes.yield(())
-            }
-            switch try operation(identity) {
-            case let value?: return value
-            case nil: wakes.yield(())
+            case nil:
+                busy.withLock { $0[identity] = (current, Deferred()) }
+                defer {
+                    busy.withLock { $0.removeValue(forKey: identity) }?.released.resolve()
+                    observer.changes.yield(())
+                }
+                switch try operation(identity) {
+                case let value?: return value
+                case nil: wakes.yield(())
+                }
             }
         }
         throw .cancelled
@@ -475,7 +481,7 @@ final class BluetoothLinks: Sendable {
         case submitted(IOReturn)
     }
 
-    private static let slot = Duration.microseconds(625)
+    private static let slot = Duration.seconds(BluetoothGetSecondsFromSlots(1))
 
     static func pageTimeout(for remaining: Duration) -> BluetoothHCIPageTimeout {
         let budget = min(max(.zero, remaining), slot * Int(BluetoothHCIPageTimeout.max))
@@ -518,35 +524,35 @@ final class BluetoothLinks: Sendable {
         }
         switch try satisfied(initial) {
         case .some: return initial
-        case nil: break
-        }
-        let wakes = Broadcast<Void>()
-        let updates = wakes.stream(bufferingPolicy: .bufferingNewest(1))
-        defer { observer.withdraw(id) }
-        let connection: Connection = try await admitted(id, of: device, for: .link(connected), wakes: wakes, satisfied: satisfied) { identity throws(HostError) in
-            let status = try calls.link(id, identity, connected) { () throws(HostError) in
-                let remaining = clock.now.duration(to: deadline)
-                return try observer.admit(id, remaining: remaining) ? Self.pageTimeout(for: remaining) : nil
+        case nil:
+            let wakes = Broadcast<Void>()
+            let updates = wakes.stream(bufferingPolicy: .bufferingNewest(1))
+            defer { observer.withdraw(id) }
+            let connection: Connection = try await admitted(id, of: device, for: .link(connected), wakes: wakes, satisfied: satisfied) { identity throws(HostError) in
+                let status = try calls.link(id, identity, connected) { () throws(HostError) in
+                    let remaining = clock.now.duration(to: deadline)
+                    return try observer.admit(id, remaining: remaining) ? Self.pageTimeout(for: remaining) : nil
+                }
+                return try status.map { status throws(HostError) in
+                    record(status, nil)
+                    let answer = withTaskCancellationShield { Result { () throws(HostError) in try reading(id, matching: identity) } }
+                    record(status, answer)
+                    let concurrentOpen = connected && status == kIOBluetoothConnectionAlreadyExists && answer.success?.isConnected == true
+                    try HostError.require(status == kIOReturnSuccess || concurrentOpen, .mach(query, MachStatus(status)))
+                    let first = try answer.get()
+                    return first.isConnected == connected ? .confirmed(first) : .submitted(status)
+                }
             }
-            return try status.map { status throws(HostError) in
-                record(status, nil)
-                let answer = withTaskCancellationShield { Result { () throws(HostError) in try reading(id, matching: identity) } }
-                record(status, answer)
-                let concurrentOpen = connected && status == kIOBluetoothConnectionAlreadyExists && answer.success?.isConnected == true
-                try HostError.require(status == kIOReturnSuccess || concurrentOpen, .mach(query, MachStatus(status)))
-                let first = try answer.get()
-                return first.isConnected == connected ? .confirmed(first) : .submitted(status)
+            switch connection {
+            case .confirmed(let value): return value
+            case .submitted(let status):
+                let settled = await updates.map { [self] _ in
+                    let sample = await Result { () async throws(HostError) in try await watched(id, matching: identity, for: .link(connected)) }
+                    record(status, sample)
+                    return sample
+                }.first { $0.failure != nil || $0.success?.isConnected == connected }
+                return try HostError.require(settled, or: .cancelled).get()
             }
-        }
-        switch connection {
-        case .confirmed(let value): return value
-        case .submitted(let status):
-            let settled = await updates.map { [self] _ in
-                let sample = await Result { () async throws(HostError) in try await watched(id, matching: identity, for: .link(connected)) }
-                record(status, sample)
-                return sample
-            }.first { $0.failure != nil || $0.success?.isConnected == connected }
-            return try HostError.require(settled, or: .cancelled).get()
         }
     }
 
@@ -580,18 +586,18 @@ final class BluetoothLinks: Sendable {
         switch removal {
         case .unavailable: throw .unsupported(query)
         case .failed: throw .bluetoothRemovalFailed(address: id)
-        case .submitted: break
+        case .submitted:
+            let start = clock.now
+            while let wakes = try pendingRemoval(id, of: device, changes: changes) {
+                let now = clock.now
+                try HostError.require(now < deadline, .timedOut(query))
+                let remaining = now.duration(to: deadline)
+                let interval = max(Self.slot, clock.minimumResolution, min(start.duration(to: now), remaining / 2))
+                let next = now.advanced(by: min(interval, remaining))
+                _ = await Task.withDeadline(at: next, clock: clock) { await wakes.first { _ in true } }
+            }
+            observer.invalidate(id)
         }
-        let start = clock.now
-        while let wakes = try pendingRemoval(id, of: device, changes: changes) {
-            let now = clock.now
-            try HostError.require(now < deadline, .timedOut(query))
-            let remaining = now.duration(to: deadline)
-            let interval = max(Self.slot, clock.minimumResolution, min(start.duration(to: now), remaining / 2))
-            let next = now.advanced(by: min(interval, remaining))
-            _ = await Task.withDeadline(at: next, clock: clock) { await wakes.first { _ in true } }
-        }
-        observer.invalidate(id)
     }
 
     private func pendingRemoval(_ id: String, of device: AnyObject, changes: Broadcast<Void>) throws(HostError) -> AsyncStream<Void>? {

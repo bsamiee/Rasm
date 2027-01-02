@@ -3,7 +3,7 @@ public import CasePaths
 public import Concurrency
 public import Desktop
 public import Encoding
-internal import Files
+public import Files
 public import Foundation
 public import JSONRPC
 public import Keyboard
@@ -38,7 +38,7 @@ public import WindowServer
     case requestTimedOut
     case cancelled
     case alreadyRunning
-    case statePersistenceFailed(path: FilePath, cause: NSError)
+    case statePersistenceFailed(path: FilePath, cause: FileError)
     case windowNotFound
     case stalePreview
     case aggregate([Self])
@@ -62,21 +62,15 @@ public import WindowServer
 
     public static func == (lhs: Self, rhs: Self) -> Bool { lhs.reason == rhs.reason }
 
-    static func persisting<Value>(_ path: FilePath, _ operation: (URL) throws(any Error) -> Value) throws(Self) -> Value {
-        try catching(operation(path.url)) { (error: any Error) in .statePersistenceFailed(path: path, cause: error as NSError) }
-    }
-
-    static func replacing(_ path: FilePath, with document: some Encodable) throws(Self) -> Self? {
-        let bytes = try persisting(path) { _ in try JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]).encodeLine(document) }
-        return try replacing(path) { () throws(FileError) in try path.url.writeAtomically(bytes) }
+    static func persisting<Value>(_ path: FilePath, _ operation: () throws(FileError) -> Value) throws(Self) -> Value {
+        try catching(operation()) { (cause: FileError) in .statePersistenceFailed(path: cause.committedReplacement ?? path, cause: cause) }
     }
 
     static func replacing(_ path: FilePath, _ operation: () throws(FileError) -> Void) throws(Self) -> Self? {
-        try FileError.failure(of: operation).map { error throws(Self) in
-            switch error.committedReplacement {
-            case let destination?: .statePersistenceFailed(path: destination, cause: error as NSError)
-            case nil: throw .statePersistenceFailed(path: path, cause: error as NSError)
-            }
+        try FileError.failure(of: operation).map { cause throws(Self) in
+            let failure = Self.statePersistenceFailed(path: cause.committedReplacement ?? path, cause: cause)
+            try require(cause.committedReplacement != nil, failure)
+            return failure
         }
     }
 }

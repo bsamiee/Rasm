@@ -109,7 +109,7 @@ extension BarLayer {
         return try zip(spans, ends.adjacentPairs()).map { span, bars throws(RenderingError) -> Pass in
             let table = try page.frame.table(of: [span.current, span.earlier], in: page.context)
             let record = chart_bars(
-                frame: page.geometry, page: page.placement, rows: table.rows[0], earlier: table.rows[1], edge: edge, light: packed_float3(simd_normalize(cushions?.light ?? SIMD3(0, 0, 1))),
+                frame: page.geometry, page: page.placement, rows: table.rows[0], earlier: table.rows[1], edge: edge, light: packed_float3(simd.normalize(cushions?.light ?? SIMD3(0, 0, 1))),
                 ambient: cushions?.ambient ?? 1, outline: outline.sRGB(in: page.context), outline_width: outlineWidth, progress: earlier == nil ? 1 : progress, follow: follow, glow: glow
             ).held
             let shaded = cushions.map { cushions in Pass.Plan.Resource.array(Array(cushions.rows[bars.0..<bars.1]), accesses: []) }

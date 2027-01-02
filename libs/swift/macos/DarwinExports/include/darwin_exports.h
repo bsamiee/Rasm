@@ -3,10 +3,12 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <CoreFoundation/CFAvailability.h>
 #include <CoreFoundation/CFBase.h>
 #include <CoreFoundation/CFData.h>
 #include <CoreFoundation/CFNumber.h>
 #include <CoreGraphics/CGImage.h>
+#include <os/base.h>
 #include <os/log.h>
 #include <ptrcheck.h>
 
@@ -19,22 +21,21 @@ struct darwin_vision_request;
 struct darwin_power_observation;
 struct darwin_unified_log;
 
-typedef enum [[clang::enum_extensibility(closed)]] CF_SWIFT_NAME(RecognitionStatus) darwin_vision_status : uint8_t {
-    darwin_vision_status_pending,
-    darwin_vision_status_ready,
-    darwin_vision_status_failed
-} darwin_vision_status;
+typedef CF_CLOSED_ENUM(uint8_t, darwin_vision_status) { darwin_vision_status_pending, darwin_vision_status_ready, darwin_vision_status_failed } CF_SWIFT_NAME(RecognitionStatus);
 
-typedef enum [[clang::enum_extensibility(closed)]] CF_SWIFT_NAME(IntegerRepresentation) darwin_cf_integer_representation : uint8_t {
+typedef CF_CLOSED_ENUM(uint8_t, darwin_cf_integer_representation) {
     darwin_cf_integer_representation_invalid,
     darwin_cf_integer_representation_signed,
     darwin_cf_integer_representation_unsigned
-} darwin_cf_integer_representation;
+} CF_SWIFT_NAME(IntegerRepresentation);
 
-typedef enum [[clang::enum_extensibility(open)]] CF_SWIFT_NAME(UnifiedLogPrivacy) darwin_unified_log_privacy : uint8_t {
+typedef CF_ENUM(uint8_t, darwin_unified_log_privacy) {
     darwin_unified_log_privacy_private,
     darwin_unified_log_privacy_public,
-    darwin_unified_log_privacy_private_hash CF_SWIFT_NAME(privateHash), darwin_unified_log_privacy_sensitive, darwin_unified_log_privacy_sensitive_hash CF_SWIFT_NAME(sensitiveHash) } darwin_unified_log_privacy;
+    darwin_unified_log_privacy_private_hash OS_SWIFT_NAME(privateHash),
+    darwin_unified_log_privacy_sensitive,
+    darwin_unified_log_privacy_sensitive_hash OS_SWIFT_NAME(sensitiveHash)
+} CF_SWIFT_NAME(UnifiedLogPrivacy);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

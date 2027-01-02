@@ -432,7 +432,14 @@ private func spelling(of reply: JSONValue) -> [UInt8]? { reply["id"]?[case: \.st
         expectNoDifference([failed.failure?.reason, ended.failure?.reason], [fatal, fatal])
     }
 
-    @Test func aLocalCodingFailureIsATransportFailure() { #expect((JSONRPCError(CodingError.prettyPrinted)[case: \.transport] as? CodingError)?.is(\.prettyPrinted) == true) }
+    @Test(arguments: [
+        (CodingError.prettyPrinted, "transport"), (.nullInMergePatch, "transport"), (.source(CancellationError()), "cancelled"), (.source(JSONRPCError.closed), "closed"),
+        (.source(JSONRPCError.died(message: "EOF", .null)), "died")
+    ]) func localCodingFailuresPreserveTheirCause(failure: CodingError, expected: String) {
+        let error = JSONRPCError(failure)
+        expectNoDifference(error.reason.name, expected)
+        expectNoDifference((error[case: \.transport] as? CodingError)?.reason, expected == "transport" ? failure.reason : nil)
+    }
 
     @Test func aStreamTooLargeForOneAnswerFailsItsCall() async throws {
         try await Session.run(dialect: .standard, configuration: .init(maxMessageBytes: 1 << 10)) { session in

@@ -20,18 +20,18 @@ public struct Hierarchy<Reference: Hashable & Sendable>: Sendable {
     }
 
     @MemberwiseInit(.public) public struct Bounds: Hashable, Sendable {
-        public var depth = 6
-        public var nodes = 256
-        public var attributes = 32
-        public var items = 32
+        public var depth: Int = .max
+        public var nodes: Int = .max
+        public var attributes: Int = .max
+        public var items: Int = .max
         public var boundaryReferences = 0
         public var valueDepth: Int? = nil
         public var valueItems: Int? = nil
-        public var retries = 8
+        public var retries: Int = .max
     }
 
     @MemberwiseInit(.public) public struct Request: Sendable {
-        public var element: ElementSnapshotRequest = ElementSnapshotRequest(attributes: [.role, .subrole, .containsProtectedContent, .identifier, .title, .description, .position, .size])
+        public var element: ElementSnapshotRequest = .init(attributes: nil)
         public var requiredAttributes: [NSAccessibility.Attribute] = []
         public var relationships: [NSAccessibility.Attribute] = [.children]
         public var excludingAttributes: Set<NSAccessibility.Attribute> = []
@@ -56,12 +56,12 @@ public struct Hierarchy<Reference: Hashable & Sendable>: Sendable {
             switch field.observation {
             case .value(.element(let target)): [target]
             case .value(.unresolved): [nil]
-            case .value(.list(let items)): items.map { field.name == .sections ? $0.section?.object : $0.element }
+            case .value(.list(let items)): items.map { $0.target(for: field.name) }
             default: []
             }
         }
 
-        public var elements: [Reference] { attribute == .sections ? references.compactMap(\.self) : field.observation.projected?.elements ?? [] }
+        public var elements: [Reference] { references.compactMap(\.self) }
     }
 
     @MemberwiseInit(.internal) public struct Node: Identifiable, Sendable {
@@ -115,7 +115,6 @@ private struct HierarchyReader: Sendable {
     }
 
     private let request: Hierarchy<Element>.Request
-    private let priority: AccessibilityClient.Priority
     let deadline: ContinuousClock.Instant?
     private var projection: Projection?
     private let showsRole: Bool
@@ -126,12 +125,12 @@ private struct HierarchyReader: Sendable {
     private let traversed: OrderedSet<NSAccessibility.Attribute>
     private let recovery: AttributeRecovery?
 
-    init(_ stated: Hierarchy<Element>.Request, priority: AccessibilityClient.Priority, protecting: Bool, startingAt start: ContinuousClock.Instant) {
+    init(_ stated: Hierarchy<Element>.Request, protecting: Bool, startingAt start: ContinuousClock.Instant) {
         var request = stated
         request.element.excludingProtectedContent = protecting
         request.element.checkingSettable = stated.element.checkingSettable.filter { !stated.excludingAttributes.contains($0) }
         request.element.counting = stated.element.counting.filter { !stated.excludingAttributes.contains($0) }
-        (self.request, self.priority) = (request, priority)
+        self.request = request
         recovery = AttributeRecovery(retryingOmissions: request.element.retryingOmissions, protecting: protecting, limit: request.bounds.retries)
         deadline = ProcessRequests.traversalDeadline(after: request.timeout, startingAt: start)
         (depth, arrayLimit) = (max(0, request.bounds.depth), max(0, request.bounds.items))
@@ -158,21 +157,14 @@ private struct HierarchyReader: Sendable {
     }
 
     private func isVisible(_ name: NSAccessibility.Attribute, on role: NSAccessibility.Role?) -> Bool {
-        switch name {
-        case .role: showsRole
-        case _ where request.element.excludingProtectedContent && contentProtectionAttributes.contains(name): true
-        case _ where request.excludingAttributes.contains(name): false
-        default: required.contains(name) || relationships.contains(name) || request.element.applies(name, to: role)
-        }
+        let protected = request.element.excludingProtectedContent && contentProtectionAttributes.contains(name)
+        let requested = required.contains(name) || relationships.contains(name) || request.element.applies(name, to: role)
+        return name == .role ? showsRole : protected || !request.excludingAttributes.contains(name) && requested
     }
 
     private func isCollection(_ name: NSAccessibility.Attribute, offsets: [NSAccessibility.Attribute: Int]) -> Bool {
-        switch name {
-        case .role: false
-        case _ where contentProtectionAttributes.contains(name): false
-        case _ where relationships.contains(name): !request.scalarRelationships.contains(name)
-        default: AXUIElement.isCollection(name) || offsets[name] != nil
-        }
+        let multiple = relationships.contains(name) ? !request.scalarRelationships.contains(name) : AXUIElement.isCollection(name) || offsets[name] != nil
+        return name != .role && !contentProtectionAttributes.contains(name) && multiple
     }
 
     // --- [TRAVERSAL]
@@ -190,14 +182,14 @@ private struct HierarchyReader: Sendable {
             ? Sample(fields: [], error: .system(.timedOut))
             : try await sample(root, captured: captured, childLimit: childLimit, offsets: visit.depth == 0 ? request.arrayOffsets : [:], startingAt: asked)
         try root.client.requireOpen()
-        try AccessibilityError.require(read.error?.cause != .cancelled, .cancelled)
+        try AccessibilityError.require(read.error != .cancelled, .cancelled)
         let hasExpired = isExpired(at: root.client.currentInstant())
         let walkTimedOut = hasExpired && root.expires(with: deadline, startingAt: asked)
         let probe = read.fields.first { $0.name == .role }
         let role = probe?.observation.projected?.snapshotRole
         let roleError: AccessibilityError?
         switch role {
-        case _ where walkTimedOut && read.error?.cause == .system(.timedOut) && read.fields.isEmpty: return .init(expired: true)
+        case _ where walkTimedOut && read.error == .system(.timedOut) && read.fields.isEmpty: return .init(expired: true)
         case nil where !request.excludingRoles.isEmpty && read.protection == .success(true): return nil
         case nil where !request.excludingRoles.isEmpty: roleError = probe?.error ?? probe?.observation.failure ?? (probe == nil ? .missing : .malformed)
         case let role? where request.excludingRoles.contains(role): return .init(expired: hasExpired)
@@ -225,7 +217,7 @@ private struct HierarchyReader: Sendable {
         let expired = hasExpired || isExpired(at: root.client.currentInstant())
         let capturedNode = node(expired: expired)
         let isExpanded = !expired && roleError == nil && expanding?(capturedNode) != false
-        func failed(_ error: AccessibilityError) -> Bool { !walkTimedOut || error.cause != .system(.timedOut) }
+        func failed(_ error: AccessibilityError) -> Bool { !walkTimedOut || error != .system(.timedOut) }
         let complete =
             error.map(failed) != true && !read.metadata.failures.contains(where: failed) && (expired || bindings.count == references.count)
             && visible.allSatisfy { $0.error.map(failed) == false || $0.isComplete(arrayLimit: arrayLimit, childLimit: childLimit, relationships: relationships) }
@@ -253,17 +245,18 @@ private struct HierarchyReader: Sendable {
                 case .malformed: true
                 case .missing: field.count == nil || limit > 0
                 case .value(.list(let items)): field.count.map { items.count < min($0 - field.offset, limit) } == true
-                default: field.observation.isOmitted && (required.contains(field.name) || contentProtectionAttributes.contains(field.name) || request.element.retryingOmissions)
+                case .value, .refused, .null, .unanswered:
+                    field.observation.isOmitted && (required.contains(field.name) || contentProtectionAttributes.contains(field.name) || request.element.retryingOmissions)
                 }
             }.map(\.name))
         let complete = captured != nil && recovering.isEmpty && (previous.error == nil || !previous.fields.isEmpty)
         do throws(AccessibilityError) {
             return complete
                 ? previous
-                : try await root.access(priority: priority, startingAt: asked) { element throws(AccessibilityError) in
+                : try await root.access(startingAt: asked) { element throws(AccessibilityError) in
                     try read(element, previous: captured, recovering: recovering, childLimit: childLimit, offsets: offsets)
                 }
-        } catch where error.cause != .cancelled {
+        } catch where error != .cancelled {
             var failed = previous
             failed.fields = previous.fields.map { recovering.contains($0.name) ? $0.failing(with: error) : $0 }
             failed.error = error
@@ -284,7 +277,8 @@ private struct HierarchyReader: Sendable {
                 let projection = projection ?? selection(advertised ?? [])
                 let (ordinary, paged) = projection.fields.lazy.filter(needsRead).partitioned { isCollection($0, offsets: offsets) || prior[$0]?.observation.projected?.list != nil }
                 let probe = ordinary.allSatisfy(contentProtectionAttributes.contains) ? opening : nil
-                let batch = probe ?? element.attributes(ordinary, recovery: recovery, required: Set(required).union(contentProtectionAttributes), decoding: decoding, advertised: advertised)
+                let demanded = Set(required).union(contentProtectionAttributes)
+                let batch = probe ?? element.attributes(ordinary, recovery: recovery, required: demanded, decoding: decoding, advertised: advertised, options: request.element.options)
                 return (try batch.answered(), (projection, paged, advertised))
             },
             extending: { batch, scope -> (content: (projection: Projection, answers: AXUIElement.Attributes, metadata: ElementMetadata, truncated: Bool), isExtended: Bool) in
@@ -347,7 +341,7 @@ private struct HierarchyReader: Sendable {
         let asked = relationships.union(required).union(request.element.attributes ?? [])
         let isPaged = request.arrayOffsets.contains { name, offset in offset > 0 && asked.contains(name) && isCollection(name, offsets: request.arrayOffsets) }
         let expandsScalars = depth > 0 && request.bounds.nodes > 1 && !request.scalarRelationships.isDisjoint(with: relationships)
-        return isPlain && !isPaged && !expandsScalars && request.excludingRoles.isEmpty && ax_ui_element_hierarchy_is_available() ? projection : nil
+        return isPlain && !isPaged && !expandsScalars && request.excludingRoles.isEmpty && AXUIElement.canCopyHierarchy() ? projection : nil
     }
 
     func bulk(from root: Element) async throws(AccessibilityError) -> [AXElementHandle: Sample]? {
@@ -357,11 +351,11 @@ private struct HierarchyReader: Sendable {
             do throws(AccessibilityError) {
                 let projection = try bulkProjection.required(or: .unsupported)
                 let capacity = try maximumBulkNodes.required(or: .unsupported)
-                return try await root.access(priority: priority, startingAt: asked) { element throws(AccessibilityError) in
+                return try await root.access(startingAt: asked) { element throws(AccessibilityError) in
                     try copy(element, projection, capacity: capacity, returningErrors: returnsErrors, truncatingStrings: truncatesStrings)
                 }
-            } catch where error.cause == .system(.timedOut) && root.expires(with: deadline, startingAt: asked) && isExpired(at: root.client.currentInstant()) { return nil } catch
-                where !isRequired && (error.isUnsupportedWrite || error.cause == .malformed)
+            } catch where error == .system(.timedOut) && root.expires(with: deadline, startingAt: asked) && isExpired(at: root.client.currentInstant()) { return nil } catch
+                where !isRequired && (error.isUnsupportedWrite || error == .malformed)
             { return nil }
         case .bulk, .perElement: return nil
         }
@@ -375,29 +369,32 @@ private struct HierarchyReader: Sendable {
             case (nil, _): (0, arrayLimit)
             case (.some, _): (depth, arrayLimit)
             }
-        let options: [CFString: Any] = [
-            kAXUIElementCopyHierarchyArrayAttributesKey: traversed.map(\.rawValue),
-            kAXUIElementCopyHierarchySkipInspectionForAttributesKey: attributes.filter { !traversed.contains($0) }.map(\.rawValue), kAXUIElementCopyHierarchyMaxArrayCountKey: width,
-            kAXUIElementCopyHierarchyMaxDepthKey: levels, kAXUIElementCopyHierarchyReturnAttributeErrorsKey: returningErrors, kAXUIElementCopyHierarchyTruncateStringsKey: truncatingStrings
+        let expanded = traversed.map(\.rawValue)
+        let uninspected = attributes.filter { !traversed.contains($0) }.map(\.rawValue)
+        let choices: [(key: CFString?, value: Any)] = [
+            (kAXUIElementCopyHierarchyArrayAttributesKey, expanded), (kAXUIElementCopyHierarchySkipInspectionForAttributesKey, uninspected), (kAXUIElementCopyHierarchyMaxArrayCountKey, width),
+            (kAXUIElementCopyHierarchyMaxDepthKey, levels), (kAXUIElementCopyHierarchyReturnAttributeErrorsKey, returningErrors), (kAXUIElementCopyHierarchyTruncateStringsKey, truncatingStrings)
         ]
-        let (status, result) = try element.readOutcome(CFTypeRef?.none) { output in unsafe _AXUIElementCopyHierarchy(element, attributes.map(\.rawValue) as CFArray, options as CFDictionary, &output) }
+        let options: [CFString: Any] = Dictionary(uniqueKeysWithValues: try choices.map { key, value throws(AccessibilityError) in (try key.required(or: .unsupported), value) })
+        let (status, result) = try element.readOutcome(CFTypeRef?.none) { output in unsafe element.copyHierarchy(attributes.map(\.rawValue) as CFArray, options: options as CFDictionary, &output) }
         try status.check()
-        let rows = try (result as? NSDictionary).required()
+        let rows = try (result as? [AnyHashable: AnyObject]).required()
         try AccessibilityError.require(rows.count <= capacity, .malformed)
         return Dictionary(
             try rows.map { key, value throws(AccessibilityError) -> (AXElementHandle, Sample) in
-                let raw = try AXUIElement.decode(key as CFTypeRef).required()
-                let sample = (value as? NSDictionary).map { row -> Sample in
+                let raw = try AXUIElement.decode(key.base as CFTypeRef).required()
+                let sample = (value as? [String: AnyObject]).map { row -> Sample in
                     let decoding = makeDecoding(width: width)
                     let values = attributes.map { decode(row[$0.rawValue], as: $0, offsets: raw == element ? request.arrayOffsets : [:], decoding: decoding) }
                     let sampled = values.keyed(by: \.name)
-                    let marker = row[kAXUIElementCopyHierarchyIncompleteResultKey] as CFTypeRef?
-                    let failure: AccessibilityError? =
-                        switch marker.flatMap({ AttributeValue<AXElementHandle>.decode($0)?.bool }) {
-                        case false?: nil
+                    let marker = row[hierarchy: kAXUIElementCopyHierarchyIncompleteResultKey]
+                    let failure: AccessibilityError? = marker.flatMap { raw in
+                        switch AttributeValue<AXElementHandle>.decode(raw)?.flag {
                         case true?: .missing
-                        case nil: marker == nil ? nil : .malformed
+                        case false?: nil
+                        case nil: .malformed
                         }
+                    }
                     let truncated = values.filter { truncatingStrings && $0.observation.holdsText }
                     return Sample(
                         fields: projection.occurrences.compactMap { sampled[$0] }, source: .bulk, error: failure, hasOmittedAttributes: projection.truncated, hasOmittedDetails: decoding.truncated,
@@ -415,17 +412,17 @@ private struct HierarchyReader: Sendable {
             case _ where isCollection(name, offsets: offsets): false
             default: nil
             }
-        let record = wrapper as? NSDictionary
-        let reported = record?[kAXUIElementCopyHierarchyResultCountKey]
-        let count = (reported as? NSNumber).flatMap { AttributeValue<AXElementHandle>.decode($0)?.index }
-        let error = record?[kAXUIElementCopyHierarchyResultErrorKey]
-        let code = (error as? NSNumber).flatMap { JSONValue($0).integer }.flatMap(Int32.init(exactly:)).map(OpenEnum<AXError>.init(rawValue:))
-        let value = record?[kAXUIElementCopyHierarchyResultValueKey] as CFTypeRef?
+        let empty = ElementSnapshot<AXElementHandle>.Field(name: name, observation: wrapper == nil ? .missing : .malformed)
+        let record = wrapper as? [String: AnyObject]
+        let reported = record?[hierarchy: kAXUIElementCopyHierarchyResultCountKey]
+        let count = reported.flatMap { AttributeValue<AXElementHandle>.decode($0)?.index }
+        let error = record?[hierarchy: kAXUIElementCopyHierarchyResultErrorKey]
+        let code = error.flatMap { AttributeValue<AXElementHandle>.decode($0)?.integer }.flatMap(Int32.init(exactly:)).map(OpenEnum<AXError>.init(rawValue:))
+        let value = record?[hierarchy: kAXUIElementCopyHierarchyResultValueKey]
         let field = ElementSnapshot<AXElementHandle>.Field(name, answer: .success, raw: value, decoding: decoding)
         let observation: AttributeObservation<AXElementHandle> =
             switch (error, code, value) {
-            case _ where wrapper == nil: .missing
-            case _ where record == nil || reported != nil && count == nil: .malformed
+            case _ where record == nil || reported != nil && count == nil: empty.observation
             case (.some, _, .some), (_, .known(.success)?, _): .malformed
             case (_, .known(let status)?, _): .init(answer: status, raw: nil)
             case (_, .unknown(let raw)?, _): .value(.refused(error: .unknown(raw)))
@@ -443,35 +440,34 @@ private struct HierarchyReader: Sendable {
 
 extension Element {
     public func hierarchy(
-        _ request: Hierarchy<Self>.Request = .init(), priority: AccessibilityClient.Priority = .medium, allowing: (@Sendable (Self) -> Bool)? = nil,
-        expanding: (@Sendable (Hierarchy<Self>.Node) -> Bool)? = nil, file: StaticString = #fileID, line: UInt = #line
+        _ request: Hierarchy<Self>.Request = .init(), allowing: (@Sendable (Self) -> Bool)? = nil, expanding: (@Sendable (Hierarchy<Self>.Node) -> Bool)? = nil
     ) async throws(AccessibilityError) -> Hierarchy<Self> {
-        do throws(AccessibilityError) {
-            try client.requireOpen()
-            let start = client.currentInstant()
-            try AccessibilityError.require((request.timeout ?? .zero) >= .zero, .init(.illegalArgument))
-            let reader = HierarchyReader(request, priority: priority, protecting: request.element.excludingProtectedContent || allowing != nil || expanding != nil, startingAt: start)
-            return try await ProcessRequests.withDeadline(reader.deadline) { () async throws(AccessibilityError) in
-                let allowed = !reader.isExpired(at: client.currentInstant()) && allowing?(self) != false
-                let bulk = allowed && !reader.isExpired(at: client.currentInstant()) ? try await reader.bulk(from: self) : nil
-                let cuts: OrderedSet<TraversalLimit> = reader.isExpired(at: client.currentInstant()) ? [.deadline] : allowed ? [] : [.unavailable]
-                let traversal = try await Traversal<Self, Hierarchy<Self>.Node>(
-                    from: allowed ? [self] : [], levels: reader.depth, offset: 0, limit: .max, budget: request.bounds.nodes, cuts: cuts, includingRoot: true
-                ).completed(maxConcurrent: client.policy.maxConcurrentRequests) { visits async throws(AccessibilityError) in
-                    try client.requireOpen()
-                    return try await visits.concurrentMap(maxConcurrent: visits.count) { visit async throws(AccessibilityError) in
-                        try await reader.reading(visit, bulk: bulk, allowing: allowing, expanding: expanding)
-                    }
-                }
-                let nodes = Array(traversal.matches)
-                var limits = OrderedSet(traversal.limits).union(nodes.lazy.flatMap(\.limits))
+        try client.requireOpen()
+        let start = client.currentInstant()
+        try AccessibilityError.require((request.timeout ?? .zero) >= .zero, .init(.illegalArgument))
+        let reader = HierarchyReader(request, protecting: request.element.excludingProtectedContent || allowing != nil || expanding != nil, startingAt: start)
+        return try await ProcessRequests.withDeadline(reader.deadline) { () async throws(AccessibilityError) in
+            let allowed = !reader.isExpired(at: client.currentInstant()) && allowing?(self) != false
+            let bulk = allowed && !reader.isExpired(at: client.currentInstant()) ? try await reader.bulk(from: self) : nil
+            let cuts: OrderedSet<TraversalLimit> = reader.isExpired(at: client.currentInstant()) ? [.deadline] : allowed ? [] : [.unavailable]
+            let traversal = try await Traversal<Self, Hierarchy<Self>.Node>(
+                from: allowed ? [self] : [], levels: reader.depth, offset: 0, limit: .max, budget: request.bounds.nodes, cuts: cuts, includingRoot: true
+            ).completed(maxConcurrent: client.policy.maxConcurrentRequests) { visits async throws(AccessibilityError) in
                 try client.requireOpen()
-                limits.formUnion(reader.isExpired(at: client.currentInstant()) ? [.deadline] : [])
-                return Hierarchy(root: self, nodes: nodes, visited: traversal.visited, limits: limits.elements)
+                return try await visits.concurrentMap(maxConcurrent: visits.count) { visit async throws(AccessibilityError) in
+                    try await reader.reading(visit, bulk: bulk, allowing: allowing, expanding: expanding)
+                }
             }
-        } catch { throw error.located(file: file, line: line) }
+            let nodes = Array(traversal.matches)
+            var limits = OrderedSet(traversal.limits).union(nodes.lazy.flatMap(\.limits))
+            try client.requireOpen()
+            limits.formUnion(reader.isExpired(at: client.currentInstant()) ? [.deadline] : [])
+            return Hierarchy(root: self, nodes: nodes, visited: traversal.visited, limits: limits.elements)
+        }
     }
 }
+
+extension Dictionary where Key == String { fileprivate subscript(hierarchy key: CFString?) -> Value? { key.flatMap { self[$0 as String] } } }
 
 extension ElementSnapshot.Field where Reference == AXElementHandle {
     fileprivate func retainingPrefix(after page: Self) -> Self? {
@@ -549,14 +545,4 @@ extension AttributeObservation {
     }
 }
 
-extension AttributeValue {
-    var isComplete: Bool {
-        switch self {
-        case .malformed, .refused, .unresolved, .truncated: false
-        case .list(let values): values.allSatisfy(\.isComplete)
-        case .record(let fields): fields.values.allSatisfy(\.isComplete)
-        case .attributedText(let text): text.runs.allSatisfy { $0.attributes.values.allSatisfy(\.isComplete) }
-        default: true
-        }
-    }
-}
+extension AttributeValue { fileprivate func target(for name: NSAccessibility.Attribute) -> Element? { name == .sections ? section?.object : self.element } }

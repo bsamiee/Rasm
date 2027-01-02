@@ -4,6 +4,7 @@ internal import CoreGraphics
 internal import CustomDump
 internal import Desktop
 internal import Foundation
+internal import MacOSSPI
 internal import Processes
 internal import Tagged
 internal import Testing
@@ -48,17 +49,27 @@ struct WindowObservationTests {
         expectNoDifference([observed.isMinimized, observed.isHidden], [false, false])
     }
 
+    @Test func anEditedTitleKeepsTheSameWindowAndLeavesItsSiblingAlone() {
+        let original = WindowSnapshot(1, title: "Report")
+        let sibling = WindowSnapshot(2, title: "Report")
+        var state = DesktopState([original, sibling])
+        _ = state.reduce(.windowsObserved([original.with { $0.title = "Report — Edited" }]))
+        expectNoDifference(state.windows[1]?.instance, original.instance)
+        expectNoDifference(state.windows[1]?.title, "Report — Edited")
+        expectNoDifference(state.windows[2]?.title, "Report")
+    }
+
     @Test(arguments: [true, false]) func aRuleDecidesStickinessForAsLongAsTheWindowStands(isSticky: Bool) {
         var state = DesktopState([])
         state.settings.rules = RuleMatcher(rules: [WindowRule(outcome: WindowRuleOutcome(stickyAcrossSpaces: isSticky), appBundlePattern: RulePattern(rawValue: "Editor$"))])
         let opened = WindowSnapshot(1, isSticky: !isSticky)
-        _ = state.reduce(.windowObserved(opened))
-        _ = state.reduce(.windowObserved(opened.with { window in window.frame.origin.x += 40 }))
+        _ = state.reduce(.windowsObserved([opened]))
+        _ = state.reduce(.windowsObserved([opened.with { window in window.frame.origin.x += 40 }]))
         expectNoDifference(state.windows[1]?.isSticky, isSticky)
     }
 
-    @Test(arguments: [(WindowTags(), String?.none, true), (.minimized, nil, false), (WindowTags(), "tabs", false)]) func aWindowItsAppClosedAndKeptStaysOutOfSight(
-        tags: WindowTags, tabGroupID: String?, isHidden: Bool
+    @Test(arguments: [(WindowTags(), WindowIdentity.TabGroupID?.none, true), (.minimized, nil, false), (WindowTags(), .init(rawValue: 3), false)]) func aWindowItsAppClosedAndKeptStaysOutOfSight(
+        tags: WindowTags, tabGroupID: WindowIdentity.TabGroupID?, isHidden: Bool
     ) {
         let prior = WindowSnapshot(1).with { window in window.tabGroupID = tabGroupID }
         expectNoDifference(observe(WindowRecord(id: 1, ownerPID: 100, bounds: bounds, tags: tags, spaceIDs: []), after: prior).isHidden, isHidden)

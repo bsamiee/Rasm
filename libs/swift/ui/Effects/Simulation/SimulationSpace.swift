@@ -114,10 +114,9 @@ extension SimulationSpace.Grid {
 extension simulation_domain {
     func cells(near side: Float) -> SIMD3<Int> {
         var counts: [3 of UInt32] = .init(repeating: 0)
+        let axes = counts.count
         withUnsafePointer(to: self) { domain in
-            withUnsafeMutablePointer(to: &counts) { storage in
-                unsafe storage.withMemoryRebound(to: UInt32.self, capacity: SIMD3<UInt32>.scalarCount) { cells in unsafe simulation_domain_cells_read(domain, side, cells) }
-            }
+            withUnsafeMutablePointer(to: &counts) { storage in unsafe storage.withMemoryRebound(to: UInt32.self, capacity: axes) { cells in unsafe simulation_domain_cells_read(domain, side, cells) } }
         }
         return SIMD3(Int(counts[0]), Int(counts[1]), Int(counts[2]))
     }

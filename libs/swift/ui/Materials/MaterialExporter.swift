@@ -32,6 +32,19 @@ struct MaterialExporter: View {
         case document(MaterialFormat)
         case textures(TextureProfile)
 
+        func require(_ url: URL, at destination: Destination?) throws(RenderingError) {
+            switch self {
+            case .document(let format):
+                let chosen = MaterialFormat.Container(url)
+                try RenderingError.require(
+                    chosen?.format == format && (destination == nil || chosen == destination?.container), .unsupported, at: url.path(percentEncoded: false),
+                    stating: String(localized: "\(url.lastPathComponent) must end in \(destination?.container?.rawValue ?? format.extensions.formatted(.list(type: .or)))", bundle: .module))
+            case .textures(let profile):
+                let target = destination ?? Destination(stem: profile.name, container: nil)
+                try RenderingError.require(target.container == nil && target.acceptsName, .parameters)
+            }
+        }
+
         func hash(into hasher: inout Hasher) {
             switch self {
             case .document(let format): hasher.combine(format)
@@ -120,16 +133,7 @@ struct MaterialExporter: View {
             init(_ delivery: Delivery) { self.delivery = delivery }
 
             func write(to url: URL, at destination: Destination? = nil) async throws(RenderingError) -> [URL] {
-                switch delivery.output {
-                case .document(let format):
-                    let chosen = MaterialFormat.Container(url)
-                    try RenderingError.require(
-                        chosen?.format == format && (destination == nil || chosen == destination?.container), .unsupported, at: url.path(percentEncoded: false),
-                        stating: String(localized: "\(url.lastPathComponent) must end in \(destination?.container?.rawValue ?? format.extensions.formatted(.list(type: .or)))", bundle: .module))
-                case .textures(let profile):
-                    let target = destination ?? Destination(stem: profile.name, container: nil)
-                    try RenderingError.require(target.container == nil && target.acceptsName, .parameters)
-                }
+                try delivery.output.require(url, at: destination)
                 let (bake, findings) = try await delivery.measured()
                 outcome = .success(findings)
                 let progress: @Sendable (Double) async -> Void = { @MainActor [weak self] share in self?.share = share }
@@ -151,8 +155,8 @@ struct MaterialExporter: View {
         var estimated: Measurement?
 
         private var measurement: Measurement?
-        private var choosing: (panel: NSSavePanel, close: NotificationCenter.ObservationToken)?
-        private var job: Task<Void, Never>?
+        fileprivate var choosing: (panel: NSSavePanel, close: NotificationCenter.ObservationToken, present: @MainActor () async -> Void)?
+        private(set) var job: Task<Void, Never>?
 
         isolated deinit { dismissPanel() }
 
@@ -182,7 +186,7 @@ struct MaterialExporter: View {
             job?.cancel()
         }
 
-        private func sheet(for destination: Destination, in window: NSWindow) -> NSSavePanel {
+        private func sheet(for destination: Destination, in window: NSWindow) -> (NSSavePanel, NotificationCenter.ObservationToken) {
             let panel: NSSavePanel
             switch destination.container {
             case let container? where !destination.usesFolder:
@@ -197,37 +201,53 @@ struct MaterialExporter: View {
                 panel.message = String(localized: "Choose a folder for \(destination.name). Files with matching names will be replaced.", bundle: .module)
             }
             let close = NotificationCenter.default.addObserver(of: window, for: NSWindow.WillCloseMessage.self) { [weak self] _ in self?.dismissPanel() }
-            choosing = (panel, close)
-            return panel
+            return (panel, close)
         }
 
         func start(_ delivery: Delivery, of variant: String?, at destination: Destination, in window: NSWindow, reporting report: @escaping @MainActor (Result<[URL], RenderingError>) -> Void) {
-            let panel = isActive ? nil : sheet(for: destination, in: window)
-            panel?.beginSheetModal(for: window) { [weak self, weak panel] answer in
-                let selected = answer == .OK ? panel?.url : nil
-                switch (self, panel) {
-                case (let owner?, let panel?) where owner.choosing?.panel === panel:
-                    owner.choosing = nil
-                    let url = selected.map(destination.url)
-                    @MainActor func finish(_ outcome: Result<[URL], RenderingError>) {
-                        (owner.job, owner.receipt) = (nil, Receipt(variant: variant, destination: url, outcome: outcome))
-                        report(outcome)
-                    }
-                    switch (answer, url) {
-                    case (.cancel, _): break
-                    case (.OK, let target?):
-                        let request = Measurement(delivery)
-                        owner.measurement = request
-                        owner.job = Task { @MainActor in
-                            let outcome = await Result { () async throws(RenderingError) in try await request.write(to: target, at: destination) }
-                            selected?.stopAccessingSecurityScopedResource()
-                            finish(outcome)
+            let choice = isActive ? nil : sheet(for: destination, in: window)
+            choosing =
+                choice.map { panel, close in
+                    (
+                        panel, close,
+                        { @MainActor [weak self] in
+                            let answer = self?.choosing?.panel === panel ? await panel.beginSheetModal(for: window) : .cancel
+                            let selected = answer == .OK ? panel.url : nil
+                            switch self {
+                            case let owner? where owner.choosing?.panel === panel:
+                                owner.choosing = nil
+                                let request = Measurement(delivery)
+                                owner.measurement = selected == nil ? owner.measurement : request
+                                owner.answer(
+                                    answer, selected: selected, at: destination, of: variant, writing: { url async throws(RenderingError) in try await request.write(to: url, at: destination) },
+                                    reporting: report)
+                                await owner.job?.value
+                            default: selected?.stopAccessingSecurityScopedResource()
+                            }
                         }
-                    case (.OK, nil): finish(.failure(.refused(.init(.absent, stating: String(localized: "No destination was selected", bundle: .module)))))
-                    default: finish(.failure(.refused(.init(.unfit, stating: String(localized: "The save panel closed unexpectedly", bundle: .module)))))
-                    }
-                default: selected?.stopAccessingSecurityScopedResource()
+                    )
+                } ?? choosing
+        }
+
+        func answer(
+            _ answer: NSApplication.ModalResponse, selected: URL?, at destination: Destination, of variant: String?, writing write: @escaping @MainActor (URL) async throws(RenderingError) -> [URL],
+            reporting report: @escaping @MainActor (Result<[URL], RenderingError>) -> Void
+        ) {
+            let url = selected.map(destination.url)
+            @MainActor func finish(_ outcome: Result<[URL], RenderingError>) {
+                (job, receipt) = (nil, Receipt(variant: variant, destination: url, outcome: outcome))
+                report(outcome)
+            }
+            switch (answer, url) {
+            case (.cancel, _): break
+            case (.OK, let target?):
+                job = Task { @MainActor in
+                    let outcome = await Result { () async throws(RenderingError) in try await write(target) }
+                    selected?.stopAccessingSecurityScopedResource()
+                    finish(outcome)
                 }
+            case (.OK, nil): finish(.failure(.refused(.init(.absent, stating: String(localized: "No destination was selected", bundle: .module)))))
+            default: report(.failure(.refused(.init(.unfit, stating: String(localized: "The save panel closed unexpectedly", bundle: .module)))))
             }
         }
 
@@ -374,7 +394,7 @@ struct MaterialExporter: View {
                 case let window? where ready && session.subject(design) == whole.subject: operation.start(whole, of: session.document.variant, at: destination, in: window, reporting: report)
                 default: ()
                 }
-            }.disabled(active || !ready || owner?.window == nil)
+            }.disabled(active || !ready || owner?.window == nil).task(id: operation.choosing?.panel) { [choice = operation.choosing] in await choice?.present() }
         }
     }
 }

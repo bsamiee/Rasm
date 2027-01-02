@@ -46,7 +46,7 @@ extension ApplicationSession {
             let row = path.prefix { $0.kind != .collection }.first { $0.kind == .row && $0.index != nil }
             return switch (row?.index, path.first { $0.kind == .collection }) {
             case (let index?, let collection?): (index, collection)
-            default: nil
+            case (nil, _), (_, nil): nil
             }
         }
 
@@ -80,7 +80,7 @@ extension ApplicationSession {
                     switch (controls[first], controls[next]) {
                     case (.some, nil): first
                     case (nil, .some): next
-                    default: min(first, next)
+                    case (.some, .some), (nil, nil): min(first, next)
                     }
                 }
             inverse = indexed
@@ -89,11 +89,8 @@ extension ApplicationSession {
 
         @discardableResult mutating func discard(_ elements: some Sequence<AXUIElement>) -> [ElementID] {
             let ids = elements.compactMap { identities.removeValue(forKey: $0) }
-            ids.forEach { id in
-                handles[id] = nil
-                bindings[id] = nil
-                references.remove(id)
-            }
+            ids.forEach { id in (handles[id], bindings[id]) = (nil, nil) }
+            references.remove(ids)
             return ids
         }
 
@@ -118,21 +115,14 @@ extension ApplicationSession {
             let positions = Set(received.values.compactMap(\.collection.index))
             let displaced = controls.values.compactMap { held -> Int? in
                 let row = held.control
-                return switch row.index {
-                case let index?
-                where row.kind == .row && row.parent == collection && range.contains(index) && received[row.ref] == nil && (positions.contains(index) || total.map { index >= $0 } == true): row.ref
-                default: nil
-                }
+                let isVacated = row.index.map { index in range.contains(index) && (positions.contains(index) || total.map { index >= $0 } == true) } == true
+                return isVacated && row.kind == .row && row.parent == collection && received[row.ref] == nil ? row.ref : nil
             }
             let moved = received.filter { ref, row in row.index != nil && controls[ref].map { $0.control.index != row.index } == true }
             moved.forEach { ref, row in controls[ref]?.control = row }
-            switch displaced.nonEmpty {
-            case nil: return ([], moved)
-            case let rows?:
-                let removed = dependents(of: Set(rows))
-                release(removed)
-                return (removed, moved)
-            }
+            let removed = dependents(of: Set(displaced))
+            release(removed)
+            return (removed, moved)
         }
 
         mutating func release(_ closed: Set<Int>) {
@@ -173,10 +163,7 @@ extension ApplicationSession {
                 }
             }
             let placed = Set(selected.map(\.ref))
-            switch accepted {
-            case .some where !placed.isDisjoint(with: scopes): release(placed.intersection(scopes))
-            default: break
-            }
+            release(accepted.map { _ in placed.intersection(scopes) } ?? [])
             scopes.formUnion(placed)
             let incoming = selected.flatMap { container in
                 container.controls.filter { accepted != nil || matches($0, in: tree, container: container.ref, admittingNew: true) }.map { (control: $0, container: container.ref) }
@@ -198,12 +185,7 @@ extension ApplicationSession {
 
         func element(_ ref: Int) -> AXUIElement? { located[ref].flatMap { id in handle(id) } }
 
-        func locator(_ ref: Int) -> Locator? {
-            switch ref {
-            case table.locators.indices: table.locators[ref]
-            default: nil
-            }
-        }
+        func locator(_ ref: Int) -> Locator? { table.locators.indices.contains(ref) ? table.locators[ref] : nil }
 
         func liveReference(for locator: Locator) -> Int? {
             let exact = locators.firstIndex(of: locator)
@@ -213,7 +195,7 @@ extension ApplicationSession {
                 let table = locators
                 let matches = Array(chain(located.keys, drawn.keys).lazy.filter { table[$0].stored == locator }.prefix(2))
                 return matches.count == 1 ? matches.first : nil
-            default: return nil
+            case .some, nil: return nil
             }
         }
 
@@ -244,12 +226,8 @@ extension ApplicationSession {
         private mutating func target(in slot: Int, current isCurrent: (SessionElement) -> Bool) -> (id: ElementID, target: SessionElement)? {
             let held = references.reference(in: slot)
             let live = held.flatMap { held in handles[held.handle].map { SessionElement(element: $0, owner: held.owner, receiver: held.receiver) } }.flatMap { isCurrent($0) ? $0 : nil }
-            switch (held, live) {
-            case (let held?, let live?): return (held.handle, live)
-            case (let held?, nil): references.remove(held.handle)
-            case (nil, _): ()
-            }
-            return nil
+            references.remove(live == nil ? [held?.handle].compactMap(\.self) : [])
+            return held.flatMap { held in live.map { (held.handle, $0) } }
         }
     }
 }
@@ -300,7 +278,7 @@ extension SessionElement {
         }
     }
 
-    private static func isLiving(_ process: ProcessInstance) -> Bool { Result { () throws(Errno) in try process.presence() }.success == .living }
+    private static func isLiving(_ process: ProcessInstance) -> Bool { Result { () throws(Errno) in try process.presence() }.success == .running }
 
     func isCurrent(in scope: ProcessInstance) -> Bool {
         element.process == owner.pid && (element.actualProcess ?? owner.pid) == receiver.pid && Self.owns(owner, in: scope) && (receiver == owner || Self.isLiving(receiver))
@@ -337,7 +315,7 @@ struct LocatorTable: ~Copyable {
                 return OwnedFileDescriptor(try FileDescriptor.open(url.localPath, .readWrite, options: [.append, .create, .closeOnExec], permissions: .ownerReadWrite))
             }
             kept = try owned.descriptor.withLock(.shared) { () throws(AutomationError) -> (locators: OrderedSet<Locator>, count: Int, bytes: Int64) in
-                try Self.adopting(Self.suffix(of: owned.descriptor, at: url, from: 0), into: [], from: 0)
+                try Self.adopting(Self.suffix(of: owned.descriptor, at: url, from: 0, reading: Self.read), into: [], from: 0)
             }
             return owned
         }
@@ -346,9 +324,11 @@ struct LocatorTable: ~Copyable {
 
     mutating func intern(_ locator: Locator) -> Int { locators.append(locator).index }
 
-    mutating func save() throws(AutomationError) { saved = try locators.count == saved.count ? saved : committed() }
+    mutating func save(reading read: (FileDescriptor, Int64, Int) throws(Errno) -> Data = LocatorTable.read) throws(AutomationError) {
+        saved = try locators.count == saved.count ? saved : committed(reading: read)
+    }
 
-    private mutating func committed() throws(AutomationError) -> (count: Int, bytes: Int64) {
+    private mutating func committed(reading read: (FileDescriptor, Int64, Int) throws(Errno) -> Data) throws(AutomationError) -> (count: Int, bytes: Int64) {
         let table =
             switch file {
             case .success(let owned): owned.descriptor
@@ -356,16 +336,19 @@ struct LocatorTable: ~Copyable {
             }
         let (known, offset) = (locators, saved)
         let (merged, bytes) = try table.withLock(.exclusive) { [url] () throws(AutomationError) -> (OrderedSet<Locator>, Int64) in
-            let suffix = try Self.suffix(of: table, at: url, from: offset.bytes)
+            let suffix = try Self.suffix(of: table, at: url, from: offset.bytes, reading: read)
             let agreed = try Self.adopting(suffix, into: known, from: offset.count)
             let encoder = JSONEncoder(outputFormatting: .withoutEscapingSlashes)
             let lines = try AutomationError.catching { try known.dropFirst(offset.count + agreed.count).map { try encoder.encodeLine($0.steps) } }
-            let (end, limit) = (offset.bytes + agreed.bytes, offset.bytes + Int64(suffix.count))
-            let written = try AutomationError.catching {
-                try Self.requireCurrent(table, at: url)
-                try lines.isEmpty || end == limit ? nil : table.resize(to: end)
-                return try lines.isEmpty ? 0 : table.writeAll(lines.joined())
-            }
+            let end = offset.bytes + agreed.bytes
+            try Self.requireCurrent(table, at: url)
+            let written =
+                try lines.isEmpty
+                ? 0
+                : AutomationError.catching { () throws(any Error) -> Int in
+                    try table.resize(to: end)
+                    return try table.writeAll(lines.joined())
+                }
             return (agreed.locators, end + Int64(written))
         }
         locators = merged
@@ -378,11 +361,13 @@ struct LocatorTable: ~Copyable {
         return status
     }
 
-    private static func suffix(of descriptor: FileDescriptor, at url: URL, from offset: Int64) throws(AutomationError) -> Data {
+    private static func read(_ descriptor: FileDescriptor, _ offset: Int64, _ length: Int) throws(Errno) -> Data { try descriptor.readData(fromAbsoluteOffset: offset, length: length) }
+
+    private static func suffix(of descriptor: FileDescriptor, at url: URL, from offset: Int64, reading read: (FileDescriptor, Int64, Int) throws(Errno) -> Data) throws(AutomationError) -> Data {
         let size = try requireCurrent(descriptor, at: url).size
         try AutomationError.require(size >= offset, .system(.staleNFSFileHandle))
         let length = try AutomationError.require(Int(exactly: size - offset), or: .system(.overflow))
-        let data = try AutomationError.catching(descriptor.readData(fromAbsoluteOffset: offset, length: length), as: AutomationError.system)
+        let data = try AutomationError.catching(read(descriptor, offset, length), as: AutomationError.system)
         try AutomationError.require(data.count == length, .system(.ioError))
         return data
     }
@@ -422,10 +407,5 @@ struct ReferenceSlots<Handle: Hashable & Sendable, Peer: Equatable & Sendable>: 
         return slot
     }
 
-    mutating func remove(_ handle: Handle) {
-        switch slots.removeValue(forKey: handle) {
-        case let slot?: references[slot] = nil
-        case nil: ()
-        }
-    }
+    mutating func remove(_ handles: some Sequence<Handle>) { handles.compactMap { slots.removeValue(forKey: $0) }.forEach { slot in references[slot] = nil } }
 }

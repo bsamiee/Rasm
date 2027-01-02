@@ -19,13 +19,13 @@ internal import WindowServer
 
 @Suite(.timeLimit(.minutes(1))) struct WindowDragTests {
     private static let window = WindowSnapshot(77, pid: 700, frame: CGRect(x: 100, y: 100, width: 500, height: 400))
-    private let double: TapDouble
+    private let double: InMemoryEventTap
     private let router: EventTapRouter
 
     init() throws { (double, router) = try Self.started() }
 
-    private static func started(_ policy: DragMonitorPolicy = DragMonitorPolicy()) throws -> (double: TapDouble, router: EventTapRouter) {
-        let (double, router) = try TapDouble.started(EventTapPolicy(triggerModifier: nil, drag: policy))
+    private static func started(_ policy: DragMonitorPolicy = DragMonitorPolicy()) throws -> (double: InMemoryEventTap, router: EventTapRouter) {
+        let (double, router) = try InMemoryEventTap.started(EventTapPolicy(triggerModifiers: [], triggerButtons: [], drag: policy))
         router.update { context in
             context.windows = [window.record()]
             context.desktop.projection.windows = [window.id: window]
@@ -35,12 +35,12 @@ internal import WindowServer
         return (double, router)
     }
 
-    private func drag(_ double: TapDouble? = nil, from start: CGPoint, through points: CGPoint..., flags: CGEventFlags = []) throws -> [Bool] {
+    private func drag(_ double: InMemoryEventTap? = nil, from start: CGPoint, through points: CGPoint..., flags: CGEventFlags = []) throws -> [Bool] {
         let double = double ?? self.double
         return try [double.deliver(.mouse(.leftMouseDown, at: start, flags: flags))] + points.map { point in try double.deliver(.mouse(.leftMouseDragged, at: point, flags: flags)) }
     }
 
-    private func hovers(_ double: TapDouble? = nil, during work: () throws -> Void) async rethrows -> [DragHoverEvent] {
+    private func hovers(_ double: InMemoryEventTap? = nil, during work: () throws -> Void) async rethrows -> [DragHoverEvent] {
         try await (double ?? self.double).events.delivered(during: work).compactMap { event in event[case: \.dragHover] }
     }
 
@@ -52,8 +52,24 @@ internal import WindowServer
             expectNoDifference(try routed + [double.deliver(.mouse(.leftMouseUp, at: CGPoint(x: 330, y: 340)))], [true, true, true])
         }
         expectNoDifference(hovers.map(\.phase), [.began, .changed, .ended])
-        expectNoDifference(Set(hovers.map(\.grip.kind)), [.move])
+        expectNoDifference(Set(hovers.map(\.source.kind)), [.move])
         expectNoDifference(double.replays.elements, [])
+    }
+
+    @Test func anUnmodifiedAuxiliaryButtonCanMoveAWindow() async throws {
+        let policy = DragMonitorPolicy(bindings: [DragBinding(.move, modifiers: [], button: .right)])
+        let (double, router) = try Self.started(policy)
+        let events = try await hovers(double) {
+            let start = CGPoint(x: 300, y: 300)
+            let end = CGPoint(x: 330, y: 340)
+            let route = try [(CGEventType.rightMouseDown, start), (.rightMouseDragged, end), (.rightMouseUp, end)].map { kind, location in
+                try double.deliver(.mouse(kind, at: location, button: .right))
+            }
+            expectNoDifference(route, [true, true, true])
+        }
+        expectNoDifference(events.map(\.phase), [.began, .changed, .ended])
+        expectNoDifference(Set(events.map(\.source.button)), [.right])
+        extendLifetime(router)
     }
 
     @Test(arguments: [CGEventFlags.maskAlternate, .maskCommand]) func aClickWithTheKeysOfADragReachesTheApp(flags: CGEventFlags) async throws {
@@ -84,7 +100,7 @@ internal import WindowServer
             _ = try drag(from: CGPoint(x: 101, y: 101), through: CGPoint(x: 160, y: 140), flags: .maskAlternate)
         }
         expectNoDifference(hovers.map(\.phase), [.began, .changed, .changed, .cancelled])
-        expectNoDifference(Set(hovers.map(\.grip.kind)), [.resize(edges: [.left, .up])])
+        expectNoDifference(Set(hovers.map(\.source.kind)), [.resize(edges: [.left, .up])])
     }
 
     @Test func speedIsThatOfTheHandAndEndsWithItsMovement() async throws {
@@ -108,7 +124,7 @@ internal import WindowServer
             (nil, .cancelled)
         ] as [(WindowRecord?, GesturePhase)]) func aDragOfTheSystemEndsWhereItsWindowFollowed(followed: WindowRecord?, phase: GesturePhase)
     {
-        let ended = DragHoverEvent(grip: DragGrip(window: Self.window.record(), origin: CGPoint(x: 300, y: 110)), cursor: CGPoint(x: 340, y: 130), phase: .ended)
+        let ended = DragHoverEvent(source: DragSource(window: Self.window.record(), origin: CGPoint(x: 300, y: 110)), cursor: CGPoint(x: 340, y: 130), phase: .ended)
         expectNoDifference(ended.settled(by: followed).phase, phase)
     }
 
@@ -117,8 +133,8 @@ internal import WindowServer
         let start = AnyClock(HeldClock()).now
         let steps: [(phase: GesturePhase, milliseconds: Int)] = [(.began, 0), (.changed, 1), (.changed, 10), (.changed, 40), (.changed, 50), (.ended, 60)]
         let admitted = steps.flatMap { phase, milliseconds in
-            let hover = DragHoverEvent(grip: DragGrip(window: Self.window.record(), origin: CGPoint(x: 300, y: 110)), cursor: CGPoint(x: 500, y: 110), phase: phase)
-            return confirmation.admit(hover, at: start.advanced(by: .milliseconds(milliseconds)), askingEvery: .milliseconds(33)) {
+            let hover = DragHoverEvent(source: DragSource(window: Self.window.record(), origin: CGPoint(x: 300, y: 110)), cursor: CGPoint(x: 500, y: 110), phase: phase)
+            return confirmation.accept(hover, at: start.advanced(by: .milliseconds(milliseconds)), askingEvery: .milliseconds(33)) {
                 reads += 1
                 return Self.window.record(at: Self.window.frame.offsetBy(dx: follows && milliseconds >= 30 ? 200 : 0, dy: 0))
             }
@@ -133,7 +149,7 @@ internal import WindowServer
         spans: Bool, zones: [[Int]], frame: CGRect
     ) async throws {
         let (double, router) = try Self.started(DragMonitorPolicy(snapMode: .zones, enableMultiZoneSpanning: spans))
-        router.update { context in context.desktop.zones = [1: ZoneLayout(name: "Columns", kind: .columns(count: 2), spacing: 0).resolved(in: usableScreen)] }
+        router.update { context in context.desktop.zones = [1: ZoneLayout(name: "Columns", kind: .columns(count: 2)).resolved(in: usableScreen)] }
         let previews = try await hovers(double) { _ = try drag(double, from: CGPoint(x: 300, y: 110), through: CGPoint(x: 1_500, y: 400)) }.compactMap(\.zonePreview)
         expectNoDifference(previews.map { preview in preview.selections.flatMap(\.indices) }, zones)
         expectNoDifference(previews.last?.frame, frame)

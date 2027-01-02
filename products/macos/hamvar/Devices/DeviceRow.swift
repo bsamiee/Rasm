@@ -1,6 +1,6 @@
 internal import Color
+private import Files
 internal import Foundation
-internal import HIDDevices
 internal import Host
 internal import Interface
 internal import SwiftUI
@@ -14,113 +14,99 @@ struct DeviceRow: View {
     @Environment(Session.self) private var session
     @Environment(\.theme) private var theme
     @State private var request = ActionRun()
-    @State private var expanded = false
-    @State private var renaming = false
-    @State private var hovered = false
+    @State private var isExpanded = false
+    @State private var isRenaming = false
+    @State private var isHovered = false
 
     var body: some View {
         let battery = device.battery
-        let hasDetails =
-            device.connection != .away && (device.kind == .mac || battery != nil || device.hosts?.hosts.isEmpty == false || device.firmware != nil || device.onboard != nil || device.listening != nil)
-        Group {
-            if hasDetails {
-                DisclosureGroup(isExpanded: $expanded) {
-                    DeviceDetails(device: device, request: request)
-                } label: {
-                    header(battery: battery, expandable: true)
+        let hasDetails = device.connection != .away && (device.kind == .mac || battery != nil || device.firmwareVersion != nil || !device.controls.isEmpty)
+        OutlineRow(isExpanded: $isExpanded) {
+            hasDetails ? DeviceDetails(device: device, request: request) : nil
+        } label: {
+            HStack(spacing: theme.spacing.md) {
+                connection.alignedColumn(0, alignment: .center)
+                switch isRenaming {
+                case true: name
+                case false: summary(battery, isExpandable: hasDetails)
                 }
-            } else {
-                HStack(spacing: theme.spacing.xs) {
-                    DisclosureSpace()
-                    header(battery: battery, expandable: false)
-                }
-            }
-        }.panelRow(.device).onChange(of: hasDetails) { _, available in expanded = available && expanded }
+            }.contentShape(.rect).contextMenu { actions }.help(hint).onHoverIntent(isPaused: !device.isPointing || !device.isConnected) { isHovered = $0 }
+        }.modifier(RowMetrics.device).onChange(of: hasDetails) { _, available in isExpanded = available && isExpanded }
     }
 
-    private func header(battery: Battery?, expandable: Bool) -> some View {
-        HStack(spacing: theme.spacing.md) {
-            connection.alignedColumn(0, alignment: .center)
-            if renaming {
-                NameField(title: "Name", value: device.name, editing: $renaming, allowsEmpty: true) { name in
-                    session.store.preferences.devices.rename(device.id, to: name == device.record.title ? "" : name)
-                }.help("Clear the name to use the original")
-            } else if expandable {
-                Button {
-                    expanded.toggle()
-                } label: {
-                    summary(battery).contentShape(.rect)
-                }.buttonStyle(.plain).accessibilityValue(expanded ? Text("Expanded") : Text("Collapsed"))
-            } else {
-                summary(battery)
-            }
-        }.contentShape(.rect).contextMenu { actions }.help(hint).onHoverIntent(isPaused: !device.isPointing || !device.isConnected) { hovered = $0 }
+    private var name: some View {
+        let names = session.store.devices.names
+        return EditableCell(Text(verbatim: device.record.title), value: Binding(get: { names[device.id] ?? "" }, set: { session.store.devices.rename(device.id, to: $0) }), isEditing: $isRenaming)
+            .help("Clear the name to use the original")
+    }
+
+    private func summary(_ battery: Battery?, isExpandable: Bool) -> some View {
+        Button {
+            isExpanded.toggle()
+        } label: {
+            HStack(spacing: theme.spacing.sm) {
+                Text(verbatim: device.name).lineLimit(1).alignedColumn(1, width: .filling).opacity(device.connection == .away ? theme.controls.disabledOpacity : 1)
+                battery.map { BatterySummary(device: device, battery: $0) }
+            }.contentShape(.rect)
+        }.buttonStyle(.plain).allowsHitTesting(isExpandable).accessibilityRemoveTraits(isExpandable ? [] : .isButton).accessibilityValue(
+            isExpanded ? Text("Expanded") : Text("Collapsed"), isEnabled: isExpandable)
     }
 
     private var hint: Text {
-        let reading = hovered && device.isConnected ? session.motion.readings[device.id] : nil
-        return switch reading {
-        case let current? where current.isHeld: current.heldBy.map { Text("Changed by \($0) and restored") } ?? Text("An external change was restored")
-        default: reading?.failure.map { Text(verbatim: $0) } ?? device.detail
-        }
-    }
-
-    private func summary(_ battery: Battery?) -> some View {
-        HStack(spacing: theme.spacing.sm) {
-            Text(device.name).lineLimit(1).alignedColumn(1, width: .filling).opacity(device.connection == .away ? theme.controls.disabledOpacity : 1)
-            if let battery {
-                let low = session.store.preferences.devices.alerts(for: device.id, battery: battery).low
-                let stale = device.connection == .away || battery.isStale
-                let charging = !stale && battery.charging == true
-                Group {
-                    Text(battery.percent).monospacedDigit().textRole(.callout).alignedColumn(2, alignment: .trailing)
-                    Glyph(
-                        .system(charging ? "battery.100percent.bolt" : "battery.100percent", variableValue: battery.level / 100), size: theme.menu.rowHeight - theme.spacing.lg,
-                        label: charging ? Text("Charging") : Text("Battery")
-                    ).foregroundStyle(.theme(battery.tone(low: low))).alignedColumn(3, alignment: .trailing)
-                }.opacity(stale ? theme.controls.disabledOpacity : 1).help(stale ? Text("Last reading \(battery.date, style: .relative) ago") : Text(battery.title(for: device)))
-            }
-        }
+        let reading = isHovered && device.isConnected ? session.motion.readings[device.id] : nil
+        let replaced = reading?.wasReplaced == true ? Text("An external change was restored") : nil
+        return replaced ?? reading?.failures.values.first.map { Text(verbatim: $0.localizedDescription) } ?? device.detail
     }
 
     @ViewBuilder private var connection: some View {
-        if device.canToggleConnection, let pairing = device.pairing {
+        switch device.connectionTarget {
+        case let target?:
+            let (title, help): (Text, Text) = target ? (Text("Connect \(device.name)"), Text("Connect")) : (Text("Disconnect \(device.name)"), Text("Disconnect"))
             AsyncActionButton(run: request) { () async throws(HostError) in
-                try await session.devices.setConnected(!pairing.isConnected, for: device.id)
+                try await session.devices.setConnected(target, for: device.id)
             } label: {
                 device.statusGlyph
-            }.buttonStyle(.plain).accessibilityLabel(pairing.isConnected ? Text("Disconnect \(device.name)") : Text("Connect \(device.name)")).help(pairing.isConnected ? "Disconnect" : "Connect")
-        } else {
-            device.statusGlyph
+            }.buttonStyle(.plain).accessibilityLabel(title).help(help)
+        case nil: device.statusGlyph
         }
     }
 
     @ViewBuilder private var actions: some View {
-        let store = session.store
-        Toggle(
-            "Show in the menu bar",
-            isOn: Binding(
-                get: { store.preferences.devices.menu == .device(device.id) && store.preferences.menuBattery != .never },
-                set: { showing in
-                    var settings = store.preferences
-                    settings.menuBattery = showing && settings.app.battery == .never ? .always : settings.app.battery
-                    settings.devices.menu = showing ? .device(device.id) : .off
-                    store.preferences = settings
-                }))
-        if device.isPaired { Toggle("Connect first", isOn: Binding(get: { store.preferences.devices.favorite == device.id }, set: { store.preferences.devices.favorite = $0 ? device.id : nil })) }
-        if device.kind != .mac {
-            Divider()
-            Button("Rename") { renaming = true }
-            if device.isPaired { AsyncActionButton("Forget", role: .destructive, run: request) { () async throws(HostError) in try await session.devices.forget(device.id) } }
-        }
+        let (store, settings, id) = (session.store, session.settings, device.id)
+        let isShown = Binding(
+            get: { store.devices.pinned == id && settings.battery != .never }, set: { showing in (store.devices.pinned, settings.battery) = (showing ? id : nil, settings.battery.showing(showing)) })
+        let isFavorite = Binding(get: { store.devices.favorite == id }, set: { store.devices.favorite = $0 ? id : nil })
+        let isAccessory = device.kind != .mac
+        Toggle("Show in the menu bar", isOn: isShown)
+        device.isPaired ? Toggle("Connect first", isOn: isFavorite) : nil
+        isAccessory ? Divider() : nil
+        isAccessory ? Button("Rename") { isRenaming = true } : nil
+        isAccessory && device.isPaired ? AsyncActionButton("Forget", role: .destructive, run: request) { () async throws(HostError) in try await session.devices.forget(id) } : nil
     }
 }
 
-struct DisclosureSpace: View {
-    @Environment(\.disclosureSymbol) private var symbol
+private struct BatterySummary: View {
+    let device: Device
+    let battery: Battery
+
+    @Environment(Session.self) private var session
     @Environment(\.theme) private var theme
 
-    var body: some View { Artwork.symbol(symbol).font(theme.typography.caption).padding(.horizontal, theme.spacing.xs).hidden().accessibilityHidden(true) }
+    var body: some View {
+        let low = session.store.devices.alerts(for: device.id, battery: battery).low
+        let isCurrent = device.connection != .away && !battery.isStale
+        let (label, hint): (Text, Text) =
+            switch (isCurrent, battery.isCharging) {
+            case (false, _): (Text("Battery"), Text("Last reading \(battery.date, style: .relative) ago"))
+            case (true, true?): (Text("Charging"), Text(verbatim: battery.title(for: device)))
+            case (true, false?), (true, nil): (Text("Battery"), Text(verbatim: battery.title(for: device)))
+            }
+        Group {
+            Text(verbatim: battery.percent).monospacedDigit().textRole(.callout).alignedColumn(2, alignment: .trailing)
+            Glyph(.system(battery.symbol, variableValue: battery.fraction), size: theme.menu.rowHeight - theme.spacing.lg, label: label).foregroundStyle(.theme(battery.tone(low: low))).alignedColumn(
+                3, alignment: .trailing)
+        }.opacity(isCurrent ? 1 : theme.controls.disabledOpacity).help(hint)
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -128,19 +114,19 @@ struct DisclosureSpace: View {
 extension Device {
     @MainActor var statusGlyph: some View {
         let tone: SolvedColorScheme.Role =
-            switch connection {
+            switch entry.connection {
             case .away: .muted
-            case .connected: isBuiltIn || kind == .mac ? .primary : .accent
+            case .connected: entry.isBuiltIn || entry.kind == .mac || entry.kind.isMobile ? .primary : .accent
             case .nearby: .primary
             }
         return Glyph(.system(symbol), label: detail).foregroundStyle(.theme(tone))
     }
 
     @MainActor var detail: Text {
-        switch (connection, lastSeen) {
+        switch (entry.connection, entry.lastSeen) {
         case (.away, let date?): Text("Out of reach, seen \(date, style: .relative) ago")
         case (.away, nil): Text("Out of reach")
-        case _ where isBuiltIn && kind != .mac: Text("Built into this Mac")
+        case _ where entry.isBuiltIn && entry.kind != .mac: Text("Built into this Mac")
         case (.nearby, _): Text("\(name) is nearby")
         case (.connected, _): Text("\(name) is connected")
         }

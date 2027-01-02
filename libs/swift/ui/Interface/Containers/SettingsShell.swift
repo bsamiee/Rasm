@@ -2,6 +2,7 @@ internal import Algorithms
 private import AppKit
 internal import Color
 internal import ConcurrencyExtras
+internal import Encoding
 public import Foundation
 internal import IdentifiedCollections
 internal import MemberwiseInit
@@ -79,7 +80,7 @@ private struct SettingsSelection: Equatable {
 
     fileprivate func focus() { focusRequests += 1 }
     fileprivate func keep(while isCurrent: Bool) { (reveal, isPending) = isCurrent ? (reveal, isPending) : (nil, false) }
-    fileprivate func start(_ next: SettingsReveal?) { (reveal, isPending) = (next, next != nil) }
+    fileprivate func start(_ next: SettingsReveal?, when isOpened: Bool) { (reveal, isPending) = isOpened ? (next, next != nil) : (reveal, isPending) }
     fileprivate func finish(_ current: SettingsReveal) -> Bool { reveal === current && current.page.isCurrent && exchange(&isPending, with: false) }
 
     fileprivate func ranked(_ metadata: [SettingsResult], by matcher: SearchMatcher, in locale: Locale) -> [(result: SettingsResult, title: Text, subtitle: Text?)] {
@@ -104,7 +105,7 @@ private struct SettingsSelection: Equatable {
     let page: NavigationPage
     let target: SettingsLocation
     private weak var anchor: NSView?
-    private var attempt: Task<Void, Never>?
+    private var attempt: Task<Void, any Error>?
 
     init(_ target: SettingsLocation, on page: NavigationPage) { (self.target, self.page) = (target, page) }
 
@@ -117,16 +118,17 @@ private struct SettingsSelection: Equatable {
             anchor = view
             attempt?.cancel()
             attempt = Task { [weak self, weak view, weak window, weak search] in
-                switch (self, view, window, search) {
-                case (let request?, let view?, let window?, let search?)
-                where !Task.isCancelled && request === search.reveal && search.isPending && request.page.isCurrent && (unsafe view.window) === window && !view.isHiddenOrHasHiddenAncestor
-                    && !view.bounds.isEmpty && view.revealInViewport() && !Task.isCancelled && search.finish(request):
-                    revealed()
-                default: ()
-                }
+                try Task.checkCancellation()
+                try NavigationError.require(self?.shows(view, in: window, for: search) == true, .inactive)
+                revealed()
             }
         case nil: ()
         }
+    }
+
+    private func shows(_ view: NSView?, in window: NSWindow?, for search: SettingsSearch?) -> Bool {
+        let isLaidOut = view.map { view in (unsafe view.window) === window && window != nil && !view.isHiddenOrHasHiddenAncestor && !view.bounds.isEmpty } == true
+        return isLaidOut && search?.reveal === self && search?.isPending == true && page.isCurrent && view?.revealInViewport() == true && search?.finish(self) == true
     }
 }
 
@@ -139,6 +141,7 @@ public struct SettingsShell<Selection: Hashable & Sendable, Content: View>: View
     private let content: Content
 
     @Environment(\.theme.panels.sidebarWidth) private var defaultWidth
+    @Environment(\.theme.symbols) private var symbols
 
     @State private var search = SettingsSearch()
     @State private var base: SettingsPane.ID?
@@ -194,26 +197,20 @@ public struct SettingsShell<Selection: Hashable & Sendable, Content: View>: View
                 let isRevealed =
                     search.reveal.map { shown == $0.target.pane && routes.top === $0.page && entries[$0.target.pane]?.pane.searchEntries.contains { $0.id == search.target } == true } == true
                 search.keep(while: isRevealed)
-                switch (selection, shown?.base as? Tagged<SettingsPane, Selection>) {
-                case (let binding?, let pane?): binding.commit(pane.rawValue)
-                case (_, _): ()
-                }
+                selection?.adopt((shown?.base as? Tagged<SettingsPane, Selection>)?.rawValue)
             }.onFindCommand(perform: isSearchable ? find : nil)
         }
     }
 
     private func historyButton(_ direction: NavigationDirection) -> some View {
         let (key, title): (KeyEquivalent, LocalizedStringResource) = direction == .back ? ("[", .back) : ("]", .forward)
-        return direction.button(title) { routes.step(direction) }.keyboardShortcut(key, modifiers: .command).disabled(!routes.canStep(direction))
+        return direction.button(title, symbols: symbols) { routes.step(direction) }.keyboardShortcut(key, modifiers: .command).disabled(!routes.canStep(direction))
     }
 
     private func visit(_ location: SettingsLocation?, from active: SettingsPane.ID?) {
         let current = routes.plan.path.last ?? base ?? active
-        let opened: Result<Void, NavigationError>? = location.map { destination in current == destination.pane ? .success(()) : routes.push(destination.pane) }
-        switch (location, opened) {
-        case (let destination?, .success?): search.start(destination.row.map { _ in SettingsReveal(destination, on: routes.top) })
-        case (_, _): ()
-        }
+        let isOpened = location.map { destination in current == destination.pane || routes.push(destination.pane).success != nil } == true
+        search.start(location.flatMap { destination in destination.row.map { _ in SettingsReveal(destination, on: routes.top) } }, when: isOpened)
     }
 }
 
@@ -300,17 +297,13 @@ private struct SettingsSidebar: View {
                         }
                     }
                 }.listStyle(.sidebar).overlay { ids.isEmpty ? ContentUnavailableView.search(text: text) : nil }.onChange(of: visibleHighlight, initial: true) { _, highlight in
-                    switch highlight {
-                    case let id?: viewport.scrollTo(id)
-                    case nil: ()
-                    }
+                    ids.filter { $0 == highlight }.forEach { viewport.scrollTo($0) }
                 }
             }
         }.speaksMatches(results.count, of: text).onExitCommand(perform: text.isEmpty ? nil : { query?.wrappedValue = "" }).onChange(of: ids) { highlighted = target() }.onChange(of: text) {
             highlighted = fallback
         }.onChange(of: current, initial: true) { highlighted = isSearching ? target() : fallback }.onChange(of: search.focusRequests) { isSearchFocused = true }
     }
-
 }
 
 private struct SettingsPage: View {
@@ -341,7 +334,7 @@ private struct SettingsPage: View {
                 switch (target, metadata?.presentation) {
                 case (let pending?, .scrolling?): position.scrollTo(id: pending.target, anchor: .center)
                 case (let pending?, .native?): viewport.scrollTo(pending.target, anchor: .center)
-                default: ()
+                case (.some, nil), (nil, _): ()
                 }
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).surface(surface, in: Rectangle()).navigationTitle(metadata.map { pane in Text(pane.title) } ?? Text(""))
@@ -401,6 +394,8 @@ extension NSView {
         return !visibleRect.isEmpty
     }
 }
+
+extension Binding where Value: Equatable { @MainActor fileprivate func adopt(_ value: Value?) { commit(value ?? wrappedValue) } }
 
 extension ContainerValues { @Entry fileprivate var settingsPane: SettingsPane? }
 

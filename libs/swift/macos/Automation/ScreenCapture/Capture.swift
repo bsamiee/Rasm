@@ -9,7 +9,7 @@ internal import Imaging
 internal import MemberwiseInit
 internal import Privacy
 @unsafe @preconcurrency internal import ScreenCaptureKit
-internal import WindowServer
+public import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -19,7 +19,7 @@ public struct PositiveInteger: RawRepresentable, Decodable, Hashable, Sendable {
     public init?(rawValue: Int) {
         switch rawValue {
         case 1...: self.rawValue = rawValue
-        default: return nil
+        case _: return nil
         }
     }
 }
@@ -80,13 +80,13 @@ public struct Capture: Encodable, Sendable {
         try fields.encodeIfPresent(generatedNames, forKey: .generatedNames)
     }
 
-    public static func scale(_ data: Data, longestSide: PositiveInteger) async throws(AutomationError) -> CGImage {
+    static func scale(_ data: Data, longestSide: PositiveInteger) async throws(AutomationError) -> CGImage {
         try await AutomationError.catching { try await ImageSource.data(data).decode(longestSide: longestSide.rawValue) }
     }
 
-    public static func png(of image: CGImage) throws(AutomationError) -> Data { try AutomationError.catching { try image.encoded() } }
+    static func png(of image: CGImage) throws(AutomationError) -> Data { try AutomationError.catching { try image.encoded() } }
 
-    public static func screen(longestSide: PositiveInteger? = nil) async throws(AutomationError) -> [Result<Self, AutomationError>] {
+    public static func screen(_ options: CaptureOptions = CaptureOptions(ignoresShadows: false)) async throws(AutomationError) -> [Result<Self, AutomationError>] {
         _ = try await AutomationError.catching { try await LoginSession.require() }
         try await requireAccess()
         let content = try await CapturePlan.shareable()
@@ -94,18 +94,17 @@ public struct Capture: Encodable, Sendable {
         return await content.displays.concurrentMap { display in
             await Result { () async throws(AutomationError) -> Self in
                 let frame = display.frame
-                let scale = CGFloat(SCContentFilter(display: display, excludingWindows: []).pointPixelScale)
+                var options = options
+                options.scale = options.scale ?? CGFloat(SCContentFilter(display: display, excludingWindows: []).pointPixelScale)
                 let windows = listed.compactMap { window in window.frame.intersection(frame).isFiniteNonEmpty ? window.windowID : nil }
-                let image = try await AutomationError.catching {
-                    try await CaptureService.captureScreen(frame, options: CaptureOptions(scale: scale, longestSide: longestSide?.rawValue, ignoresShadows: false)).image
-                }
+                let image = try await AutomationError.catching { [options] in try await CaptureService.captureScreen(frame, options: options).image }
                 return Self(image: image, frame: frame, windows: windows)
             }
         }
     }
 
     static func requireAccess() async throws(AutomationError) {
-        do throws(WindowServerError) { try await CaptureTurns.shared.requireAccess() } catch .privacy(.notDetermined) {
+        do throws(WindowServerError) { try await CaptureScheduler.shared.requireAccess() } catch .privacy(.notDetermined) {
             try await Permission.request([.screenCapture]).first.map(AutomationError.privacy)?.raise()
         } catch { throw AutomationError(error) }
         try AutomationError.checkCancellation()
@@ -116,23 +115,25 @@ public struct Capture: Encodable, Sendable {
 
 extension ApplicationSession {
     public func capture(
-        _ source: Capture.Source, longestSide: PositiveInteger? = nil, annotations: [Capture.Annotation] = [], annotationStyle: Capture.AnnotationStyle = .standard, recognizeText: Bool = false,
+        _ source: Capture.Source, options: CaptureOptions = .init(), annotations: [Capture.Annotation] = [], annotationStyle: Capture.AnnotationStyle = .standard, recognizeText: Bool = false,
         nameControls: Bool = false, labelPolicy: GeneratedLabel.Policy = .standard
     ) async throws(AutomationError) -> (frames: [Result<Capture, AutomationError>], activation: ApplicationSession.ActivationState?, restored: AutomationError?) {
         try await requireCaptureAccess()
         let spoken: Locale.Language = language
-        let captureSide = recognizeText || nameControls ? nil : longestSide
+        let needsEveryPixel = recognizeText || nameControls
+        var whole = options
+        whole.longestSide = needsEveryPixel ? nil : options.longestSide
         let (unique, offsets): (Capture.Source, [Int]?) =
             switch source.windowOrder {
             case let order? where order.numbers.count < order.offsets.count: (.windows(numbers: order.numbers), order.offsets)
-            default: (source, nil)
+            case .some, nil: (source, nil)
             }
         let (shots, activation, restored) = try await withCaptureSource(unique) {
             let targets = await capturePlan(unique, showing: true).map { entry in entry.map { plan in (plan, nameControls ? unlabeledControls(in: plan.windows) : []) } }
-            return await targets.concurrentMap { entry in
+            return await targets.concurrentMap { [whole] entry in
                 await Result { () async throws(AutomationError) in
                     let (plan, controls) = try entry.get()
-                    return (shot: try await plan.capture(longestSide: captureSide), windows: plan.windows, controls: controls)
+                    return (shot: try await plan.capture(whole), windows: plan.windows, controls: controls)
                 }
             }
         }
@@ -143,9 +144,9 @@ extension ApplicationSession {
                 let (captured, windows, controls) = try shot.get()
                 let raw = captured.image
                 let sized: CGImage =
-                    switch longestSide {
-                    case let side? where captureSide == nil: try await AutomationError.catching { try await raw.scaled(longestSide: side.rawValue, using: CapturePlan.imageContext) }
-                    case .some, nil: raw
+                    switch (options.longestSide, needsEveryPixel) {
+                    case (let side?, true): try await AutomationError.catching { try await raw.scaled(longestSide: side, using: CapturePlan.imageContext) }
+                    case (.some, false), (nil, _): raw
                     }
                 try await self.requireOpen()
                 let purpose = Recognition.Purpose.capture(delivered: CGSize(width: sized.width, height: sized.height))
@@ -166,7 +167,7 @@ extension ApplicationSession {
     func still(_ source: Capture.Source) async throws(AutomationError) -> CGImage {
         try await Capture.requireAccess()
         let plan = try (await capturePlan(source, showing: false).first ?? .failure(.absent)).get()
-        return try await plan.capture(longestSide: nil).image
+        return try await plan.capture().image
     }
 
     func requireCaptureAccess() async throws(AutomationError) {
@@ -181,19 +182,21 @@ extension ApplicationSession {
         switch source {
         case .element(.control(let ref)) where requiresMenuPresentation(for: ref):
             try await presenting([ref], foreground: nil, validating: true) { _, _ async throws(AutomationError) in try await work() }
-        default: (try await work(), nil, nil)
+        case .element, .windows, .region: (try await work(), nil, nil)
         }
     }
 
     func recognizeText(in windows: [CGWindowID], labels: Set<String>) async throws(AutomationError) -> [CGWindowID: [RecognizedText]] {
-        let (language, recognitionPolicy, windows) = (self.language, policy.recognition, Array(windows.uniqued()))
-        switch windows.first {
-        case nil: return [:]
-        case .some: try await Capture.requireAccess()
-        }
+        let windows = Array(windows.uniqued())
+        return try await windows.isEmpty ? [:] : recognizeLabels(labels, in: windows)
+    }
+
+    private func recognizeLabels(_ labels: Set<String>, in windows: [CGWindowID]) async throws(AutomationError) -> [CGWindowID: [RecognizedText]] {
+        try await Capture.requireAccess()
+        let (language, recognitionPolicy) = (self.language, policy.recognition)
         let reads = await capturePlan(.windows(numbers: windows), showing: false).concurrentMap { entry in
             await Result { () async throws(AutomationError) -> [RecognizedText] in
-                let shot = try await entry.get().capture(longestSide: nil)
+                let shot = try await entry.get().capture()
                 try await self.requireOpen()
                 return try await Recognition.recognize(in: shot.image, frame: shot.frame, language: language, purpose: .labels(labels), policy: recognitionPolicy).text
             }

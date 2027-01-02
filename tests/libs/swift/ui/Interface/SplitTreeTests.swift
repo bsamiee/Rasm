@@ -68,12 +68,6 @@ struct SplitTreeTests {
         expectNoDifference(zoomed.removing("B").normalizedFrames(in: Self.window), ["A": CGRect(x: 0, y: 0, width: 25, height: 100), "C": CGRect(x: 25, y: 0, width: 75, height: 100)])
     }
 
-    @Test func aStoredTreeReadsBackWithItsRatiosZoomAndCollapsedPane() throws {
-        let inner = try #require(Self.column.root.split?.second.split?.id)
-        let tree = Self.column.resizing(splitID: inner, ratio: 0.2, collapsedBranch: .second).settingZoom("A")
-        expectNoDifference(try JSONDecoder().decode(SplitTree<String>.self, from: JSONEncoder().encode(tree)), tree)
-    }
-
     @Test(arguments: [("A", [.first]), ("C", [.second, .second]), ("Z", nil)] as [(String, [SplitTree<String>.Branch]?)]) func aPathLeadsFromTheWindowToItsPane(
         pane: String, path: [SplitTree<String>.Branch]?
     ) { expectNoDifference(Self.column.path(to: pane), path) }

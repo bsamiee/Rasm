@@ -67,13 +67,23 @@ const CrashReport = Schema.Struct({
 
 const SpaceType = Schema.Struct({ source: Schema.Literals(['direct', 'iterator', 'dictionary']), code: Schema.Finite.check(Schema.isUint32()), kind: Schema.Literals(['desktop', 'fullscreen', 'system', 'unmanaged', 'tiled', 'unknown']) });
 
+const Space = Schema.Struct({
+    id: InterfaceElement.Unsigned,
+    type: Schema.optionalKey(SpaceType),
+    shown: Schema.Boolean,
+    display: Schema.optionalKey(Schema.String.check(Schema.isGUID())),
+    name: Schema.optionalKey(Schema.String),
+    owners: Schema.optionalKey(Schema.Array(Schema.Int)),
+    ...Struct.Record(['level', 'compatibilityID'], Schema.optionalKey(Schema.Int)),
+});
+
 const Window = Schema.Struct({
     number: InterfaceElement.WindowNumber,
     title: Schema.optionalKey(Schema.String),
     frame: InterfaceElement.Frame,
     onScreen: Schema.Boolean,
     minimized: omitDefault(Schema.Boolean, false),
-    spaces: omitDefault(Schema.Array(Schema.Struct({ id: InterfaceElement.Unsigned, type: Schema.optionalKey(SpaceType), shown: Schema.Boolean, display: Schema.optionalKey(Schema.String.check(Schema.isGUID())) })), []),
+    spaces: omitDefault(Schema.Array(Space), []),
     container: Schema.optionalKey(InterfaceElement.Ref),
     kind: Schema.optionalKey(InterfaceElement.cases.container.fields.kind),
     document: Schema.optionalKey(Schema.String),

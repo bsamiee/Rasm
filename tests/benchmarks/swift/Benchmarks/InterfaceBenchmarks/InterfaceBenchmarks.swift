@@ -162,7 +162,7 @@ private struct Graph: View {
         let content: Content
 
         var body: some View {
-            content.environment(\.theme, .default).environment(\.locale, locale).environment(\.timeZone, .gmt).environment(\.layoutDirection, .leftToRight).environment(\.colorScheme, .dark)
+            content.environment(\.theme, Theme()).environment(\.locale, locale).environment(\.timeZone, .gmt).environment(\.layoutDirection, .leftToRight).environment(\.colorScheme, .dark)
                 .environment(\.displayScale, 2).dynamicTypeSize(.large)
         }
     }
@@ -253,7 +253,7 @@ private final class ShownPanel: NSPanel {
 
 @MainActor private final class Notices {
     private let overlays = OverlayController(host: .headless)
-    private let notice = Overlay(.toast) { $0.lane.waitingLimit = .max }
+    private let notice = Overlay(.toast) { $0.queue.waitingLimit = .max }
     private let window: Window<WindowRoot<Color>>
 
     init() async throws(CancellationError) {
@@ -317,7 +317,7 @@ let benchmarks: @Sendable () -> Void = {
 
     [4, 256].forEach { count in
         BenchmarkCase("show-notices", "burst", count, "notices", moves: [.instructions, .timed], input: { _ in try await Notices() }, run: .onMainActor { notices in notices.show(count) }) {
-            _, counts in counts == [Overlay.toast.lane.capacity, count]
+            _, counts in counts == [Overlay.toast.queue.capacity, count]
         }.register { notices in await notices.close() }
     }
 

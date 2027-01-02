@@ -42,6 +42,10 @@ internal import MemberwiseInit
         case configureFade = "CGConfigureDisplayFadeEffect"
         case configureMode = "CGConfigureDisplayWithDisplayMode"
         case configureOrigin = "CGConfigureDisplayOrigin"
+        case configureStereo = "CGConfigureDisplayStereoOperation"
+        case acquireFade = "CGAcquireDisplayFadeReservation"
+        case displayFade = "CGDisplayFade"
+        case releaseFade = "CGReleaseDisplayFadeReservation"
         case configureMirror = "CGConfigureDisplayMirrorOfDisplay"
         case completeConfiguration = "CGCompleteDisplayConfiguration"
     }

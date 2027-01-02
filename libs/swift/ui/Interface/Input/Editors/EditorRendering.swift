@@ -1,4 +1,5 @@
 internal import AppKit
+private import CasePathsCore
 internal import Color
 internal import ColorUI
 internal import SwiftUI
@@ -93,10 +94,11 @@ internal import SwiftUI
     }
 
     func textContentStorage(_: NSTextContentStorage, textParagraphWith range: NSRange) -> NSTextParagraph? {
-        switch (look, content.textStorage) {
-        case (let look?, let storage?) where range.upperBound <= storage.length:
-            NSTextParagraph(attributedString: styled(NSMutableAttributedString(attributedString: storage.attributedSubstring(from: range)), at: range, in: look))
-        case (_, _): nil
+        look.flatMap { look in
+            content.textStorage.flatMap { storage in
+                range.upperBound <= storage.length
+                    ? NSTextParagraph(attributedString: styled(NSMutableAttributedString(attributedString: storage.attributedSubstring(from: range)), at: range, in: look)) : nil
+            }
         }
     }
 
@@ -127,8 +129,8 @@ internal import SwiftUI
 
     // --- [INK]
 
-    func refresh(_ range: NSTextRange) {
-        let due: RangeSet<Int> = holdsInput ? RangeSet() : offsets(of: range).map { visible in ink.intersection(RangeSet(visible)) } ?? RangeSet()
+    func refresh(_ range: NSTextRange?) {
+        let due: RangeSet<Int> = holdsInput ? RangeSet() : range.flatMap(offsets).map { visible in ink.intersection(RangeSet(visible)) } ?? RangeSet()
         ink.subtract(due)
         due.ranges.compactMap(layout.textRange).forEach(layout.invalidateRenderingAttributes)
     }
@@ -138,39 +140,39 @@ internal import SwiftUI
         ink.formUnion(damage.ink)
         relayout(damage.layout)
         let visible = ink.isEmpty || holdsInput ? nil : layout.textViewportLayoutController.viewportRange
-        visible.map(refresh)
+        refresh(visible)
         textView?.needsDisplay = visible != nil || textView?.needsDisplay == true
     }
 
     private func validate(_ fragment: NSTextLayoutFragment) {
         switch offsets(of: fragment.rangeInElement) {
-        case nil: ()
+        case nil: return
         case let visible? where holdsInput: ink.insert(contentsOf: visible)
         case let visible?:
             ink.remove(contentsOf: visible)
             layout.setRenderingAttributes([:], for: fragment.rangeInElement)
-            look.map { look in paint(visible, in: look) }
+            paint(visible, in: look)
         }
     }
 
-    private func paint(_ visible: Range<Int>, in look: EditorHost.Look) {
-        let (fragment, appearance) = (NSRange(visible), look.appearance)
-        func covered(_ range: NSRange) -> NSTextRange? {
-            let shared = NSIntersectionRange(range, fragment)
-            return shared.length > 0 ? layout.textRange(shared.lowerBound..<shared.upperBound) : nil
-        }
-        highlighting.spans.overlapping(fragment, at: \.range).forEach { span in
-            covered(span.range).map { range in layout.addRenderingAttribute(.foregroundColor, value: appearance.resolved[span.role].nsColor, for: range) }
-        }
-        contents.problems.overlapping(visible).forEach { problem in
-            covered(problem.range).map { range in
-                layout.addRenderingAttribute(.underlineStyle, value: look.metrics.diagnosticUnderline.rawValue, for: range)
-                layout.addRenderingAttribute(.underlineColor, value: appearance.resolved[problem.severity.token].nsColor, for: range)
+    private func paint(_ visible: Range<Int>, in current: EditorHost.Look?) {
+        let (fragment, appearance) = (NSRange(visible), current?.appearance)
+        switch (current, appearance) {
+        case (let look?, let appearance?):
+            func covered(_ range: NSRange) -> NSTextRange? {
+                let shared = NSIntersectionRange(range, fragment)
+                return shared.length > 0 ? layout.textRange(shared.lowerBound..<shared.upperBound) : nil
             }
-        }
-        find?.matches.overlapping(fragment, at: \.self).forEach { match in
-            let color = match == find?.active ? appearance.activeFindMatch : appearance.findMatch
-            covered(match).map { range in layout.addRenderingAttribute(.backgroundColor, value: color.nsColor, for: range) }
+            highlighting.spans.overlapping(fragment, at: \.range).compactMap { span in covered(span.range).map { ($0, appearance.resolved[span.role].nsColor) } }.forEach { range, color in
+                layout.addRenderingAttribute(.foregroundColor, value: color, for: range)
+            }
+            contents.problems.overlapping(visible).compactMap { problem in covered(problem.range).map { ($0, appearance.resolved[problem.severity.token].nsColor) } }.forEach { range, color in
+                layout.addRenderingAttribute(.underlineStyle, value: look.metrics.diagnosticUnderline.rawValue, for: range)
+                layout.addRenderingAttribute(.underlineColor, value: color, for: range)
+            }
+            find?.matches.overlapping(fragment, at: \.self).compactMap { match in covered(match).map { ($0, (match == find?.active ? appearance.activeFindMatch : appearance.findMatch).nsColor) } }
+                .forEach { range, color in layout.addRenderingAttribute(.backgroundColor, value: color, for: range) }
+        case (_, _): return
         }
     }
 

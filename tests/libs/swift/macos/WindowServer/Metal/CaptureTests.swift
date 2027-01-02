@@ -31,11 +31,12 @@ private func capture(
     let connection = try ServerConnection(
         transport: ServerTransport(processInstance: { pid in ProcessInstance(pid: pid, started: 7) }, windows: { _, selection, _, _ in selection == .all ? windows : later ?? windows }))
     defer { await connection.finish() }
-    var service = CaptureService(connection: connection, method: method, rejectsTransparentBackingStore: rejectsTransparentBackingStore, turns: CaptureTurns(clock: HeldClock.stopped) {})
+    var service = CaptureService(connection: connection, method: method, rejectsTransparentBackingStore: rejectsTransparentBackingStore, scheduler: CaptureScheduler(clock: HeldClock.stopped) {})
     service.source = WindowCaptureSource(
-        backingStore: { ids, _, _ in
-            asked.append(ids)
-            return ids.flatMap { id in backingStore[id] ?? [] }
+        backingStore: { id, _, _ in
+            asked.append([id])
+            let images = backingStore[id]
+            return images?.count == 1 ? images?.first : nil
         },
         screenCaptureKit: { _, area, _ throws(WindowServerError) in
             let shown = try WindowServerError.require(screen, or: .noBackingStore)
@@ -52,7 +53,10 @@ private func sample(_ status: SCFrameStatus, dirty: [CGRect] = [], content: CGRe
     CIContext(options: [.useSoftwareRenderer: true]).render(CIImage(color: fill).cropped(to: CGRect(x: 0, y: 0, width: 8, height: 4)), to: source)
     let format = try CMVideoFormatDescription(imageBuffer: source)
     let sample = try CMSampleBuffer(imageBuffer: source, formatDescription: format, sampleTiming: CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: .zero, decodeTimeStamp: .invalid))
-    let fields: [SCStreamFrameInfo: Any?] = [.status: status.rawValue, .dirtyRects: dirty.map { NSValue(rect: $0) }, .contentRect: content.map { NSValue(rect: $0) }, .scaleFactor: scale]
+    let fields: [SCStreamFrameInfo: Any?] = [
+        .status: status.rawValue, .dirtyRects: dirty.map { NSValue(rect: $0) }, .contentRect: content.map { NSValue(rect: $0) }, .scaleFactor: scale, .boundingRect: NSValue(rect: area),
+        .presenterOverlayContentRect: NSValue(rect: area)
+    ]
     fields.compactMapValues(\.self).forEach { key, value in sample.sampleAttachments[0][.init(rawValue: key.rawValue as CFString)] = value }
     return sample
 }
@@ -62,7 +66,7 @@ private func frame(_ sample: CMSampleBuffer, copier: StreamedWindowFrame.Copier 
 }
 
 private func color(of frame: StreamedWindowFrame) throws -> SIMD4<UInt8> {
-    try Raster(#require(CIContext(options: [.useSoftwareRenderer: true]).createCGImage(frame.image, from: frame.image.extent)))[3, 2]
+    try Raster(#require(CIContext(options: [.useSoftwareRenderer: true]).createCGImage(frame.image(), from: frame.image().extent)))[3, 2]
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -118,7 +122,7 @@ struct CaptureTests {
         let checks = Recorded<Void>()
         let connection = try ServerConnection(transport: ServerTransport(windows: { _, _, _, _ in [] }))
         defer { await connection.finish() }
-        let service = CaptureService(connection: connection, turns: CaptureTurns(clock: HeldClock.stopped) { checks.append(()) })
+        let service = CaptureService(connection: connection, scheduler: CaptureScheduler(clock: HeldClock.stopped) { checks.append(()) })
         await #expect(throws: WindowServerError(CGError.illegalArgument)) { try await service.capture([(filter: SCContentFilter(), frame: part)], in: root) }
         expectNoDifference(checks.elements.count, 0)
     }
@@ -175,10 +179,10 @@ struct CaptureTests {
     @Test func aDetachedFrameKeepsItsPictureAndOnlyItsOwnAttachments() throws {
         let copier = StreamedWindowFrame.Copier()
         let key = "Fixture.local" as CFString
-        func copy(_ fill: CIColor, isTagged: Bool = false) throws -> StreamedWindowFrame {
+        func copy(_ fill: CIColor, attachments: [CFString: String] = [:]) throws -> StreamedWindowFrame {
             let drawn = try sample(.complete, fill: fill)
             let buffer = try #require(drawn.imageBuffer)
-            [buffer].filter { _ in isTagged }.forEach { buffer in CVBufferSetAttachment(buffer, key, "tagged" as CFString, .shouldNotPropagate) }
+            CVBufferSetAttachments(buffer, attachments as CFDictionary, .shouldNotPropagate)
             let source = try frame(drawn, copier: copier)
             let detached = try source.detached()
             #expect(source.surface.map(IOSurfaceGetID) != detached.surface.map(IOSurfaceGetID))
@@ -186,11 +190,11 @@ struct CaptureTests {
         }
         func mode(of frame: StreamedWindowFrame) throws -> CVAttachmentMode? {
             var mode = CVAttachmentMode.shouldPropagate
-            return unsafe try CVBufferCopyAttachment(#require(frame.image.pixelBuffer), key, &mode).map { _ in mode }
+            return unsafe try CVBufferCopyAttachment(#require(frame.image().pixelBuffer), key, &mode).map { _ in mode }
         }
         let kept = try copy(.red)
         let released = try {
-            let tagged = try copy(.green, isTagged: true)
+            let tagged = try copy(.green, attachments: [key: "tagged"])
             expectNoDifference(try mode(of: tagged), .shouldNotPropagate)
             return tagged.surface.map(IOSurfaceGetID)
         }()
@@ -204,13 +208,17 @@ struct CaptureTests {
         let connection = try ServerConnection(transport: ServerTransport())
         defer { await connection.finish() }
         let service = CaptureService(connection: connection, imagingQueue: try ImagingQueue(device: GPU.current.device))
-        let held = try service.makeTexture(over: frame(sample(.complete)))
-        let surface = try #require(held.frame.surface)
-        #expect(held.texture.iosurface === surface)
+        let captured = try frame(sample(.complete))
+        let surface = try #require(captured.surface)
+        let texture = try service.imaging.makeTexture(from: surface)
+        expectNoDifference(try service.imaging.makeTextures(from: captured.pixels).map(\.index), [0])
+        #expect(texture.iosurface === surface)
     }
 
     @Test func damageIsMeasuredInTheContentOfItsFrame() throws {
         let drawn = try frame(sample(.complete, dirty: [CGRect(x: 2, y: 0, width: 2, height: 1)], content: CGRect(x: 1, y: 0, width: 2, height: 2), scale: 2))
+        expectNoDifference(drawn.info.boundingRect, area)
+        expectNoDifference(drawn.info.presenterOverlayContentRect, area)
         expectNoDifference(drawn.contentPixels, CGRect(x: 2, y: 0, width: 4, height: 4))
         expectNoDifference(drawn.dirtyBounds, CGRect(x: 10, y: 20, width: 4, height: 1))
     }

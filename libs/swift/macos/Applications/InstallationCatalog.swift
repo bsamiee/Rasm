@@ -37,6 +37,19 @@ extension Installation {
         }
     }
 
+    public enum Handler: Hashable, Sendable {
+        case contentType(UTType)
+        case url(URL)
+        case urlScheme(String)
+        case contentTypeOfFile(URL)
+
+        fileprivate static func schemeURL(_ scheme: String) throws(ApplicationError) -> URL {
+            let components = try ApplicationError.require(URLComponents(string: scheme + ":", encodingInvalidCharacters: false), or: .invalidData)
+            try ApplicationError.require(components.scheme == scheme, .invalidData)
+            return try ApplicationError.require(components.url, or: .invalidData)
+        }
+    }
+
     public struct Openers: Equatable, Sendable {
         public let defaultURL: URL?
         public let listing: Listing
@@ -94,7 +107,6 @@ private struct DidUpdateMessage<Subject>: NotificationCenter.MainActorMessage {
     private let indexed: @MainActor () -> [URL]
     private let running: @MainActor () -> [URL]
     private let configuration: Installation.SearchConfiguration?
-    private var runningMembership: Set<URL>?
     private var query: NSMetadataQuery?
     private var indexedURLs: [URL]?
     private var observations: [NotificationCenter.ObservationToken] = []
@@ -136,7 +148,7 @@ private struct DidUpdateMessage<Subject>: NotificationCenter.MainActorMessage {
         switch scope {
         case .directories([]): gather()
         case _ where query.start(): self.query = query
-        default: gather(started: false)
+        case .directories, .computer: gather(started: false)
         }
     }
 
@@ -163,16 +175,6 @@ private struct DidUpdateMessage<Subject>: NotificationCenter.MainActorMessage {
         indexedURLs = nil
         updates = paths.flatMap { updates?.union($0) }
         changes.continuation.yield()
-    }
-
-    func runningChanged() {
-        let current = Set(running())
-        switch exchange(&runningMembership, with: current) {
-        case let previous? where previous != current:
-            updates?.formUnion(previous.symmetricDifference(current).compactMap(FilePath.init))
-            changes.continuation.yield()
-        default: break
-        }
     }
 
     func receive(_ change: Result<FileEvent.Batch, FileError>) {
@@ -213,7 +215,9 @@ private struct DidUpdateMessage<Subject>: NotificationCenter.MainActorMessage {
             let watched = files == nil ? [] : directories.compactMap(FilePath.init)
             defer { files?.cancel() }
             async let _: Void? = files?.results().forEach { result in await self.receive(result) }
-            async let _: Void? = launches?.forEach { _ in await self.runningChanged() }
+            async let _: Void? = launches?.map { _ in await Set(self.running()) }.removeDuplicates().adjacentPairs().forEach { earlier, later in
+                await self.update(Set(earlier.symmetricDifference(later).compactMap(FilePath.init)))
+            }
             var signals = changes.stream.makeAsyncIterator()
             var disk: [URL: [Result<URL, Installation.Listing.Unreadable>]] = [:]
             do throws(ApplicationError) {
@@ -229,10 +233,11 @@ private struct DidUpdateMessage<Subject>: NotificationCenter.MainActorMessage {
                     let scans = roots.isEmpty ? [] : await scan(roots)
                     disk.merge(zip(roots, scans)) { _, latest in latest }
                     switch gathering {
-                    case .some where disk.count == directories.count:
+                    case nil: continue
+                    case .some where disk.count < directories.count: continue
+                    case .some:
                         let entries = directories.flatMap { disk[$0] ?? [] }
                         output.yield(try await compose(disk: entries, changes: paths, watching: active))
-                    default: break
                     }
                 }
             } catch .cancelled { return } catch { output.yield(.init(installations: [], unreadable: [.init(url: nil, failure: error)])) }
@@ -252,7 +257,6 @@ private struct DidUpdateMessage<Subject>: NotificationCenter.MainActorMessage {
 
     private func compose(disk: [Result<URL, Installation.Listing.Unreadable>], changes: Set<FilePath>?, watching roots: [FilePath]) async throws(ApplicationError) -> Installation.Listing {
         let applications = running()
-        runningMembership = Set(applications)
         let candidates = (indexedURLs ?? readIndex()) + disk.compactMap(\.success) + applications
         let retained = changes == nil ? [:] : previous
         let unreadable = [gathered.result?.failure, fileFailure].compactMap(\.self) + disk.compactMap(\.failure)
@@ -269,7 +273,7 @@ private struct DidUpdateMessage<Subject>: NotificationCenter.MainActorMessage {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Installation {
-    @concurrent fileprivate static func read(
+    @concurrent static func read(
         _ candidates: [URL], reusing previous: [URL: Self] = [:], resolving earlier: [URL: URL] = [:], after changes: Set<FilePath> = [], watching roots: [FilePath] = []
     ) async throws(ApplicationError) -> (listing: Listing, mappings: [URL: URL], reused: Set<URL>) {
         func readings<Value: Sendable>(_ urls: [URL], reusing cached: (URL) -> Value?, _ load: @escaping @Sendable (URL) throws(ApplicationError) -> Value) async -> [Result<Value, Listing.Unreadable>]
@@ -350,28 +354,38 @@ extension Installation {
 
     // --- [HANDLERS]
 
-    public static func copies(ofBundleIdentifier identifier: String) async throws(ApplicationError) -> Listing {
-        let copies = try await blocking { NSWorkspace.shared.urlsForApplications(withBundleIdentifier: identifier) }
-        return try await read(copies).listing
+    static func registeredURLs(for identifier: String, including running: [URL]) -> [URL] { Array((NSWorkspace.shared.urlsForApplications(withBundleIdentifier: identifier) + running).uniqued()) }
+
+    public static func copies(ofBundleIdentifier identifier: String, including running: [URL] = [], in directories: [URL] = []) async throws(ApplicationError) -> Listing {
+        let disk = await applicationsOnDisk(in: directories)
+        let copies = try await blocking { () throws(ApplicationError) in
+            let candidates = disk.compactMap(\.success).filter { url in
+                let info = CFBundleCopyInfoDictionaryForURL(url as CFURL) as? [String: Any]
+                return info?[kCFBundleIdentifierKey as String] as? String == identifier
+            }
+            return registeredURLs(for: identifier, including: running + candidates)
+        }
+        let found = try await read(copies).listing
+        return Listing(installations: found.installations.filter { $0.identifier == identifier }, unreadable: found.unreadable + disk.compactMap(\.failure))
     }
 
-    public static func opening(_ contentType: UTType) async throws(ApplicationError) -> Openers {
-        let (preferred, suitable) = try await blocking { (NSWorkspace.shared.urlForApplication(toOpen: contentType), NSWorkspace.shared.urlsForApplications(toOpen: contentType)) }
-        return try await openers(preferring: preferred, among: suitable)
-    }
-
-    public static func opening(_ document: URL) async throws(ApplicationError) -> Openers {
-        let (preferred, suitable) = try await blocking { () throws(ApplicationError) in
-            try requireReachable([document])
-            return (NSWorkspace.shared.urlForApplication(toOpen: document), NSWorkspace.shared.urlsForApplications(toOpen: document))
+    public static func opening(_ target: Handler) async throws(ApplicationError) -> Openers {
+        let (preferred, suitable): (URL?, [URL]) = try await blocking { () throws(ApplicationError) in
+            let workspace = NSWorkspace.shared
+            func applications(for type: UTType) -> (URL?, [URL]) { (workspace.urlForApplication(toOpen: type), workspace.urlsForApplications(toOpen: type)) }
+            func applications(opening url: URL) -> (URL?, [URL]) { (workspace.urlForApplication(toOpen: url), workspace.urlsForApplications(toOpen: url)) }
+            switch target {
+            case .contentType(let type): return applications(for: type)
+            case .contentTypeOfFile(let file):
+                let type = try ApplicationError.catching { try file.currentResourceValues(forKeys: [.contentTypeKey]).contentType }
+                return try applications(for: ApplicationError.require(type, or: .absent))
+            case .urlScheme(let scheme): return try applications(opening: Handler.schemeURL(scheme))
+            case .url(let document):
+                try requireReachable([document])
+                return applications(opening: document)
+            }
         }
         return try await openers(preferring: preferred, among: suitable)
-    }
-
-    public static func opening(urlScheme scheme: String) async throws(ApplicationError) -> Openers {
-        let target = try ApplicationError.require(URL(string: "\(scheme):", encodingInvalidCharacters: false), or: .invalidData)
-        try ApplicationError.require(target.scheme?.caseInsensitiveCompare(scheme) == .orderedSame, .invalidData)
-        return try await opening(target)
     }
 
     static func openers(preferring preferred: URL?, among suitable: [URL]) async throws(ApplicationError) -> Openers {
@@ -389,33 +403,32 @@ extension Installation {
     }
 
     public func register(forceUpdate: Bool = false) async throws(ApplicationError) {
-        try await blocking { () throws(ApplicationError) in try Self.requireSuccess(LSRegisterURL(url as CFURL, forceUpdate)) }
+        try await blocking { () throws(ApplicationError) in
+            try requireSelection()
+            try Self.requireSuccess(LSRegisterURL(url as CFURL, forceUpdate))
+        }
     }
 
     private static func requireSuccess(_ status: OSStatus) throws(ApplicationError) {
         try ApplicationError.require(status == noErr, .foundation(NSError(domain: NSOSStatusErrorDomain, code: Int(status))))
     }
 
-    public func makeDefault(for contentType: UTType, within limit: Duration? = nil) async throws(ApplicationError) {
-        try await makeDefault(within: limit) { NSWorkspace.shared.setDefaultApplication(at: url, toOpen: contentType, completion: $0) }
-    }
-
-    public func makeDefault(forURLsWithScheme scheme: String, within limit: Duration? = nil) async throws(ApplicationError) {
-        try await makeDefault(within: limit) { NSWorkspace.shared.setDefaultApplication(at: url, toOpenURLsWithScheme: scheme, completion: $0) }
-    }
-
-    public func makeDefault(forFileAt file: URL, within limit: Duration? = nil) async throws(ApplicationError) {
-        try await makeDefault(within: limit) { NSWorkspace.shared.setDefaultApplication(at: url, toOpenFileAt: file, completion: $0) }
-    }
-
-    public func makeDefault(forContentTypeOfFileAt file: URL, within limit: Duration? = nil) async throws(ApplicationError) {
-        try await makeDefault(within: limit) { NSWorkspace.shared.setDefaultApplication(at: url, toOpenContentTypeOfFileAt: file, completion: $0) }
-    }
-
-    private func makeDefault(within limit: Duration?, _ change: (@escaping @Sendable ((any Error)?) -> Void) -> Void) async throws(ApplicationError) {
+    public func makeDefault(for target: Handler, within limit: Duration? = nil) async throws(ApplicationError) {
         let deadline = limit.map { ContinuousClock.now.advanced(by: $0) }
-        try await Self.submitted(until: deadline, expiring: .deadlineExpired) { answer in change { error in answer.resolve(with: error.map { .failure(ApplicationError($0)) } ?? .success(())) } }
-        return
+        try await blocking(by: deadline) { () throws(ApplicationError) in try requireSelection() }
+        try await Self.submitted(until: deadline, expiring: .deadlineExpired) { (answer: Deferred<Void, ApplicationError>) throws(ApplicationError) in
+            let workspace = NSWorkspace.shared
+            @Sendable func finish(_ error: (any Error)?) { answer.resolve(with: error.map { .failure(ApplicationError($0)) } ?? .success(())) }
+            switch target {
+            case .contentType(let type): workspace.setDefaultApplication(at: url, toOpen: type, completion: finish)
+            case .url(let file) where file.isFileURL: workspace.setDefaultApplication(at: url, toOpenFileAt: file, completion: finish)
+            case .url(let target): workspace.setDefaultApplication(at: url, toOpenURLsWithScheme: try ApplicationError.require(target.scheme, or: .invalidData), completion: finish)
+            case .urlScheme(let scheme):
+                _ = try Handler.schemeURL(scheme)
+                workspace.setDefaultApplication(at: url, toOpenURLsWithScheme: scheme, completion: finish)
+            case .contentTypeOfFile(let file): workspace.setDefaultApplication(at: url, toOpenContentTypeOfFileAt: file, completion: finish)
+            }
+        }
     }
 }
 

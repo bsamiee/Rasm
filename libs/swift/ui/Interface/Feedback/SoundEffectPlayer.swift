@@ -7,16 +7,25 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+private final class ConfigurationObservation {
+    private let token: any NSObjectProtocol
+
+    init(of engine: AVAudioEngine, _ changed: @escaping @Sendable () -> Void) {
+        token = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { _ in changed() }
+    }
+
+    deinit { NotificationCenter.default.removeObserver(token) }
+}
+
 public actor SoundEffectPlayer {
     private struct Voice {
         let node: AVAudioPlayerNode
         var format: AVAudioFormat?
-        var playback: (id: UInt64, completion: AsyncStream<Void>.Continuation)?
+        var playback: (id: UInt64, finish: () -> Void)?
 
-        mutating func stop() {
-            let active = playback.take()
-            node.stop()
-            active?.completion.finish()
+        mutating func stop(playing id: UInt64? = nil) {
+            let ended = id == nil || playback?.id == id ? playback.take() : nil
+            ended?.finish()
         }
     }
 
@@ -26,7 +35,7 @@ public actor SoundEffectPlayer {
     private let maximumDuration: Duration
     private let playsInterfaceSounds: @Sendable () -> Bool
     private lazy var engine = makeEngine()
-    private var configurationChange: (any NSObjectProtocol)?
+    private var configurationChange: ConfigurationObservation?
     private var voices: [Voice] = []
     private var playbackSequence: UInt64 = 0
     private var buffers: BoundedCache<SoundSource, AVReadOnlyAudioPCMBuffer>
@@ -41,10 +50,7 @@ public actor SoundEffectPlayer {
         buffers = BoundedCache(capacity: maximumCacheCount)
     }
 
-    isolated deinit {
-        configurationChange.map { NotificationCenter.default.removeObserver($0) }
-        stopAll()
-    }
+    isolated deinit { stopAll() }
 
     // --- [PLAYBACK]
 
@@ -65,17 +71,18 @@ public actor SoundEffectPlayer {
         recover()
         let index = try acquireVoice(for: buffer.format)
         let node = voices[index].node
-        try Self.driving { try (engine.isRunning ? nil : engine)?.start() }
+        try Self.driving { try engine.start() }
         playbackSequence &+= 1
         let id = playbackSequence
         let (completion, continuation) = AsyncStream.makeStream(of: Void.self)
-        voices[index].playback = (id, continuation)
-        defer {
-            switch voices[index].playback?.id {
-            case id?: voices[index].stop()
-            case .some, nil: ()
+        voices[index].playback = (
+            id,
+            {
+                node.stop()
+                continuation.finish()
             }
-        }
+        )
+        defer { voices[index].stop(playing: id) }
 
         node.volume = volume.isFinite ? min(max(volume, 0), 1) : 1
         node.pan = pan.isFinite ? min(max(pan, -1), 1) : 0
@@ -89,14 +96,14 @@ public actor SoundEffectPlayer {
     private func acquireVoice(for format: AVAudioFormat) throws(InterfaceError) -> Int {
         let idle = voices.indices.filter { voices[$0].playback == nil }
         let index = idle.first { voices[$0].format == format } ?? idle.first ?? (voices.count < poolCapacity ? attachVoice() : evictVoice())
-        switch voices[index].format {
-        case format: ()
-        default:
-            voices[index].format = nil
-            try Self.driving { try engine.connectNode(voices[index].node, to: engine.mainMixerNode, format: format) }
-            voices[index].format = format
-        }
+        voices[index].format = voices[index].format == format ? format : nil
+        voices[index].format = try Self.driving { try voices[index].format ?? connect(voices[index].node, as: format) }
         return index
+    }
+
+    private func connect(_ node: AVAudioPlayerNode, as format: AVAudioFormat) throws(any Error) -> AVAudioFormat {
+        try engine.connectNode(node, to: engine.mainMixerNode, format: format)
+        return format
     }
 
     private func attachVoice() -> Int {
@@ -115,9 +122,7 @@ public actor SoundEffectPlayer {
     private func makeEngine() -> AVAudioEngine {
         let engine = AVAudioEngine()
         engine.isAutoShutdownEnabled = true
-        configurationChange = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self] _ in
-            Task { [weak self] in await self?.recover() }
-        }
+        configurationChange = ConfigurationObservation(of: engine) { [weak self] in Task { [weak self] in await self?.recover() } }
         return engine
     }
 
@@ -148,42 +153,28 @@ public actor SoundEffectPlayer {
             let file = try InterfaceError.catching(AVAudioFile(forReading: url)) { (failure: any Error) in .soundFile(url, failure as NSError) }
             let count = try frameCount(of: source, frames: Double(file.length), at: file.processingFormat.sampleRate)
             let buffer = try InterfaceError.catching(file.read(frameCount: count)) { (failure: any Error) in .soundFile(url, failure as NSError) }
-            return switch buffer.frameLength {
-            case 0: throw InterfaceError.invalidSound(source)
-            default: buffer
-            }
+            try InterfaceError.require(buffer.frameLength > 0, .invalidSound(source))
+            return buffer
         case .pcm(let clip):
             let count = try frameCount(of: source, frames: Double(clip.samples.count), at: clip.sampleRate)
-            let audio = AVAudioFormat(standardFormatWithSampleRate: clip.sampleRate, channels: 1).flatMap { format in AVAudioPCMBuffer(pcmFormat: format, frameCapacity: count) }
-            switch audio {
-            case let audio?:
-                audio.frameLength = count
-                switch unsafe audio.mutableChannelData(0) {
-                case .float(var channel): channel.updateAll(copying: clip.samples.span)
-                default: throw InterfaceError.soundBuffer(clip)
-                }
-                return unsafe AVReadOnlyAudioPCMBuffer(unsafeRetaining: audio)
-            case nil: throw InterfaceError.soundBuffer(clip)
+            let format = AVAudioFormat(standardFormatWithSampleRate: clip.sampleRate, channels: 1)
+            let audio = try InterfaceError.require(format.flatMap { AVAudioPCMBuffer(pcmFormat: $0, frameCapacity: count) }, or: .soundBuffer(clip))
+            audio.frameLength = count
+            switch unsafe audio.mutableChannelData(0) {
+            case .float(var channel): channel.updateAll(copying: clip.samples.span)
+            default: throw InterfaceError.soundBuffer(clip)
             }
+            return unsafe AVReadOnlyAudioPCMBuffer(unsafeRetaining: audio)
         case .synthesized(let recipe):
-            let clip =
-                switch recipe.duration {
-                case ...maximumDuration: recipe.samples()
-                default: throw InterfaceError.soundDuration(source, limit: maximumDuration)
-                }
-            return switch clip {
-            case let clip?: try readBuffer(for: .pcm(clip))
-            case nil: throw InterfaceError.invalidSound(source)
-            }
+            try InterfaceError.require(recipe.duration <= maximumDuration, .soundDuration(source, limit: maximumDuration))
+            return try readBuffer(for: .pcm(InterfaceError.require(recipe.samples(), or: .invalidSound(source))))
         }
     }
 
     private func frameCount(of source: SoundSource, frames: Double, at rate: Double) throws(InterfaceError) -> AVAudioFrameCount {
-        switch AVAudioFrameCount(exactly: frames) {
-        case _ where rate.positiveFinite == nil || frames <= 0: throw InterfaceError.invalidSound(source)
-        case let count? where frames <= (maximumDuration / .seconds(1) * rate).rounded(.up): count
-        case .some, nil: throw InterfaceError.soundDuration(source, limit: maximumDuration)
-        }
+        try InterfaceError.require(rate.positiveFinite != nil && frames > 0, .invalidSound(source))
+        let limit = (maximumDuration / .seconds(1) * rate).rounded(.up)
+        return try InterfaceError.require(frames <= limit ? AVAudioFrameCount(exactly: frames) : nil, or: .soundDuration(source, limit: maximumDuration))
     }
 }
 
@@ -202,7 +193,7 @@ public struct SoundSamples: Hashable, Sendable {
         case let rate? where !samples.isEmpty && samples.allSatisfy(\.isFinite):
             self.samples = samples
             self.sampleRate = rate
-        default: return nil
+        case .some, nil: return nil
         }
     }
 }

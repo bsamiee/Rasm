@@ -191,10 +191,10 @@ describe('InterfaceSource.toolbar', () => {
                 _tag: 'pointer',
                 locator: Toolbar.canvas,
                 input: {
-                    pointer: [13, 25, 0.25, -0.5, 0.7],
+                    pointer: { at: [13, 25], pressure: 0.25, tilt: [-0.5, 0.7], rotation: 15 },
                     path: [
-                        [9, 23, 0.75, 0.1, -0.6],
-                        [16, 19, 0.9, 0.2, -0.3],
+                        { at: [9, 23], pressure: 0.75, tilt: [0.1, -0.6], tangentialPressure: -0.1 },
+                        { at: [16, 19], pressure: 0.9, tilt: [0.2, -0.3], absoluteZ: 5 },
                     ],
                     modifiers: ['shift'],
                 },
@@ -203,10 +203,10 @@ describe('InterfaceSource.toolbar', () => {
             assert.deepStrictEqual(Spy.runs(apply).map(Struct.get('args')), [
                 [
                     {
-                        pointer: [28, 8, 0.25, -0.5, 0.7],
+                        pointer: { at: [28, 8], pressure: 0.25, tilt: [-0.5, 0.7], rotation: 15 },
                         path: [
-                            [14, 4, 0.75, 0.1, -0.6],
-                            [16, -19, 0.9, 0.2, -0.3],
+                            { at: [14, 4], pressure: 0.75, tilt: [0.1, -0.6], tangentialPressure: -0.1 },
+                            { at: [16, -19], pressure: 0.9, tilt: [0.2, -0.3], absoluteZ: 5 },
                         ],
                         modifiers: ['shift'],
                     },
@@ -230,7 +230,7 @@ describe('InterfaceSource.toolbar', () => {
         'refuses a pointer $name',
         Effect.fnUntraced(function* ({ locator, tag }) {
             const source = InterfaceSource.toolbar({ activeTool: Effect.succeed(TOOLS[0]), selectTool: () => Effect.void, canvas: { view: Effect.succeedNone, apply: () => Effect.die('unexpected drawing') } });
-            assert.strictEqual((yield* Effect.flip(source.operate({ _tag: 'pointer', locator, input: { pointer: [20, 30], modifiers: [] } })))._tag, tag);
+            assert.strictEqual((yield* Effect.flip(source.operate({ _tag: 'pointer', locator, input: { pointer: { at: [20, 30] }, modifiers: [] } })))._tag, tag);
         }),
     );
 

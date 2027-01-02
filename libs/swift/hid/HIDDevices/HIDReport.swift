@@ -14,38 +14,33 @@ public struct HIDReport: Codable, Hashable, Sendable {
     }
 
     public struct Reply: Hashable, Sendable {
+        public enum Role: Sendable {
+            case response
+            case error
+        }
+
+        let role: Role
         let id: HIDReportID?
         let length: Int
         private let offset: Int
         private let bytes: Data
         private let mask: Data
-        let isRefusal: Bool
 
         private var positions: Range<Int> { offset..<(offset + mask.count) }
 
         var isFramed: Bool { !mask.isEmpty && id.map { HIDReportID.allReports.contains($0) && (offset > 0 || matches($0.rawValue, at: 0)) } != false }
 
-        public static func answer(id: HIDReportID?, length: Int, offset: Int, bytes: Data, mask: Data) -> Self {
-            pattern(id: id, length: length, offset: offset, bytes: bytes, mask: mask, isRefusal: false)
-        }
-
-        public static func refusal(id: HIDReportID?, length: Int, offset: Int, bytes: Data, mask: Data) -> Self {
-            pattern(id: id, length: length, offset: offset, bytes: bytes, mask: mask, isRefusal: true)
-        }
-
-        private static func pattern(id: HIDReportID?, length: Int, offset: Int, bytes: Data, mask: Data, isRefusal: Bool) -> Self {
+        public init(_ role: Role, id: HIDReportID?, length: Int, offset: Int, bytes: Data, mask: Data) {
             let fits = bytes.count == mask.count && offset >= 0 && offset <= length && bytes.count <= length - offset
             let bits = fits ? mask.trimming { $0 == 0 } : Data()
             let skip = bits.isEmpty ? 0 : bits.startIndex - mask.startIndex
             let values = Data(zip(bytes.dropFirst(skip), bits).lazy.map { value, mask in value & mask })
-            return Self(id: id, length: length, offset: fits ? offset + skip : 0, bytes: values, mask: bits.subdata(in: bits.indices), isRefusal: isRefusal)
+            (self.role, self.id, self.length, self.offset) = (role, id, length, fits ? offset + skip : 0)
+            (self.bytes, self.mask) = (values, bits.subdata(in: bits.indices))
         }
 
-        static func fields(_ fields: [UInt8?] = [], id: UInt8? = nil, length: Int, offset: Int = 0, isRefusal: Bool = false) -> Self {
-            let bits = fields.trimming { $0 == nil }
-            return Self(
-                id: id.flatMap(HIDReportID.init(rawValue:)), length: length, offset: offset + bits.startIndex, bytes: Data(bits.lazy.map { $0 ?? 0 }),
-                mask: Data(bits.lazy.map { $0 == nil ? 0 : UInt8.max }), isRefusal: isRefusal)
+        init(_ role: Role = .response, fields: [UInt8?] = [], id: HIDReportID? = nil, length: Int, offset: Int = 0) {
+            self.init(role, id: id, length: length, offset: offset, bytes: Data(fields.lazy.map { $0 ?? 0 }), mask: Data(fields.lazy.map { $0 == nil ? 0 : UInt8.max }))
         }
 
         func matches(_ report: HIDReport, prefix: Int = .max) -> Bool {
@@ -70,27 +65,21 @@ public struct HIDReport: Codable, Hashable, Sendable {
     public let id: HIDReportID?
     public let wireBytes: Data
 
-    public init(type: HIDReportType, id: HIDReportID?, payload: Data) { self.init(type, id: id, payload: payload, length: 0) }
+    public init(type: HIDReportType, id: HIDReportID?, payload: Data) { self.init(type, id: id, length: 0, payload: payload) }
 
     public init(type: HIDReportType, id: HIDReportID?, wireBytes: Data) throws(DeviceError) {
         (self.type, self.id, self.wireBytes) = (type, id, wireBytes)
         try requireFraming()
     }
 
-    init(_ type: HIDReportType, id: UInt8?, length: Int, payload: [UInt8]) { self.init(type, id: id.flatMap(HIDReportID.init(rawValue:)), payload: payload, length: length) }
-
-    private init(_ type: HIDReportType, id: HIDReportID?, payload: some Collection<UInt8> & ContiguousBytes, length: Int) {
+    init(_ type: HIDReportType, id: HIDReportID?, length: Int, payload: some Collection<UInt8> & ContiguousBytes) {
         (self.type, self.id) = (type, id)
-        switch id {
-        case nil where length <= payload.count: wireBytes = Data(payload)
-        default:
-            var bytes = id.map { Data(repeating: $0.rawValue, count: 1) } ?? Data()
-            let count = max(length, bytes.count + payload.count)
-            bytes.reserveCapacity(count)
-            bytes.append(contentsOf: payload)
-            bytes.count = count
-            wireBytes = bytes
-        }
+        var bytes = id.map { Data([$0.rawValue]) } ?? Data()
+        let count = max(length, bytes.count + payload.count)
+        bytes.reserveCapacity(count)
+        bytes.append(contentsOf: payload)
+        bytes.count = count
+        wireBytes = bytes
     }
 
     public init(from decoder: any Decoder) throws(any Error) {
@@ -136,13 +125,11 @@ extension HIDConnection.Descriptor.Field {
     public func value(at position: Int, in bytes: borrowing RawSpan) -> Int64? { value(at: position, in: bytes, offset: 0) }
 
     private func value(at position: Int, in bytes: borrowing RawSpan, offset: Int) -> Int64? {
-        switch position {
-        case 0..<count:
+        (0..<count).firstIndex(of: position).flatMap { position in
             let start = offset + position * size
             let (first, skip) = start.quotientAndRemainder(dividingBy: UInt8.bitWidth)
             let (last, bit) = (start + size - 1).quotientAndRemainder(dividingBy: UInt8.bitWidth)
-            switch bytes.loadUnaligned(fromByteOffset: last, as: UInt8.self) {
-            case let byte?:
+            return bytes.loadUnaligned(fromByteOffset: last, as: UInt8.self).flatMap { byte in
                 let padding = UInt8.bitWidth - bit - 1
                 let top = byte << padding
                 let high = ((logicalMinimum ?? 0) < 0 ? Int64(Int8(bitPattern: top)) : Int64(top)) >> padding
@@ -157,9 +144,7 @@ extension HIDConnection.Descriptor.Field {
                             return combined >> width == upper ? combined : nil
                         }
                     }
-            case nil: return nil
             }
-        default: return nil
         }
     }
 }
@@ -169,9 +154,4 @@ extension Collection<UInt8> {
         let length = self.count
         return count > length ? Array(chain(self, repeatElement(0, count: count - length))) : Array(self)
     }
-}
-
-extension UInt16 {
-    var bytesBE: [UInt8] { [UInt8(truncatingIfNeeded: self >> UInt8.bitWidth), UInt8(truncatingIfNeeded: self)] }
-    var bytesLE: [UInt8] { byteSwapped.bytesBE }
 }

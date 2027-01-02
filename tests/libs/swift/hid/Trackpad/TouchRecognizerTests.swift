@@ -241,4 +241,31 @@ struct TouchRecognizerTests {
         expectNoDifference([recognizer.receive([], at: 90), recognizer.receive(landed, at: 100)], [nil, nil])
         expectNoDifference(recognizer.receive(travelled, at: 150)?.transition, .began)
     }
+
+    // --- [HANDS]
+
+    @Test func everyFingerOfAHandCountsTowardItsRotation() throws {
+        func hand(_ degrees: Double) -> [Touch] {
+            [0.0, 120, 240].enumerated().map { index, start in
+                let angle = (start + degrees) * .pi / 180
+                return Touch(id: Int32(index + 1), x: 0.5 + 0.2 * cos(angle), y: 0.5 + 0.2 * sin(angle))
+            }
+        }
+        var recognizer = TouchRecognizer.recognizing([.rotation])
+        _ = recognizer.receive(hand(0), at: 0)
+        let rotation = recognizer.receive(hand(-20), at: 50)
+        let event = try #require(rotation)
+        #expect(abs((event.rotation ?? 0) + 20 * .pi / 180) < 1e-9)
+        expectNoDifference(event.direction, .clockwise)
+    }
+
+    @Test func eachEdgeExcludesByItsOwnMargin() {
+        let land = { (x: Double, y: Double) in [Touch(id: 1, x: x, y: y, state: .makeTouch), Touch(id: 2, x: 0.5, state: .makeTouch)] }
+        let counts = [(0.05, 0.5), (0.95, 0.5), (0.5, 0.05), (0.5, 0.95)].map { x, y in
+            var recognizer = TouchRecognizer.recognizing { configuration in configuration.edgeMargins = .init(left: 0.1, bottom: 0.1) }
+            _ = recognizer.receive(land(x, y), at: 0)
+            return recognizer.contacts.count
+        }
+        expectNoDifference(counts, [1, 2, 1, 2])
+    }
 }

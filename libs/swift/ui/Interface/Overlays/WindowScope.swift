@@ -54,7 +54,7 @@ extension EnvironmentValues {
 
     func animation(_ custom: Animation?) -> Animation? { theme.motion.animation(custom.map(Motion.Timing.custom) ?? .snappy, policy: motionPolicy) }
 
-    fileprivate func capture<Value>(_ value: Value, at key: WritableKeyPath<EnvironmentValues, Value>, by owner: UUID) {
+    func capture<Value>(_ value: Value, at key: WritableKeyPath<EnvironmentValues, Value>, by owner: UUID) {
         contributions[key, default: [:]][owner] = Contribution(value: value) { $0[keyPath: key] = value }
     }
 
@@ -65,19 +65,18 @@ extension EnvironmentValues {
 
     fileprivate func apply(to environment: inout EnvironmentValues) {
         contributions[\.panelValues]?.values.last?.write(&environment)
-        contributions.elements.forEach { key, values in (key == \.panelValues ? nil : values.values.last)?.write(&environment) }
+        contributions.elements.lazy.filter { $0.key != \.panelValues }.forEach { $0.value.values.last?.write(&environment) }
     }
 
     private func captured<Value>(_ key: KeyPath<EnvironmentValues, Value>) -> Value? { contributions[key]?.values.last?.value as? Value }
 }
 
 private struct PanelInheritance<Value: Equatable>: ViewModifier {
-    private struct Capture: Equatable {
-        let value: Value
+    private struct Address: Equatable {
         let key: WritableKeyPath<EnvironmentValues, Value>
         let scope: WindowScope?
 
-        static func == (lhs: Self, rhs: Self) -> Bool { lhs.value == rhs.value && lhs.key == rhs.key && lhs.scope === rhs.scope }
+        static func == (lhs: Self, rhs: Self) -> Bool { lhs.key == rhs.key && lhs.scope === rhs.scope }
     }
 
     let key: WritableKeyPath<EnvironmentValues, Value>
@@ -93,11 +92,11 @@ private struct PanelInheritance<Value: Equatable>: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        let capture = Capture(value: value, key: key, scope: scope)
-        content.onChange(of: capture, initial: true) { previous, next in
-            (previous.scope === next.scope && previous.key == next.key ? nil : previous.scope)?.release(previous.key, by: owner)
-            next.scope?.capture(next.value, at: next.key, by: owner)
-        }.onDisappear { scope?.release(key, by: owner) }
+        let address = Address(key: key, scope: scope)
+        content.onChange(of: address) { previous, next in
+            previous.scope?.release(previous.key, by: owner)
+            next.scope?.capture(value, at: next.key, by: owner)
+        }.onChange(of: value, initial: true) { _, next in scope?.capture(next, at: key, by: owner) }.onDisappear { scope?.release(key, by: owner) }
     }
 }
 

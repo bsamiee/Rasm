@@ -45,21 +45,17 @@ private final class SupplementalCommandTarget: NSResponder {
             defer { isResolving = false }
             let responderBounds = FocusRestoreStack.unwrapResponder(window.firstResponder)?.commandFrame(in: window).flatMap { $0.isEmpty ? nil : $0 }
             let candidates = registrations.values.enumerated().compactMap { index, registration -> (registration: Registration, rank: (Int, CGFloat, Int, Int))? in
-                switch registration.view?.commandFrame(in: window) {
-                case let frame? where registration.center?.allowsWindowRoute(overlay: registration.overlayID) != false:
-                    let containsResponder = responderBounds.map { !frame.isEmpty && frame.contains($0) } ?? false
+                let isAdmitted = registration.center?.allowsWindowRoute(overlay: registration.overlayID) != false
+                return registration.view?.commandFrame(in: window).flatMap { frame in
+                    let containsResponder = responderBounds.map { !frame.isEmpty && frame.contains($0) } == true
                     let area = frame.isEmpty ? CGFloat.greatestFiniteMagnitude : frame.width * frame.height
-                    return (registration, (containsResponder ? 1 : 0, -area, registration.depth, index))
-                default: return nil
+                    return isAdmitted ? (registration, (containsResponder ? 1 : 0, -area, registration.depth, index)) : nil
                 }
             }.sorted { left, right in left.rank > right.rank }
             return candidates.firstNonNil { candidate -> (any NSObjectProtocol)? in
-                switch candidate.registration.resolve(action, sender) as? any NSObjectProtocol {
-                case let target? where target.responds(to: action): target
-                default: nil
-                }
+                (candidate.registration.resolve(action, sender) as? any NSObjectProtocol).flatMap { target in target.responds(to: action) ? target : nil }
             }
-        default: return nil
+        case .some, nil: return nil
         }
     }
 }
@@ -70,15 +66,12 @@ private final class SupplementalCommandTarget: NSResponder {
     isolated deinit { target?.registrations[ObjectIdentifier(self)] = nil }
 
     func attach(_ view: NSView, to window: NSWindow?, as registration: SupplementalCommandTarget.Registration) {
-        let id = ObjectIdentifier(self)
-        switch window.map(SupplementalCommandTarget.mounted(in:)) {
-        case let next?:
-            (next === target ? nil : target)?.registrations[id] = nil
-            next.registrations[id] = registration
-            target = next
-        case nil where target?.registrations[id]?.view === view: target.take()?.registrations[id] = nil
-        case nil: ()
-        }
+        let (id, next) = (ObjectIdentifier(self), window.map(SupplementalCommandTarget.mounted(in:)))
+        let held = target?.registrations[id]
+        let isStale = next == nil && held?.view !== view
+        target?.registrations[id] = target === next ? registration : isStale ? held : nil
+        next?.registrations[id] = registration
+        target = isStale ? target : next
     }
 }
 

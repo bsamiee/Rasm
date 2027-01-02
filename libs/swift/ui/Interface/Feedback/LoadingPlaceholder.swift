@@ -35,7 +35,7 @@ private struct LoadingPlaceholder: ViewModifier {
                 } still: {
                     SwiftUI.Color.clear
                 }
-            default: SwiftUI.Color.clear
+            case (_, _, _): SwiftUI.Color.clear
             }
         }.onGeometryChange(for: CGRect.self) { geometry in
             geometry.frame(in: .global)

@@ -1,198 +1,220 @@
 internal import Algorithms
 internal import CasePaths
-internal import CoreTransferable
 internal import Encoding
+internal import Files
 internal import Foundation
 internal import IdentifiedCollections
 internal import InputMapping
 internal import Interface
 internal import Keyboard
 internal import SwiftUI
+internal import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct MacroEditor: View {
     let id: UUID
     @Environment(Session.self) private var session
-    @Environment(\.theme.spacing) private var spacing
-    @State private var expanded: Set<UUID> = []
-    @State private var deleting = false
 
     var body: some View {
         @Bindable var store = session.store
-        switch Binding($store.preferences.macros.entries[dynamicMember: \.[id: id]]) {
-        case let document?:
-            let macro = document.known
-            let uses = session.actionUses
-            let links = uses.filter { $0.action == .sequence(id) }.uniqued(on: \.destination)
-            let callers = uses.callers(of: id)
-            HStack(alignment: .top, spacing: spacing.md) {
-                ScrollViewReader { reader in
-                    ScrollView {
-                        VStack(spacing: spacing.section) {
-                            details(macro, links: links)
-                            steps(macro, excluding: callers)
-                            Button("Delete macro", systemImage: "trash", role: .destructive) {
-                                switch links.first {
-                                case .some: deleting = true
-                                case nil: remove()
-                                }
-                            }.confirmationDialog("Delete this macro and its references?", isPresented: $deleting) {
-                                Button("Delete macro and references", role: .destructive, action: remove)
-                            } message: {
-                                Text("This removes its actions from bindings, ring slots and other macros. You can undo this change.")
-                            }
-                        }
-                    }.onChange(of: session.actions.selectedStep, initial: true) {
-                        switch session.actions.selectedStep {
-                        case let active?:
-                            expanded.formUnion(macro.wrappedValue.outline.ancestors(of: active))
-                            reader.scrollTo(active, anchor: .center)
-                        case nil: break
-                        }
-                    }
-                }
-                Divider()
-                ActionCatalog(tools: .flow { insert([$0], in: macro) }, excluding: callers) { append([.action($0)], in: macro) }
-            }.onChange(of: id, initial: true) {
-                let outline = macro.wrappedValue.outline
-                expanded = Set(outline.rows.filter(\.isBranch).map(\.id))
-            }
+        switch $store.macros.entries.element(id: id) {
+        case let document?: MacroDocument(macro: document.known).id(id)
         case nil: ContentUnavailableView("Macro removed", systemImage: "wand.and.stars")
         }
     }
+}
 
-    private func remove() {
-        session.actions.cancel(id)
-        var settings = session.store.preferences
-        let action = ActionValue.sequence(id)
-        session.actionUses.filter { $0.action == action }.uniqued(on: \.destination).forEach { use in
-            switch use.id {
-            case .row(let row, _, _):
-                switch settings.bindings[row: row] {
-                case var binding?:
-                    binding.outputs.removeAll { $0.action == action }
-                    binding.enabled = binding.enabled && !binding.outputs.isEmpty
-                    settings.bindings[row: row] = binding
-                case nil: break
+private struct MacroDocument: View {
+    @Binding var macro: Macro<ActionValue, ActionConcurrencyPolicy>
+
+    @Environment(Session.self) private var session
+    @Environment(\.theme.spacing) private var spacing
+    @State private var expanded: Set<UUID>
+    @State private var isConfirming = false
+    @State private var position = ScrollPosition(idType: UUID.self)
+
+    init(macro: Binding<Macro<ActionValue, ActionConcurrencyPolicy>>) {
+        _macro = macro
+        _expanded = State(initialValue: Set(macro.wrappedValue.outline.rows.filter(\.isBranch).map(\.id)))
+    }
+
+    var body: some View {
+        let links = session.actionUses.filter { $0.action == .sequence(.init(rawValue: macro.id)) }.uniqued(on: \.destination)
+        let callers = Macro<ActionValue, ActionConcurrencyPolicy>.callers(of: macro.id, in: session.store.macros.entries.lazy.map(\.known)) { $0[case: \.sequence]?.rawValue }
+        HStack(alignment: .top, spacing: spacing.md) {
+            ScrollView {
+                VStack(spacing: spacing.section) {
+                    details(links)
+                    steps(excluding: callers)
+                    PanelSection { removal(from: links) }
                 }
-            case .slot(let app, let slot): settings.macros.ring[slot: slot, in: app] = .empty
-            case .step(let owner, let step): settings.macros.entries[id: owner]?.known[step: step] = nil
+            }.scrollPosition($position).focusSection()
+            Divider()
+            ActionCatalog(tools: .flow { item in add(.items([item]), excluding: callers) }, excluding: callers) { action in add(.actions([action]), excluding: callers) }.focusSection()
+        }.onChange(of: session.actions.selectedStep, initial: true) { _, step in reveal(step) }
+    }
+
+    private func reveal(_ step: UUID?) {
+        expanded = step.map { id in expanded.union(macro.outline.ancestors(of: id)) } ?? expanded
+        position = step.map { id in ScrollPosition(id: id, anchor: .center) } ?? position
+    }
+
+    private func add(_ entry: CatalogEntry, at anchor: UUID? = nil, excluding callers: Set<UUID>) {
+        let operations: [Macro<ActionValue, ActionConcurrencyPolicy>.Step.Operation] =
+            switch entry {
+            case .actions(let actions): actions.filter { $0[case: \.sequence].map { callers.contains($0.rawValue) } != true }.map { .action(.init(action: $0)) }
+            case .items(let items): items.compactMap(operation)
             }
-        }
-        settings.macros.entries.remove(id: id)
-        session.navigation.dismiss()
-        session.store.preferences = settings
-    }
-
-    private func details(_ macro: Binding<Macro>, links: [ActionUse]) -> some View {
-        let running = session.actions.isRunning(id)
-        let activate: () -> Void = running ? { session.actions.cancel(id) } : { session.run(.sequence(id)) }
-        return PanelSection {
-            HStack {
-                TextField("Macro name", text: macro.name)
-                Button(running ? "Stop" : "Run now", systemImage: running ? "stop.fill" : "play.fill", action: activate).disabled(macro.steps.wrappedValue.isEmpty && !running)
-            }.panelRow()
-            HStack(alignment: .firstTextBaseline) {
-                Text("Runs from")
-                Spacer()
-                VStack(alignment: .trailing) {
-                    ForEach(links) { link in Button(link.title) { session.open(link.id) }.foregroundStyle(.secondary) }
-                    RecordButton(target: .macro(id))
-                }
-            }.panelRow()
-            Picker("Fired again", selection: macro.retrigger) {
-                Text("Stops the run").tag(ActionConcurrencyPolicy.cancelWhileRunning)
-                Text("Starts again").tag(ActionConcurrencyPolicy.restartLatest)
-                Text("Is ignored").tag(ActionConcurrencyPolicy.ignoreWhileRunning)
-            }.panelRow()
-        }
-    }
-
-    private func steps(_ macro: Binding<Macro>, excluding callers: Set<UUID>) -> some View {
-        let outline = macro.wrappedValue.outline
-        let numbers = Dictionary(uniqueKeysWithValues: zip(outline.rows.lazy.map(\.id), 1...))
-        func drop(_ actions: [ActionValue], at anchor: UUID? = nil) {
-            let operations = actions.compactMap { action in action.canInsert(excluding: callers) ? Macro.Step.Operation.action(action) : nil }
-            append(operations, in: macro, to: anchor)
-        }
-        return PanelSection("Steps") {
-            OutlineRows(
-                outline, expanded: $expanded,
-                onMove: { ids, destination in
-                    let steps = macro.wrappedValue.steps
-                    macro.wrappedValue.steps = steps.moving(ids, to: destination, children: \.known.children) ?? steps
-                    expanded.formUnion([destination.collectionID].compactMap(\.self))
-                }
-            ) { entry in
-                let operation = entry.known.operation
-                VStack(alignment: .leading, spacing: spacing.item) {
-                    HStack {
-                        Text(numbers[entry.id, default: 0], format: .number).monospacedDigit().foregroundStyle(.secondary)
-                        Button(session.title(for: operation), systemImage: operation.symbol) { session.actions.selectedStep = entry.id }.fontWeight(
-                            session.actions.selectedStep == entry.id ? .semibold : .regular)
-                        Spacer()
-                        ReorderButtons(entry.id)
-                        Button("Remove step", systemImage: "minus.circle") {
-                            macro.wrappedValue[step: entry.id] = nil
-                            expanded.remove(entry.id)
-                            session.actions.selectedStep = outline[entry.id]?.parent
-                        }.labelStyle(.iconOnly)
-                    }
-                    if session.actions.selectedStep == entry.id, let step = Binding(macro[dynamicMember: \.[step: entry.id]]) { fields(step.known.operation, excluding: callers) }
-                }.id(entry.id).panelRow(.detail).contentShape(.rect).dropDestination(for: ActionValue.self, isEnabled: true) { actions, _ in drop(actions, at: entry.id) }.dropDestination(
-                    for: ActionCatalog.Item.self, isEnabled: true
-                ) { items, _ in insert(items, in: macro, to: entry.id) }
-            }
-            Button("Add step", systemImage: session.actions.selectedStep == nil ? "plus.circle.fill" : "plus.circle") { session.actions.selectedStep = nil }.panelRow()
-        }.dropDestination(for: ActionValue.self, isEnabled: true) { actions, _ in drop(actions) }.dropDestination(for: ActionCatalog.Item.self, isEnabled: true) { items, _ in insert(items, in: macro)
-        }
-    }
-
-    @ViewBuilder private func fields(_ operation: Binding<Macro.Step.Operation>, excluding callers: Set<UUID>) -> some View {
-        switch operation.wrappedValue {
-        case .action:
-            if let output = operation[case: \.action] {
-                ActionEditor(action: output.0, excluding: callers)
-                Picker("Target", selection: output.target) {
-                    Text("From trigger").tag(InputTarget?.none)
-                    Text("Focused").tag(InputTarget.focused)
-                    Text("Under pointer").tag(InputTarget.underPointer)
-                }
-                HStack {
-                    ForEach(Modifier.allCases, id: \.self) { modifier in Toggle(modifier.symbol, isOn: output.modifiers[dynamicMember: \.[contains: modifier]]) }
-                    TextField("Hold", value: output.hold.milliseconds, format: .number)
-                    Text("ms").foregroundStyle(.secondary)
-                }.toggleStyle(.button)
-            }
-        case .wait:
-            operation[case: \.wait].map { duration in
-                HStack {
-                    TextField("Wait", value: duration.milliseconds, format: .number)
-                    Text("ms").foregroundStyle(.secondary)
-                }
-            }
-        case .onlyIf: operation[case: \.onlyIf].map { ConditionEditor(condition: $0.0) }
-        case .times: operation[case: \.times].map { repeatCount in Stepper("Repeat \(repeatCount.0.wrappedValue) times", value: repeatCount.0, in: 1...Int.max) }
-        }
-    }
-
-    private func insert(_ items: [ActionCatalog.Item], in macro: Binding<Macro>, to anchor: UUID? = nil) {
-        append(
-            items.compactMap { item in
-                switch item {
-                case .wait: .wait(session.store.preferences.input.timing.stepPause)
-                case .onlyIf: .onlyIf(.all([]), [])
-                case .times: .times(2, [])
-                case .folder, .value: nil
-                }
-            }, in: macro, to: anchor)
-    }
-
-    private func append(_ operations: [Macro.Step.Operation], in macro: Binding<Macro>, to anchor: UUID? = nil) {
-        let steps = operations.map { JSONDocument(Macro.Step(operation: $0)) }
-        let parent = macro.wrappedValue.insert(steps, at: anchor ?? session.actions.selectedStep)
+        let steps = operations.map { operation in JSONDocument(Macro<ActionValue, ActionConcurrencyPolicy>.Step(operation: operation)) }
+        let parent = macro.insert(steps, at: anchor ?? session.actions.selectedStep)
         expanded.formUnion([parent].compactMap(\.self))
         session.actions.selectedStep = steps.last?.id ?? session.actions.selectedStep
     }
+
+    private func operation(for item: ActionCatalog.Item) -> Macro<ActionValue, ActionConcurrencyPolicy>.Step.Operation? {
+        switch item {
+        case .wait: .wait(session.store.snapshot.timing.stepPause)
+        case .onlyIf: .onlyIf(.always, [])
+        case .times: .repeated
+        case .submenu, .value: nil
+        }
+    }
+
+    private func removal(from uses: [ActionUse]) -> some View {
+        let remove = {
+            session.actions.cancel(macro.id)
+            session.navigation.editors.step(.back)
+            session.store.value = session.store.value.removing(macro.id, from: uses)
+        }
+        let activate: () -> Void = uses.isEmpty ? remove : { isConfirming = true }
+        return Button("Delete macro", systemImage: Theme.panel.symbols.delete.name, role: .destructive, action: activate).buttonStyle(.menuRow(dismissesPanel: false)).confirmationDialog(
+            "Delete this macro and its references?", isPresented: $isConfirming
+        ) {
+            Button("Delete macro and references", role: .destructive, action: remove)
+        } message: {
+            Text("This removes its actions from bindings, radial menu slots and other macros. You can undo this change.")
+        }
+    }
+
+    private func details(_ links: [ActionUse]) -> some View {
+        let isRunning = session.actions.isRunning(macro.id)
+        return PanelSection(rows: Theme.panel.menu.row) {
+            LabeledContent("Name") {
+                HStack {
+                    EditableCell(Text("Macro name"), value: $macro.name, rule: .nonEmpty())
+                    let run: (title: LocalizedStringResource, symbol: String, action: () -> Void) =
+                        isRunning
+                        ? ("Stop", "stop.fill", { session.actions.cancel(macro.id) }) : ("Run now", Theme.panel.symbols.play.name, { session.actions.run(.sequence(.init(rawValue: macro.id))) })
+                    Button(run.title, systemImage: run.symbol, action: run.action).labelStyle(.iconOnly).buttonStyle(.borderless).disabled(macro.steps.isEmpty && !isRunning)
+                }
+            }
+            LabeledContent("Runs from") {
+                VStack(alignment: .trailing) {
+                    ForEach(links) { link in
+                        Button(link.title, systemImage: link.isBinding ? Theme.panel.symbols.commands.name : ActionValue.radialMenu.descriptor.symbol) { session.open(link.id) }.buttonStyle(.plain)
+                            .foregroundStyle(.theme(.secondary))
+                    }
+                    RecordButton(target: .macro(macro.id))
+                }
+            }.help("Set in Bindings or on a radial menu slot")
+            Picker("Fired again", selection: $macro.retrigger) {
+                Text("Stops the run").tag(ActionConcurrencyPolicy.cancelWhileRunning)
+                Text("Starts again").tag(ActionConcurrencyPolicy.restartLatest)
+                Text("Is ignored").tag(ActionConcurrencyPolicy.ignoreWhileRunning)
+            }.help("What its trigger does while it runs")
+        }
+    }
+
+    private func steps(excluding callers: Set<UUID>) -> some View {
+        let outline = macro.outline
+        let numbers = Dictionary(uniqueKeysWithValues: zip(outline.rows.lazy.map(\.id), 1...))
+        return PanelSection {
+            OutlineRows(outline, expanded: $expanded, onMove: move) { entry in
+                $macro.steps.element(id: entry.id, children: \.known.children).map { step in
+                    MacroStepRow(operation: step.known.operation, id: entry.id, number: numbers[entry.id, default: 0], callers: callers) { remove(entry.id, selecting: outline[entry.id]?.parent) }
+                        .modifier(RowMetrics.detail).catalogDrop { dropped in add(dropped, at: entry.id, excluding: callers) }.id(entry.id)
+                }
+            }
+            Button {
+                session.actions.selectedStep = nil
+            } label: {
+                Label("Step", systemImage: Theme.panel.symbols.add.name).foregroundStyle(.theme(.secondary))
+            }.buttonStyle(.menuRow(dismissesPanel: false)).help("Drag an action from the catalog here, or press and choose one to add it at the end")
+        }.catalogDrop { dropped in add(dropped, excluding: callers) }
+    }
+
+    private func move(_ ids: [UUID], to destination: ReorderDifference<UUID, UUID?>.Destination) {
+        macro.steps = macro.steps.moving(ids, to: destination, children: \.known.children) ?? macro.steps
+        expanded.formUnion([destination.collectionID].compactMap(\.self))
+    }
+
+    private func remove(_ step: UUID, selecting parent: UUID?) {
+        macro[step: step] = nil
+        expanded.remove(step)
+        session.actions.selectedStep = parent
+    }
+}
+
+private struct MacroStepRow: View {
+    @Binding var operation: Macro<ActionValue, ActionConcurrencyPolicy>.Step.Operation
+    let id: UUID
+    let number: Int
+    let callers: Set<UUID>
+    let remove: () -> Void
+
+    @Environment(Session.self) private var session
+    @Environment(\.theme.spacing) private var spacing
+
+    var body: some View {
+        let isSelected = session.actions.selectedStep == id
+        let action = $operation[case: \.action]?.0.action
+        let (inline, expanded): (Binding<ActionValue>?, Binding<ActionValue>?) = action.map { $0.wrappedValue.descriptor.kind.isInline } == true ? (action, nil) : (nil, action)
+        VStack(alignment: .leading, spacing: spacing.item) {
+            HStack {
+                Button(action: select) {
+                    Label {
+                        Text(number, format: .number).monospacedDigit().foregroundStyle(.theme(.secondary))
+                    } icon: {
+                        Image(systemName: operation.label.symbol)
+                    }
+                }.buttonStyle(.plain).accessibilityLabel(session.title(for: operation)).accessibilityAddTraits(isSelected ? .isSelected : [])
+                parameter(inline).fontWeight(isSelected ? .semibold : .regular).frame(maxWidth: .infinity, alignment: .leading)
+                Menu("Arrange step", systemImage: "line.3.horizontal") {
+                    ReorderButtons(id)
+                    Button("Remove step", systemImage: Theme.panel.symbols.remove.name, role: .destructive, action: remove)
+                }.menuStyle(.accessory()).shownOnHover()
+            }.hoverScope()
+            isSelected || operation.is(\.onlyIf) ? details(expanded) : nil
+        }
+    }
+
+    @ContentBuilder private func parameter(_ inline: Binding<ActionValue>?) -> some View {
+        $operation[case: \.wait].map { duration in NumberField("Wait", value: duration.units(of: .milliseconds(1)), scale: .durations(in: .milliseconds(1)), unit: Text("ms")) }
+        $operation[case: \.times].map { repeats in Stepper("Repeat \(repeats.0.wrappedValue) times", value: repeats.0, in: 1...Int.max) }
+        inline.map { action in ActionEditor(action: action, excluding: callers) }
+        (operation.is(\.onlyIf) || (operation.is(\.action) && inline == nil)) ? Button(session.title(for: operation), action: select).buttonStyle(.plain) : nil
+    }
+
+    private func details(_ expanded: Binding<ActionValue>?) -> some View {
+        Group {
+            $operation[case: \.action].map { output in
+                Group {
+                    expanded.map { action in ActionEditor(action: action, excluding: callers) }
+                    ConditionEditor(condition: output.0.condition)
+                    Picker("Target", selection: output.target) {
+                        Text("From trigger").tag(ActionTarget?.none)
+                        ForEach(ActionTarget.allCases, id: \.self) { target in Text(verbatim: target.title).tag(target) }
+                    }
+                    HStack {
+                        TabRow("Modifiers", Modifier.allCases.map { Identified($0, id: \.self) }, selection: .init(output.0.modifiers)) { PickerOption($0.value.symbol) }.buttonSizing(.fitted)
+                        NumberField("Hold", value: output.0.hold.units(of: .milliseconds(1)), scale: .durations(in: .milliseconds(1)), unit: Text("ms"))
+                    }
+                }
+            }
+            $operation[case: \.onlyIf].map { branch in ConditionEditor(condition: branch.0) }
+        }
+    }
+
+    private func select() { session.actions.selectedStep = id }
 }

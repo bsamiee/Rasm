@@ -57,9 +57,9 @@ internal import Observation
 
     var hasActiveInput: Bool { sessions.allObjects.contains(where: \.hasActiveInput) }
 
-    public func replace(with next: String) {
+    @discardableResult public func replace(with next: String) -> Bool {
         switch next {
-        case _ where next.hasSameBytes(as: text): ()
+        case _ where next.hasSameBytes(as: text): return false
         default:
             undoManager.removeAllActions()
             (typing, lastDelta, problems) = (nil, nil, CodeDiagnosticIndex())
@@ -68,6 +68,7 @@ internal import Observation
             revision += 1
             lineIndex = CodeLineIndex(text: next)
             sessions.allObjects.forEach { session in session.restart() }
+            return true
         }
     }
 
@@ -79,12 +80,15 @@ internal import Observation
         return EditorChange(edit: edit, text: next, lines: lineIndex.applying(edit, to: next as NSString))
     }
 
-    func commit(_ change: EditorChange, at expected: EditorDocumentVersion, selecting position: EditorSession.Position, in session: EditorSession, actionName: String? = nil, isTyping: Bool = false) {
+    @discardableResult func commit(
+        _ change: EditorChange, at expected: EditorDocumentVersion, selecting position: EditorSession.Position, in session: EditorSession, actionName: String? = nil, isTyping: Bool = false
+    ) -> Bool {
         switch version {
         case expected where change.edit.isEmpty: session.move(to: position)
         case expected: apply(change, selecting: position, in: session, actionName: actionName, isTyping: isTyping)
-        default: ()
+        default: return false
         }
+        return true
     }
 
     private func apply(_ change: EditorChange, selecting position: EditorSession.Position?, in session: EditorSession?, actionName: String?, isTyping: Bool = false) {
@@ -108,11 +112,14 @@ internal import Observation
     }
 
     private func register(_ step: UndoStep) -> UndoStep {
-        let opened = undoManager.groupingLevel > 0 ? nil : undoManager
-        opened?.beginUndoGrouping()
+        let grouping = undoManager.groupingLevel == 0 ? (begin: undoManager.beginUndoGrouping, end: undoManager.endUndoGrouping) : nil
+        grouping?.begin()
+        defer { grouping?.end() }
         undoManager.registerUndo(withTarget: self) { document in document.apply(document.change(step.edit), selecting: step.position, in: step.session, actionName: step.actionName) }
-        step.actionName.map(undoManager.setActionName)
-        opened?.endUndoGrouping()
+        switch step.actionName {
+        case let name?: undoManager.setActionName(name)
+        case nil: return step
+        }
         return step
     }
 }
@@ -268,12 +275,13 @@ internal import Observation
         request = ScrollRequest(target: target, motion: motion)
     }
 
-    func move(to next: Position) {
+    @discardableResult func move(to next: Position) -> Bool {
         switch next {
-        case position: ()
+        case position: return false
         default:
             document.endTyping()
             position = next
+            return true
         }
     }
 
@@ -287,9 +295,9 @@ internal import Observation
 
     // --- [EDITING]
 
-    public func perform(_ command: CodeEditingCommand, indentation: Indentation = .automatic, tabWidth: Int = 4) {
+    @discardableResult public func perform(_ command: CodeEditingCommand, indentation: Indentation = .automatic, tabWidth: Int = 4) -> Bool {
         switch command {
-        case _ where document.hasActiveInput: ()
+        case _ where document.hasActiveInput: return false
         case .moveLinesUp: moveLines(down: false)
         case .moveLinesDown: moveLines(down: true)
         case .indentLines:
@@ -301,19 +309,19 @@ internal import Observation
             replaceIndentation(named: .outdentLines) { line in (line.first == "\t" ? 1 : line.prefix(width).prefix { character in character == " " }.count, "") }
         case .toggleFold: toggleFolds()
         case .unfoldAll: position.folds = []
-        case .nextProblem, .previousProblem: selectProblem(forward: command == .nextProblem)
+        case .nextProblem, .previousProblem: return selectProblem(forward: command == .nextProblem)
         }
+        return true
     }
 
     @discardableResult func replace(
         _ edit: EditorSourceEdit, at version: EditorDocumentVersion, selecting ranges: [NSRange]? = nil, selectionStart: EditorSourceEdit.InsertionAffinity = .after, actionName: String
     ) -> String? {
         let change = document.version == version && !document.hasActiveInput && !edit.isEmpty ? document.change(edit) : nil
-        return change.map { change in
+        return change.flatMap { change in
             let moved = position.translated(by: change, selectionStart: selectionStart)
             let stated = ranges.map { ranges in moved.selecting(ranges.map { range in Selection(ranges: [range]) }, in: change.text) }
-            document.commit(change, at: version, selecting: stated ?? moved, in: self, actionName: actionName)
-            return change.text
+            return document.commit(change, at: version, selecting: stated ?? moved, in: self, actionName: actionName) ? change.text : nil
         }
     }
 
@@ -347,13 +355,16 @@ internal import Observation
         move(to: Position(folds: next).selecting(shown, in: document.text))
     }
 
-    private func selectProblem(forward: Bool) {
+    private func selectProblem(forward: Bool) -> Bool {
         let (problems, caret) = (document.diagnostics, position.selections.first?.start ?? 0)
         let index = problems.partitioningIndex { problem in forward ? problem.range.location > caret : problem.range.location >= caret }
         let next = forward ? problems[index...].first ?? problems.first : problems[..<index].last ?? problems.last
-        next.map { problem in
+        switch next {
+        case let problem?:
             select([problem.range])
             scroll(to: .selection)
+            return true
+        case nil: return false
         }
     }
 }
@@ -393,12 +404,14 @@ public enum Indentation: Hashable, Sendable {
         switch self {
         case .tabs: "\t"
         case .spaces(let count): String(repeating: " ", count: max(1, count))
-        case .automatic: text.range(of: #"(?m)^(\t| {2,8})(?=\S)"#, options: .regularExpression).map { range in String(text[range]) } ?? "\t"
+        case .automatic: text.firstMatch(of: /^(?:\t| {2,8})(?=\S)/.anchorsMatchLineEndings()).map { match in String(match.output) } ?? "\t"
         }
     }
 
+    private static let openings: Set<Character> = ["{", "[", "("]
+
     func newline(after line: String, in text: String) -> String {
-        let deepens = line.last { character in !character.isWhitespace }.map("{[(".contains) ?? false
+        let deepens = line.last { !$0.isWhitespace }.map(Self.openings.contains) == true
         return "\n" + line.prefix { character in character == " " || character == "\t" } + (deepens ? unit(in: text) : "")
     }
 }

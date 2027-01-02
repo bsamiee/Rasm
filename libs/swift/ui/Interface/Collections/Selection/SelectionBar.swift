@@ -1,3 +1,4 @@
+private import CasePathsCore
 internal import Foundation
 public import SwiftUI
 

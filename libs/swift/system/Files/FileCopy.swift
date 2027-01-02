@@ -56,7 +56,7 @@ extension FilePath {
         public func ignores(_ attribute: String) -> Bool { unsafe xattr_preserve_for_intent(attribute, xattr_operation_intent_t(value)) == 0 }
     }
 
-    private static let copyQueue = DispatchQueue(label: String(reflecting: Copying.self), attributes: .concurrent)
+    private static let copyQueue = DispatchConcurrentQueue(label: String(reflecting: Copying.self))
 
     @concurrent public func move(to destination: FilePath, replacing: Bool = false) async throws(FileError) {
         try await withTaskExecutorPreference(Self.copyQueue) { () async throws(FileError) in
@@ -119,6 +119,29 @@ private final class Copying {
         func links(into folder: @autoclosure () -> Stat.Identity?) -> Bool { entry.type == .symbolicLink && folder().flatMap { root in try? path.resolvesInside(root) } == true }
     }
 
+    private enum EntryKind {
+        case regular
+        case symbolicLink
+
+        init?(_ entry: Stat) {
+            switch entry.type {
+            case .regular: self = .regular
+            case .symbolicLink: self = .symbolicLink
+            default: return nil
+            }
+        }
+
+        var openOption: FileDescriptor.OpenOptions { self == .symbolicLink ? .symlink : .noFollow }
+        var flush: FileDescriptor.Flush? { self == .regular ? .barrier : nil }
+
+        func matches(_ written: Stat, original: Stat, comparingLinks: () throws(Errno) -> Bool) throws(Errno) -> Bool {
+            switch self {
+            case .regular: written.size == original.size
+            case .symbolicLink: try comparingLinks()
+            }
+        }
+    }
+
     private let source: FilePath
     private let destination: FilePath
     private let options: FilePath.CopyOptions
@@ -137,32 +160,35 @@ private final class Copying {
         try FileError.require(!moving || options.copiesData, .system(.invalidArgument, at: source))
         let input = try FileError.catching(at: source) { try Item(source) }
         let original = try FileError.catching(at: source) { try Errno.require(input.status(following: options.followsLinks), or: .noSuchFileOrDirectory) }
-        try FileError.require(!moving || original.type == .regular || original.type == .symbolicLink, .system(.invalidArgument, at: source))
+        let move = try moving ? FileError.require(EntryKind(original), or: .system(.invalidArgument, at: source)) : nil
         let target = try FileError.catching(at: destination) { try FileError.ifPresent { () throws(Errno) in try Item(destination) } }
         let output = try FileError.catching(at: destination) { try target?.status(following: options.followsDestination) }
         try FileError.require(target.map(input.aliases) != true, .system(.invalidArgument, at: destination))
         try FileError.require(original.type == .directory || output?.type != .directory, .system(.isDirectory, at: destination))
-        switch original.type {
-        case .directory where options.contains(.recursive):
-            try FileError.require(options.isDisjoint(with: [.pack, .unpack]), .system(.invalidArgument, at: destination))
-            let reached = target?.reached
-            let folder = reached?.type == .directory ? reached?.identity : nil
-            tree = original.identity
-            sources = folder == nil ? nil : []
-            let root = try FileError.catching(at: source, source.resolved)
-            let overlaps = try FileError.catching(at: destination) { try destination.resolvesInside(original.identity) }
-            try FileError.require(!root.isInside(folder) && !overlaps, .system(.invalidArgument, at: destination))
-        default: break
-        }
+        (tree, sources) = try traversal(of: original, into: target)
         let survey = manager == nil && sources == nil ? (bytes: UInt64.zero, files: 0) : try surveyed()
         progress = manager.map { manager in
             let start = clock.now
             return CopyProgress(manager, bytes: survey.bytes, files: survey.files) { start.duration(to: clock.now) }
         }
         try FileError.checkCancellation()
-        let delivered = try transfer(moving: moving ? original : nil)
-        try delivered.map { written throws(FileError) in try removeSource(input.entry, contents: original, written: written) }
+        let remove = try transfer(moving: move.map { ($0, input.entry, original) })
+        try remove?()
         progress?.finish()
+    }
+
+    private func traversal(of original: Stat, into target: Item?) throws(FileError) -> (Stat.Identity?, Set<Stat.Identity>?) {
+        switch original.type {
+        case .directory where options.contains(.recursive):
+            try FileError.require(options.isDisjoint(with: [.pack, .unpack]), .system(.invalidArgument, at: destination))
+            let reached = target?.reached
+            let folder = reached?.type == .directory ? reached?.identity : nil
+            let root = try FileError.catching(at: source, source.resolved)
+            let overlaps = try FileError.catching(at: destination) { try destination.resolvesInside(original.identity) }
+            try FileError.require(!root.isInside(folder) && !overlaps, .system(.invalidArgument, at: destination))
+            return (original.identity, folder.map { _ in [] })
+        default: return (nil, nil)
+        }
     }
 
     private func removeSource(_ entry: Stat, contents: Stat, written: Stat) throws(FileError) {
@@ -178,18 +204,16 @@ private final class Copying {
         } catch { throw .sourceRemovalFailed(from: source, to: destination, cause: error) }
     }
 
-    private func written(from original: Stat, state: copyfile_state_t) throws(Errno) -> Stat {
+    private func written(from original: Stat, kind: EntryKind, state: copyfile_state_t) throws(Errno) -> Stat {
         let input = unsafe value(COPYFILE_STATE_SRC_FD, of: state, default: CInt(-1))
         let output = unsafe value(COPYFILE_STATE_DST_FD, of: state, default: CInt(-1))
         switch (input, output) {
         case (0..., 0...):
             let (reader, writer) = (FileDescriptor(rawValue: input), FileDescriptor(rawValue: output))
             try Errno.require(reader.stat().contentVersion == original.contentVersion, .resourceBusy)
-            switch original.type {
-            case .symbolicLink: try Errno.require(reader.linkBytes() == writer.linkBytes(), .resourceBusy)
-            default: break
-            }
-            return try writer.stat()
+            let written = try writer.stat()
+            try Errno.require(kind.matches(written, original: original) { () throws(Errno) in try reader.linkBytes() == writer.linkBytes() }, .resourceBusy)
+            return written
         default: try unsafe Errno.require(value(COPYFILE_STATE_WAS_CLONED, of: state, default: false), .resourceBusy)
         }
         let clone = try destination.stat(followTargetSymlink: false)
@@ -202,16 +226,13 @@ private final class Copying {
         let identifier = try stream(source, original)
         let delivered = try stream(destination, clone)
         try Errno.require(identifier != 0 && delivered == identifier, .resourceBusy)
-        switch original.type {
-        case .symbolicLink: try Errno.require(source.linkBytes() == destination.linkBytes(), .resourceBusy)
-        default: break
-        }
+        try Errno.require(kind.matches(clone, original: original) { () throws(Errno) in try source.linkBytes() == destination.linkBytes() }, .resourceBusy)
         return clone
     }
 
     func moveAcrossVolumes(replacing: Bool) throws(FileError) {
         let original = try FileError.catching(at: source) { try source.stat(followTargetSymlink: false) }
-        try FileError.require(original.type == .regular || original.type == .symbolicLink, .copyFailed(from: source, to: destination, cause: .improperLink))
+        let kind = try FileError.require(EntryKind(original), or: .copyFailed(from: source, to: destination, cause: .improperLink))
         let path = try FileError.catching(at: destination) { try destination.followingLinks(followingLast: false) }
         let folder = path.removingLastComponent()
         let identity = try FileError.catching(at: folder) { try folder.stat(followTargetSymlink: false).identity }
@@ -222,11 +243,11 @@ private final class Copying {
             { stage throws(FileError) in
                 try FileError.checkCancellation()
                 let input = try FileError.catching(at: source) {
-                    let flags: FileDescriptor.OpenOptions = [.closeOnExec, .nonBlocking, original.type == .symbolicLink ? .symlink : .noFollow]
+                    let flags: FileDescriptor.OpenOptions = [.closeOnExec, .nonBlocking, kind.openOption]
                     return OwnedFileDescriptor(try FileDescriptor.open(source, relativeTo: .workingDirectory, .readOnly, options: flags))
                 }
                 let file = input.descriptor
-                let opened = Result { () throws(FileError) in try open(stage, copying: file, from: original) }
+                let opened = Result { () throws(FileError) in try open(stage, copying: file, from: original, kind: kind) }
                 let output =
                     switch consume opened {
                     case .success(let output): output
@@ -235,23 +256,23 @@ private final class Copying {
                 let target = output.descriptor
                 let copied = FileError.failure { () throws(FileError) in _ = try transfer(files: (file, target)) }
                 let failure = FileError([copied, input.close(at: source)])
-                let flush: FileDescriptor.Flush? = original.type == .regular ? .barrier : nil
                 return try stage.publish(
-                    output, after: failure, synchronize: { file throws(Errno) in try flush?.synchronize(file) },
+                    output, after: failure, synchronize: { file throws(Errno) in try kind.flush?.synchronize(file) },
                     { written throws(FileError) in
                         try FileError.checkCancellation()
                         do throws(Errno) {
-                            try Errno.require(original.type == .symbolicLink || written.size == original.size, .resourceBusy)
+                            try Errno.require(kind == .symbolicLink || written.size == original.size, .resourceBusy)
                             try Errno.require(source.stat(followTargetSymlink: false).contentVersion == original.contentVersion, .resourceBusy)
                             try Errno.require(destination.followingLinks(followingLast: false) == path, .resourceBusy)
                             try stage.rename(written, replacing: existing)
                         } catch { throw .copyFailed(from: source, to: destination, cause: error) }
                     })
             })
-        try removeSource(original, contents: original, written: written)
+        try written.warning?.raise()
+        try removeSource(original, contents: original, written: written.status)
     }
 
-    private func open(_ stage: StagedFile, copying input: FileDescriptor, from original: Stat) throws(FileError) -> OwnedFileDescriptor {
+    private func open(_ stage: StagedFile, copying input: FileDescriptor, from original: Stat, kind: EntryKind) throws(FileError) -> OwnedFileDescriptor {
         func refused(_ cause: Errno) -> FileError { .copyFailed(from: source, to: destination, cause: cause) }
         func createLink() throws(Errno) -> Stat {
             let bytes = try input.linkBytes()
@@ -262,7 +283,7 @@ private final class Copying {
         }
         let opened = try FileError.catching(input.stat(), as: refused)
         try FileError.require(opened.contentVersion == original.contentVersion, refused(.resourceBusy))
-        switch original.type {
+        switch kind {
         case .symbolicLink:
             let entry = try FileError.catching(createLink(), as: refused)
             let flags: FileDescriptor.OpenOptions = [.symlink, .nonBlocking, .closeOnExec]
@@ -274,7 +295,7 @@ private final class Copying {
                 try Errno.require(file.stat().contentVersion == entry.contentVersion, .resourceBusy)
                 return owner
             } catch { throw refused(error).adding([owner.close(at: stage.path), stage.discard(entry)]) }
-        default: return try FileError.catching(stage.create(.readWrite), as: refused)
+        case .regular: return try FileError.catching(stage.create(.readWrite), as: refused)
         }
     }
 
@@ -301,7 +322,9 @@ private final class Copying {
             || (options.followsLinks && input?.links(into: (try? destination.status())?.identity) == true)
     }
 
-    private func transfer(moving original: Stat? = nil, files: (input: FileDescriptor, output: FileDescriptor)? = nil) throws(FileError) -> Stat? {
+    private func transfer(
+        moving move: (kind: EntryKind, entry: Stat, contents: Stat)? = nil, files: (input: FileDescriptor, output: FileDescriptor)? = nil
+    ) throws(FileError) -> (() throws(FileError) -> Void)? {
         let state = try unsafe FileError.require(copyfile_state_alloc(), or: .system(.noMemory, at: source))
         let callback: copyfile_callback_t = { what, stage, state, from, to, context in
             let incoming = errno
@@ -309,7 +332,7 @@ private final class Copying {
             let copying = unsafe context.map { address in unsafe Unmanaged<Copying>.fromOpaque(address).takeUnretainedValue() }
             return unsafe copying?.receive(what, stage: stage, state: state, from: from, to: to) ?? COPYFILE_QUIT
         }
-        return try FileError.withCleanup { () throws(FileError) -> Stat? in
+        return try FileError.withCleanup { () throws(FileError) -> (() throws(FileError) -> Void)? in
             try FileError.catching(at: source) {
                 _ = try fileCall { unsafe copyfile_state_set(state, UInt32(COPYFILE_STATE_STATUS_CB), unsafeBitCast(callback, to: UnsafeRawPointer.self)) }
                 _ = try fileCall { unsafe copyfile_state_set(state, UInt32(COPYFILE_STATE_STATUS_CTX), Unmanaged.passUnretained(self).toOpaque()) }
@@ -319,25 +342,20 @@ private final class Copying {
                     switch files {
                     case (let input, let output)?: return unsafe fcopyfile(input.rawValue, output.rawValue, state, options.rawValue)
                     case nil:
-                        let copy = original == nil ? options : options.subtracting([.move, .recursive])
-                        let flags = original?.type == .symbolicLink ? copy.union(.exclusive).rawValue : copy.rawValue
-                        return unsafe source.withPlatformString { path in
-                            unsafe destination.withPlatformString { to in
-                                switch tree {
-                                case .some where !source.components.isEmpty:
-                                    let name = unsafe Array(chain(UnsafeBufferPointer(start: path, count: source.length), [CChar(UInt8(ascii: "/")), 0]))
-                                    return unsafe copyfile(name, to, state, flags)
-                                default: return unsafe copyfile(path, to, state, flags)
-                                }
-                            }
-                        }
+                        let copy = move == nil ? options : options.subtracting([.move, .recursive])
+                        let flags = move?.kind == .symbolicLink ? copy.union(.exclusive).rawValue : copy.rawValue
+                        func copying(_ path: UnsafePointer<CChar>) -> Int32 { unsafe destination.withPlatformString { to in unsafe copyfile(path, to, state, flags) } }
+                        return unsafe tree == nil ? source.withPlatformString(copying) : source.withContentsPlatformString(copying)
                     }
                 }
             }
             let refused = quit.map { quit in FileError.copyFailed(from: quit.from, to: quit.to, cause: quit.cause ?? native ?? .ioError) }
             try (refused ?? native.map { cause in FileError.copyFailed(from: source, to: destination, cause: cause) })?.raise()
-            return try original.map { original throws(FileError) in
-                do throws(Errno) { return try unsafe written(from: original, state: state) } catch { throw .sourceRemovalFailed(from: source, to: destination, cause: error) }
+            return try move.map { move throws(FileError) -> () throws(FileError) -> Void in
+                do throws(Errno) {
+                    let delivered = try unsafe written(from: move.contents, kind: move.kind, state: state)
+                    return { [self] () throws(FileError) in try removeSource(move.entry, contents: move.contents, written: delivered) }
+                } catch { throw .sourceRemovalFailed(from: source, to: destination, cause: error) }
             }
         } cleanup: { () throws(FileError) in
             do throws(Errno) { _ = try fileCall { unsafe copyfile_state_free(state) } } catch { throw .copyFailed(from: source, to: destination, cause: error) }
@@ -361,13 +379,15 @@ private final class Copying {
             let record = unsafe value(COPYFILE_STATE_RECURSIVE_SRC_FTSENT, of: state, default: UnsafePointer<FTSENT>?.none)
             return refuse(entry, unsafe record.flatMap { record in unsafe record.pointee.fts_errno == 0 ? nil : Errno(rawValue: record.pointee.fts_errno) })
         case (_, COPYFILE_ERR): return refuse(entry, nil)
-        case (COPYFILE_COPY_DATA, COPYFILE_PROGRESS): progress?.advance(unsafe copiedBytes(in: state))
+        case (COPYFILE_COPY_DATA, COPYFILE_PROGRESS):
+            progress?.advance(unsafe copiedBytes(in: state))
+            return COPYFILE_CONTINUE
         case (COPYFILE_RECURSE_FILE, COPYFILE_FINISH) where progress != nil:
             let cloned = unsafe value(COPYFILE_STATE_WAS_CLONED, of: state, default: false) ? try? entry.from.stat(followTargetSymlink: false).size : nil
             progress?.finishFile(unsafe cloned.map { size in UInt64(clamping: size) } ?? copiedBytes(in: state))
-        default: ()
+            return COPYFILE_CONTINUE
+        default: return COPYFILE_CONTINUE
         }
-        return COPYFILE_CONTINUE
     }
 
     private func refuse(_ entry: (from: FilePath, to: FilePath), _ cause: Errno?) -> Int32 {
@@ -424,5 +444,16 @@ final class CopyProgress {
         manager.setCounts { completed, _ in completed = reached }
         manager.throughput = UInt64(exactly: rate.rounded(.towardZero)) ?? manager.throughput
         manager.estimatedTimeRemaining = Int64(exactly: remaining.rounded(.towardZero)).map { _ in Duration.seconds(remaining) } ?? manager.estimatedTimeRemaining
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension FilePath {
+    func withContentsPlatformString<Value>(_ body: (UnsafePointer<CChar>) -> Value) -> Value {
+        unsafe withPlatformString { path in
+            let bytes = unsafe UnsafeBufferPointer(start: path, count: length)
+            return unsafe body(components.isEmpty ? Array(bytes) + [0] : Array(chain(bytes, [CChar(UInt8(ascii: "/")), 0])))
+        }
     }
 }

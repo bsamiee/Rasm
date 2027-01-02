@@ -150,20 +150,20 @@ private enum MarkdownContainer {
     }
 
     func reading(_ line: MarkdownLine, afterBlank: Bool) -> (next: Self, startsBlock: Bool) {
-        switch self {
-        case .fence(let mark, let count):
+        switch (self, line.body.isEmpty) {
+        case (.fence(let mark, let count), _):
             let marks = line.body.prefix { byte in byte == mark }.count
-            let closes = line.indent < 4 && marks >= count && line.body.dropFirst(marks).allSatisfy(\.isBlank)
-            return (closes ? .root : self, false)
-        case .html(let ends): return (line.holds(ends) ? .root : self, false)
-        case .root where line.body.isEmpty, .list where line.body.isEmpty: return (self, false)
-        case .list(let indent) where line.indent >= indent: return (self, false)
-        case .root: return (line.opened ?? .root, afterBlank && line.indent < 4)
-        case .list:
-            switch line.opened {
-            case .list(let indent)?: return (.list(indent: indent), false)
-            case nil where !afterBlank: return (self, false)
-            case let opened: return (opened ?? .root, afterBlank && line.indent < 4)
+            return (line.indent < 4 && marks >= count && line.body.dropFirst(marks).allSatisfy(\.isBlank) ? .root : self, false)
+        case (.html(let ends), _): return (line.holds(ends) ? .root : self, false)
+        case (.root, true), (.list, true): return (self, false)
+        case (.list(let indent), false) where line.indent >= indent: return (self, false)
+        case (.root, false): return (line.opened ?? .root, afterBlank && line.indent < 4)
+        case (.list, false):
+            let opened = line.opened
+            return switch opened {
+            case .list(let indent)?: (.list(indent: indent), false)
+            case nil where !afterBlank: (self, false)
+            case .fence?, .html?, .root?, nil: (opened ?? .root, afterBlank && line.indent < 4)
             }
         }
     }

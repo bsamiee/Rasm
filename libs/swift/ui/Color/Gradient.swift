@@ -42,7 +42,7 @@ extension GradientFill.Geometry {
                     let ratio = Double(size.width / size.height)
                     return size.width > 0 && size.height > 0 && ratio.isNormal ? SIMD2(ratio, 1) : .one
                 } ?? .one
-            let offset = direction * (simd_dot(abs(direction), extent) / 2) / extent
+            let offset = direction * (simd.dot(abs(direction), extent) / 2) / extent
             func endpoint(_ delta: SIMD2<Double>) -> UnitPoint { UnitPoint(x: UnitPoint.center.x + delta.x, y: UnitPoint.center.y + delta.y) }
             return AnyShapeStyle(.linearGradient(gradient(), startPoint: endpoint(-offset), endPoint: endpoint(offset)))
         case .radial(let point, let startRatio, let endRatio):

@@ -1,6 +1,7 @@
 public import AppKit
 public import CoreGraphics
 public import CoreHID
+internal import HIDDevices
 internal import IOKit.hidsystem
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -28,9 +29,15 @@ public enum MediaKey: Hashable, Sendable, CaseIterable {
             case released
         }
 
+        public static let levels = 16
+        public static let fineDivisions = 4
+
         public let key: MediaKey
         public let phase: Phase
         public let modifiers: Set<Modifier>
+
+        public var resolution: Int { Self.levels * (modifiers.isSuperset(of: [.option, .shift]) ? Self.fineDivisions : 1) }
+        public var step: Double { 1 / Double(resolution) }
 
         public init?(_ event: NSEvent) {
             let data: Int32

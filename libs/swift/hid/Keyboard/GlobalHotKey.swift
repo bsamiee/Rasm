@@ -1,4 +1,5 @@
 internal import Algorithms
+public import CasePaths
 internal import Concurrency
 private import DequeModule
 private import Encoding
@@ -59,7 +60,7 @@ internal import Synchronization
         case cancelled
     }
 
-    public enum Phase: Hashable, Sendable {
+    @CasePathable public enum Phase: Hashable, Sendable {
         case pressed
         case repeated
         case released
@@ -95,12 +96,15 @@ internal import Synchronization
         }
 
         func append(_ event: Event) {
-            switch event.phase {
-            case .repeated where repeats[event.trigger] != nil: return
-            case .repeated: repeats[event.trigger] = head &+ pending.count
-            case .released, .cancelled: repeats[event.trigger] = nil
-            case .pressed, .availability: break
+            let position = repeats[event.trigger]
+            let next: Int?
+            switch (event.phase, position) {
+            case (.repeated, .some): return
+            case (.repeated, nil): next = head &+ pending.count
+            case (.released, _), (.cancelled, _): next = nil
+            case (.pressed, _), (.availability, _): next = position
             }
+            repeats[event.trigger] = next
             pending.append(event)
             waiting.take()?.resolve()
         }
@@ -114,10 +118,8 @@ internal import Synchronization
                 return nil
             case let event?:
                 defer { head &+= 1 }
-                switch event.phase {
-                case .repeated where repeats[event.trigger] == head: repeats[event.trigger] = nil
-                default: break
-                }
+                let last = repeats[event.trigger]
+                repeats[event.trigger] = event.phase == .repeated && last == head ? nil : last
                 return event
             case nil: return nil
             }
@@ -198,7 +200,7 @@ internal import Synchronization
     public func cancel() {
         switch detach() {
         case let listener?: dispatcher.cancel([listener])
-        case nil: break
+        case nil: return
         }
     }
 
@@ -220,12 +222,7 @@ internal import Synchronization
             let isPlaced = key.availability == .cancelled || key.shortcut.map { shortcut in next == .success(shortcut) } == true
             return isPlaced ? nil : (key, key.availability, next)
         }
-        moves.forEach { key, _, _ in
-            switch key.listener.take() {
-            case let listener?: key.dispatcher.remove(listener)
-            case nil: break
-            }
-        }
+        moves.compactMap { key, _, _ in key.listener.take().map { (key.dispatcher, $0) } }.forEach { $0.remove($1) }
         return moves.map { key, former, next in
             do throws(KeyboardError) { key.listener = try key.listen(to: next.get(), immediately: false) } catch {
                 key.absence =
@@ -239,5 +236,10 @@ internal import Synchronization
         }
     }
 
-    func report(_ state: Availability) { (availability == state ? handler : nil)?(.availability(state)) }
+    func report(_ state: Availability) {
+        switch availability {
+        case state: handler(.availability(state))
+        default: return
+        }
+    }
 }

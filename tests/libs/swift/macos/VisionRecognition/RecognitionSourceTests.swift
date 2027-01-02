@@ -106,6 +106,20 @@ private func thousandths(_ point: CGPoint) -> CGPoint {
         #expect(reason != .statusComplete)
     }
 
+    @Test(.temporaryFolder) func aMixedRequestFailsBeforeVisionWhenThePictureIsMissing() async throws(any Error) {
+        let source = RecognitionSource.file(try TemporaryFolder.current.url.appending(component: "missing.heic"))
+        let read = { @Sendable in try await source.perform(RecognizeTextRequest(), RecognizeDocumentsRequest(), DetectDocumentSegmentationRequest(), orientation: .right) }
+        let failure = try await #require(throws: RecognitionError.self) { try await read() }
+        #expect(failure.is(\.decodeFailed))
+        let cancelled = try await #require(throws: RecognitionError.self) {
+            try await Task {
+                Task.cancelCurrent()
+                return try await read()
+            }.value
+        }
+        #expect(cancelled.is(\.cancelled))
+    }
+
     // --- [FAILURES]
 
     @Test(arguments: failures) func onlyVisionsOwnCancellationIsACancellation(error: any Error, isCancelled: Bool) {

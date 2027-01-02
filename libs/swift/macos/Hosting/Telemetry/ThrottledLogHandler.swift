@@ -41,14 +41,18 @@ public struct ThrottledLogHandler: LogHandler {
 
     public func log(event: LogEvent) {
         let count = event.level >= handler.logLevel ? occurrences(of: event) : 0
-        switch count {
-        case 1: handler.log(event: event)
-        case let repeated where repeated.nonzeroBitCount == 1:
-            var passed = event
-            passed.metadata = (event.metadata ?? [:]).merging(["occurrences": .stringConvertible(count)]) { _, counted in counted }
-            handler.log(event: passed)
-        case _: break
-        }
+        let emit: (() -> Void)? =
+            switch count {
+            case 1: { handler.log(event: event) }
+            case let repeated where repeated.nonzeroBitCount == 1:
+                {
+                    var passed = event
+                    passed.metadata = (event.metadata ?? [:]).merging(["occurrences": .stringConvertible(count)]) { _, counted in counted }
+                    handler.log(event: passed)
+                }
+            case _: nil
+            }
+        emit?()
     }
 
     private func occurrences(of event: LogEvent) -> Int {

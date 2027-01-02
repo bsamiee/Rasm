@@ -30,14 +30,11 @@ extension MarkdownMarks {
 
     func apply(to line: NSMutableAttributedString, at range: NSRange, runs: some Collection<SourceRendering.Run>, isRevealed: Bool, dimmed: NSColor) {
         let marks = self == .shown ? RangeSet() : Self.ranges(in: line.string, at: range.location, runs: runs)
-        marks.ranges.forEach { mark in
-            let local = NSRange(mark).shifted(by: -range.location)
-            switch self {
-            case .hidden where !isRevealed: line.replaceCharacters(in: local, with: String(repeating: "\u{200B}", count: mark.count))
-            case .dimmed, .hidden: line.addAttribute(.foregroundColor, value: dimmed, range: local)
-            case .shown: ()
-            }
-        }
+        let localRanges = marks.ranges.map { NSRange($0).shifted(by: -range.location) }
+        let mark: (NSRange) -> Void =
+            self == .hidden && !isRevealed
+            ? { local in line.replaceCharacters(in: local, with: String(repeating: "\u{200B}", count: local.length)) } : { local in line.addAttribute(.foregroundColor, value: dimmed, range: local) }
+        localRanges.forEach(mark)
     }
 }
 
@@ -122,18 +119,15 @@ struct SourceRendering: Sendable {
         let parsed = configuration.parse(source)
         let placed = parsed.sourceRuns(in: source).filter { entry in entry.range.upperBound <= block.utf16Length }
         let runs = placed.map { run, range, isExact in
-            let kinds = run.presentationIntent?.components.map(\.kind) ?? []
+            let kinds = run.presentationIntent?.components.map(\.kind.fields) ?? []
             let target = run.imageURL.map(MarkdownEditingConfiguration.Link.media) ?? run.link.map(MarkdownEditingConfiguration.Link.document)
-            let intent: InlinePresentationIntent = kinds.contains { kind in kind.isCodeBlock } ? .code : run.inlinePresentationIntent ?? []
+            let intent: InlinePresentationIntent = kinds.contains { $0.code } ? .code : run.inlinePresentationIntent ?? []
             return Run(
-                range: range, intent: isExact ? intent : [], level: kinds.lazy.compactMap(\.headingLevel).first, target: isExact ? target : nil,
-                role: isExact ? configuration.directiveRole(run.attributes) : nil, isCell: kinds.contains { kind in kind.tableColumn != nil })
+                range: range, intent: isExact ? intent : [], level: kinds.lazy.compactMap { $0.heading }.first, target: isExact ? target : nil,
+                role: isExact ? configuration.directiveRole(run.attributes) : nil, isCell: kinds.contains { kind in kind.column != nil })
         }
         let code = placed.compactMap { run, range, _ -> (language: String?, text: String, range: NSRange)? in
-            switch run.presentationIntent?.components.first?.kind {
-            case .codeBlock(let language)?: (language, String(parsed[run.range].characters), range)
-            default: nil
-            }
+            (run.presentationIntent?.components.first?.kind.fields).flatMap { fields in fields.code ? (fields.language, String(parsed[run.range].characters), range) : nil }
         }
         let spans = await code.concurrentMap { block in await configuration.highlight?.spans(of: block.text, language: block.language, at: block.range, in: source) ?? [] }.flatMap(\.self)
         return Self(runs: runs, spans: spans.isEmpty ? [] : CodeSyntaxSnapshot(source: source, spans: spans).renderingSpans)
@@ -171,29 +165,6 @@ extension CodeHighlighter {
             spans.overlapping(match.rendered, at: \.range).map { span in
                 CodeSyntaxSpan(range: NSIntersectionRange(span.range, match.rendered).shifted(by: match.location - match.rendered.location), role: span.role)
             }
-        }
-    }
-}
-
-extension PresentationIntent.Kind {
-    var tableColumn: Int? {
-        switch self {
-        case .tableCell(let column): column
-        default: nil
-        }
-    }
-
-    fileprivate var isCodeBlock: Bool {
-        switch self {
-        case .codeBlock: true
-        default: false
-        }
-    }
-
-    fileprivate var headingLevel: Int? {
-        switch self {
-        case .header(let level): level
-        default: nil
         }
     }
 }

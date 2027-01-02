@@ -1,0 +1,111 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "%@ allowed": {
+      "comment": "Accessibility announcement when a capability becomes allowed. The argument is the capability subject."
+    },
+    "%@, %@": {
+      "comment": "Accessible button label. The first argument is the capability subject, the second the button title."
+    },
+    "A restriction on this Mac blocks it. Ask whoever manages this Mac.": {
+      "comment": "A device policy blocks access."
+    },
+    "Access unavailable": {
+      "comment": "The system could not read the current permission.",
+      "extractionState": "manual"
+    },
+    "Allow": {
+      "comment": "Button that asks macOS for access.",
+      "extractionState": "manual"
+    },
+    "Allow %@ in %@.": {},
+    "Allowed": {
+      "comment": "The app has access.",
+      "extractionState": "manual"
+    },
+    "Ask an administrator to approve the background service in %@.": {},
+    "Checking access": {
+      "comment": "The first permission reading is in progress.",
+      "extractionState": "manual"
+    },
+    "Choose features": {
+      "comment": "Title of the first step of setup, where a person picks what to use.",
+      "extractionState": "manual"
+    },
+    "Denied": {
+      "comment": "The app was denied access.",
+      "extractionState": "manual"
+    },
+    "Discovery is on. If no devices appear, check %@.": {},
+    "Done": {
+      "comment": "Button that ends setup.",
+      "extractionState": "manual"
+    },
+    "First allow %@.": {},
+    "Limited delivery": {},
+    "Needs %@": {
+      "comment": "Access a feature still needs. The argument is a list of setting names."
+    },
+    "Needs attention": {},
+    "Not allowed": {
+      "comment": "The app has no access, and macOS does not say whether a person refused it.",
+      "extractionState": "manual"
+    },
+    "Open System Settings": {
+      "comment": "Button that opens the relevant pane of System Settings.",
+      "extractionState": "manual"
+    },
+    "Opening…": {
+      "comment": "Button label while System Settings opens.",
+      "extractionState": "manual"
+    },
+    "Refresh": {},
+    "Reopen": {
+      "comment": "Button that quits the app and opens it again.",
+      "extractionState": "manual"
+    },
+    "Reopen the app to use the access you enabled in %@.": {},
+    "Reopen to finish": {},
+    "Requesting…": {
+      "comment": "Button label while macOS processes an access request.",
+      "extractionState": "manual"
+    },
+    "Restricted": {
+      "comment": "A restriction on this Mac prevents access.",
+      "extractionState": "manual"
+    },
+    "Saved setup choices could not be read.": {},
+    "Select Allow to request access. If you don’t see a prompt, go to %@.": {},
+    "Setup summary": {
+      "comment": "Title of the last step of setup, which lists every permission.",
+      "extractionState": "manual"
+    },
+    "Skipped": {},
+    "Some alerts are quiet or turned off. Review delivery in %@.": {},
+    "Start Again": {},
+    "Start again to replace the saved choices. This leaves your macOS permissions unchanged.": {},
+    "System Settings did not open for %@.": {
+      "comment": "Spoken when the link to System Settings was refused. The argument names the setting."
+    },
+    "System Settings did not open. Go to %@.": {
+      "comment": "The link to System Settings was refused. The argument is a path in System Settings."
+    },
+    "This feature is unavailable in this copy of the app. Check for an update.": {},
+    "Try Again": {},
+    "Turn it on in %@.": {
+      "comment": "Manual route to missing access. The argument is a path in System Settings."
+    },
+    "Waiting for a device": {},
+    "Waiting for approval": {
+      "comment": "A background item is registered and waits for approval in Login Items.",
+      "extractionState": "manual"
+    },
+    "You can change this in %@.": {
+      "comment": "Shown once access is allowed. The argument is a path in System Settings."
+    },
+    "Your choices could not be saved.": {},
+    "macOS could not complete the request. Try again or check %@.": {},
+    "macOS could not find this service. Check the installation, then refresh.": {}
+  },
+  "version": "1.0"
+}

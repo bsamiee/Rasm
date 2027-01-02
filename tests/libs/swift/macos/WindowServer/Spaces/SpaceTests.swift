@@ -21,7 +21,7 @@ private let window = WindowRecord(id: 77, ownerPID: 50, bounds: CGRect(x: 100, y
 
 private let codes: [(source: SpaceRecord.TypeCode.Source, code: UInt32, kind: String, requested: UInt32?)] = [
     (.iterator, 0, "desktop", 0), (.iterator, 4, "fullscreen", 1), (.iterator, 1, "unknown", nil), (.dictionary, 1, "unknown", nil), (.direct, 1, "fullscreen", 1), (.direct, 4, "tiled", 4),
-    (.iterator, 42, "unknown", nil), (.direct, 42, "unknown", 42), (.direct, .max, "unknown", .max)
+    (.dictionary, 4, "fullscreen", 1), (.dictionary, 42, "unknown", nil), (.iterator, 42, "unknown", nil), (.direct, 42, "unknown", 42), (.direct, .max, "unknown", .max)
 ]
 
 private let switches: [(layout: SpaceLayout, target: NativeSpaceTarget, display: UUID?, outcome: Result<SpaceRecord.ID, WindowServerError>, submitted: [Desktops.Switch])] = [
@@ -75,7 +75,7 @@ final class Desktops: Sendable {
                         ManagedDisplayRecord(displayUUID: right, spaces: [desktop(201, 0), desktop(202, 4), desktop(203, 0)], currentSpaceID: current[right])
                     ]
                 }, windowSpaces: { [self] _, id, _ in state.withLock { held in held.answers[id] ?? held.spaces[id] } }, spaceIDs: { _, _ in [1, 2, 3, 4, 9] },
-                spaceRecord: { _, id, _ in SpaceRecord(id: id, type: .init(source: .direct, code: id == 9 ? skylight_space_unmanaged : skylight_space_desktop)) },
+                spaceRecord: { _, id, _ in SpaceRecord(id: id, type: .init(source: .direct, code: (id == 9 ? SpaceRecord.Kind.unmanaged : .desktop).rawValue)) },
                 changeMembership: { [self] _, windows, spaces, membership, backend in
                     state.withLock { held in
                         held.changes.append(Change(membership: membership, windows: windows, spaces: spaces, backend: backend))
@@ -124,8 +124,8 @@ struct SpaceTests {
 
     @Test(arguments: codes) func aSpaceIsNamedByTheSourceOfItsCodeAndRequestedOnlyByADirectOne(source: SpaceRecord.TypeCode.Source, code: UInt32, kind: String, requested: UInt32?) throws {
         let type = SpaceRecord.TypeCode(source: source, code: code)
-        expectNoDifference(try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(type))["kind"], .string(kind))
-        let result = Result { () throws(WindowServerError) in try type.kind.directCode }
+        expectNoDifference(try JSONValue(encoding: type), .object(["source": .string(source.rawValue), "code": .integer(Int128(code)), "kind": .string(kind)]))
+        let result = Result { () throws(WindowServerError) in try type.kind.directType.rawValue }
         expectNoDifference(result, requested.map { code in .success(code) } ?? .failure(.refused))
     }
 
@@ -134,7 +134,13 @@ struct SpaceTests {
         expectNoDifference(record.kind, nil)
         #expect(!record.isManaged)
         #expect(!record.isFullscreen)
-        #expect(throws: WindowServerError.refused) { try SpaceRecord.Kind.unknown(1).directCode }
+        #expect(throws: WindowServerError.refused) { try SpaceRecord.Kind.unknown(1).directType }
+    }
+
+    @Test func aDirectTileParticipatesInManagedSpaceSelection() {
+        let tile = SpaceRecord(id: 2, type: .init(source: .direct, code: SpaceRecord.Kind.tiled.rawValue))
+        #expect(tile.isManaged)
+        #expect(!tile.isFullscreen)
     }
 
     // --- [NAVIGATION]
@@ -157,7 +163,7 @@ struct SpaceTests {
         let connection = try desktops.connection()
         let selected = WindowRecord(id: 77, ownerPID: 50, bounds: window.bounds, ownerConnection: owner)
         let moved = await Result { () async throws(WindowServerError) in
-            try await connection.move([selected], toManagedSpace: 3, from: 2, settlingWithin: .seconds(1), clock: HeldClock.stopped)[77] ?? []
+            try await connection.changeSpaceMembership(of: [selected], by: .managed(3, from: 2), settlingWithin: .seconds(1), clock: HeldClock.stopped)[77] ?? []
         }
         expectNoDifference(moved, outcome)
         expectNoDifference(desktops.state.withLock(\.changes), isMoved ? [.init(membership: .moving, windows: [77], spaces: [3])] : [])
@@ -170,9 +176,9 @@ struct SpaceTests {
         let connection = try desktops.connection()
         let other = WindowRecord(id: 88, ownerPID: 50, bounds: window.bounds, ownerConnection: 8)
         func add(_ window: WindowRecord) async throws(WindowServerError) -> [CGWindowID: [SpaceRecord.ID]] {
-            try await connection.add([window], toUnmanagedSpace: 9, settlingWithin: .zero, clock: HeldClock())
+            try await connection.changeSpaceMembership(of: [window], by: .unmanaged(9, leaving: []), settlingWithin: .zero, clock: HeldClock())
         }
-        await #expect(throws: WindowServerError.unansweredMayHaveRun) { try await connection.move([window, other], toUnmanagedSpace: 9, settlingWithin: .zero, clock: HeldClock()) }
+        await #expect(throws: WindowServerError.unansweredMayHaveRun) { try await connection.changeSpaceMembership(of: [window, other], by: .unmanaged(9), settlingWithin: .zero, clock: HeldClock()) }
         let settled = try await add(window)
         expectNoDifference(settled, [77: [9]])
         desktops.state.withLock { $0.answers[88] = [1, 9] }
@@ -191,12 +197,12 @@ struct SpaceTests {
             wait.yield()
             try await Task.waitForCancellation()
         }
-        let moving = Task { try await connection.move([window], toManagedSpace: 3, settlingWithin: .seconds(1), clock: clock) }
+        let moving = Task { try await connection.changeSpaceMembership(of: [window], by: .managed(3), settlingWithin: .seconds(1), clock: clock) }
         _ = await waits.first { _ in true }
         moving.cancel()
         let refusal = await #expect(throws: WindowServerError.self) { try await moving.value }
         expectNoDifference(refusal, .unansweredMayHaveRun)
-        await #expect(throws: WindowServerError.unansweredMayHaveRun) { try await connection.move([window], toManagedSpace: 3, settlingWithin: .zero, clock: HeldClock()) }
+        await #expect(throws: WindowServerError.unansweredMayHaveRun) { try await connection.changeSpaceMembership(of: [window], by: .managed(3), settlingWithin: .zero, clock: HeldClock()) }
         expectNoDifference(desktops.state.withLock(\.changes), [.init(membership: .moving, windows: [77], spaces: [3])])
     }
 

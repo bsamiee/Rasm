@@ -16,7 +16,7 @@ import { AutomationRpcs } from '@rasm/macos-automation/rpcs';
 import { Annotations } from '@rasm/mcp/annotations';
 import { Handle } from '@rasm/mcp/handle';
 import { LogFile } from '@rasm/telemetry/logs/file';
-import { Array, Context, Match, Option, Predicate, Record, Schema, SchemaGetter, Struct } from 'effect';
+import { Array, Context, Effect, Match, Option, Predicate, Record, Schema, SchemaGetter, SchemaIssue, SchemaTransformation, Struct } from 'effect';
 import { Tool, Toolkit } from 'effect/ai';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -26,7 +26,7 @@ const HIDDEN = { container: ['locator'], control: ['locator', 'positional'], opt
 const IDENTIFIED_BY = { document: 'Document URL a result prints', object: 'object specifier' } as const;
 
 const REQUESTS = {
-    open: { by: 'action:"open"', reads: ['application', 'documents', 'arguments', 'environment', 'new', 'activate', 'openParameters', 'within'] },
+    open: { by: 'action:"open"', reads: ['application', 'documents', 'arguments', 'environment', 'new', 'activate', 'presentation', 'openParameters', 'within'] },
     close: { by: 'action:"close"', reads: ['application', 'quitMode', 'wait'] },
     list: { by: 'action:"list" without application', reads: ['documents', 'installed'] },
     describe: { by: 'application alone', reads: ['application'] },
@@ -42,15 +42,11 @@ const ActionTarget = Schema.Union([InterfaceQuery.Target, Schema.NonEmptyString]
 const Image = Schema.String.check(Schema.isUUID());
 const Space = Schema.optionalKey(Schema.Union([Schema.Literal('screen'), Image])).annotate({ description: 'Image ID from view or act, or screen for desktop points. Omit for the latest whole window image, falling back to its latest crop. Take a new image if the latest capture has stale bounds.' });
 
-const Sample = Schema.Array(Schema.Finite)
-    .check(Schema.isMinLength(2), Schema.isMaxLength(5))
-    .pipe(Schema.refine(Schema.is(Action.PointerInput.fields.pointer), { expected: '[x, y], [x, y, pressure], or [x, y, pressure, tiltX, tiltY]' }));
-
 const Key = Schema.Union([Schema.String, Shortcut.PhysicalKeyCode])
     .annotate({ description: 'Character, key name (return, tab, escape, left, f1-f20, ...), or virtual key code' })
     .pipe(Schema.decodeTo(Action.Step.cases.key.fields.key.schema, { decode: SchemaGetter.passthrough(), encode: SchemaGetter.passthrough() }));
 
-const Position = Schema.Union([ActionTarget, Sample]);
+const Position = Schema.Union([ActionTarget, Action.PointerInput.fields.pointer]).pipe(Schema.catchDecoding((cause) => Effect.fail(new SchemaIssue.InvalidValue({ expected: 'an element, point or pen sample', cause }))));
 const FileLocation = ApplicationCatalog.Location.check(Schema.makeFilter((url: URL) => url.protocol === 'file:', { expected: 'absolute file path or file URL' }));
 
 const timing = {
@@ -78,10 +74,11 @@ const Step = Schema.Union([
         (fields) => ({
             ...Struct.omit(fields, ['windows']),
             _tag: Schema.tagDefaultOmit(fields._tag.schema.literal),
-            pointer: Position.annotate({ description: 'Element or [x, y] point, with optional pen pressure and tilt' }),
-            path: Position.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Positions moved through after pointer' }),
+            pointer: Position.pipe(Schema.annotateEncoded({ description: 'Element, [x, y], [x, y, pressure], [x, y, pressure, tiltX, tiltY] or a sample with at and named pen fields' })),
+            path: Position.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Positions after pointer. Count repeats the path. Supply pen data on every point of a pen gesture.' }),
+            stylus: fields.stylus.annotate({ description: 'Tablet and pointing device for a pen gesture, including hover' }),
             button: fields.button.annotate({ description: 'left when absent, none hovers, 3 to 31 an auxiliary button by its macOS number' }),
-            by: fields.by.annotate({ description: 'Scroll distance [horizontal, vertical]. Use [0, 0] only for a single pixel lift.' }),
+            by: fields.by.annotate({ description: 'Scroll distance [horizontal, vertical] with an optional third axis. All zeros lift a single pixel scroll. Omit path and pen data.' }),
             unit: fields.unit.annotate({ description: 'pixel when absent' }),
             ...timing,
             in: Schema.optionalKey(WindowTarget),
@@ -95,7 +92,7 @@ const Step = Schema.Union([
             ...fields,
             _tag: Schema.tagDefaultOmit(fields._tag.schema.literal),
             at: ActionTarget,
-            action: fields.action.annotate({ description: 'Accessibility action inspect prints, press when absent' }),
+            action: fields.action.annotate({ description: 'Accessibility action inspect prints, press when absent. AXRaise requires observe: ["foreground"].' }),
             to: Schema.optionalKey(
                 Schema.Union([InterfaceElement.Scalar, ...Record.values(Struct.evolve(Action.Copied.cases, { files: (files) => files.mapFields(Struct.assign({ urls: Schema.NonEmptyArray(FileLocation) })), image: (image) => image.mapFields(Struct.assign({ data: Schema.Uint8ArrayFromBase64 })) }))]),
             ).annotate({ description: 'Value to set. Use { date: "ISO 8601 timestamp" } for a date, an option label for a choice or [[x, y], [width, height]] for a window frame. A clipboard reference copies text, styled HTML, files by path or a picture in base64.' }),
@@ -183,7 +180,11 @@ const parameters = (subjects: Schema.Literals<readonly (typeof ViewSubject.liter
         space: Space,
         id: Schema.optionalKey(Schema.String.annotate({ description: identified.map((each) => IDENTIFIED_BY[each]).join(', or ') })),
         annotations: Schema.optionalKey(Schema.Union([Schema.Boolean, still.fields.annotationStyle.schema]).annotate({ description: 'Draws control frames and references. Pass true for defaults or set sRGB colors, font size, line width and horizontal padding in points.' })),
-        names: Schema.optionalKey(Schema.Union([Schema.Boolean, still.fields.labelPolicy.schema]).annotate({ description: 'Names unlabeled controls from their image on this Mac. Pass true for defaults or specify crop margin in points, concurrency and instructions.' })),
+        names: Schema.optionalKey(
+            Schema.Union([Schema.Boolean, still.fields.labelPolicy.schema]).annotate({
+                description: 'Names unlabeled controls from their image on this Mac. Pass true for defaults or set crop margin in points, concurrency, word limit and instructions. Custom instructions replace the default prompt with its word limit.',
+            }),
+        ),
         text: still.fields.text.annotate({ description: 'Reads on-screen text with clickable coordinates' }),
         duration: Schema.optionalKey(recording.fields.duration.pipe(Schema.annotateEncoded({ description: 'Milliseconds of recording, returned as key frames' }))),
         keyFrameLimit: Schema.optionalKey(recording.fields.keyFrameLimit.annotate({ description: 'Maximum key frames, 1 the last state' })),
@@ -219,6 +220,7 @@ const applications = Tool.make('applications', {
         environment: Schema.optionalKey(Schema.Record(Schema.String, Schema.String).annotate({ description: 'Environment variables of a new instance' })),
         new: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Opens an instance beside running ones' })),
         activate: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Brings the application in front, which steps and views work without' })),
+        presentation: Schema.optionalKey(AutomationRpcs.LaunchPresentation.annotate({ description: 'Launch options for visibility, printing, prompts, recent items, universal links and state restoration' })),
         openParameters: Schema.optionalKey(Schema.Record(Schema.String, Schema.Union([Schema.Boolean, Schema.Finite, Schema.String])).annotate({ description: 'Open command parameters a described application lists' })),
         within: timeout('Maximum milliseconds to wait for launch and document delivery'),
         quitMode: Schema.optionalKey(Instance.QuitMode.annotate({ description: 'Unsaved documents at close, asking when absent, forcing kills the process' })),
@@ -285,11 +287,13 @@ const InspectParameters = Schema.Struct({
     kind: Schema.optionalKey(InterfaceElement.cases.control.fields.kind.annotate({ description: 'Works with or without find' })),
     unopened: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Lists openers of menus, dialogs, or options never seen open' })),
     from: Schema.optionalKey(InterfaceTree.Scope.cases.rows.fields.from.annotate({ description: 'First row of a collection read, 0 when absent' })),
-    wait: timeout('Maximum milliseconds to wait for a change since the last read'),
+    wait: Schema.Finite.check(Schema.isGreaterThan(0)).annotate({ description: 'Maximum milliseconds to wait for a change since the last read' }).pipe(Schema.decodeTo(Schema.Duration, SchemaTransformation.durationFromMillis), Schema.optionalKey),
     query: Schema.Struct(Struct.omit(InterfaceQuery.fields, ['root', 'inspection', 'parameterized']))
-        .annotate({ description: 'Find native elements by role, identifier, label or value. Return attributes, requested details and writability on each match in the same call.' })
+        .annotate({ description: 'Find native elements by role, subrole, identifier, label, value or matching.attributes keyed by AX name. Return attributes, requested details and writability on each match.' })
         .pipe(Schema.optionalKey),
-    parameterized: InterfaceQuery.Parameterized.annotate({ description: 'Read one advertised AX parameterized attribute. Text ranges use UTF-16 offsets with an exclusive end. Nested at uses the same space as the hit point. Layout points and sizes use native units.' }).pipe(Schema.optionalKey),
+    parameterized: InterfaceQuery.Parameterized.annotate({
+        description: 'Read one advertised AX parameterized attribute. For attribute, pass its name and a scalar, element, base64 text marker, marker range or list. Text ranges use UTF-16 offsets with an exclusive end. Nested at uses the hit point’s space. Layout points and sizes use native units.',
+    }).pipe(Schema.optionalKey),
     inspection: Schema.optionalKey(
         InterfaceQuery.fields.inspection.schema.annotate({
             description: 'Read a bounded AX hierarchy. For names alone use attributes: [], details: ["attributeNames"]. Omit attributes with allAttributes to read values. Set maxDepth to 0 for the root. Continue a root array with its nextOffset in arrayOffsets. XML metadata omits user text.',
@@ -367,7 +371,7 @@ const recoveries: readonly { readonly reasons: readonly Exclude<AutomationError[
     { reasons: ['noBackingStore'], cause: 'Window is on another Space or on no active display', next: `${applications.name} open with activate` },
     { reasons: ['startsWindowDrag'], cause: 'Point lies on a draggable background or window edge', next: 'a press at a named control, or on the window frame with to' },
     { reasons: ['dropRefused'], cause: 'Target does not take what was dragged onto it', next: 'a drop elsewhere, or copy and paste' },
-    { reasons: ['foregroundRequired'], cause: 'Menu bar of an application behind another', next: 'act with observe foreground' },
+    { reasons: ['foregroundRequired'], cause: 'Menu bar of an application behind another, or AXRaise', next: 'act with observe foreground' },
     { reasons: ['hardwareButtonHeld'], cause: 'Person at the Mac holds a pointer button', next: 'the same step again' },
     { reasons: ['alreadyRunning'], cause: 'Application runs already, and arguments or environment reach it only at launch', next: `${applications.name} open with new` },
 ];
@@ -377,7 +381,7 @@ const act = Tool.make('act', {
     parameters: Schema.Struct({
         steps: Schema.Array(Step).check(Schema.isMinLength(1)),
         through: Action.fields.through.annotate({ description: 'Last macOS route allowed for this call. Use window to allow targeted window input while excluding temporary focus.' }),
-        record: Schema.optionalKey(Schema.Union([Schema.Boolean, RecordingOptions]).annotate({ description: 'Returns key frames of the run. Pass true for defaults or choose whether to show the cursor and mouse clicks.' })),
+        record: Schema.optionalKey(Schema.Union([Schema.Boolean, RecordingOptions]).annotate({ description: 'Returns key frames of the run. Pass true for defaults or set a maximum frame rate and choose whether to show the cursor and mouse clicks.' })),
         movie: Schema.optionalKey(FileLocation.pipe(Schema.annotateEncoded({ description: 'Path the run is recorded to beside its key frames, .mov or .mp4, a recording begun at a later step taking its index as suffix' }))),
         observe: Action.fields.observe.annotate({ description: 'Requests diagnostics on failed or stalled runs, files written, the front for a step that needs its application there, pixel change, or pasteboard metadata. Choose pasteboardText to also request what was copied.' }),
     }),

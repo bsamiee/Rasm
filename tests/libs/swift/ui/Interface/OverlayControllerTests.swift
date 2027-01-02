@@ -55,6 +55,20 @@ private struct SwappedRoot: View {
 
     // --- [PRESENTATION]
 
+    @Test static func independentPanelsNeedNoWindowAndRefuseWindowContent() async {
+        let controller = OverlayController(clock: HeldClock.stopped, host: PanelHost(offscreen: desk), panelTheme: .system)
+        defer { controller.invalidate() }
+        let first = controller.present(.hud, animated: false) { Text("Volume") }
+        #expect(await first.isPresented())
+        let dialog = controller.present(.dialog, animated: false) { Text("Draft") }
+        #expect(await dialog.ended() == .placementUnavailable)
+        let second = controller.present(.hud, animated: false) { Text("Brightness") }
+        #expect(await first.ended() == .replaced)
+        #expect(await second.isPresented())
+        controller.dismiss(animated: false)
+        #expect(await second.ended() == .dismissed(.programmatic))
+    }
+
     @Test static func aSheetOfAControllerThatComesBackOutlivesItsFirstMount() async throws {
         let (first, second) = (OverlayController(), OverlayController())
         let shown = ShownController(first)
@@ -68,7 +82,7 @@ private struct SwappedRoot: View {
             window.layoutIfNeeded()
             return await Observations { next.isAttached }.contains(true)
         }
-        func ask() -> Task<Int?, Never> { Task.immediate { await first.ask("Keep the draft?", answers: [Overlay.Answer("Keep", value: 1)]) } }
+        func ask() -> Task<Int?, Never> { Task.immediate { await first.ask("Keep the draft?", answers: [Overlay.PromptAction("Keep", value: 1)]) } }
         try #require(await isMounted(first))
         let abandoned = ask()
         expectNoDifference(window.sheets.count, 1)
@@ -95,7 +109,7 @@ private struct SwappedRoot: View {
         let custom = Overlay(.toast) { overlay in
             overlay.transition = {
                 draws += 1
-                return .identity
+                return IdentityTransition()
             }
         }
         let notice = Notice("Saved")
@@ -187,7 +201,7 @@ private struct SwappedRoot: View {
         expectNoDifference(controller.presentations(in: .toast), [presentation])
     }
 
-    @Test func readerOfOneLaneMissesTheOthers() {
+    @Test func readerOfOneQueueMissesTheOthers() {
         let changed = Atomic(false)
         withObservationTracking {
             _ = controller.presentations(in: .toast)
@@ -200,11 +214,11 @@ private struct SwappedRoot: View {
         expectNoDifference(changed.load(ordering: .relaxed), true)
     }
 
-    @Test(arguments: [(Overlay.Lane.Panels.shared, 1), (.separate(), 2)]) static func laneOpensAPanelForAllItsCardsOrForEach(_ panels: Overlay.Lane.Panels, count: Int) {
+    @Test(arguments: [(Overlay.Queue.Panels.shared, 1), (.separate(), 2)]) static func queueOpensAPanelForAllItsCardsOrForEach(_ panels: Overlay.Queue.Panels, count: Int) {
         var visible: [Bool] = []
         let host = PanelHost(offscreen: desk, present: { _, _ in visible.append(true) }, dismiss: { _ in visible.append(false) })
         let controller = attachedController(host: host)
-        let notice = Overlay(.toast) { ($0.placement, $0.lane.panels) = (.panel(.hud, at: .screen(.top)), panels) }
+        let notice = Overlay(.toast) { ($0.placement, $0.queue.panels) = (.panel(.hud, at: .screen(.top)), panels) }
         let shown = (0..<2).map { _ in controller.present(notice, animated: false) { Text("Saved") } }
         expectNoDifference(shown.map(\.phase.isLive), [true, true])
         controller.invalidate()
@@ -212,7 +226,7 @@ private struct SwappedRoot: View {
     }
 
     @Test func sharedPanelTakesClicksWhereItsCardsAre() {
-        let notice = Overlay(.toast) { ($0.placement, $0.lane.panels) = (.panel(.hud, at: .screen(.top)), .shared) }
+        let notice = Overlay(.toast) { ($0.placement, $0.queue.panels) = (.panel(.hud, at: .screen(.top)), .shared) }
         let card = controller.present(notice, animated: false) { Text("Saved") }
         controller.place(card.id, at: CGRect(x: 0, y: 0, width: 100, height: 40))
         let (over, below) = (CGPoint(x: 50, y: 20), CGPoint(x: 50, y: 60))
@@ -293,7 +307,7 @@ private struct SwappedRoot: View {
         var waits = pauses.makeAsyncIterator()
         let controller = attachedController(clock: HeldClock(pause: pause))
         defer { controller.invalidate() }
-        func show(for timeout: Duration) -> Overlay.Presentation { controller.present(Overlay(.hud) { ($0.lane.capacity, $0.timeout) = (2, timeout) }) { Text("Volume") } }
+        func show(for timeout: Duration) -> Overlay.Presentation { controller.present(Overlay(.hud) { ($0.queue.capacity, $0.timeout) = (2, timeout) }) { Text("Volume") } }
         let later = show(for: .seconds(10))
         let first = try await waits.requireNext()
         #expect(first.input == later.overlay.timeout)
@@ -367,7 +381,7 @@ private struct SwappedRoot: View {
 
     // --- [EVENTS]
 
-    @Test func droppedHoldFreesItsLane() async {
+    @Test func droppedHoldFreesItsQueue() async {
         defer { controller.invalidate() }
         let events = controller.events()
         let reservation = controller.reserve(.toast, priority: 1).reservation
@@ -439,9 +453,11 @@ private struct SwappedRoot: View {
 
     // --- [PLACEMENT]
 
-    @Test(arguments: [(UnitPoint.bottom, [30, 20, 0]), (.top, [0, 10, 0])] as [(UnitPoint, [CGFloat])]) nonisolated static func foldedDeckStaysWithinItsEdge(_ placement: UnitPoint, tops: [CGFloat]) {
+    @Test(arguments: [(UnitPoint.bottom, [30, 20, 0]), (.top, [0, 10, 0])] as [(UnitPoint, [CGFloat])]) nonisolated static func foldedCollapsedStackStaysWithinItsEdge(
+        _ placement: UnitPoint, tops: [CGFloat]
+    ) {
         let sizes = [40, 40, 70].map { CGSize(width: 100, height: $0) }
-        let arranged = Overlay.Deck(peek: 10).arranged(sizes, at: placement)
+        let arranged = Overlay.CollapsedStack(peek: 10).arranged(sizes, at: placement)
         expectNoDifference(arranged.frames.map(\.minY), tops)
         expectNoDifference(arranged.size, sizes[2])
     }

@@ -1,11 +1,12 @@
 internal import AppKit
 internal import Clocks
 public import CoreGraphics
+internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum HoverPresence: Equatable, Sendable {
+enum HoverState: Equatable, Sendable {
     case awaited
     case inside
     case left
@@ -20,51 +21,47 @@ enum HoverPresence: Equatable, Sendable {
 }
 
 @MainActor private final class HoverCardPointer {
-    private struct Bridge {
+    @MainActor @MemberwiseInit(.fileprivate) fileprivate final class Bridge {
         let monitors: [EventMonitor]
         let deliveries: [MouseMoveDelivery]
         let exit: Task<Void, any Error>
+
+        isolated deinit { exit.cancel() }
     }
 
     let label = ScreenAnchor()
     let card = ScreenAnchor()
-    private var presence = HoverPresence.awaited
+    private var hoverState = HoverState.awaited
     private var hold: HoverSession.Hold?
     private var bridge: Bridge?
 
-    isolated deinit { bridge?.exit.cancel() }
-
-    func open(in session: HoverSession) { hold = hold ?? session.hold() }
-
-    func settle(after exitDelay: Duration, on clock: any Clock<Duration>, _ close: @escaping @MainActor () -> Void) {
-        let pointer = NSEvent.mouseLocation
+    func sync(_ presentation: Binding<Bool>, in session: HoverSession, exitDelay: Duration, on clock: any Clock<Duration>, at location: @escaping @MainActor @Sendable () -> CGPoint) {
+        let pointer = location()
         let isInside = label.frame?.contains(pointer) == true || card.window?.frame.contains(pointer) == true
-        presence = presence.next(isInside: isInside)
-        switch (presence, bridge) {
-        case (.left, nil):
-            let settle = { @MainActor [weak self] in self?.settle(after: exitDelay, on: clock, close) }
-            bridge = Bridge(
-                monitors: EventMonitor.everywhere(matching: .mouseMoved) { _ in settle() }, deliveries: Set([label.window, card.window].compactMap(\.self)).map(MouseMoveDelivery.acquire),
-                exit: Task { @MainActor [weak self] in
-                    try await clock.sleep(for: exitDelay)
-                    try Task.checkCancellation()
-                    self?.end()
-                    close()
-                })
-        case (.left, .some): ()
-        case (.awaited, _), (.inside, _): bridge.take()?.exit.cancel()
-        }
+        let isOpen = presentation.wrappedValue
+        hold = isOpen ? hold ?? session.hold() : nil
+        hoverState = isOpen ? hoverState.next(isInside: isInside) : .awaited
+        let settle: @MainActor () -> Void = { [weak self] in self?.sync(presentation, in: session, exitDelay: exitDelay, on: clock, at: location) }
+        bridge =
+            hoverState == .left
+            ? bridge
+                ?? Bridge(
+                    monitors: EventMonitor.everywhere(matching: .mouseMoved) { _ in settle() }, deliveries: Set([label.window, card.window].compactMap(\.self)).map(MouseMoveDelivery.acquire),
+                    exit: Task { @MainActor [weak self] in
+                        try await clock.sleep(for: exitDelay)
+                        try Task.checkCancellation()
+                        self?.reset()
+                        presentation.wrappedValue = false
+                    }) : nil
     }
 
-    func end() {
-        bridge.take()?.exit.cancel()
-        (presence, hold) = (.awaited, nil)
-    }
+    func reset() { (hoverState, hold, bridge) = (.awaited, nil, nil) }
 }
 
 private struct HoverPopoverModifier<Card: View>: ViewModifier {
     @Environment(\.theme) private var theme
     @Environment(\.hoverSession) private var shared
+    @Environment(\.hoverLocation) private var location
     @Environment(\.continuousClock) private var clock
 
     @State private var own = HoverSession()
@@ -84,19 +81,16 @@ private struct HoverPopoverModifier<Card: View>: ViewModifier {
     func body(content: Content) -> some View {
         let session = shared ?? own
         let presentation = stated ?? $isOpen
-        let settle = { @MainActor [weak pointer, clock, delay = dwell.exitDelay] in (presentation.wrappedValue ? pointer : nil)?.settle(after: delay, on: clock) { presentation.wrappedValue = false } }
+        let settle: @MainActor () -> Void = { [weak pointer, clock, location, delay = dwell.exitDelay] in pointer?.sync(presentation, in: session, exitDelay: delay, on: clock, at: location) }
         source(content, presentation).windowAnchor(pointer.label.follow).onHoverIntent(dwell: { HoverDwell(enterDelay: session.dwell(dwell).enterDelay) }, isEnabled: true) { isInside in
             presentation.commit(presentation.wrappedValue || isInside)
             settle()
         }.popover(isPresented: presentation, attachmentAnchor: attachment, arrowEdge: arrowEdge) {
             let layout = FittedContent.bounded(width: maxWidth ?? .points(theme.panels.popoverIdealWidth), height: maxHeight)
             layout { VStack(alignment: alignment) { card() }.padding(padding ?? theme.spacing.sm) }.windowAnchor(pointer.card.follow).onHover { _ in settle() }
-        }.onChange(of: presentation.wrappedValue, initial: true) { _, isShown in
-            (isShown ? { pointer.open(in: session) } : pointer.end)()
-            settle()
-        }.onDisappear {
+        }.onChange(of: presentation.wrappedValue, initial: true) { settle() }.onDisappear {
             isOpen = false
-            pointer.end()
+            pointer.reset()
         }
     }
 

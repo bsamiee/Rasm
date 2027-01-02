@@ -362,7 +362,7 @@ extension GlyphField {
 
     private static func glyphs(of run: CTRun, in characters: NSString, within valid: Range<Int>) -> [Glyph] {
         defer { extendLifetime(run) }
-        let (attributes, count) = (CTRunGetAttributes(run) as NSDictionary, CTRunGetGlyphCount(run))
+        let (attributes, count) = (CTRunGetAttributes(run) as? [String: Any] ?? [:], CTRunGetGlyphCount(run))
         let font = attributes[kCTFontAttributeName as String].flatMap { value -> CTFont? in
             let font = value as AnyObject
             return unsafe CFGetTypeID(font) == CTFontGetTypeID() ? unsafeDowncast(font, to: CTFont.self) : nil

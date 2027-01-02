@@ -116,11 +116,8 @@ public final class RotatingFile: Sendable {
     }
 
     private func removeExpired(_ files: ArraySlice<URL>, at now: Duration) throws(FileError) {
-        try files.forEach { file throws(FileError) in
-            switch try file.status(followingLinks: false) {
-            case let status? where status.type != .directory && now - status.modified >= policy.age: _ = try FileError.ifPresent(file) { try file.localPath.unlink() }
-            default: break
-            }
+        try files.filter { file throws(FileError) in try file.status(followingLinks: false).map { $0.type != .directory && now - $0.modified >= policy.age } ?? false }.forEach {
+            file throws(FileError) in _ = try FileError.ifPresent(file) { try file.localPath.unlink() }
         }
     }
 }

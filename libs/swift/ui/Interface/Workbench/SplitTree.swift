@@ -10,7 +10,7 @@ public import Tagged
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
-    public enum Branch: Hashable, Codable, Sendable {
+    public enum Branch: CaseIterable, Hashable, Codable, Sendable {
         case first
         case second
     }
@@ -32,6 +32,8 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
             self.collapsedBranch = collapsedBranch.flatMap { branch in (branch == .first ? first : second).leaf == nil ? nil : branch }
         }
 
+        public subscript(branch: Branch) -> Node { branch == .first ? first : second }
+
         fileprivate var visibleRatio: Double {
             switch collapsedBranch {
             case .first: 0
@@ -44,7 +46,8 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
             switch (first, second) {
             case (.empty, _): second
             case (_, .empty): first
-            default: .split(Self(axis: axis, first: first, second: second, ratio: ratio ?? self.ratio, id: id, collapsedBranch: collapse))
+            case (.leaf, .leaf), (.leaf, .split), (.split, .leaf), (.split, .split):
+                .split(Self(axis: axis, first: first, second: second, ratio: ratio ?? self.ratio, id: id, collapsedBranch: collapse))
             }
         }
 
@@ -83,8 +86,8 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
             case .empty: nil
             case .leaf(let id): id == pane ? [] : nil
             case .split(let split):
-                [(Branch.first, split.first), (.second, split.second)].firstNonNil { branch, child in
-                    var ancestors = visibleOnly && split.collapsedBranch == branch ? nil : child.ancestors(of: pane, visibleOnly: visibleOnly)
+                Branch.allCases.firstNonNil { branch in
+                    var ancestors = visibleOnly && split.collapsedBranch == branch ? nil : split[branch].ancestors(of: pane, visibleOnly: visibleOnly)
                     ancestors?.append((split, branch))
                     return ancestors
                 }
@@ -164,7 +167,7 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
         switch root {
         case .empty: return Self(pane: newPane)
         case _ where root.nodes().contains(where: { $0.leaf == newPane || $0.split?.id == splitID }) || !contains(target) || !allows(target, placement): return self
-        default:
+        case .leaf, .split:
             let (first, second) = placement == .leading || placement == .top ? (newPane, target) : (target, newPane)
             let split = Split(axis: placement.isHorizontal ? .horizontal : .vertical, first: .leaf(first), second: .leaf(second), ratio: ratio, id: splitID)
             return Self(admitted: root.replacing { $0 == target ? .split(split) : .leaf($0) }, zoomedPane: nil)
@@ -243,7 +246,7 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
         case .empty: Self(pane: pane)
         case _ where root.nodes(visibleOnly: true).contains(.leaf(pane)): zoomedPane == nil || zoomedPane == pane ? self : settingZoom(nil)
         case _ where contains(pane): Self(admitted: root.replacing(Node.leaf, allowingCollapse: { $0 != pane }), zoomedPane: zoomedPane == pane ? pane : nil)
-        default: insertion(beside: target, allows: allows).map { anchor, placement in inserting(pane, relativeTo: anchor, placement: placement, ratio: ratio) } ?? self
+        case .leaf, .split: insertion(beside: target, allows: allows).map { anchor, placement in inserting(pane, relativeTo: anchor, placement: placement, ratio: ratio) } ?? self
         }
     }
 

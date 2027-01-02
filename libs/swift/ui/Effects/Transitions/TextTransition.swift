@@ -256,15 +256,8 @@ public struct TextTransition: InlineSurfaceEffect, TextRenderer, UnkeptEffect {
     }
 
     private func shader(of lines: some Collection<Line>, using record: effect_text_transition, played: Played?) -> (shader: Shader, reach: CGSize) {
-        let firsts = lines.lazy.reductions(0) { first, line in first + line.slots.count }
-        let rows = zip(lines, firsts).map { line, first in
-            effect_text_line(start: line.span.lowerBound, end: line.span.upperBound, side: played?.side ?? line.span.length, first: UInt32(first), last: UInt32(first + line.slots.count))
-        }
-        let slots: [effect_text_slot] = lines.lazy.flatMap(\.slots).map { slot in
-            effect_text_slot(start: slot.span.lowerBound, end: slot.span.upperBound, time: record.time(of: slot.rank), seed: UInt32(truncatingIfNeeded: slot.rank))
-        }
+        let text = record.rows(lines, side: played?.side)
         let reach = (abs(record.rise) + record.blur) * across + (played?.reach ?? .zero)
-        let text = RecordRows([record]) + RecordRows(rows) + RecordRows(slots)
         let origin: Shader.Argument = record.lines == 0 ? .float4(0, 0, 0, 0) : .boundingRect
         let function = ShaderFunction(library: EffectLibrary.shaderLibrary, name: "\(effect_text_transition.self)_view")
         let shader = Shader(function: function, arguments: [origin, .data(text.bytes)] + (played?.arguments ?? Self.still))
@@ -274,7 +267,20 @@ public struct TextTransition: InlineSurfaceEffect, TextRenderer, UnkeptEffect {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension effect_text_transition { fileprivate func time(of rank: Int) -> Float { Float((Double(elapsed) - Double(stagger) * Double(rank)) / Double(duration)).unitClamped } }
+extension effect_text_transition {
+    fileprivate func time(of rank: Int) -> Float { Float((Double(elapsed) - Double(stagger) * Double(rank)) / Double(duration)).unitClamped }
+
+    func rows(_ lines: some Collection<TextTransition.Line>, side: Float?) -> RecordRows {
+        let firsts = lines.lazy.reductions(0) { first, line in first + line.slots.count }
+        let rows = zip(lines, firsts).map { line, first in
+            effect_text_line(start: line.span.lowerBound, end: line.span.upperBound, side: side ?? line.span.length, first: UInt32(first), last: UInt32(first + line.slots.count))
+        }
+        let slots: [effect_text_slot] = lines.lazy.flatMap(\.slots).map { slot in
+            effect_text_slot(start: slot.span.lowerBound, end: slot.span.upperBound, time: self.time(of: slot.rank), seed: UInt32(truncatingIfNeeded: slot.rank))
+        }
+        return RecordRows([self]) + RecordRows(rows) + RecordRows(slots)
+    }
+}
 
 extension Range<Float> { fileprivate var length: Float { upperBound - lowerBound } }
 

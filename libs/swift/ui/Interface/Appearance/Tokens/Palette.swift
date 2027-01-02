@@ -1,4 +1,5 @@
 internal import Algorithms
+internal import CasePaths
 public import Color
 internal import ColorUI
 private import Containers
@@ -43,7 +44,7 @@ private import Synchronization
 }
 
 public struct AdaptiveColor: ShapeStyle, Hashable, Sendable {
-    private indirect enum Source: Hashable, Sendable {
+    @CasePathable @dynamicMemberLookup fileprivate indirect enum Source: Hashable, Sendable {
         case uniform(PerceptualColor)
         case variants(light: PerceptualColor, dark: PerceptualColor, lightHigh: PerceptualColor, darkHigh: PerceptualColor)
         case native(SwiftUI.Color)
@@ -76,19 +77,8 @@ public struct AdaptiveColor: ShapeStyle, Hashable, Sendable {
         }
     }
 
-    fileprivate var reference: (token: Palette.Token, owner: Palette)? {
-        switch source {
-        case .token(let token, let palette): (token, palette)
-        default: nil
-        }
-    }
-
-    public var swiftUIColor: SwiftUI.Color {
-        switch source {
-        case .native(let color): color
-        default: SwiftUI.Color(self)
-        }
-    }
+    fileprivate var reference: (token: Palette.Token, owner: Palette)? { source.token.map { ($0.0, $0.1) } }
+    public var swiftUIColor: SwiftUI.Color { source.native ?? SwiftUI.Color(self) }
 
     public func color(for colorScheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> PerceptualColor {
         color(in: ResolvedAppearance(colorScheme: colorScheme, contrast: contrast).environmentValues)
@@ -117,12 +107,7 @@ public struct AdaptiveColor: ShapeStyle, Hashable, Sendable {
     public func resolved(for colorScheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> SwiftUI.Color.ResolvedHDR { color(for: colorScheme, contrast: contrast).resolved }
     public func resolved(for appearance: ResolvedAppearance) -> SwiftUI.Color.ResolvedHDR { color(for: appearance).resolved }
 
-    public func resolve(in environment: EnvironmentValues) -> SwiftUI.Color.ResolvedHDR {
-        switch source {
-        case .native(let color): color.resolvedHDR(in: environment)
-        default: color(in: environment).resolved
-        }
-    }
+    public func resolve(in environment: EnvironmentValues) -> SwiftUI.Color.ResolvedHDR { source.native?.resolvedHDR(in: environment) ?? color(in: environment).resolved }
 }
 
 @MemberwiseInit(.fileprivate) public struct SolvedForeground: ShapeStyle, Hashable, Sendable {
@@ -165,7 +150,7 @@ public struct AdaptiveColor: ShapeStyle, Hashable, Sendable {
                 switch reference {
                 case .role(.canvas): .visible(resolved.visibleCanvas)
                 case .named(let token): resolved.support(of: .token(token), on: surface, in: environment)
-                default: background.map { paint in surface.compositing(paint.color(in: environment), in: resolved) } ?? surface
+                case .role, .chart, .unadjusted, nil: background.map { paint in surface.compositing(paint.color(in: environment), in: resolved) } ?? surface
                 }
             return support.resolved(in: resolved).map { ground in ink.legible(on: ground, requirement: resolved.promoted(requirement), viewing: resolved.viewing).color }?.resolved ?? ink.resolved
         }
@@ -471,7 +456,7 @@ public struct ResolvedPalette: Hashable, Sendable {
             let local = owner.storage === storage && owner == self
             return switch (local, token) {
             case (true, .role(.canvas)), (true, .named): token
-            default: nil
+            case (false, _), (true, .role), (true, .chart), (true, .unadjusted): nil
             }
         }
         return SolvedForeground(preferred, on: background, backing: .palette(self, reference: reference), requirement: requirement)
@@ -489,7 +474,7 @@ public struct ResolvedPalette: Hashable, Sendable {
 
     func variants(for layer: ThemeDocument.Appearance = .all) -> [(appearance: ThemeDocument.Appearance, palette: ResolvedPalette)] {
         (layer == .all ? ThemeDocument.Appearance.resolvedCases : [layer]).compactMap { appearance in
-            appearance.traits.map { traits in (appearance, resolved(for: traits.scheme, contrast: traits.contrast)) }
+            appearance.descriptor.traits.map { traits in (appearance, resolved(for: traits.scheme, contrast: traits.contrast)) }
         }
     }
 
@@ -628,5 +613,68 @@ extension PerceptualColor {
         SolvedForeground.solutions.value(forKey: .composited(self, on: backdrop, requirement: requirement, viewing: viewing)) {
             composited(over: backdrop).withContrast(requirement, against: [backdrop], view: viewing.corresponding)
         }
+    }
+}
+
+extension SolvedColorScheme.Role {
+    var title: LocalizedStringResource {
+        switch self {
+        case .canvas: .canvas
+        case .surface: .surface
+        case .panel: .panel
+        case .overlay: .overlay
+        case .raisedSurface: .raisedSurface
+        case .disabledSurface: .disabledSurface
+        case .hover: .hover
+        case .pressed: .pressed
+        case .highlight: .highlight
+        case .selected: .selected
+        case .destructiveSurface: .destructiveSurface
+        case .primary: .primaryText
+        case .secondary: .secondaryText
+        case .muted: .mutedText
+        case .accent: .accent
+        case .success: .success
+        case .warning: .warning
+        case .destructive: .destructive
+        case .info: .information
+        case .disabled: .disabledText
+        case .controlBorder: .controlBorder
+        case .borderFocused: .focusedBorder
+        case .borderAccent: .accentBorder
+        case .borderDestructive: .destructiveBorder
+        case .primaryForeground: .textOnPrimary
+        case .primaryHover: .primaryHovered
+        case .primaryPressed: .primaryPressed
+        case .accentForeground: .textOnAccent
+        case .accentHover: .accentHovered
+        case .accentPressed: .accentPressed
+        case .destructiveForeground: .textOnDestructive
+        case .destructiveHover: .destructiveHovered
+        case .destructivePressed: .destructivePressed
+        case .borderSubtle: .subtleBorder
+        case .border: .border
+        case .scrim: .scrim
+        case .shadow: .shadow
+        }
+    }
+}
+
+extension SolvedColorScheme.Variant {
+    var title: LocalizedStringResource {
+        switch self {
+        case .fidelity: .fidelity
+        case .tonal: .tonal
+        case .vibrant: .vibrant
+        case .monochrome: .monochrome
+        }
+    }
+}
+
+extension EnvironmentValues {
+    mutating func show(_ traits: (scheme: ColorScheme, contrast: ColorSchemeContrast), reducesTransparency: Bool) {
+        var appearance = resolvedAppearance
+        (appearance.colorScheme, appearance.contrast, appearance.reduceTransparency) = (traits.scheme, traits.contrast, reducesTransparency)
+        appearance.apply(to: &self)
     }
 }

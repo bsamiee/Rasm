@@ -19,14 +19,29 @@ public enum RovingDelta: Hashable, Sendable {
     case pageUp(Int = 5)
     case pageDown(Int = 5)
 
+    enum Move {
+        case boundary(isEnd: Bool)
+        case step(axis: Axis, delta: Int, isPage: Bool)
+    }
+
+    var move: Move {
+        switch self {
+        case .home: .boundary(isEnd: false)
+        case .end: .boundary(isEnd: true)
+        case .left: .step(axis: .horizontal, delta: -1, isPage: false)
+        case .right: .step(axis: .horizontal, delta: 1, isPage: false)
+        case .up: .step(axis: .vertical, delta: -1, isPage: false)
+        case .down: .step(axis: .vertical, delta: 1, isPage: false)
+        case .pageUp(let count): .step(axis: .vertical, delta: -max(1, count), isPage: true)
+        case .pageDown(let count): .step(axis: .vertical, delta: max(1, count), isPage: true)
+        }
+    }
+
     static let keys = KeyEquivalent.arrows.union([.home, .end, .pageUp, .pageDown])
 
     static func movement(for key: KeyEquivalent, axes: Axis.Set, layoutDirection: LayoutDirection, pageSize: Int? = nil) -> Self? {
         switch (key, key.edge(in: layoutDirection)) {
-        case (_, .top) where axes.contains(.vertical): .up
-        case (_, .bottom) where axes.contains(.vertical): .down
-        case (_, .leading) where axes.contains(.horizontal): .left
-        case (_, .trailing) where axes.contains(.horizontal): .right
+        case (_, let edge?) where axes.contains(edge.axis.dimensions.axes): edge.rovingDelta
         case (.home, _): .home
         case (.end, _): .end
         case (.pageUp, _) where axes.contains(.vertical): pageSize.map { .pageUp($0) } ?? .pageUp()
@@ -80,14 +95,9 @@ public enum RovingFocus: Sendable {
     }
 
     public static func step<ID: Equatable>(in eligible: some RandomAccessCollection<ID>, current: ID?, delta: RovingDelta, along axis: Axis = .vertical, boundary: RovingBoundary = .clamp) -> ID? {
-        switch (delta, axis) {
-        case (.home, _): eligible.first
-        case (.end, _): eligible.last
-        case (.left, .horizontal), (.up, .vertical): step(in: eligible, current: current, offset: -1, boundary: boundary)
-        case (.right, .horizontal), (.down, .vertical): step(in: eligible, current: current, offset: 1, boundary: boundary)
-        case (.pageUp(let count), _): step(in: eligible, current: current, offset: -max(1, count), boundary: boundary)
-        case (.pageDown(let count), _): step(in: eligible, current: current, offset: max(1, count), boundary: boundary)
-        case (.left, .vertical), (.right, .vertical), (.up, .horizontal), (.down, .horizontal): nil
+        switch delta.move {
+        case .boundary(let end): end ? eligible.last : eligible.first
+        case .step(let direction, let offset, let page): page || direction == axis ? step(in: eligible, current: current, offset: offset, boundary: boundary) : nil
         }
     }
 
@@ -151,23 +161,29 @@ public enum RovingFocus: Sendable {
     private static func destination(
         from origin: (row: Int, column: Int)?, delta: RovingDelta, boundary: RovingBoundary, layoutDirection: LayoutDirection, rows: Int, width: (Int) -> Int
     ) -> (row: Int, column: Int) {
-        let horizontalSign = layoutDirection == .leftToRight ? 1 : -1
-        let offset: (row: Int, column: Int)
-        switch delta {
-        case .home: return (0, 0)
-        case .end: return (rows - 1, width(rows - 1) - 1)
-        case .left: offset = (0, -horizontalSign)
-        case .right: offset = (0, horizontalSign)
-        case .up: offset = (-1, 0)
-        case .down: offset = (1, 0)
-        case .pageUp(let count): offset = (-max(1, count), 0)
-        case .pageDown(let count): offset = (max(1, count), 0)
+        let offset: (column: Int, row: Int)
+        switch delta.move {
+        case .boundary(let end): return end ? (rows - 1, width(rows - 1) - 1) : (0, 0)
+        case .step(let axis, let amount, _):
+            let (x, y) = axis.oriented(amount, 0)
+            offset = (layoutDirection == .rightToLeft ? -x : x, y)
         }
         return origin.map { origin in
             let row = index(advancing: origin.row, count: rows, by: offset.row, boundary: boundary)
             let count = width(row)
             return (row, index(advancing: min(origin.column, count - 1), count: count, by: offset.column, boundary: boundary))
         } ?? (0, 0)
+    }
+}
+
+extension Edge {
+    fileprivate var rovingDelta: RovingDelta {
+        switch self {
+        case .top: .up
+        case .bottom: .down
+        case .leading: .left
+        case .trailing: .right
+        }
     }
 }
 

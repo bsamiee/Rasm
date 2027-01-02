@@ -10,7 +10,7 @@ import { InterfaceOutline } from '@rasm/macos-automation/interface/outline';
 import { InterfaceQuery } from '@rasm/macos-automation/interface/query';
 import { Shortcut } from '@rasm/macos-automation/interface/shortcut';
 import { ToolCall } from '@rasm/mcp/tool-call';
-import { Array, Chunk, Data, Effect, Equal, Function, HashMap, Match, Option, Order, Predicate, Ref, Result, Schema, Stream, Struct, Tuple, UndefinedOr } from 'effect';
+import { Array, Chunk, Data, Effect, Equal, Function, HashMap, Match, Option, Order, Predicate, Ref, Result, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import type { Tool } from 'effect/ai';
 import { ApplicationInterface } from '#/application-interface';
 import { AutomationToolsError } from '#/errors';
@@ -43,7 +43,12 @@ interface Run extends Omit<ActParameters, 'record'> {
     readonly lastOutline: number;
 }
 
-type Contact = Data.TaggedEnum<{ Key: { readonly key: typeof Action.Step.cases.key.fields.key.schema.Type }; Button: Required<Pick<typeof Action.Step.cases.pointer.Type, 'button'>>; Wheel: { readonly horizontal: number; readonly vertical: number; readonly unit: 'pixel' | 'line' }; Hover: object }>;
+type Contact = Data.TaggedEnum<{
+    Key: { readonly key: typeof Action.Step.cases.key.fields.key.schema.Type };
+    Button: Required<Pick<typeof Action.Step.cases.pointer.Type, 'button'>>;
+    Wheel: { readonly horizontal: number; readonly vertical: number; readonly depth: number; readonly unit: 'pixel' | 'line' };
+    Hover: object;
+}>;
 const Contact = Data.taggedEnum<Contact>();
 
 const { source: Source } = Capture.fields;
@@ -64,7 +69,7 @@ const contactOf = Match.typeTags<Pending, Option.Option<Contact>>()({
     press: Option.none,
     key: ({ edge, key, text }) => (edge === undefined ? Option.none() : Option.map(Option.fromUndefinedOr(key ?? text), (value) => Contact.Key({ key: Predicate.isString(value) ? value.normalize('NFC') : value }))),
     pointer: ({ edge, by, unit = 'pixel', button = 'left', modifiers }) => {
-        const contact = by === undefined ? Contact.Button({ button }) : Contact.Wheel({ horizontal: by[0], vertical: by[1], unit });
+        const contact = by === undefined ? Contact.Button({ button }) : Contact.Wheel({ horizontal: by[0], vertical: by[1], depth: by[2] ?? 0, unit });
         const isPhased = by === undefined ? button !== 'none' : unit === 'pixel';
         return edge === undefined || (edge === 'down' && !isPhased && modifiers.length === 0) ? Option.none() : Option.some(by === undefined && button === 'none' ? Contact.Hover() : contact);
     },
@@ -119,8 +124,8 @@ const resolvePointer = Effect.fnUntraced(function* (run: Run, state: Instance['s
         Match.when(isReference, (reference) => Effect.succeed({ at: reference, windows: [], opening: [] })),
         Match.orElse((sample) =>
             toScreenPoint.pipe(
-                Effect.flatMap((point) => Effect.fromResult(point(Tuple.pick(sample, [0, 1])))),
-                Effect.map(({ point: [x, y], windows }) => ({ at: Tuple.evolve(sample, [Function.constant(x), Function.constant(y)]), windows, opening: [] })),
+                Effect.flatMap((point) => Effect.fromResult(point(sample.at))),
+                Effect.map(({ point, windows }) => ({ at: { ...sample, at: point }, windows, opening: [] })),
             ),
         ),
     );
@@ -132,8 +137,8 @@ const resolvePointer = Effect.fnUntraced(function* (run: Run, state: Instance['s
     const path = rest.map(Struct.get('at'));
     const isDrawable = Option.isNone(lifted) && fields.from === undefined && through === undefined && path.every(isSample);
     const isCanvas = !isReference(at) && (isDrawable || Predicate.isNumber(at)) && Option.isSome(yield* target.source);
-    const canvas = isCanvas ? (yield* target.currentOrRead()).region(at, first.windows) : Option.none();
-    const pointer = Predicate.isNumber(at) ? Option.match(canvas, { onNone: () => at, onSome: Struct.get('center') }) : at;
+    const canvas = isCanvas ? (yield* target.currentOrRead()).region(Predicate.isNumber(at) ? at : at.at, first.windows) : Option.none();
+    const pointer = Predicate.isNumber(at) ? Option.match(canvas, { onNone: () => at, onSome: ({ center }) => ({ at: center }) }) : at;
     const operation = Option.flatMap(isDrawable ? canvas : Option.none(), ({ locator }) => Option.liftPredicate({ _tag, locator, input: { ...fields, pointer, path } }, isDrawn));
     const windows = Array.dedupe([...positions.flatMap(Struct.get('windows')), ...Option.toArray(canvas).flatMap(({ window }) => Array.fromNullishOr(window))]);
     return [...first.opening, toEntry(index, { _tag, ...fields, pointer, path, ...(Array.isReadonlyArrayNonEmpty(windows) && { windows }) }, { operation })];

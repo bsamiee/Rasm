@@ -1,6 +1,5 @@
 internal import Compression
 internal import Concurrency
-internal import Dispatch
 internal import Encoding
 internal import Files
 public import Foundation
@@ -44,9 +43,6 @@ internal import zlib
 }
 
 public actor PNGWriter {
-    private let queue = DispatchSerialQueue(label: String(reflecting: PNGWriter.self))
-    public nonisolated var unownedExecutor: UnownedSerialExecutor { unsafe queue.asUnownedSerialExecutor() }
-
     private let picture: PNG
     private var stream: PNGStream?
     private var lines = 0
@@ -79,7 +75,7 @@ public actor PNGWriter {
 private final class PNGStream {
     let url: URL
     let staging: StagingFolder
-    let file: FileHandle
+    private var file: OwnedFileDescriptor?
     let packing: OutputFilter
     private var above: [UInt8]
     private var filtered: [UInt8]
@@ -89,13 +85,13 @@ private final class PNGStream {
         let staging = try StagingFolder(beside: url.deletingLastPathComponent())
         (self.url, self.staging) = (url, staging)
         let owner = try OwnedFileDescriptor(writing: opening, to: staging.url.appending(component: url.lastPathComponent))
-        let file = FileHandle(fileDescriptor: owner.relinquish().rawValue, closeOnDealloc: true)
-        self.file = file
+        let file = owner.descriptor
+        self.file = consume owner
         packing = try RenderingError.bridging(as: RenderingError.unwritten) {
             try OutputFilter(.compress, using: .zlib) { packed in
                 try RenderingError.checkCancellation()
                 switch packed {
-                case let bytes?: try file.write(contentsOf: Data.chunk("IDAT", bytes))
+                case let bytes?: _ = try file.writeAll(Data.chunk("IDAT", bytes))
                 case nil: return
                 }
             }
@@ -127,8 +123,8 @@ private final class PNGStream {
     func finish() throws(RenderingError) {
         try RenderingError.bridging(as: RenderingError.unwritten) {
             try packing.finalize()
-            try file.write(contentsOf: Data.chunk("IDAT", UInt32(truncatingIfNeeded: check).stored) + Data.chunk("IEND", Data()))
-            try file.close()
+            _ = try file?.descriptor.writeAll(Data.chunk("IDAT", UInt32(truncatingIfNeeded: check).stored) + Data.chunk("IEND", Data()))
+            try file.take()?.close()
         }
         defer { extendLifetime(staging) }
         try [url].withSecurityScope { () throws(RenderingError) in try publish(staging.url.appending(component: url.lastPathComponent), at: url) }

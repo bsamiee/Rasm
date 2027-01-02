@@ -2,159 +2,631 @@
   "sourceLanguage": "en",
   "version": "1.0",
   "strings": {
-    "%1$@ from left, %2$@ from top": {},
-    "%1$@ placed, %2$@ pending, %3$@ failed": {},
-    "%1$@ wide, %2$@ high": {},
-    "%1$@ wide, %2$@ high, %3$@ from left, %4$@ from top": {},
-    "%1$@, %2$@": {},
+    "%@": {},
+    "%@ & %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ & %2$@"
+          }
+        }
+      }
+    },
+    "%@ & Quarters": {},
+    "%@ from left, %@ from top": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ from left, %2$@ from top"
+          }
+        }
+      }
+    },
+    "%@ wide, %@ high": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ wide, %2$@ high"
+          }
+        }
+      }
+    },
+    "%@ wide, %@ high, %@ from left, %@ from top": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ wide, %2$@ high, %3$@ from left, %4$@ from top"
+          }
+        }
+      }
+    },
+    "%lld placed, %lld pending, %lld failed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld placed, %2$lld pending, %3$lld failed"
+          }
+        }
+      }
+    },
+    "%lld selected windows": {},
+    "Active App": {},
+    "Active Space": {},
     "Add Argument": {},
+    "Add Window from %@ to Column": {},
     "Add Zone": {},
     "Adjust Down": {},
     "Adjust Left": {},
     "Adjust Right": {},
     "Adjust Up": {},
     "Advance Window Action": {},
+    "All Windows": {},
+    "All windows": {},
+    "Almost Maximize": {
+      "extractionState": "manual"
+    },
+    "App": {},
     "Application": {},
     "Apply": {},
+    "Apply ${command} to ${window}": {},
+    "Apply Workspace Layout": {},
     "Argument %lld": {},
+    "Arrange windows as ${layout}": {},
+    "Arranges windows and launches apps for a saved layout. Some windows may fail or time out. Applying another layout ends the wait.": {},
+    "Arranges windows as a saved layout when a Focus begins.": {},
+    "At point": {},
     "Balance Tiles": {},
+    "Bottom": {},
+    "Bottom Center Left Eighth": {
+      "extractionState": "manual"
+    },
+    "Bottom Center Left Sixteenth": {
+      "extractionState": "manual"
+    },
+    "Bottom Center Left Twelfth": {
+      "extractionState": "manual"
+    },
+    "Bottom Center Ninth": {
+      "extractionState": "manual"
+    },
+    "Bottom Center Right Eighth": {
+      "extractionState": "manual"
+    },
+    "Bottom Center Right Sixteenth": {
+      "extractionState": "manual"
+    },
+    "Bottom Center Right Twelfth": {
+      "extractionState": "manual"
+    },
+    "Bottom Center Sixth": {
+      "extractionState": "manual"
+    },
+    "Bottom Half": {
+      "extractionState": "manual"
+    },
+    "Bottom Left": {},
+    "Bottom Left Eighth": {
+      "extractionState": "manual"
+    },
+    "Bottom Left Ninth": {
+      "extractionState": "manual"
+    },
+    "Bottom Left Quarter": {
+      "extractionState": "manual"
+    },
+    "Bottom Left Sixteenth": {
+      "extractionState": "manual"
+    },
+    "Bottom Left Sixth": {
+      "extractionState": "manual"
+    },
+    "Bottom Left Third": {
+      "extractionState": "manual"
+    },
+    "Bottom Left Twelfth": {
+      "extractionState": "manual"
+    },
+    "Bottom Right": {},
+    "Bottom Right Eighth": {
+      "extractionState": "manual"
+    },
+    "Bottom Right Ninth": {
+      "extractionState": "manual"
+    },
+    "Bottom Right Quarter": {
+      "extractionState": "manual"
+    },
+    "Bottom Right Sixteenth": {
+      "extractionState": "manual"
+    },
+    "Bottom Right Sixth": {
+      "extractionState": "manual"
+    },
+    "Bottom Right Third": {
+      "extractionState": "manual"
+    },
+    "Bottom Right Twelfth": {
+      "extractionState": "manual"
+    },
+    "Bottom Third": {
+      "extractionState": "manual"
+    },
+    "Bottom Two Thirds": {
+      "extractionState": "manual"
+    },
     "Bundle Identifier": {},
-    "Cancel": {},
+    "By number": {},
     "Canvas": {},
     "Capture Workspace": {},
+    "Capture Workspace Layout": {},
     "Captured %lld windows": {},
     "Cascade All Windows": {},
+    "Center": {
+      "extractionState": "manual"
+    },
     "Center %@": {
       "comment": "Accessibility label of a line at the edge of the screen. The argument lists the windows of the column it brings back."
     },
-    "Center Strip Column": {},
+    "Center Column": {},
+    "Center Half": {
+      "extractionState": "manual"
+    },
+    "Center Third": {
+      "extractionState": "manual"
+    },
+    "Center Three Fourths": {
+      "extractionState": "manual"
+    },
+    "Center Two Thirds": {
+      "extractionState": "manual"
+    },
+    "Center Window": {},
     "Change Layout Mode": {},
     "Change Tiling Layout": {},
     "Choose File…": {},
+    "Choose the windows to keep before the layout is saved.": {},
     "Close Window": {},
     "Closest Center": {},
+    "Column Spacing": {},
     "Column divider %lld": {},
-    "Consume into Strip Column": {},
+    "Columns": {},
+    "Command": {},
     "Couldn’t switch": {},
     "Custom Grid": {},
     "Cycle Window Placement": {},
     "Cycle Zone Tab": {},
+    "Default Size": {
+      "extractionState": "manual"
+    },
     "Delete Workspace": {},
     "Desktop %lld": {},
     "Document": {},
+    "Double Height": {
+      "extractionState": "manual"
+    },
+    "Double Width": {
+      "extractionState": "manual"
+    },
+    "Down": {},
     "Duplicate": {},
     "Edit Zones": {},
-    "Enter a valid %@ to save this launch target.": {
-      "comment": "The argument is the name of the field, such as File Path."
-    },
+    "Enter a valid URL to save this launch target.": {},
+    "Enter a valid bundle identifier to save this launch target.": {},
+    "Enter a valid executable path to save this launch target.": {},
+    "Enter a valid file path to save this launch target.": {},
     "Executable": {},
     "Executable Path": {},
-    "Expel from Strip Column": {},
+    "Fifth Vertical Eighth": {
+      "extractionState": "manual"
+    },
+    "Fifth Vertical Sixth": {
+      "extractionState": "manual"
+    },
     "File Path": {},
+    "Fill": {},
     "Fill Empty Space": {},
     "Filter windows": {},
+    "First Fourth": {
+      "extractionState": "manual"
+    },
+    "First Vertical Eighth": {
+      "extractionState": "manual"
+    },
+    "First Vertical Sixth": {
+      "extractionState": "manual"
+    },
     "Flatten Tiles": {},
-    "Focus Tile": {},
+    "Focus Tile %@": {},
     "Focus Window": {},
+    "Focused window": {},
+    "Fourth Vertical Eighth": {
+      "extractionState": "manual"
+    },
+    "Fourth Vertical Sixth": {
+      "extractionState": "manual"
+    },
+    "From input": {},
+    "Frontmost window": {},
     "Full Screen": {},
+    "Gaps": {},
     "Grid": {},
+    "Grid Cell": {},
+    "Half": {},
+    "Halve Height": {
+      "extractionState": "manual"
+    },
+    "Halve Width": {
+      "extractionState": "manual"
+    },
     "Hidden": {},
     "Hide Application": {},
+    "Hide at %@ Edge": {},
+    "Horizontal Reach": {},
     "Hotkey": {},
     "Kind": {},
     "Largest": {},
+    "Last Fourth": {
+      "extractionState": "manual"
+    },
+    "Last Vertical Eighth": {
+      "extractionState": "manual"
+    },
+    "Last Vertical Sixth": {
+      "extractionState": "manual"
+    },
     "Launch Target": {},
+    "Layout": {},
     "Layout Name": {},
+    "Leave in place": {},
+    "Left": {},
+    "Left Half": {
+      "extractionState": "manual"
+    },
+    "Left Third": {
+      "extractionState": "manual"
+    },
+    "Left Three Fourths": {
+      "extractionState": "manual"
+    },
+    "Left Two Thirds": {
+      "extractionState": "manual"
+    },
+    "Lower Middle Center Left Sixteenth": {
+      "extractionState": "manual"
+    },
+    "Lower Middle Center Right Sixteenth": {
+      "extractionState": "manual"
+    },
+    "Lower Middle Left Sixteenth": {
+      "extractionState": "manual"
+    },
+    "Lower Middle Right Sixteenth": {
+      "extractionState": "manual"
+    },
+    "Margins": {},
+    "Maximize": {
+      "extractionState": "manual"
+    },
     "Maximize Height": {},
     "Maximize Width": {},
     "Merge Selected": {},
+    "Middle Center Left Twelfth": {
+      "extractionState": "manual"
+    },
+    "Middle Center Ninth": {
+      "extractionState": "manual"
+    },
+    "Middle Center Right Twelfth": {
+      "extractionState": "manual"
+    },
+    "Middle Left Ninth": {
+      "extractionState": "manual"
+    },
+    "Middle Left Twelfth": {
+      "extractionState": "manual"
+    },
+    "Middle Right Ninth": {
+      "extractionState": "manual"
+    },
+    "Middle Right Twelfth": {
+      "extractionState": "manual"
+    },
+    "Middle Third": {
+      "extractionState": "manual"
+    },
     "Minimize Other Windows": {},
     "Minimize Window": {},
     "Minimized": {},
     "Mode": {},
+    "Move & Resize": {},
+    "Move & Resize to %@": {},
+    "Move Column": {},
     "Move Divider": {},
-    "Move Strip Column": {},
     "Move Switcher Selection": {},
-    "Move Tile": {},
+    "Move Tile %@": {},
     "Move Window": {},
+    "Move Window to New Column": {},
+    "Move Window to Next Space": {},
+    "Move Window to Previous Space": {},
     "Move Window to Space": {},
+    "Move Window to Space %@": {},
+    "Move Window to Space %lld": {},
     "Move Window to Workspace": {},
     "Move to Display": {},
+    "Move to Display %lld": {},
+    "Move to Left Display": {},
+    "Move to Lower Display": {},
+    "Move to Next Display": {},
+    "Move to Previous Display": {},
+    "Move to Right Display": {},
+    "Move to Upper Display": {},
     "Move zone %lld": {},
+    "Name": {},
     "No Window Action": {},
+    "No layout": {},
     "No matching windows": {},
     "No windows": {},
     "None": {},
+    "Number": {},
     "Open Window Switcher": {},
     "Opens the Screen Recording settings, where this app can be turned on.": {},
     "Overlap": {},
     "Place Window": {},
+    "Place in Cell %lld, %lld of %lld × %lld Grid": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Place in Cell %1$lld, %2$lld of %3$lld × %4$lld Grid"
+          }
+        }
+      }
+    },
+    "Place in Cells %lld–%lld, %lld–%lld of %lld × %lld Grid": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Place in Cells %1$lld–%2$lld, %3$lld–%4$lld of %5$lld × %6$lld Grid"
+          }
+        }
+      }
+    },
     "Place in Zone %lld": {},
+    "Place window": {},
+    "Places, tiles, moves, or closes a window.": {},
     "Positional": {},
     "Preview of %@": {},
     "Preview unavailable": {},
     "Promote Tile": {},
+    "Quarters": {},
     "Quick layout %lld": {},
     "Quit Application": {},
     "Redo Workspace Layout": {},
     "Remove": {},
     "Remove Argument %lld": {},
     "Reset as Grid": {},
-    "Resize Strip Column": {},
+    "Resize Column": {},
     "Resize Window": {},
     "Resize Zone": {},
-    "Resize zone %lld": {},
+    "Resize zone %lld at %@": {},
     "Restore Initial Frame": {},
+    "Restore Windows from Every Edge": {},
+    "Restore from %@ Edge": {},
+    "Return to Previous Size": {},
     "Reverse Window Order": {},
+    "Review before Saving": {},
+    "Right": {},
+    "Right Half": {
+      "extractionState": "manual"
+    },
+    "Right Sidebar": {
+      "extractionState": "manual"
+    },
+    "Right Third": {
+      "extractionState": "manual"
+    },
+    "Right Three Fourths": {
+      "extractionState": "manual"
+    },
+    "Right Two Thirds": {
+      "extractionState": "manual"
+    },
+    "Row Spacing": {},
     "Row divider %lld": {},
+    "Rows": {},
     "Save": {},
     "Save Workspace": {},
+    "Save the desktop as ${layoutName}": {},
+    "Saves the desktop arrangement or opens it for review. Review can continue after this action finishes.": {},
     "Screen recording access required": {},
+    "Second Fourth": {
+      "extractionState": "manual"
+    },
+    "Second Vertical Eighth": {
+      "extractionState": "manual"
+    },
+    "Second Vertical Sixth": {
+      "extractionState": "manual"
+    },
     "Select Zone": {},
-    "Sensitivity": {},
+    "Selected windows": {},
+    "Set Window Layout": {},
+    "Seventh Vertical Eighth": {
+      "extractionState": "manual"
+    },
     "Show Spacing": {},
     "Show Window Previews…": {},
+    "Sixth Vertical Eighth": {
+      "extractionState": "manual"
+    },
     "Smallest": {},
-    "Snap to Edge": {},
-    "Spacing": {},
     "Span Zones": {},
     "Split into Columns": {},
     "Split into Rows": {},
-    "Stash Left": {},
-    "Stash Right": {},
-    "Stash Window": {},
-    "Swap Tiles": {},
+    "Swap Tile %@": {},
     "Switch Space": {},
+    "Switch Space %@": {},
+    "Switch Virtual Workspace": {},
     "Switch Workspace": {},
     "Switch Zone Layout": {},
+    "Switch to Next Space": {},
+    "Switch to Previous Space": {},
+    "Switch to Space %lld": {},
+    "Switch to workspace ${workspaceSlot}": {},
+    "Switches the active virtual workspace slot.": {},
+    "Target": {},
+    "The layout to arrange when the Focus begins.": {},
+    "The name the layout is saved under.": {},
+    "The number of the workspace, from 1.": {},
+    "The saved arrangement of windows.": {},
     "The selected target is no longer available.": {},
+    "The window to place, or none for the window in use.": {},
+    "Third Fourth": {
+      "extractionState": "manual"
+    },
+    "Third Vertical Eighth": {
+      "extractionState": "manual"
+    },
+    "Third Vertical Sixth": {
+      "extractionState": "manual"
+    },
     "Tile All Windows": {},
+    "Title": {},
+    "Toggle Column Tabs": {},
     "Toggle Floating": {},
     "Toggle Full Screen": {},
     "Toggle Scratchpad": {},
     "Toggle Selection": {},
-    "Toggle Tabbed Strip": {},
+    "Top": {},
+    "Top Center Left Eighth": {
+      "extractionState": "manual"
+    },
+    "Top Center Left Sixteenth": {
+      "extractionState": "manual"
+    },
+    "Top Center Left Twelfth": {
+      "extractionState": "manual"
+    },
+    "Top Center Ninth": {
+      "extractionState": "manual"
+    },
+    "Top Center Right Eighth": {
+      "extractionState": "manual"
+    },
+    "Top Center Right Sixteenth": {
+      "extractionState": "manual"
+    },
+    "Top Center Right Twelfth": {
+      "extractionState": "manual"
+    },
+    "Top Center Sixth": {
+      "extractionState": "manual"
+    },
+    "Top Half": {
+      "extractionState": "manual"
+    },
+    "Top Left": {},
+    "Top Left Eighth": {
+      "extractionState": "manual"
+    },
+    "Top Left Ninth": {
+      "extractionState": "manual"
+    },
+    "Top Left Quarter": {
+      "extractionState": "manual"
+    },
+    "Top Left Sixteenth": {
+      "extractionState": "manual"
+    },
+    "Top Left Sixth": {
+      "extractionState": "manual"
+    },
+    "Top Left Third": {
+      "extractionState": "manual"
+    },
+    "Top Left Twelfth": {
+      "extractionState": "manual"
+    },
+    "Top Right": {},
+    "Top Right Eighth": {
+      "extractionState": "manual"
+    },
+    "Top Right Ninth": {
+      "extractionState": "manual"
+    },
+    "Top Right Quarter": {
+      "extractionState": "manual"
+    },
+    "Top Right Sixteenth": {
+      "extractionState": "manual"
+    },
+    "Top Right Sixth": {
+      "extractionState": "manual"
+    },
+    "Top Right Third": {
+      "extractionState": "manual"
+    },
+    "Top Right Twelfth": {
+      "extractionState": "manual"
+    },
+    "Top Third": {
+      "extractionState": "manual"
+    },
+    "Top Two Thirds": {
+      "extractionState": "manual"
+    },
     "URL": {},
     "Undo Window Move": {},
     "Undo Workspace Layout": {},
     "Unminimize Window": {},
-    "Unstash Left": {},
-    "Unstash Right": {},
-    "Unstash Window": {},
-    "Use Reasonable Size": {},
+    "Up": {},
+    "Upper Middle Center Left Sixteenth": {
+      "extractionState": "manual"
+    },
+    "Upper Middle Center Right Sixteenth": {
+      "extractionState": "manual"
+    },
+    "Upper Middle Left Sixteenth": {
+      "extractionState": "manual"
+    },
+    "Upper Middle Right Sixteenth": {
+      "extractionState": "manual"
+    },
+    "Use Default Size": {},
+    "Vertical Center Half": {
+      "extractionState": "manual"
+    },
+    "Vertical Reach": {},
+    "What happens to the window.": {},
+    "Window": {},
+    "Window Command": {},
+    "Window ID": {},
     "Window actions": {},
     "Window filters": {},
+    "Window instance": {},
     "Window results": {},
+    "Window under pointer": {},
     "Windows": {},
     "Workspace": {},
-    "Workspace %@": {},
     "Workspace %lld": {},
+    "Workspace Layout": {},
     "Workspace Snapshot Name": {},
+    "X": {},
+    "Y": {},
     "Zone %lld": {},
     "Zone Actions": {},
     "Zone layout applied": {},
     "^[%lld result](inflect: true)": {},
     "^[%lld window](inflect: true)": {},
+    "macOS Center": {
+      "extractionState": "manual"
+    },
     "pt": {}
   }
 }

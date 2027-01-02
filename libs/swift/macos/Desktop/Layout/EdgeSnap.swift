@@ -11,8 +11,8 @@ public struct EdgeSnap: Hashable, Sendable {
             [Direction.left, .right].flatMap { edge in
                 let regions = edge.snapRegions
                 return strip(edge, regions: [regions.low, regions.side, regions.side, regions.high])
-            } + strip(.up, regions: (0..<3).lazy.map { column in WindowPlacement.gridRegion(columns: 3, column: column) })
-            + strip(.down, regions: (0..<2).lazy.map { column in WindowPlacement.gridRegion(columns: 2, column: column) })
+            } + strip(.up, regions: (0..<3).lazy.map { column in GridCell(columns: 3, column: column).region })
+            + strip(.down, regions: (0..<2).lazy.map { column in GridCell(columns: 2, column: column).region })
 
         public let edge: Direction
         public let triggerRange: ClosedRange<Double>
@@ -20,7 +20,7 @@ public struct EdgeSnap: Hashable, Sendable {
 
         public static func grid(columns: Int, rows: Int = 1) -> [Self] {
             let (columns, rows) = (max(1, columns), max(1, rows))
-            let cell = { (column: Int, row: Int) in WindowPlacement.gridRegion(columns: columns, rows: rows, column: column, row: row) }
+            let cell = { (column: Int, row: Int) in GridCell(columns: columns, rows: rows, column: column, row: row).region }
             return strip(.up, regions: (0..<columns).lazy.map { column in cell(column, 0) }) + strip(.down, regions: (0..<columns).lazy.map { column in cell(column, rows - 1) })
                 + strip(.left, regions: (0..<rows).lazy.map { row in cell(0, row) }) + strip(.right, regions: (0..<rows).lazy.map { row in cell(columns - 1, row) })
         }
@@ -40,6 +40,7 @@ public struct EdgeSnap: Hashable, Sendable {
     @DefaultedCodable @MemberwiseInit(.public) public struct Policy: Hashable, Sendable {
         public var edges: Set<Direction> = Set(Direction.allCases)
         public var snapThreshold: Double = 2
+        public var thresholds: PaddingInsets? = nil
         public var cornerFraction: Double = 1.0 / 3
         public var centerHysteresis: ClosedRange<Double> = 0.45...0.55
         public var retainedCenterHysteresis: ClosedRange<Double> = 0.38...0.62
@@ -67,9 +68,9 @@ public struct EdgeSnap: Hashable, Sendable {
         padding: PaddingPolicy = PaddingPolicy()
     ) {
         let candidate = Candidate(at: cursor, on: display, among: displays, velocity: velocity, previous: previous?.candidate, mode: mode, policy: policy)
-        switch (candidate, candidate?.placement(on: display, padding: padding)) {
-        case (let candidate?, let placement?): (self.candidate, frame) = (candidate, placement.frame)
-        default: return nil
+        switch candidate.flatMap({ candidate in candidate.placement(on: display, padding: padding).map { placement in (candidate, placement.frame) } }) {
+        case let snapped?: (self.candidate, frame) = snapped
+        case nil: return nil
         }
     }
 
@@ -85,25 +86,20 @@ extension EdgeSnap.Candidate {
     ) {
         let (bounds, usable) = (display.bounds, display.usableBounds)
         let point = cursor.clamped(to: usable)
-        let position = { (edge: Direction) in edge.axis == .horizontal ? (point.y - usable.minY) / usable.height : (point.x - usable.minX) / usable.width }
-        let distance = { (edge: Direction) -> CGFloat in
-            switch edge {
-            case .left: cursor.x - bounds.minX
-            case .right: bounds.maxX - cursor.x
-            case .up: cursor.y - bounds.minY
-            case .down: bounds.maxY - cursor.y
-            }
+        let position = { (edge: Direction) -> CGFloat in
+            let axis = edge.axis.opposite
+            return (point[keyPath: axis.coordinate] - usable[keyPath: axis.edges.near.coordinate]) / usable.size[keyPath: axis.length]
         }
-        let threshold = { (edge: Direction, fraction: CGFloat) in max(policy.snapThreshold, (edge.axis == .horizontal ? usable.width : usable.height) * fraction) }
+        let threshold = { (edge: Direction, fraction: CGFloat) in max(policy.thresholds?[edge] ?? policy.snapThreshold, usable.size[keyPath: edge.axis.length] * fraction) }
         let reaches = { (edge: Direction, fraction: CGFloat) -> Bool in
-            let reserved = edge == .up ? max(0, usable.minY - bounds.minY) / 2 : 0
-            return distance(edge) <= max(threshold(edge, fraction), reserved)
+            let reserved = max(0, bounds.facing(edge).maxX - usable.facing(edge).maxX) / 2
+            return edge.distance(from: cursor, to: bounds) <= max(threshold(edge, fraction), reserved)
         }
         let crosses = { (edge: Direction) -> Bool in
             let seam = threshold(edge, policy.seamStripFraction)
-            let speed = abs(edge.axis == .horizontal ? velocity.dx : velocity.dy)
-            let (along, source) = (edge.axis == .horizontal ? cursor.y : cursor.x, bounds.facing(edge))
-            return speed.isFinite && speed >= policy.seamCrossingVelocityThreshold && distance(edge) <= seam
+            let speed = velocity[keyPath: edge.axis.delta] * CGFloat(edge.sign)
+            let (along, source) = (cursor[keyPath: edge.axis.opposite.coordinate], bounds.facing(edge))
+            return speed.isFinite && speed >= policy.seamCrossingVelocityThreshold && edge.distance(from: cursor, to: bounds) <= seam
                 && displays.contains { other in
                     let neighbor = other.bounds.facing(edge)
                     return other.id != display.id && other.isUsable && abs(neighbor.minX - source.maxX) <= seam && neighbor.minY <= along && along <= neighbor.maxY
@@ -124,27 +120,16 @@ extension EdgeSnap.Candidate {
             let isCentered = policy.centerHysteresis.contains(position) || previous == third && policy.retainedCenterHysteresis.contains(position)
             return policy.squareAspectRange.contains(usable.width / usable.height) && isCentered ? third : snapped(edge, regions.side)
         }
-        let found: Self?
-        switch mode {
-        case .zones: return nil
-        case .areas(let areas) where areas.isEmpty: return nil
-        case _ where !cursor.isFinite || !display.isUsable || !usable.isFiniteNonEmpty || cursor.clamped(to: bounds) != cursor: return nil
-        case .edgeAndCorner:
-            let reached = { (axis: LayoutAxis) -> Direction? in
-                let (near, far) = axis.edges
-                return policy.edges.contains(near) && reaches(near, 0) ? near : policy.edges.contains(far) && reaches(far, 0) ? far : nil
+        let reached = { (axis: LayoutAxis) in [axis.edges.near, axis.edges.far].first { policy.edges.contains($0) && reaches($0, 0) } }
+        let accepts = { (area: EdgeSnap.Area) in policy.edges.contains(area.edge) && reaches(area.edge, policy.areaStripFraction) && area.triggerRange.contains(position(area.edge)) }
+        let found: Self? =
+            switch mode {
+            case .zones: nil
+            case .edgeAndCorner: reached(.vertical).flatMap(corner) ?? reached(.horizontal).flatMap(corner) ?? (reached(.horizontal) ?? reached(.vertical)).map(side)
+            case .areas(let areas): areas.lazy.filter(accepts).firstNonNil { area in area.region.clippedToUnitSquare.map { region in snapped(area.edge, region) } }
             }
-            let (vertical, horizontal) = (reached(.vertical), reached(.horizontal))
-            found = vertical.flatMap(corner) ?? horizontal.flatMap(corner) ?? (horizontal ?? vertical).map(side)
-        case .areas(let areas):
-            let candidates = policy.edges.filter { reaches($0, policy.areaStripFraction) }
-            found =
-                candidates.isEmpty
-                ? nil
-                : areas.firstNonNil { area in candidates.contains(area.edge) && area.triggerRange.contains(position(area.edge)) ? area.region.clippedToUnitSquare.map { snapped(area.edge, $0) } : nil }
-        }
         switch found {
-        case let found? where displays.isEmpty || !Direction.allCases.contains(where: crosses): self = found
+        case let found? where display.isUsable && usable.isFiniteNonEmpty && cursor.isFinite && cursor.clamped(to: bounds) == cursor && !crosses(found.edge): self = found
         case .some, nil: return nil
         }
     }
@@ -154,12 +139,12 @@ extension EdgeSnap.Candidate {
 
 extension Direction {
     fileprivate var snapRegions: (low: CGRect, high: CGRect, third: CGRect, side: CGRect) {
-        let cell = { (column: Int, row: Int) in WindowPlacement.gridRegion(columns: 2, rows: 2, column: column, row: row) }
+        let cell = { (column: Int, row: Int) in GridCell(columns: 2, rows: 2, column: column, row: row).region }
         return switch self {
-        case .left: (cell(0, 0), cell(0, 1), WindowPlacement.gridRegion(columns: 3), WindowPlacement.gridRegion(columns: 2))
-        case .right: (cell(1, 0), cell(1, 1), WindowPlacement.gridRegion(columns: 3, column: 2), WindowPlacement.gridRegion(columns: 2, column: 1))
-        case .up: (cell(0, 0), cell(1, 0), WindowPlacement.gridRegion(rows: 3), WindowPlacement.gridRegion())
-        case .down: (cell(0, 1), cell(1, 1), WindowPlacement.gridRegion(rows: 3, row: 2), WindowPlacement.gridRegion(rows: 2, row: 1))
+        case .left: (cell(0, 0), cell(0, 1), GridCell(columns: 3).region, GridCell(columns: 2).region)
+        case .right: (cell(1, 0), cell(1, 1), GridCell(columns: 3, column: 2).region, GridCell(columns: 2, column: 1).region)
+        case .up: (cell(0, 0), cell(1, 0), GridCell(rows: 3).region, GridCell().region)
+        case .down: (cell(0, 1), cell(1, 1), GridCell(rows: 3, row: 2).region, GridCell(rows: 2, row: 1).region)
         }
     }
 }

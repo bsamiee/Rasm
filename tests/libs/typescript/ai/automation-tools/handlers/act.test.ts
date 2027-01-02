@@ -212,7 +212,7 @@ it.effect('records a run whose file is named, whether or not it is asked to reco
 );
 
 it.effect.each([
-    { steps: [{ pointer: bound, path: [[150, 245]], in: window.number, space: 'screen' }], source: { _tag: 'windows', numbers: [window.number] }, options: { showsCursor: false, showMouseClicks: true } },
+    { steps: [{ pointer: bound, path: [[150, 245]], in: window.number, space: 'screen' }], source: { _tag: 'windows', numbers: [window.number] }, options: { showsCursor: false, showMouseClicks: true, maxFrameRate: 30 } },
     { steps: [{ at: bound }], source: { _tag: 'element', ref: bound }, options: { showMouseClicks: false } },
     { steps: [{ at: 59 }], source: { _tag: 'windows', numbers: [window.number] }, options: undefined },
 ] as const)('records $steps using $source._tag', ({ steps, source, options }) =>
@@ -272,11 +272,14 @@ it.effect('maps pointer pixels through the recovered control’s own window and 
         yield* call('view', { of: 8 });
         yield* call('act', {
             steps: [
-                { pointer: [25, 30], in: 7 },
+                { pointer: { at: [25, 30], pressure: 0.25, rotation: 15 }, path: [{ at: [26, 31], tilt: [-1, 1] }], stylus: { pointingDevice: 'pen' }, in: 7 },
                 { pointer: [25, 30], in: exact },
             ],
         });
-        assert.deepStrictEqual(yield* Ref.get(requests), [[{ _tag: 'pointer', pointer: [650, 460], windows: [8], path: [], modifiers: [] }], [{ _tag: 'pointer', pointer: [150, 260], windows: [7], path: [], modifiers: [] }]]);
+        assert.deepStrictEqual(yield* Ref.get(requests), [
+            [{ _tag: 'pointer', pointer: { at: [650, 460], pressure: 0.25, rotation: 15 }, windows: [8], path: [{ at: [652, 462], tilt: [-1, 1] }], stylus: { pointingDevice: 'pen' }, modifiers: [] }],
+            [{ _tag: 'pointer', pointer: { at: [150, 260] }, windows: [7], path: [], modifiers: [] }],
+        ]);
     }),
 );
 
@@ -522,19 +525,19 @@ it.effect.each([
         ],
     },
     {
-        release: 'each of two pixel scrolls by its own travel',
+        release: 'two pixel scrolls with different third axes',
         steps: [
-            { pointer: 3, by: [3, -8], edge: 'down' },
-            { pointer: 10, by: [0, 5], edge: 'down' },
-            { pointer: 3, by: [3, -8], edge: 'up' },
-            { pointer: 10, by: [0, 5], edge: 'up' },
+            { pointer: 3, by: [3, -8, 1], edge: 'down' },
+            { pointer: 10, by: [3, -8, 2], edge: 'down' },
+            { pointer: 3, by: [3, -8, 1], edge: 'up' },
+            { pointer: 10, by: [3, -8, 2], edge: 'up' },
         ],
         sent: [
             [
-                [3, 'down', [3, -8]],
-                [10, 'down', [0, 5]],
-                [3, 'up', [3, -8]],
-                [10, 'up', [0, 5]],
+                [3, 'down', [3, -8, 1]],
+                [10, 'down', [3, -8, 2]],
+                [3, 'up', [3, -8, 1]],
+                [10, 'up', [3, -8, 2]],
             ],
         ],
     },
@@ -628,7 +631,7 @@ it.effect.each([
         sent: [
             [
                 ['a', 'down', undefined],
-                [[150, 245], undefined, undefined],
+                [{ at: [150, 245] }, undefined, undefined],
                 ['a', 'up', undefined],
             ],
         ],
@@ -640,7 +643,7 @@ it.effect.each([
         sent: [
             [
                 [3, 'down', undefined],
-                [[150, 245], undefined, undefined],
+                [{ at: [150, 245] }, undefined, undefined],
                 [10, 'up', undefined],
             ],
         ],
@@ -652,7 +655,7 @@ it.effect.each([
         sent: [
             [
                 [3, 'down', [0, 2]],
-                [[150, 245], undefined, undefined],
+                [{ at: [150, 245] }, undefined, undefined],
                 [10, 'up', [0, 2]],
             ],
         ],
@@ -665,7 +668,7 @@ it.effect.each([
             [
                 [3, 'down', [0, 2]],
                 [10, undefined, [0, 2]],
-                [[150, 245], undefined, undefined],
+                [{ at: [150, 245] }, undefined, undefined],
                 [3, 'up', [0, 0]],
             ],
         ],
@@ -687,7 +690,7 @@ it.effect.each([
         const { act, requests, batches } = yield* holding({ source: () => Effect.succeedSome(sketchpad(operated.pipe(Ref.update(Number.increment), Effect.as(drawn)))) });
         yield* act(steps);
         assert.deepStrictEqual<unknown>([yield* Ref.get(operated), yield* requests], [strokes, sent]);
-        const native = (yield* batches).flatMap((batch) => batch.steps.filter((step) => step._tag === 'pointer' && Array.isArray(step.pointer)));
-        assert.deepStrictEqual<unknown>(native, strokes === 0 ? [{ _tag: 'pointer', pointer: [150, 245], path: [], windows: [7], modifiers: [] }] : []);
+        const native = (yield* batches).flatMap((batch) => batch.steps.filter((step) => step._tag === 'pointer' && Schema.is(Action.PointerInput.fields.pointer)(step.pointer)));
+        assert.deepStrictEqual<unknown>(native, strokes === 0 ? [{ _tag: 'pointer', pointer: { at: [150, 245] }, path: [], windows: [7], modifiers: [] }] : []);
     }),
 );

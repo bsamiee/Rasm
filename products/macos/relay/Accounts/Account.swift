@@ -158,15 +158,13 @@ struct SignInAttempt: Sendable {
     init(classifying error: any Error) {
         self =
             switch error {
-            case is CancellationError: .cancelled
+            case _ where error.isCancellation: .cancelled
             case let code as Errno where code == .canceled: .cancelled
             case let failure as DecodingError: .decoding(failure)
             case let failure as EncodingError: .encoding(failure)
             case let failure as ApplicationError: Self(failure.errors.map { cause in cause.is(\.cancelled) ? .cancelled : .application(cause) }) ?? .application(failure)
             case let failure as FileError: Self(failure.errors.map { cause in cause.is(\.cancelled) ? .cancelled : .file(cause) }) ?? .file(failure)
-            case let failure as ProcessError where failure.is(\.cancelled): .cancelled
             case let failure as ProcessError: .process(failure)
-            case let failure as JSONRPCError where failure.is(\.cancelled): .cancelled
             case let failure as JSONRPCError: .rpc(failure)
             case let failure as SubprocessError: .process(.subprocess(failure))
             case is Errno, is POSIXError, is CocoaError: .file(FileError(error))

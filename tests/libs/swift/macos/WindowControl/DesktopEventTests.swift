@@ -5,6 +5,7 @@ internal import CoreGraphics
 internal import CustomDump
 internal import Desktop
 internal import Foundation
+internal import Interface
 internal import Pointer
 internal import Tagged
 internal import TestSupport
@@ -19,11 +20,11 @@ internal import WindowServer
 extension [DesktopEvent] {
     fileprivate func deliveredToBusyReader(limit: Int) async -> Self {
         let queued = Deferred<Void, Never>()
-        let coalesced = self.async.coalesced(
-            by: { [last] event in
-                (event == last ? queued : nil)?.resolve()
-                return event.coalescingKey
-            }, limit: limit)
+        let end = suffix(1).async.map { event in
+            queued.resolve()
+            return event
+        }
+        let coalesced = chain(dropLast().async, end).coalesced(by: { $0.coalescingKey }, limit: limit)
         return await Self(
             coalesced.map { event in
                 _ = await queued.outcome()
@@ -36,9 +37,9 @@ extension [DesktopEvent] {
 
 @Suite(.timeLimit(.minutes(1))) struct DesktopEventTests {
     private static let drags = [Duration.zero, .seconds(1)].flatMap { start in
-        let grip = DragGrip(window: WindowSnapshot(1).record(), origin: bottomRight.origin, beganAt: start)
+        let source = DragSource(window: WindowSnapshot(1).record(), origin: bottomRight.origin, beganAt: start)
         return [GesturePhase.began, .changed, .changed, .ended].enumerated().map { step, phase in
-            DesktopEvent.input(.dragHover(DragHoverEvent(grip: grip, cursor: CGPoint(x: 200 + step, y: 200), phase: phase)))
+            DesktopEvent.input(.dragHover(DragHoverEvent(source: source, cursor: CGPoint(x: 200 + step, y: 200), phase: phase)))
         }
     }
 
@@ -67,11 +68,10 @@ extension [DesktopEvent] {
         let gestures = received.compactMap { event in event[case: \.input]?[case: \.trackpadGesture] }
         let origin = try #require(gestures.first).centroid.x
         let lifted = try #require(gestures.last)
-        func position(_ gesture: TrackpadGestureEvent) -> CGPoint { CGPoint(x: (origin - gesture.centroid.x) * 1_000, y: 0) }
-        let tracker = gestures.dropLast().reduce(VelocityEstimator(.smoothed(weight: 1))) { tracker, gesture in tracker.recording(position(gesture), at: gesture.timestamp) }
-        let release = try #require(tracker.velocity(releasedAt: position(lifted), time: lifted.timestamp))
-        #expect(abs(release.dx + 2_000) < 1e-9)
-        #expect(release.dy == 0)
+        func travel(_ gesture: TrackpadGestureEvent) -> Double { (origin - gesture.centroid.x) * 1_000 }
+        let tracker = gestures.dropLast().reduce(VelocityEstimator<Double>(.smoothed(weight: 1))) { tracker, gesture in tracker.recording(value: travel(gesture), at: gesture.timestamp) }
+        let release = try #require(tracker.rate(releasedAt: travel(lifted), time: lifted.timestamp))
+        #expect(abs(release + 2_000) < 1e-9)
     }
 
     // --- [PUBLICATION]
@@ -108,7 +108,7 @@ extension [DesktopEvent] {
         message: String, shortest: Int, expected: Int
     ) {
         var policy = DesktopPolicy.standard
-        (policy.flashDuration, policy.flashDurationPerWord) = (.seconds(shortest), .milliseconds(500))
-        expectNoDifference(policy.flashDuration(reading: message), .seconds(expected))
+        (policy.noticeDuration, policy.noticeDurationPerWord) = (.seconds(shortest), .milliseconds(500))
+        expectNoDifference(policy.noticeDuration(reading: message), .seconds(expected))
     }
 }

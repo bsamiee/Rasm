@@ -45,11 +45,15 @@ internal import Testing
     }
 
     @Test(arguments: [LayoutDirection.leftToRight, .rightToLeft]) func theSecondOfFourRadialItemsStandsOnTheTrailingSide(direction: LayoutDirection) throws {
-        let item = RadialMenuItem(id: 1, title: "", icon: .system("circle.fill"))
         let stage = Offscreen(layoutDirection: direction)
-        let empty = try stage.raster(of: stage.host(RadialMenu<Int>(items: [nil, nil, nil, nil]) { _, _ in }))
-        let drawn = try stage.raster(of: stage.host(RadialMenu(items: [nil, item, nil, nil]) { _, _ in })).snapped(to: empty, within: 64)
-        let columns = drawn.values.indices.filter { drawn.values[$0] != empty.values[$0] }.map { $0 % drawn.width }
+        func render(_ second: RadialItem<Int>?) throws -> Raster<SIMD4<UInt8>> {
+            let menu = RadialMenu(items: [nil, second, nil, nil], label: { _ in RadialMenuLabel(Text(verbatim: ""), icon: .symbol(.system("circle.fill"))) }, onSelect: { _, _ in })
+            return try stage.raster(of: stage.host(menu))
+        }
+        let empty = try render(nil)
+        let drawn = try render(RadialItem(1)).snapped(to: empty, within: 64)
+        let changed = drawn.values.indices.filter { drawn.values[$0] != empty.values[$0] }
+        let columns = changed.map { $0 % drawn.width }
         let ends = try #require(columns.minAndMax())
         #expect([ends.min, ends.max].allSatisfy { ($0 < drawn.width / 2) == (direction == .rightToLeft) }, "\(ends) of \(drawn.width)")
     }

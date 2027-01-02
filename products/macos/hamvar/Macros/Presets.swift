@@ -1,5 +1,8 @@
+internal import Carbon.HIToolbox
+internal import CoreGraphics
 internal import Desktop
 internal import Encoding
+internal import Files
 internal import Foundation
 internal import IdentifiedCollections
 internal import InputMapping
@@ -12,97 +15,132 @@ internal import WindowControl
 
 struct Presets: View {
     @Environment(Session.self) private var session
-    @State private var application: String?
-    @State private var shortcut = ""
-    @State private var left: String?
-    @State private var right: String?
 
     var body: some View {
-        PanelSection("Rules") {
-            let dock: [(ContactGesture, WindowCommand)] = [(.swipeUp, .system(command: .unminimize)), (.swipeDown, .system(command: .minimize))]
-            rule(
-                "Windows", symbol: "macwindow", condition: .any([.region(.titleBar), .region(.menuBar), .region(.dock)]),
-                commands: [
-                    (.swipeLeft, .place(.half(.left))), (.swipeRight, .place(.half(.right))), (.swipeUp, PlacementPreset.maximize.command), (.swipeDown, .system(command: .minimize)),
-                    (.pinchIn, .system(command: .close)), (.pinchOut, .system(command: .fullscreen)), (.clockwise, .display(.next)), (.counterclockwise, .display(.previous))
-                ]
-            ) { gesture in dock.contains { $0.0 == gesture } ? .not(.region(.dock)) : .all([]) }
-            rule("Dock", symbol: "menubar.dock.rectangle", condition: .region(.dock), commands: dock)
+        PanelSection { ForEach(RulePreset.gestures(), id: \.rule.condition) { preset in rule(preset) } }
+        PanelSection {
+            macro("Copy through a Shortcut", help: "Copies the selection, runs a Shortcut on it and pastes the result", actions: [.transformSelection(nil)], target: .focused)
+            macro("Open a workspace", help: "Opens two applications and places each on its half of the display", actions: [Direction.left, .right].map { .application(nil, placement: .half($0)) })
         }
-        PanelSection("Macros") {
-            DisclosureGroup("Copy through a Shortcut") {
-                ShortcutField(name: $shortcut)
-                Button("Add") { session.add(Macro(name: "Copy through a Shortcut", steps: [JSONDocument(.init(operation: .action(.transformSelection(shortcut), target: .focused)))])) }.disabled(
-                    shortcut.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }.panelRow()
-            DisclosureGroup("Open a workspace") {
-                LabeledContent("Left") { ApplicationPicker(selection: $left) }
-                LabeledContent("Right") { ApplicationPicker(selection: $right) }
-                let choices = [(left, Direction.left), (right, Direction.right)]
-                Button("Add") {
-                    let steps = choices.compactMap { bundle, edge in bundle.map { JSONDocument(Macro.Step(operation: .action(.application($0, placement: .half(edge))))) } }
-                    session.add(Macro(name: "Open a workspace", steps: steps))
-                }.disabled(left == nil || right == nil || left == right)
-                if left != nil, left == right { Text("Choose two different applications.").foregroundStyle(.secondary) }
-            }.panelRow()
-        }
-        PanelSection("Slot sets") {
-            ApplicationPicker(selection: $application).panelRow()
-            slots(
-                "Browser slots",
-                [.action(.key(.init(Key("["), [.command]))), .action(.key(.init(Key("]"), [.command]))), .action(.key(.init(Key("t"), [.command]))), .action(.key(.init(Key("t"), [.command, .shift])))]
-            )
-            slots("Media slots", [.value(.init(target: .volume)), .value(.init(target: .brightness)), .action(.system(.mute)), .action(.system(.screenshot))])
+        PanelSection { ForEach(SlotPreset.all) { preset in slots(preset) } }
+    }
+
+    private func macro(_ title: LocalizedStringResource, help: LocalizedStringResource, actions: [ActionValue], target: ActionTarget? = nil) -> some View {
+        row(title: title, symbol: "wand.and.stars", help: help) {
+            session.addMacro(named: String(localized: title), steps: actions.map { JSONDocument(.init(operation: .action(.init(action: $0), target: target))) })
         }
     }
 
-    private func rule(_ name: String, symbol: String, condition: InputCondition, commands: [(ContactGesture, WindowCommand)], when: (ContactGesture) -> InputCondition = { _ in .all([]) }) -> some View
-    {
-        let rows = commands.map { gesture, action in (trigger: InputTrigger.gesture(gesture, fingers: 2), condition: when(gesture), action: ActionValue.window(action)) }
-        let installed = session.store.preferences.bindings.rules.first { rule in
-            rule.condition == condition
-                && rows.allSatisfy { expected in
-                    rule.rows.contains { row in
-                        row.target == .underPointer && row.condition == expected.condition && row.trigger == expected.trigger && row.disposition == .run
-                            && row.outputs.map(\.action) == [expected.action]
-                    }
-                }
-        }
-        return HStack {
-            Label("\(name) by gesture", systemImage: symbol)
+    private func row(title: LocalizedStringResource, symbol: String, help: LocalizedStringResource, add: @escaping () -> Void) -> some View {
+        HStack {
+            Label(title, systemImage: symbol)
             Spacer()
-            if let installed {
-                Button("View in Bindings", systemImage: "checkmark") {
-                    session.input.selectedRow = installed.rows.first?.id
-                    session.navigation.show(.bindings)
-                }.labelStyle(.iconOnly)
-            } else {
-                Button("Add") {
-                    let bindings = rows.map { row in InputBinding(trigger: row.trigger, condition: row.condition, target: .underPointer, outputs: [.init(action: row.action)]) }
-                    session.store.preferences.bindings.rules.append(.init(name: name, condition: condition, rows: bindings))
-                }
-            }
-        }.panelRow()
+            Button("Add", action: add)
+        }.help(Text(help)).modifier(Theme.panel.menu.row)
     }
 
-    private func slots(_ name: String, _ contents: [Ring.Slot.Content]) -> some View {
-        let ring = session.store.preferences.macros.ring
-        let assignments = Array(zip(ring.slots.ids, contents))
-        let installed = application.flatMap { ring.overrides[$0] }.map { values in assignments.allSatisfy { id, content in values[id] == content } } ?? false
-        return HStack {
-            Label(name, systemImage: "circle.grid.cross")
-            Spacer()
-            if let application {
-                Button(installed ? "Edit" : "Add") {
-                    switch ring.overrides[application] {
-                    case .some where installed: break
-                    default: session.store.preferences.macros.ring.overrides[application, default: [:]].merge(assignments) { _, replacement in replacement }
-                    }
-                    session.actions.application = application
-                    session.actions.selectedSlot = assignments.first?.0
-                    session.navigation.present(.ring)
-                }.disabled(assignments.count != contents.count)
+    @ViewBuilder private func rule(_ preset: RulePreset) -> some View {
+        switch preset.installed(in: session.store.snapshot.rules) {
+        case let installed?:
+            Button {
+                session.input.selectedRow = installed.bindings.first?.id
+                session.navigation.show(.bindings)
+            } label: {
+                HStack {
+                    Label(preset.title, systemImage: preset.symbol)
+                    Spacer()
+                    Image(systemName: Theme.panel.symbols.selected.name).accessibilityLabel("Added")
+                }
+            }.buttonStyle(.menuRow(dismissesPanel: false)).help("Open its rule in Bindings")
+        case nil: row(title: preset.title, symbol: preset.symbol, help: preset.help) { session.store.snapshot.rules.append(preset.rule) }
+        }
+    }
+
+    private func slots(_ preset: SlotPreset) -> some View {
+        func assign(_ application: String?) {
+            session.store.macros.radialMenu.assign(preset.contents, in: application)
+            (session.actions.application, session.actions.selectedSlot) = (application, session.store.macros.radialMenu.slots.ids.first)
+            session.navigation.present(.radialMenu)
+        }
+        return ApplicationPicker(selection: .init(onSelect: assign, onClear: { assign(nil) }), unset: "Everywhere") {
+            HStack {
+                Label(preset.title, systemImage: ActionValue.radialMenu.descriptor.symbol)
+                Spacer()
+                Text("Add").foregroundStyle(.theme(.accent))
             }
-        }.panelRow()
+        }.buttonStyle(.menuRow(dismissesPanel: false)).help(Text(preset.help))
+    }
+}
+
+private struct RulePreset {
+    static func gestures(fingers: Int = 2) -> [Self] {
+        let dock: [(ContactGesture, WindowCommand)] = [(.swipeUp, .system(.unminimize)), (.swipeDown, .system(.minimize))]
+        let windows: [(ContactGesture, WindowCommand)] = [
+            (.swipeLeft, .place(.half(.left))), (.swipeRight, .place(.half(.right))), (.swipeUp, .place(.maximize)), (.swipeDown, .system(.minimize)), (.pinchIn, .system(.close)),
+            (.pinchOut, .system(.fullscreen)), (.clockwise, .display(.next)), (.counterclockwise, .display(.previous))
+        ]
+        let claimed = Set(dock.map(\.0))
+        return [
+            Self(
+                title: "Windows by gesture", symbol: "macwindow", help: "Use \(fingers) fingers on a title bar, a Dock icon or the menu bar to place, minimize, close and move windows.",
+                rule: rule(String(localized: "Windows"), fingers: fingers, over: .any([.region(.titleBar), .region(.menuBar), .region(.dock)]), windows) { gesture in
+                    claimed.contains(gesture) ? .not(.region(.dock)) : .always
+                }),
+            Self(
+                title: "Dock by gesture", symbol: "menubar.dock.rectangle", help: "On a Dock icon, a swipe up restores that application's windows and a swipe down minimizes them",
+                rule: rule(String(localized: "Dock"), fingers: fingers, over: .region(.dock), dock) { _ in .always })
+        ]
+    }
+
+    let title: LocalizedStringResource
+    let symbol: String
+    let help: LocalizedStringResource
+    let rule: MappingRule<ActionValue>
+
+    private static func rule(
+        _ name: String, fingers: Int, over region: RuleCondition, _ commands: [(ContactGesture, WindowCommand)], when: (ContactGesture) -> RuleCondition
+    ) -> MappingRule<ActionValue> {
+        let rows = commands.map { gesture, command in
+            TriggerBinding<ActionValue>(trigger: .gesture(gesture, fingers: fingers), condition: when(gesture), target: .underPointer, outputs: [.init(action: .window(command))])
+        }
+        return MappingRule(name: name, condition: region, bindings: rows)
+    }
+
+    func installed(in rules: some Sequence<MappingRule<ActionValue>>) -> MappingRule<ActionValue>? {
+        rules.first { candidate in candidate.condition == rule.condition && rule.bindings.allSatisfy { row in candidate.bindings.contains(where: row.isSameRow(as:)) } }
+    }
+}
+
+private struct SlotPreset: Identifiable {
+    let id = UUID()
+    static let all: [Self] = [
+        Self(
+            title: "Browser slots", help: "Back, forward, new tab and reopen tab, where you choose",
+            contents: [
+                SystemShortcut(keyCode: CGKeyCode(kVK_ANSI_LeftBracket), modifiers: [.command]), SystemShortcut(keyCode: CGKeyCode(kVK_ANSI_RightBracket), modifiers: [.command]),
+                SystemShortcut(keyCode: CGKeyCode(kVK_ANSI_T), modifiers: [.command]), SystemShortcut(keyCode: CGKeyCode(kVK_ANSI_T), modifiers: [.command, .shift])
+            ].map { .action(.key($0.chord)) }),
+        Self(
+            title: "Media slots", help: "Volume, brightness, mute and screenshot, where you choose",
+            contents: [.value(.init(target: .volume)), .value(.init(target: .brightness)), .action(.system(.mute)), .action(.system(.screenshot))])
+    ]
+
+    let title: LocalizedStringResource
+    let help: LocalizedStringResource
+    let contents: [SlotContent]
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension TriggerBinding {
+    fileprivate func isSameRow(as other: Self) -> Bool {
+        var row = self
+        row.id = other.id
+        row.outputs = zip(outputs, other.outputs).map { output, template in
+            var aligned = output
+            aligned.id = template.id
+            return aligned
+        }
+        return outputs.count == other.outputs.count && row == other
     }
 }

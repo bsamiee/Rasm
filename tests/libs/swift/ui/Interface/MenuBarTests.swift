@@ -1,6 +1,7 @@
 internal import Algorithms
 internal import AppKit
 internal import CustomDump
+internal import Darwin
 internal import Fixtures
 internal import Foundation
 internal import Observation
@@ -11,6 +12,8 @@ internal import Testing
 @testable internal import Interface
 
 // --- [FIXTURES] ------------------------------------------------------------------------
+
+@MainActor @Observable private final class ItemSettings { var isVisible: Bool? }
 
 @MainActor @Observable private final class Gauge {
     var width: CGFloat
@@ -32,15 +35,51 @@ private struct StatusItemSchemeFill: View {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct MenuBarTests {
+    @Test @MainActor func detachedWindowsShareTheDocumentUndoManager() {
+        let history = UndoManager()
+        let panels = StatusItemPanels(undoManager: history)
+        let window = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: true)
+        #expect(panels.windowWillReturnUndoManager(window) === history)
+        #expect(StatusItemPanels().windowWillReturnUndoManager(window) == nil)
+    }
 
     // --- [SESSIONS]
 
+    @MainActor @Test(.timeLimit(.minutes(1)), arguments: [(Bool?.none, false, false), (false, true, false), (true, false, true)]) func itemVisibilityFollowsTheSettingAndLeavesAnUnspecifiedChoiceAlone(
+        requested: Bool?, stored: Bool, expected: Bool
+    ) async throws {
+        let settings = ItemSettings()
+        settings.isVisible = requested
+        let item = StatusItemSession(autosaveName: UUID().uuidString, opening: .menu(NSMenu())) { SwiftUI.Color.clear }
+        item.isVisible = stored
+        let follow = item.configure(behavior: .removalAllowed, isVisible: { settings.isVisible })
+        #expect(item.behavior == .removalAllowed)
+        #expect(item.isVisible == expected)
+        let observation = Task(operation: follow)
+        defer { observation.cancel() }
+        settings.isVisible = !expected
+        try #require(await Observations { item.isVisible }.contains(!expected))
+        settings.isVisible = expected
+        try #require(await Observations { item.isVisible }.contains(expected))
+        #expect(!item.isPresented)
+    }
+
+    @Test @MainActor func anUninstalledItemCannotOpenItsPanel() {
+        let panel = SurfacePanel(profile: .popover, host: PanelHost(offscreen: .detached)) { SwiftUI.Color.clear }
+        panel.prepare(at: .frame(CGRect(x: 10, y: 10, width: 80, height: 60)))
+        let item = StatusItemSession(autosaveName: UUID().uuidString, opening: .panel(panel)) { SwiftUI.Color.clear }
+        item.isPresented = true
+        #expect(!panel.isPresented)
+        #expect(!item.isMenuTracking)
+    }
+
     @Test(arguments: [
-        (true, Duration?.some(.seconds(2)), SessionAnswer.close), (false, .seconds(2), .open), (false, nil, .open), (true, nil, .close), (false, .milliseconds(20), .keep),
-        (true, .milliseconds(20), .keep), (false, .milliseconds(500), .open)
-    ]) func onePressOfAStatusItemGetsOneAnswer(isPresented: Bool, sinceChange: Duration?, answer: SessionAnswer) {
-        #expect(SessionAnswer(isPresented: isPresented, sinceChange: sinceChange, pressLength: .milliseconds(500)) == answer)
-        #expect(SessionAnswer(isPresented: isPresented, sinceChange: sinceChange, pressLength: .milliseconds(500), opensContextMenu: true) == .contextMenu)
+        (SessionAnswer.Presentation.attached, Duration?.some(.seconds(2)), SessionAnswer.close), (.hidden, .seconds(2), .open), (.hidden, nil, .open), (.attached, nil, .close),
+        (.hidden, .milliseconds(20), .cancel), (.attached, .milliseconds(20), .attach), (.hidden, .milliseconds(500), .open), (.pinned, .milliseconds(20), .cancel), (.unattached, nil, .attach),
+        (.pinned, nil, .close)
+    ]) func onePressOfAStatusItemGetsOneAnswer(presentation: SessionAnswer.Presentation, sinceChange: Duration?, answer: SessionAnswer) {
+        #expect(SessionAnswer(presentation, sinceChange: sinceChange, pressLength: .milliseconds(500)) == answer)
+        #expect(SessionAnswer(presentation, sinceChange: sinceChange, pressLength: .milliseconds(500), opensContextMenu: true) == .contextMenu)
     }
 
     @Test(arguments: [
@@ -54,7 +93,7 @@ struct MenuBarTests {
 
     // --- [GLYPHS]
 
-    @MainActor @Test(arguments: [(StatusItemBadge?.some(.dot), true), (.pill("3"), true), (nil, false)]) func badgeIsDrawnInItsOwnCornerAlone(badge: StatusItemBadge?, isAtTheTop: Bool) throws {
+    @MainActor @Test(arguments: [(StatusItemBadge?.some(.dot), true), (.capsule("3"), true), (nil, false)]) func badgeIsDrawnInItsOwnCornerAlone(badge: StatusItemBadge?, isAtTheTop: Bool) throws {
         let (pixels, width, height) = try ink(of: StatusItemGlyph(badge: badge, hasStatusDot: !isAtTheTop))
         #expect(!pixels.isEmpty)
         expectNoDifference(pixels.filter { pixel in pixel[0] < width / 3 || (isAtTheTop ? pixel[1] > height * 2 / 3 : pixel[1] < height / 3) }, [])
@@ -123,20 +162,24 @@ struct MenuBarTests {
 
     // --- [MENUS]
 
-    @Test func storedPlaceOfAnItemOutlivesTheItem() throws {
-        let name = UUID().uuidString
-        let domain = "MenuBarTests.\(name)"
-        let defaults = try #require(UserDefaults(suiteName: domain))
-        defer { defaults.removePersistentDomain(forName: domain) }
-        let (visible, position) = ("NSStatusItem Visible \(name)", "NSStatusItem Preferred Position \(name)")
-        defaults.set(false, forKey: visible)
-        defaults.set(184.5, forKey: position)
-        defaults.withPreservedStatusItem(named: name) {
-            defaults.set(true, forKey: visible)
-            defaults.removeObject(forKey: position)
+    @Test(.temporaryFolder) func storedPlaceOfAnItemOutlivesTheItem() async throws {
+        let folder = try TemporaryFolder.current.url
+        await #expect(processExitsWith: .success) { [folder = folder as URL] in
+            let home = folder.path(percentEncoded: false)
+            try #require(unsafe setenv("HOME", home, 1) == 0)
+            try #require(unsafe setenv("CFFIXED_USER_HOME", home, 1) == 0)
+            let name = UUID().uuidString
+            let defaults = try #require(UserDefaults(suiteName: "MenuBarTests.\(name)"))
+            let (visible, position) = ("NSStatusItem Visible \(name)", "NSStatusItem Preferred Position \(name)")
+            defaults.set(false, forKey: visible)
+            defaults.set(184.5, forKey: position)
+            defaults.withPreservedStatusItem(named: name) {
+                defaults.set(true, forKey: visible)
+                defaults.removeObject(forKey: position)
+            }
+            expectNoDifference(defaults.object(forKey: visible) as? Bool, false)
+            expectNoDifference(defaults.object(forKey: position) as? Double, 184.5)
         }
-        expectNoDifference(defaults.object(forKey: visible) as? Bool, false)
-        expectNoDifference(defaults.object(forKey: position) as? Double, 184.5)
     }
 
     @MainActor @Test func cardItemRunsItsClosureOnlyWhileItIsAvailable() {
@@ -170,10 +213,10 @@ struct MenuBarTests {
 
     @MainActor @Test func installingAnEditMenuPreservesExistingResponderActions() throws {
         let main = NSMenu()
-        main.installEditMenu()
-        let edit = try #require(main.items.first?.submenu)
+        let edit = main.installEditMenu()
         let copy = try #require(edit.items.first { $0.action == #selector(NSText.copy(_:)) })
-        main.installEditMenu()
+        let existing = main.installEditMenu()
+        #expect(existing === edit)
         expectNoDifference(main.items.count, 1)
         #expect(main.items.first?.submenu === edit)
         expectNoDifference(copy.keyEquivalent, "c")

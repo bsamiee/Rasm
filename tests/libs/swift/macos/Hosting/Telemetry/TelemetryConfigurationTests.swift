@@ -140,21 +140,16 @@ struct TelemetryConfigurationTests {
         expectNoDifference(refused, ["bogus": accepted])
     }
 
-    @Test(.temporaryFolder, .timeLimit(.minutes(1))) func aSavedPreferenceFileSetsTheLevelInUse() async throws {
-        let file = try TemporaryFolder.current.url.appending(component: "level")
-        try Data("error".utf8).write(to: file)
+    @Test(.timeLimit(.minutes(1))) func changedDefaultsSetTheLevelInUse() async throws {
         let (filter, logger) = (LogFilter(roots: []), Logger(label: "reload") { _ in InMemoryLogHandler() })
         let (levels, level) = AsyncStream<Logger.Level>.makeStream()
-        let service = Telemetry.reloadSettings(
-            watching: file, filter: filter, reporting: logger, didReload: { level.yield(filter.level(for: "Net")) },
-            {
-                let text = FileManager.default.contents(atPath: file.path(percentEncoded: false)).map { data in String(decoding: data, as: UTF8.self) }
-                return LogFilter.Rules(others: text.flatMap(Logger.Level.init(rawValue:)) ?? .critical)
-            })
+        let (rules, changes) = AsyncStream<LogFilter.Rules>.makeStream()
+        let service = Telemetry.reloadSettings(from: rules, filter: filter) { level.yield(filter.level(for: "Net")) }
         let group = ServiceGroup(services: [service], logger: logger)
         async let running: Void = group.run()
+        changes.yield(.init(others: .error))
         #expect(await levels.contains { level in level == .error })
-        try Data("trace".utf8).write(to: file)
+        changes.yield(.init(others: .trace))
         #expect(await levels.contains { level in level == .trace })
         await group.triggerGracefulShutdown()
         try await running

@@ -1,4 +1,5 @@
 internal import CasePathsCore
+internal import CoreGraphics
 internal import CustomDump
 internal import Encoding
 internal import Fixtures
@@ -11,6 +12,7 @@ internal import Rendering
 internal import ShadingLayout
 internal import TestSupport
 internal import Testing
+internal import UniformTypeIdentifiers
 internal import simd
 
 @testable internal import Materials
@@ -64,6 +66,36 @@ extension MaterialScene.Mesh {
         #expect(again === made)
     }
 
+    @Test(.temporaryFolder) func aPictureKeepsPageLayerAndInterpretationSeparateFromItsURL() async throws {
+        let file = try TemporaryFolder.current.url.appending(component: "plates.tiff")
+        let sizes = [8, 16]
+        let output = try #require(CGImageDestinationCreateWithURL(file as CFURL, UTType.tiff.identifier as CFString, sizes.count, nil))
+        try sizes.forEach { width in try CGImageDestinationAddImage(output, CGImage.drawn(width: width, height: 4), nil) }
+        try #require(CGImageDestinationFinalize(output))
+        let original = try library.sheet(.field("tones", .picture(.file(file, holds: .data))), .follow(sheetRoughness, "tones"))
+        let image = try #require(original.images.first)
+        let page = try original.applying(.picture(image.place, page: 1))
+        let layer = try original.applying(.picture(image.place, layer: "ink"))
+        let color = try original.applying(.picture(image.place, content: .color))
+        let cache = try library.requiredPictures
+        func selected(_ design: MaterialDesign) async throws -> any MTLTexture {
+            let reopened = try MaterialDesign(design.text, in: library)
+            #expect(reopened.images == design.images)
+            let key = try #require(reopened.compilationRevision.pictures.first ?? nil)
+            return try await cache.texture(of: key)
+        }
+        let data = try await selected(original)
+        #expect(try await selected(page).width == sizes[1])
+        #expect(data.width == sizes[0])
+        #expect(try await selected(color) !== data)
+        #expect(try await selected(original) === data)
+        let missing = try await #require(throws: RenderingError.self) { try await layer.program }.refusal
+        #expect(missing?.reason == .unsupported)
+        #expect(missing?.place == image.place)
+        let refused = try #require(throws: RenderingError.self) { try original.applying(.picture(image.place, page: -1)) }
+        #expect(refused.refusal?.place == "\(image.place).page")
+    }
+
     // --- [TEXTURE_SETS]
 
     @Test(
@@ -107,6 +139,31 @@ extension MaterialScene.Mesh {
         #expect(steps.elements.last == 1)
     }
 
+    @Test(.temporaryFolder) func aWriteRetainsItsProgramWhenProgressRequestsAnEdit() async throws {
+        let folder = try TemporaryFolder.current.url
+        let profile = try #require(library.profiles["unreal"])
+        let original = try library.sheet()
+        let changed = try await library.sheet(.set("formed[0].color", 0.2, 0.5, 0.6, 1)).program
+        let job = try await bake(original, spanning: 1)
+        let steps = Recorded<Double>()
+        let errors = Recorded<RenderingError>()
+        let baseline = try await job.write(profile, to: folder, named: "before")
+        let written = try await job.write(profile, to: folder, named: "during") { share in
+            steps.append(share)
+            let pending = steps.elements.count == 1 && share < 1 ? job : nil
+            do throws(RenderingError) { try await pending?.edit(to: changed) } catch { errors.append(error) }
+        }
+        try #require(errors.elements.isEmpty)
+        try #require(steps.elements.count > 1)
+        #expect(steps.elements.count { $0 == 1 } == 1)
+        #expect(steps.elements.last == 1)
+        let next = try await job.write(profile, to: folder, named: "after")
+        func bytes(_ files: [URL]) throws -> [Data] { try files.map { file in try Data(contentsOf: file) } }
+        let initial = try bytes(baseline)
+        #expect(try bytes(written) == initial)
+        #expect(try bytes(next) != initial)
+    }
+
     // --- [DOCUMENTS]
 
     private static let binaryGLTF = Array("glTF".utf8) + [2, 0, 0, 0]
@@ -129,6 +186,37 @@ extension MaterialScene.Mesh {
         #expect(empty == [])
         let data = try Data(contentsOf: document)
         #expect(data.range(of: Data(signature), options: options) != nil)
+        switch kind {
+        case "glb":
+            try #require(data.count >= 28)
+            let count = Int(data.bytes.load(fromByteOffset: 12, as: UInt32.self, .littleEndian))
+            try #require(count <= data.count - 28)
+            #expect(data[16..<20].elementsEqual("JSON".utf8))
+            let root = try JSONDecoder().decode(JSONValue.self, from: data.subdata(in: 20..<(20 + count)))
+            let images = try #require(root["images"]?.array)
+            let views = try #require(root["bufferViews"]?.array)
+            let material = try #require(root["materials"]?.array?.first)
+            #expect(material["pbrMetallicRoughness"] != nil)
+            try #require(!images.isEmpty)
+            let start = 28 + count
+            try images.forEach { image in
+                let source = try #require(image["bufferView"])
+                let view = try #require(views.indices.first { index in source == .integer(Int128(index)) })
+                let offset = try #require(views[view]["byteOffset"])
+                switch offset {
+                case .integer(let position):
+                    let index = try #require(Int(exactly: position))
+                    try #require((0...(data.count - start)).contains(index))
+                    #expect(data.dropFirst(start + index).starts(with: [137, 80, 78, 71]))
+                default: Issue.record("A GLB image needs an integer byte offset")
+                }
+            }
+        case "usda", "mtlx":
+            let text = try String(contentsOf: document, encoding: .utf8)
+            #expect(text.contains(kind == "usda" ? ".connect" : "nodename="))
+            files.dropFirst().forEach { file in #expect(text.contains(file.lastPathComponent)) }
+        default: break
+        }
     }
 
     @Test(.temporaryFolder) func aGltfWallNamesEachCompanionInDeliveryOrder() async throws {

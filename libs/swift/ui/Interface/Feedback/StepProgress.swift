@@ -1,3 +1,4 @@
+private import CasePathsCore
 public import Color
 internal import Foundation
 internal import MemberwiseInit
@@ -47,7 +48,7 @@ public struct StepProgress<Steps: RandomAccessCollection, StepContent: View>: Vi
         }.accessibilityElement(children: .contain)
     }
 
-    private var markSize: CGFloat { theme.steps.markSize ?? (theme.typography.font(for: MeterStyle.labelRole(for: controlSize)).resolve(in: fontContext).pointSize + 2 * theme.spacing.xxs) }
+    private var markSize: CGFloat { theme.steps.markSize ?? (theme.typography.font(for: theme.progress.labelRole(for: controlSize)).resolve(in: fontContext).pointSize + 2 * theme.spacing.xxs) }
     private var connectorThickness: CGFloat { theme.steps.connectorWidth ?? hairline }
     private var connectorGap: CGFloat { theme.steps.connectorGap ?? theme.spacing.xs }
 

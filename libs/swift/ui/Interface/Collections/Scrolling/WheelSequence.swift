@@ -1,4 +1,5 @@
 public import AppKit
+internal import CoreGraphics
 internal import Pointer
 public import SwiftUI
 
@@ -56,8 +57,8 @@ public struct WheelSequence<Position: Equatable>: Equatable {
     public func rejectingWrite(for sample: WheelSample, committed: Bool) -> Self {
         switch (sample.timing.stage, committed) {
         case (.impulse, false): self
-        case (_, false) where sample.startsSequence: .idle
-        default: withoutPosition
+        case (.gesture, false), (.momentum, false), (.preview, false), (.ignored, false): sample.startsSequence ? .idle : withoutPosition
+        case (_, true): withoutPosition
         }
     }
 
@@ -93,3 +94,25 @@ public struct WheelSequence<Position: Equatable>: Equatable {
 }
 
 extension WheelSequence: Sendable where Position: Sendable {}
+
+public struct PixelStepAccumulator: Equatable, Sendable {
+    public let stepSize: CGFloat
+    public private(set) var remainder: CGFloat = 0
+
+    public init?(stepSize: CGFloat) {
+        switch stepSize.positiveFinite {
+        case let size?: self.stepSize = size
+        case nil: return nil
+        }
+    }
+
+    public mutating func accumulate(_ delta: CGFloat) -> Int {
+        let moves = delta.isFinite && delta != 0
+        let total = (delta.sign == remainder.sign ? remainder : 0) + delta
+        let steps = (total / stepSize).rounded(.towardZero)
+        remainder = moves ? (total.isFinite ? total : delta).truncatingRemainder(dividingBy: stepSize) : remainder
+        return moves ? Int(exactly: steps) ?? (steps < 0 ? .min : .max) : 0
+    }
+
+    public mutating func reset() { remainder = 0 }
+}

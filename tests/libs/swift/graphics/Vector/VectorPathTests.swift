@@ -80,6 +80,28 @@ struct VectorPathTests {
         expectNoDifference(stations.map(\.distance), distances)
     }
 
+    @Test func trimmingAPressedStrokeKeepsTheBrushAtItsOriginalDistance() throws {
+        let pen = VectorPenLine(path: VectorPath([.line(.zero, SIMD2(12, 0))]), samples: [hand(at: 0, pressing: 0), hand(at: 3, pressing: 1), hand(at: 12, pressing: 0)])
+        let full = try VectorLine(pen, width: 2, color: .one) { point in point.x == 3 ? 4 : 1 }
+        var trimmed = full
+        trimmed.shown = 0.5
+        let points = trimmed.stations.flatMap(\.self)
+        expectNoDifference(points.map(\.distance), [0, 3, 6])
+        expectNoDifference(points.map(\.point.width), [1, 4, 3])
+        expectNoDifference(trimmed.stroke.style.stations, full.stroke.style.stations)
+        #expect(full.stroke.style.stations.contains { $0.position == 0.25 })
+    }
+
+    @Test(arguments: [true, false]) func anOffsetOutsideTheColumnNamesItsStroke(dash: Bool) throws {
+        let high = Int(UInt32.max) + 1
+        let stroke = VectorStroke(width: 2)
+        let error = try #require(throws: RenderingError.self) { try stroke.placed(firstDash: dash ? high : 9, firstStation: dash ? 9 : high, row: 3) }
+        #expect(error.refusal?.place == (dash ? "strokes.first_dash[3]" : "strokes.first_station[3]"))
+        #expect(error.refusal?.value == Double(high))
+        let valid = try stroke.placed(firstDash: 3, firstStation: 9)
+        #expect(valid.first_dash == 3 && valid.first_station == 9)
+    }
+
     // --- [MARKS]
 
     @Test func marksStandAtTheirSpacingFromTheStartOfAPath() throws {

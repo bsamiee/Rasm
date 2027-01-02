@@ -76,9 +76,9 @@ extension SystemSleep {
 
         struct Calls: Sendable {
             var create: @Sendable ([String: Any], inout IOPMAssertionID) -> IOReturn = { properties, id in unsafe IOPMAssertionCreateWithProperties(properties as CFDictionary, &id) }
-            var setTimeout: @Sendable (IOPMAssertionID, Double) -> IOReturn = { id, seconds in IOPMAssertionSetProperty(id, kIOPMAssertionTimeoutKey as CFString, seconds as NSNumber) }
+            var setTimeout: @Sendable (IOPMAssertionID, Double) -> IOReturn = { id, seconds in IOPMAssertionSetProperty(id, kIOPMAssertionTimeoutKey as CFString, seconds as CFNumber) }
             var setActive: @Sendable (IOPMAssertionID, Bool) -> IOReturn = { id, active in
-                IOPMAssertionSetProperty(id, kIOPMAssertionLevelKey as CFString, (active ? kIOPMAssertionLevelOn : kIOPMAssertionLevelOff) as NSNumber)
+                IOPMAssertionSetProperty(id, kIOPMAssertionLevelKey as CFString, (active ? kIOPMAssertionLevelOn : kIOPMAssertionLevelOff) as CFNumber)
             }
             var properties: @Sendable (IOPMAssertionID) -> CFDictionary? = { id in unsafe IOPMAssertionCopyProperties(id)?.takeRetainedValue() }
             var release: @Sendable (IOPMAssertionID) -> IOReturn = { id in IOPMAssertionRelease(id) }
@@ -124,9 +124,9 @@ extension SystemSleep {
             { () throws(HostError) in try assertions(of: process.pid, in: unsafe HostQuery.powerManagement.powerTable(IOPMCopyAssertionsByProcess)) })
     }
 
-    static func assertions(of pid: pid_t, in table: NSDictionary) throws(HostError) -> [Assertion.Kind: [String]] {
+    static func assertions(of pid: pid_t, in table: [pid_t: Any]) throws(HostError) -> [Assertion.Kind: [String]] {
         let query = HostQuery.powerManagement
-        let rows: [[String: Any]] = try table[pid as NSNumber].map(query.decode) ?? []
+        let rows: [[String: Any]] = try table[pid].map(query.decode) ?? []
         let held = try rows.filter(query.assertionIsActive).map { row throws(HostError) -> (kind: Assertion.Kind, reason: String) in
             try (Assertion.Kind(rawValue: query.decode(row[kIOPMAssertionTypeKey])), query.decode(row[kIOPMAssertionNameKey]))
         }

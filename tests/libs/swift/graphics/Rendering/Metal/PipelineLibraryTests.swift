@@ -47,6 +47,20 @@ private func expectArchiveOfEachRun(on device: any MTLDevice, in folder: URL) as
         return saved.contains { archive in (try? archive.makeComputePipelineState(descriptor: descriptor)) != nil }
     }
     expectNoDifference(held, [true, true, false])
+    let retry = try PipelineLibrary(library: library, capture: .captureBinaries)
+    _ = try await retry.pipeline(for: ComputeRequest("raised"))
+    let destination = folder.appending(component: "retry.metallib")
+    try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
+    await #expect(throws: RenderingError.self) { try await retry.serializeArchive(to: destination) }
+    let filesAfterFailure = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+    let staged = try #require(filesAfterFailure.first { $0.lastPathComponent.hasPrefix(".") && $0.pathExtension == "metallib" })
+    let bytes = try Data(contentsOf: staged)
+    try #require(!bytes.isEmpty)
+    try FileManager.default.removeItem(at: destination)
+    try await retry.serializeArchive(to: destination)
+    #expect(try Data(contentsOf: destination) == bytes)
+    #expect(!FileManager.default.fileExists(atPath: staged.path(percentEncoded: false)))
+    _ = try device.pipelineArchive(at: destination)
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------

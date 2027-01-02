@@ -5,6 +5,7 @@ internal import CoreGraphics
 internal import Desktop
 internal import Foundation
 internal import IdentifiedCollections
+internal import Interface
 internal import Keyboard
 internal import OrderedCollections
 internal import Pointer
@@ -16,26 +17,28 @@ internal import WindowServer
 
 @CasePathable enum InteractionMode: Equatable, Sendable {
     case idle
-    case radial(RadialSession)
+    case radial(WindowMenu)
     case dragging(DragSession)
     case switcher(SwitcherState)
     case zoneEditing(ZoneEditState)
     case capturingWorkspace(DesktopCaptureEditorModel<WindowSnapshot.ID>)
     case swiping(StripSwipeState)
 
-    var isModal: Bool {
+    var kind: DesktopSnapshot.Mode {
         switch self {
-        case .switcher, .zoneEditing, .capturingWorkspace: true
-        case .idle, .radial, .dragging, .swiping: false
+        case .idle: .idle
+        case .radial: .radial
+        case .dragging: .dragging
+        case .switcher: .switcher
+        case .zoneEditing: .zoneEditing
+        case .capturingWorkspace: .capturingWorkspace
+        case .swiping: .swiping
         }
     }
 
-    fileprivate func steersGesture(from previous: Self) -> Bool {
-        switch (previous, self) {
-        case (.idle, .idle), (.swiping, .swiping), (.radial, .radial): true
-        default: false
-        }
-    }
+    var isModal: Bool { [.switcher, .zoneEditing, .capturingWorkspace].contains(kind) }
+
+    fileprivate func steersGesture(from previous: Self) -> Bool { kind == previous.kind && [.idle, .radial, .swiping].contains(kind) }
 }
 
 @CasePathable enum DesktopEvent: Equatable, Sendable {
@@ -49,10 +52,9 @@ internal import WindowServer
         case hotKeyAvailability
     }
 
-    case execute(command: WindowCommand, target: WindowTarget = .focused, window: WindowSnapshot? = nil, shiftHeld: Bool = false, preview: WindowController.Preview? = nil)
+    case execute(command: WindowCommand, target: WindowTarget = .focused, windows: [WindowSnapshot] = [], shiftHeld: Bool = false, preview: WindowController.Preview? = nil)
     case input(InputEvent)
     case windowServer(WindowServerEvent)
-    case windowObserved(WindowSnapshot)
     case windowsObserved([WindowSnapshot])
     case windowsReordered([WindowSnapshot.ID])
     case applicationsObserved([SwitcherApplication])
@@ -72,7 +74,7 @@ internal import WindowServer
     case captureEnded(UUID, layout: WorkspaceLayoutSnapshot?)
     case interactionCancelled
     case workspacePlacementExpired(revision: UInt64)
-    case stashRevealDue(window: WindowSnapshot)
+    case edgeRevealDue(window: WindowSnapshot)
     case hoverFocusDue(window: WindowSnapshot, isReachable: Bool)
     case shutdown
 
@@ -90,16 +92,20 @@ internal import WindowServer
         case .windowServer(.window(let id, .titleChanged)): .title(id)
         case .applicationsObserved: .applications
         case .input(.pointerMoved): .pointer
-        case .input(.dragHover(let hover)) where hover.phase == .changed: hover.grip.beganAt.map { began in .drag(hover.grip.window.id, began) }
+        case .input(.dragHover(let hover)) where hover.phase == .changed: hover.source.beganAt.map { began in .drag(hover.source.window.id, began) }
         case .input(.hotKeyAvailabilityChanged): .hotKeyAvailability
-        default: nil
+        case .execute, .input, .windowServer, .windowsObserved, .windowsReordered, .settingsChanged, .keyboardLayoutChanged, .frontmostChanged, .focusObserved, .displaysChanged, .stripMotionTick,
+            .stripCentered, .tabSelected, .zonesEdited, .captureEnded, .interactionCancelled, .workspacePlacementExpired, .edgeRevealDue, .hoverFocusDue, .shutdown:
+            nil
         }
     }
 
-    fileprivate var changesSwitcherInventory: Bool {
+    fileprivate var changesSwitcherCandidates: Bool {
         switch self {
         case .input, .stripMotionTick, .execute: false
-        default: true
+        case .windowServer, .windowsObserved, .windowsReordered, .applicationsObserved, .settingsChanged, .keyboardLayoutChanged, .frontmostChanged, .focusObserved, .displaysChanged, .stripCentered,
+            .tabSelected, .zonesEdited, .captureEnded, .interactionCancelled, .workspacePlacementExpired, .edgeRevealDue, .hoverFocusDue, .shutdown:
+            true
         }
     }
 }
@@ -113,12 +119,12 @@ internal import WindowServer
     case warpCursor(CGPoint)
     case setWindowAlpha(window: WindowSnapshot, alpha: Float)
     case performSystemCommand(window: WindowSnapshot, command: SystemWindowCommand)
-    case parkWindow(window: WindowSnapshot, displayBounds: CGRect, requiringSpace: Bool = false)
-    case unparkWindow(window: WindowSnapshot, targetSpaceID: Tagged<Space, UInt64>?)
+    case hideWindow(window: WindowSnapshot, displayBounds: CGRect, requiringSpace: Bool = false)
+    case restoreWindow(window: WindowSnapshot, targetSpaceID: Tagged<Space, UInt64>?)
     case moveWindowToSpace(window: WindowSnapshot, source: SpaceRecord.ID, destination: LogicalWorkspaceKey)
     case moveToSpace(window: WindowSnapshot, display: Display, target: NativeSpaceTarget)
     case switchNativeSpace(NativeSpaceTarget)
-    case flashToast(title: String, subtitle: String?, displayID: Display.ID?)
+    case showNotice(title: String, subtitle: String?, displayID: Display.ID?)
     case launchTarget(target: WorkspaceLaunchTarget, bundleID: String)
     case persistWorkspaceLayout(WorkspaceLayoutSnapshot)
     case deleteWorkspaceLayout(id: WorkspaceLayoutSnapshot.ID)
@@ -130,23 +136,27 @@ struct HoveredWindow: Equatable, Sendable {
     var spaces: [UUID: Tagged<Space, UInt64>] = [:]
 }
 
-enum DesktopTimer: Hashable, Sendable {
-    case stashReveal(WindowSnapshot.ID)
+@CasePathable enum DesktopTimer: Hashable, Sendable {
+    case edgeReveal(WindowSnapshot.ID)
     case hoverFocus(WindowSnapshot.ID)
     case placementExpiry(revision: UInt64)
     case stripMotion(LogicalWorkspaceKey, revision: UInt64)
 }
 
+struct EdgeDestination: Equatable, Sendable {
+    let edge: Direction
+    var displayID: Display.ID?
+}
+
 struct ManagedWindow: Editable, Equatable, Sendable {
     var home: LogicalWorkspaceKey?
-    var isParked = false
+    var isHiddenByWorkspace = false
     var scratchpads: Set<String> = []
     var history: WindowHistory?
-    var cycle = CycleProgress<String, WindowCommand, UUID>()
     var pendingZones: ZonePreview.Selection?
     var awaitsReveal = false
     var releaseFrame: CGRect?
-    var pendingEdge: Direction?
+    var pendingEdge: EdgeDestination?
 }
 
 struct DesktopState: Equatable, Sendable {
@@ -165,9 +175,10 @@ struct DesktopState: Equatable, Sendable {
     var pendingActivation: WorkspaceActivation?
     var layoutWorkspaces: [LogicalWorkspaceKey: LogicalWorkspace] = [:]
     var activeWorkspaceSlots: [ZoneSurfaceKey: Tagged<VirtualWorkspace, Int>] = [:]
-    var stash: IdentifiedArrayOf<StashedWindow<WindowSnapshot.ID>> = []
+    var edgeHidden: IdentifiedArrayOf<EdgeHiddenWindow<WindowSnapshot.ID>> = []
     var managed: [WindowSnapshot.ID: ManagedWindow] = [:]
-    var lastStashHoverTimestamp: Duration?
+    var cycles: [WindowSnapshot.ID?: CycleProgress<String, WindowCommand, UUID>] = [:]
+    var lastEdgeHoverTimestamp: Duration?
     var zoneTabs: [ZoneSlotKey: TileStack<WindowSnapshot.ID>] = [:]
     var consumedOneShotRuleIDs: Set<UUID> = []
     var hover = HoveredWindow()
@@ -210,17 +221,17 @@ struct DesktopState: Equatable, Sendable {
 
     // --- [MANAGEMENT]
 
-    var parkedWindows: Set<WindowSnapshot.ID> { Set(managed.lazy.compactMap { id, window in window.isParked ? id : nil }) }
+    var workspaceHiddenWindows: Set<WindowSnapshot.ID> { Set(managed.lazy.compactMap { id, window in window.isHiddenByWorkspace ? id : nil }) }
 
-    func isParked(_ id: WindowSnapshot.ID) -> Bool { managed[id]?.isParked == true }
+    func isHiddenByWorkspace(_ id: WindowSnapshot.ID) -> Bool { managed[id]?.isHiddenByWorkspace == true }
     func isScratchpad(_ id: WindowSnapshot.ID) -> Bool { managed[id]?.scratchpads.isEmpty == false }
-    func isSetAside(_ id: WindowSnapshot.ID) -> Bool { isParked(id) || stash[id: id] != nil }
+    func isSetAside(_ id: WindowSnapshot.ID) -> Bool { isHiddenByWorkspace(id) || edgeHidden[id: id] != nil }
 
     func scratchpad(named name: String) -> WindowSnapshot? { managed.first { _, window in window.scratchpads.contains(name) }.flatMap { id, _ in windows[id] } }
 
-    mutating func forgetParking(_ released: some Sequence<WindowSnapshot.ID>) {
+    mutating func forgetHiddenWindows(_ released: some Sequence<WindowSnapshot.ID>) {
         released.forEach { id in
-            managed[id]?.isParked = false
+            managed[id]?.isHiddenByWorkspace = false
             windows[id]?.nativeMembershipConfirmed = false
         }
     }
@@ -239,9 +250,10 @@ struct DesktopState: Equatable, Sendable {
         switch target {
         case .focused: focusFailure == nil ? focusedWindow.flatMap { window in isProjectedVisible(window) && (frontmostPID == nil || window.pid == frontmostPID) ? window : nil } : nil
         case .window(let id): windows[id]
+        case .windows(let ids): ids.lazy.compactMap { id in windows[id] }.first
         case .instance(let id): windows.values.first { window in window.instance == id }
         case .frontmost: frontmostWindow
-        case .underCursor(let point): firstWindow { window in window.frame.contains(point) }
+        case .underCursor(let point): point.flatMap { point in firstWindow { window in window.frame.contains(point) } }
         case .application(let bundleID): firstWindow { window in window.bundleID == bundleID }
         }
     }
@@ -255,14 +267,14 @@ struct DesktopState: Equatable, Sendable {
     var timers: Set<DesktopTimer> {
         let motions = layoutWorkspaces.compactMap { key, workspace in workspace.stripMotion.map { motion in DesktopTimer.stripMotion(key, revision: motion.revision) } }
         let placement = pendingWorkspacePlacement.flatMap { plan in plan.hasPending ? DesktopTimer.placementExpiry(revision: plan.revision) : nil }
-        return Set(managed.filter { _, window in window.awaitsReveal }.keys.map(DesktopTimer.stashReveal) + motions + [placement, hover.window.map(DesktopTimer.hoverFocus)].compactMap(\.self))
+        return Set(managed.filter { _, window in window.awaitsReveal }.keys.map(DesktopTimer.edgeReveal) + motions + [placement, hover.window.map(DesktopTimer.hoverFocus)].compactMap(\.self))
     }
 
     var readsPointer: Bool {
         switch interactionMode {
         case .radial: true
-        case .idle: !stash.isEmpty || policy.hoverFocus != nil
-        case .swiping: !stash.isEmpty
+        case .idle: !edgeHidden.isEmpty || policy.hoverFocus != nil
+        case .swiping: !edgeHidden.isEmpty
         case .dragging, .switcher, .zoneEditing, .capturingWorkspace: false
         }
     }
@@ -272,7 +284,7 @@ struct DesktopState: Equatable, Sendable {
     mutating func reduce(_ event: DesktopEvent, locating locate: (WorkspacePlacementPlan) -> WorkspaceLayoutSnapshot? = { $0.layout }) -> [DesktopEffect] {
         let previous = workspacePlacementRevision
         let effects = perform(event)
-        interactionMode = event.changesSwitcherInventory ? refreshedSwitcher : interactionMode
+        interactionMode = event.changesSwitcherCandidates ? refreshedSwitcher : interactionMode
         let layout = previous == workspacePlacementRevision ? nil : pendingWorkspacePlacement.flatMap(locate)
         return layout.map { effects + placeWorkspaceLayout($0) } ?? effects
     }
@@ -280,10 +292,9 @@ struct DesktopState: Equatable, Sendable {
     private mutating func perform(_ event: DesktopEvent) -> [DesktopEffect] {
         switch event {
         case .execute(_, _, _, _, let preview?): cancelStripSwipe() + place(preview)
-        case .execute(let command, let target, let window, let shiftHeld, nil): cancelStripSwipe() + execute(command, on: window.map(current) ?? resolveWindow(for: target), shiftHeld: shiftHeld)
+        case .execute(let command, let target, let windows, let shiftHeld, nil): cancelStripSwipe() + execute(command, on: target, resolved: windows, shiftHeld: shiftHeld)
         case .input(let input): reduce(input)
         case .windowServer(let serverEvent): observe(serverEvent) + reconcileWorkspacePlacement()
-        case .windowObserved(let snapshot): observe([snapshot])
         case .windowsObserved(let snapshots): observe(snapshots)
         case .windowsReordered(let front): restack(front)
         case .applicationsObserved(let applications): observe(applications)
@@ -299,7 +310,7 @@ struct DesktopState: Equatable, Sendable {
         case .zonesEdited(let opening, let draft): finishZoneEditing(opening, applying: draft)
         case .captureEnded(let opening, let layout): finishWorkspaceCapture(opening, saving: layout)
         case .interactionCancelled: interruptInput()
-        case .stashRevealDue(let window): current(window).map { window in revealDueStash(window.id) } ?? []
+        case .edgeRevealDue(let window): current(window).map { window in revealDueAtEdge(window.id) } ?? []
         case .hoverFocusDue(let window, let isReachable): focusHovered(window, isReachable: isReachable)
         case .workspacePlacementExpired(let revision): expireWorkspacePlacement(revision: revision)
         case .shutdown: shutdown()
@@ -315,7 +326,9 @@ struct DesktopState: Equatable, Sendable {
         let previous = settings
         let (prior, policy) = (previous.policy, next.policy)
         func changed<Value: Equatable>(_ choice: KeyPath<DesktopPolicy, Value>) -> Bool { prior[keyPath: choice] != policy[keyPath: choice] }
-        let relayouts = changed(\.maximumTileStack) || changed(\.stripLayout) || changed(\.defaultLayoutMode) || changed(\.padding) || changed(\.minimumWindowSize) || previous.zones != next.zones
+        let relayouts =
+            changed(\.maximumTileStack) || changed(\.stripLayout) || changed(\.defaultLayoutMode) || changed(\.displayLayoutModes) || changed(\.padding) || changed(\.minimumWindowSize)
+            || previous.zones != next.zones
         let redraws =
             changed(\.radialSlotCount) || changed(\.radialMetrics) || changed(\.radialSlotCommands) || changed(\.radialCenterCommand) || changed(\.lockRadialMenuToCenter)
             || changed(\.radialPlacements) || changed(\.radialCommit) || previous.overlays.radial != next.overlays.radial
@@ -326,7 +339,7 @@ struct DesktopState: Equatable, Sendable {
             case .swiping where relayouts || regestures || changed(\.stripDynamics): cancelStripSwipe()
             case .dragging(let session) where relayouts || changed(\.cooperativeResizeTolerance) || changed(\.trackingFrameWrite) || previous.input.eventTap.drag != next.input.eventTap.drag:
                 cancelDrag(session)
-            default: []
+            case .idle, .radial, .swiping, .dragging, .switcher, .zoneEditing, .capturingWorkspace: []
             }
         settings = next
         layoutWorkspaces = changed(\.stripDynamics) && !relayouts ? layoutWorkspaces.mapValues(\.settled) : layoutWorkspaces
@@ -350,7 +363,7 @@ struct DesktopState: Equatable, Sendable {
         activeGesture = nil
         pendingActivation = nil
         hover = HoveredWindow()
-        let restored = exitInteractionMode() + restoreStashOnShutdown()
+        let restored = exitInteractionMode() + restoreEdgeHiddenOnShutdown()
         layoutWorkspaces = layoutWorkspaces.mapValues(\.settled)
         return restored
     }
@@ -366,9 +379,9 @@ struct DesktopState: Equatable, Sendable {
         case (.switcher(let event), _): steerSwitcher(event)
         case (.radial(let input), _): steerRadial(input)
         case (.trackpadGesture(let gesture), _): steer(gesture)
-        case (.pointerMoved(let location, _), .radial(let session)): show(.radial(session.moving(to: location)))
-        case (.pointerMoved(let location, let timestamp), .idle): hoverStash(at: location, time: timestamp) + hoverWindow(at: location)
-        case (.pointerMoved(let location, let timestamp), .swiping): hoverStash(at: location, time: timestamp)
+        case (.pointerMoved(let location, _), .radial(let session)): show(.radial(session.with { next in next.menu = session.menu.moving(to: location) }))
+        case (.pointerMoved(let location, let timestamp), .idle): hoverAtEdge(at: location, time: timestamp) + hoverWindow(at: location)
+        case (.pointerMoved(let location, let timestamp), .swiping): hoverAtEdge(at: location, time: timestamp)
         case (.pointerMoved, .dragging), (.pointerMoved, .switcher), (.pointerMoved, .zoneEditing), (.pointerMoved, .capturingWorkspace): []
         case (.dragHover(let hover), _): dragHover(hover)
         }
@@ -376,21 +389,16 @@ struct DesktopState: Equatable, Sendable {
 
     private mutating func press(_ input: InputEvent) -> [DesktopEffect] {
         let holdsSwitcher = interactionMode[case: \.switcher]?.input.hold != nil
-        return input.keyPress(in: bindings, windows: windows).map { link, target in
-            switch link.command {
-            case .switcher(.move) where holdsSwitcher, .switcher(.perform) where holdsSwitcher: []
-            default: cancelStripSwipe() + execute(link.command, on: target, shiftHeld: link.trigger.modifiers.contains(.shift), sequenceOrigin: link.sequenceOriginID)
-            }
-        } ?? []
+        let press = input.keyPress(in: bindings, windows: windows).flatMap { link, target in holdsSwitcher && link.command.is(\.switcher) && link.openedSlot == nil ? nil : (link: link, target: target)
+        }
+        return press.map { link, target in cancelStripSwipe() + execute(link.command, on: target, shiftHeld: link.trigger.modifiers.contains(.shift), sequenceOrigin: link.sequenceOriginID) } ?? []
     }
 
     private mutating func steer(_ gesture: TrackpadGestureEvent) -> [DesktopEffect] {
         switch (gesture.phase, activeGesture) {
         case (.began, nil): begin(gesture)
-        case (.changed, let start?), (.ended, let start?), (.cancelled, let start?):
-            start.deviceID == gesture.deviceID && start.session.matches(gesture.session) && start.session.inputRevision == gesture.session.inputRevision
-                && start.session.recognitionRevision == gesture.session.recognitionRevision ? proceed(with: gesture, from: start) : []
-        default: []
+        case (.changed, let start?), (.ended, let start?), (.cancelled, let start?): start.continues(as: gesture) ? proceed(with: gesture, from: start) : []
+        case (.began, .some), (_, nil): []
         }
     }
 
@@ -406,7 +414,7 @@ struct DesktopState: Equatable, Sendable {
         case (.idle, .binding(_, .execute, _)):
             activeGesture = gesture
             return []
-        default: return []
+        case (.idle, .radial), (.radial, _), (.dragging, _), (.switcher, _), (.zoneEditing, _), (.capturingWorkspace, _), (.swiping, _): return []
         }
     }
 
@@ -416,7 +424,7 @@ struct DesktopState: Equatable, Sendable {
         case (.radial(let session), _, _): steerRadial(session, with: gesture)
         case (.swiping(let swipe), _, _): steerStrip(swipe, with: gesture)
         case (.idle, .ended, .binding(_, .execute(let command), let origin)), (.idle, .ended, .binding(_, .stripViewport(let command?), let origin)): commit(command, from: origin)
-        default: []
+        case (.idle, _, _), (.dragging, _, _), (.switcher, _, _), (.zoneEditing, _, _), (.capturingWorkspace, _, _): []
         }
     }
 

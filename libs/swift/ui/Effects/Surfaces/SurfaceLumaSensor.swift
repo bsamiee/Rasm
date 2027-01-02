@@ -79,7 +79,7 @@ public struct SurfaceLumaSensor: Sendable {
                 }
             }
         }
-        let light = simd_dot(sum, SIMD4(linear.gamut.toXYZ.transpose[1], 0))
+        let light = simd.dot(sum, SIMD4(linear.gamut.toXYZ.transpose[1], 0))
         return sum.w > 0 ? max(0, light) / sum.w : nil
     }
 }

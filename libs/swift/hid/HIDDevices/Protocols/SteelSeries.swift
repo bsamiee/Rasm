@@ -21,10 +21,10 @@ public struct SteelSeries: HIDConnection.Peripheral {
         public let report: HIDReport
         public let receivedAt: ContinuousClock.Instant
         public let layout: Layout
-        public let attributed: Bool
+        public let isAttributed: Bool
 
         public var rawValue: UInt8 { report[1] }
-        public var charging: Bool { rawValue & 0x80 != 0 }
+        public var isCharging: Bool { rawValue & 0x80 != 0 }
 
         public var percentage: UInt8? {
             switch rawValue & 0x7F {
@@ -51,9 +51,9 @@ public struct SteelSeries: HIDConnection.Peripheral {
         func replies(to request: HIDReport, at _: HIDConnection.Target) -> [HIDConnection.Expectation]? {
             let code = request.type == .output ? request.wireBytes.first.flatMap { ($0 & 0x40 != 0) == isWireless ? $0 : nil } : nil
             return switch (code.map { $0 & ~0x40 }, code) {
-            case (0x92, let code?) where isWireless: [.init(use: .wait, alternatives: [.fields([code], length: input)])]
-            case (0x92, _): [.init(use: .sample, alternatives: [.fields(length: input)])]
-            case (0x2B, _), (0x11, _): [.init(use: .observe(.interrupt), alternatives: [.fields(length: input)])]
+            case (0x92, let code?) where isWireless: [.init(use: .wait, alternatives: [.init(fields: [code], length: input)])]
+            case (0x92, _): [.init(use: .sample, alternatives: [.init(length: input)])]
+            case (0x2B, _), (0x11, _): [.init(use: .observe(.interrupt), alternatives: [.init(length: input)])]
             default: nil
             }
         }
@@ -68,14 +68,14 @@ public struct SteelSeries: HIDConnection.Peripheral {
 
     public static let collections: [HIDDiscovery.ReportCollection] = (cables + receivers).map { .init(vendorID: 0x1038, productID: $0, usage: HIDUsage(page: 0xFFC0, usage: nil)) }
 
-    public var wireless: Bool { session.isWireless }
+    public var isWireless: Bool { session.isWireless }
 
     public func battery(layout: Battery.Layout = .steps, timeout: Duration = .milliseconds(200), until deadline: ContinuousClock.Instant) async throws(DeviceError) -> Battery {
         let deadline = min(deadline, connection.watch.now().advanced(by: timeout))
-        return try await turn(until: deadline) { turn async throws(DeviceError) in
-            let answer = try await turn.submit(session.request(0x92))
+        return try await transaction(until: deadline) { transaction async throws(DeviceError) in
+            let answer = try await transaction.submit(session.request(0x92))
             let report = try DeviceError.require(answer.report, or: .unanswered)
-            return Battery(target: target, report: report, receivedAt: answer.event?.receivedAt ?? connection.watch.now(), layout: layout, attributed: wireless)
+            return Battery(target: target, report: report, receivedAt: answer.event?.receivedAt ?? connection.watch.now(), layout: layout, isAttributed: isWireless)
         }
     }
 
@@ -88,9 +88,9 @@ public struct SteelSeries: HIDConnection.Peripheral {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension HIDConnection {
-    public func steelSeries() throws(DeviceError) -> SteelSeries {
-        let (target, session, _) = try recognized(SteelSeries.Session.self)
-        return SteelSeries(target: target, session: session, connection: self)
+extension SteelSeries {
+    public init(_ connection: HIDConnection) throws(DeviceError) {
+        let (target, session, _) = try connection.recognized(Session.self)
+        self.init(target: target, session: session, connection: connection)
     }
 }

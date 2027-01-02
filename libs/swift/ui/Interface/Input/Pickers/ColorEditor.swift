@@ -1,5 +1,6 @@
 internal import Algorithms
 internal import AppKit
+private import CasePathsCore
 public import Color
 internal import ColorUI
 public import CoreFoundation
@@ -12,8 +13,7 @@ public import SwiftUI
 
 @MemberwiseInit(.public) public struct ColorEditorMetrics: Hashable, Sendable {
     public var planeHeight: CGFloat = 136
-    public var planeColumns: Int = 28
-    public var planeRows: Int = 20
+    public var planeResolution: SIMD2<Int> = SIMD2(28, 20)
     public var thumbDiameter: CGFloat = 14
     public var thumbBorder: CGFloat = 2
     public var thumbShadowRadius: CGFloat = 2
@@ -101,7 +101,7 @@ public struct ColorField: View {
 
     public var body: some View {
         let held = opening
-        let isShown = Binding<Bool>(get: { opening?.isCurrent(for: $color) == true }, set: { shown in (shown ? nil : held)?.end() })
+        let isShown = Binding<Bool>(get: { opening?.isCurrent(for: $color) == true }, set: { shown in opening = shown || held?.isCurrent(for: $color) != true ? opening : nil })
         LabeledContent {
             HStack(spacing: theme.spacing.xs) {
                 HexField(color: $color.binding, options: options, gamut: options.gamuts.first ?? .displayP3)
@@ -110,7 +110,9 @@ public struct ColorField: View {
                 } label: {
                     ColorChip(color: color)
                 }.buttonStyle(.plain).accessibilityLabel(Text("Edit \(Text(title))", bundle: .module)).popover(isPresented: isShown) {
-                    held.map { hold in ColorPanel(title: Text(title), color: Edited(nestedIn: hold), options: options).padding(theme.spacing.md).onExitCommand { hold.end(reverting: true) } }
+                    held.map { hold in
+                        ColorPanel(title: Text(title), color: Edited(nestedIn: hold), options: options).padding(theme.spacing.md).onExitCommand { hold.end(reverting: true) }.onDisappear { hold.end() }
+                    }
                 }
             }
         } label: {
@@ -132,7 +134,7 @@ private struct HexField: View {
             get: { color },
             set: { next, transaction in
                 let isChanged = format.format(next) != format.format(color)
-                (isChanged ? $color.transaction(transaction) : nil)?.wrappedValue = options.admitted(next, in: gamut)
+                $color.transaction(transaction).commit(isChanged ? options.admitted(next, in: gamut) : color)
             })
         return EditableCell(Text("\(Text(.hexColor)) (\(Text(format.gamut.title)))", bundle: .module), value: selection, format: format).fieldFrame(chrome)
     }
@@ -155,6 +157,14 @@ struct ColorPanel: View {
             let colors = points.map { point in PerceptualColor(oklch: .init(lightness: 1 - point.y, chroma: point.x * gamut.maximumChroma, hue: hue)).gamutMapped(to: gamut).swiftUIColor }
             return MeshGradient(width: columns, height: rows, points: points.map { SIMD2<Float>($0) }, colors: colors)
         }
+    }
+
+    private struct SampleContext: Equatable {
+        let color: PerceptualColor
+        let revision: UUID?
+        let gamut: Gamut
+        let options: ColorOptions
+        let isEnabled: Bool
     }
 
     let title: Text
@@ -200,9 +210,9 @@ struct ColorPanel: View {
                     }.labelsHidden().fixedSize() : nil
             }
             options.swatches.isEmpty ? nil : ColorSwatchBar(options.swatches, selection: color) { select($0.color) }
-        }.onChange(of: color.oklch.hue, initial: true) { _, hue in retainedHue = hue ?? retainedHue }.dropDestination(for: SwiftUI.Color.self) { colors, _ in receive(colors.last) }.onChange(of: color)
-        { request = nil }.onChange(of: $color.revision) { request = nil }.onChange(of: gamut) { request = nil }.onChange(of: options) { request = nil }.onChange(of: isEnabled) { request = nil }
-            .onDisappear { request = nil }.accessibilityElement(children: .contain).accessibilityLabel(title)
+        }.onChange(of: color.oklch.hue, initial: true) { _, hue in retainedHue = hue ?? retainedHue }.dropDestination(for: SwiftUI.Color.self) { colors, _ in receive(colors.last) }.onChange(
+            of: SampleContext(color: color, revision: $color.revision, gamut: gamut, options: options, isEnabled: isEnabled)
+        ) { request = nil }.onDisappear { request = nil }.accessibilityElement(children: .contain).accessibilityLabel(title)
     }
 
     private var header: some View {
@@ -219,12 +229,15 @@ struct ColorPanel: View {
             }
             Spacer(minLength: 0)
             options.backdrop.flatMap { backdrop in color.contrast(against: backdrop).map { ratio in contrastBadge(ratio, against: backdrop) } }
-            IconButton(Text(.sampleScreenColor), icon: .system("eyedropper")) { request = UUID() }.disabled(request != nil).task(id: request) {
-                let attempt = request
-                let picked = attempt == nil ? nil : await NSColorSampler().sample()
-                let isCurrent = !Task.isCancelled && attempt != nil && attempt == request
-                request = isCurrent ? nil : request
-                (isCurrent ? receive : nil)?(picked.map { SwiftUI.Color(nsColor: $0) })
+            IconButton(Text(.sampleScreenColor), icon: .artwork(.symbol(theme.symbols.sampleColor))) { request = UUID() }.disabled(request != nil).background {
+                request.map { attempt in
+                    SwiftUI.Color.clear.task(id: attempt) {
+                        let picked = await NSColorSampler().sample()
+                        let current = !Task.isCancelled && request == attempt
+                        request = current ? nil : request
+                        receive(current ? picked.map { SwiftUI.Color(nsColor: $0) } : nil)
+                    }
+                }
             }
         }
     }
@@ -249,8 +262,8 @@ struct ColorPanel: View {
 
     private var plane: some View {
         let shape = theme.surfaceShape(theme.colorEditor.controlCorners)
-        let width = density(theme.colorEditor.planeColumns, extent.width)
-        let height = density(theme.colorEditor.planeRows, extent.height)
+        let width = density(theme.colorEditor.planeResolution.x, extent.width)
+        let height = density(theme.colorEditor.planeResolution.y, extent.height)
         let (columns, rows) = height <= Int.max / MemoryLayout<SwiftUI.Color>.stride / width ? (width, height) : (2, 2)
         let gradient = cache.gradient(hue: hue.value.x, in: gamut, columns: columns, rows: rows)
         let (parts, position, ink) = (planeParts, point.value, color.prefersLightForeground ? PerceptualColor.white : .black)
@@ -289,16 +302,21 @@ struct ColorPanel: View {
     }
 
     private func select(_ next: PerceptualColor) { $color.set(options.admitted(next, in: gamut)) }
-    private func receive(_ color: SwiftUI.Color?) { color.map { color in select(PerceptualColor(resolved: color.resolvedHDR(in: environment))) } }
+    private func receive(_ sample: SwiftUI.Color?) {
+        let next = sample.map { options.admitted(PerceptualColor(resolved: $0.resolvedHDR(in: environment)), in: gamut) }
+        $color.binding.commit(next ?? color)
+    }
 
     private func contrastBadge(_ ratio: Double, against backdrop: PerceptualColor) -> some View {
         let shown = Text("\(ratio, format: .number.precision(.fractionLength(2)).locale(locale)):1", bundle: .module)
         let requirements = [(name: "WCAG 2.1", minimum: Contrast(wcag21: options.contrast.wcag21)), (name: "APCA", minimum: Contrast(apca: options.contrast.apca))]
         let failed = requirements.filter { !color.meets($0.minimum, against: [backdrop]) }.map(\.name)
-        let verdict = failed.isEmpty ? Text("Contrast \(shown), enough", bundle: .module) : Text("Contrast \(shown), too low", bundle: .module)
-        return Badge(
-            shown.monospacedDigit(), tone: failed.isEmpty ? .success : .warning, leading: { Image(systemName: failed.isEmpty ? "checkmark" : "exclamationmark.triangle").accessibilityHidden(true) }
-        ).accessibilityElement(children: .ignore).accessibilityLabel(verdict).accessibilityValue(Text(verbatim: failed.formatted(.list(type: .and).locale(locale))))
+        let state: (tone: SolvedColorScheme.Role, symbol: String, verdict: Text) =
+            failed.isEmpty
+            ? (.success, theme.symbols.selected.name, Text("Contrast \(shown), enough", bundle: .module)) : (.warning, theme.symbols.warning.name, Text("Contrast \(shown), too low", bundle: .module))
+        return Badge(shown.monospacedDigit(), tone: state.tone, leading: { Image(systemName: state.symbol).accessibilityHidden(true) }).accessibilityElement(children: .ignore).accessibilityLabel(
+            state.verdict
+        ).accessibilityValue(Text(verbatim: failed.formatted(.list(type: .and).locale(locale))))
     }
 }
 

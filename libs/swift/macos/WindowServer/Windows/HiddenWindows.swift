@@ -2,6 +2,7 @@ internal import AccessibilityControl
 internal import Algorithms
 internal import Containers
 internal import CoreGraphics
+internal import Encoding
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -15,7 +16,7 @@ struct HiddenWindows: Sendable {
     enum Lookup: Equatable, Sendable {
         case known(UInt64)
         case unknown(from: UInt64)
-        case resting
+        case deferred
     }
 
     struct Walk {
@@ -33,15 +34,8 @@ struct HiddenWindows: Sendable {
     init(capacity: Int) { (numbers, missed) = (BoundedCache(capacity: capacity), BoundedCache(capacity: capacity)) }
 
     mutating func lookup(_ id: CGWindowID, at now: ContinuousClock.Instant) -> Lookup {
-        switch numbers[id] {
-        case let number?: .known(number)
-        case nil:
-            switch missed[id] {
-            case let miss? where miss.retry.map({ now < $0 }) == true: .resting
-            case let miss?: .unknown(from: miss.next)
-            case nil: .unknown(from: firstUncached)
-            }
-        }
+        let miss = missed[id]
+        return numbers[id].map(Lookup.known) ?? (miss?.retry.map { now < $0 } == true ? .deferred : .unknown(from: miss?.next ?? firstUncached))
     }
 
     mutating func record(_ walked: Walk, for id: CGWindowID, retryingAt retry: ContinuousClock.Instant) {
@@ -53,12 +47,8 @@ struct HiddenWindows: Sendable {
                 missed[eviction.key] = (nil, eviction.value)
             }
         }
-        switch (walked.found[id], walked.match) {
-        case (.some, _): ()
-        case (nil, .failure): missed[id] = (nil, walked.scanned)
-        case (nil, .success) where walked.next == walked.first: missed[id] = (retry, walked.scanned)
-        case (nil, .success): missed[id] = (retry, walked.next)
-        }
+        let isComplete = walked.match.failure == nil
+        missed[id] = walked.found[id] == nil ? (retry: isComplete ? retry : nil, next: isComplete && walked.next != walked.first ? walked.next : walked.scanned) : missed[id]
     }
 
     mutating func forget(_ id: CGWindowID) {
@@ -79,10 +69,7 @@ struct HiddenWindows: Sendable {
             switch answer {
             case .success(.window(let window, let element)):
                 (found[window], next) = (number, scanned)
-                return switch window {
-                case id: .success(element)
-                default: nil
-                }
+                return window == id ? .success(element) : nil
             case .success(.part):
                 next = scanned
                 return nil

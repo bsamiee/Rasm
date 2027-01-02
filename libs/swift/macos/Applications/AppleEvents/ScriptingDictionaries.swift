@@ -45,6 +45,13 @@ public final class ScriptingDictionaries: Sendable {
         let refresh: Key?
         var count = 0
 
+        func writer(at url: URL, ownedBy owner: Self?, current: Bool) -> (@Sendable (Data) throws(FileError) -> Void)? {
+            switch owner {
+            case let writer? where current && tasks === writer.tasks: { bytes throws(FileError) in try url.writeAtomically(bytes, durability: .atomic) }
+            case nil, .some: nil
+            }
+        }
+
         mutating func withdraw(_ reader: Self) -> Bool {
             count -= tasks === reader.tasks ? 1 : 0
             return count == 0
@@ -106,11 +113,10 @@ public final class ScriptingDictionaries: Sendable {
             { @Sendable [self] (bytes: Data, owner: Readers?) async throws(ApplicationError) in
                 try await writes.withLock(for: url) { () async throws(ApplicationError) in
                     try await blocking(by: deadline) { () throws(ApplicationError) in
-                        let current = owner != nil && installation.isCurrent && parses.withLock { $0.active[.cache(url)]?.tasks === owner?.tasks }
+                        let current = owner != nil && installation.isCurrent
+                        let write = parses.withLock { state in state.active[.cache(url)]?.writer(at: url, ownedBy: owner, current: current) }
                         try ApplicationError.checkDeadline(deadline)
-                        do throws(FileError) { try (current ? url : nil)?.writeAtomically(bytes, durability: .atomic) } catch {
-                            Logger(label: String(reflecting: ScriptingDictionary.Discovery.self)).error("cache write failed", error: error)
-                        }
+                        do throws(FileError) { try write?(bytes) } catch { Logger(label: String(reflecting: ScriptingDictionary.Discovery.self)).error("cache write failed", error: error) }
                     }
                 }
             }

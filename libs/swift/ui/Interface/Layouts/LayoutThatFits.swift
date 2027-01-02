@@ -7,6 +7,12 @@ public struct LayoutThatFits: Layout {
         fileprivate let layouts: [AnyLayout]
         fileprivate var layoutCaches: [AnyLayout.Cache]
         fileprivate var selection: (axes: Axis.Set, proposal: ProposedViewSize, index: Int, size: CGSize)?
+
+        fileprivate consuming func refreshed(for subviews: LayoutSubviews) -> Self {
+            selection = nil
+            layouts.indices.forEach { index in layouts[index].updateCache(&layoutCaches[index], subviews: subviews) }
+            return self
+        }
     }
 
     private let axes: Axis.Set
@@ -24,12 +30,13 @@ public struct LayoutThatFits: Layout {
     }
 
     public func makeCache(subviews: Subviews) -> CacheData { CacheData(layouts: layouts, layoutCaches: layouts.map { layout in layout.makeCache(subviews: subviews) }) }
-    public func updateCache(_ cache: inout CacheData, subviews: Subviews) { prepare(&cache, for: subviews, refreshing: true) }
+    public func updateCache(_ cache: inout CacheData, subviews: Subviews) { cache = layouts.isTriviallyIdentical(to: cache.layouts) ? cache.refreshed(for: subviews) : makeCache(subviews: subviews) }
     public func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) -> CGSize { selectLayout(for: proposal, subviews: subviews, cache: &cache)?.size ?? .zero }
 
     public func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) {
-        selectLayout(for: proposal, subviews: subviews, cache: &cache).map { choice in
-            layouts[choice.index].placeSubviews(in: bounds, proposal: proposal, subviews: subviews, cache: &cache.layoutCaches[choice.index])
+        switch selectLayout(for: proposal, subviews: subviews, cache: &cache) {
+        case nil: return
+        case let choice?: layouts[choice.index].placeSubviews(in: bounds, proposal: proposal, subviews: subviews, cache: &cache.layoutCaches[choice.index])
         }
     }
 
@@ -50,15 +57,7 @@ public struct LayoutThatFits: Layout {
         return layouts.indices.reduce(.zero) { spacing, index in spacing.union(layouts[index].spacing(subviews: subviews, cache: &cache.layoutCaches[index])) }
     }
 
-    private func prepare(_ cache: inout CacheData, for subviews: Subviews, refreshing: Bool = false) {
-        switch cache.layouts {
-        case let previous where !layouts.isTriviallyIdentical(to: previous): cache = makeCache(subviews: subviews)
-        case _ where refreshing:
-            cache.selection = nil
-            layouts.indices.forEach { index in layouts[index].updateCache(&cache.layoutCaches[index], subviews: subviews) }
-        default: break
-        }
-    }
+    private func prepare(_ cache: inout CacheData, for subviews: Subviews) { cache = layouts.isTriviallyIdentical(to: cache.layouts) ? cache : makeCache(subviews: subviews) }
 
     private func selectLayout(for proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) -> (index: Int, size: CGSize)? {
         prepare(&cache, for: subviews)

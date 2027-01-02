@@ -1,4 +1,5 @@
 internal import Color
+internal import CustomDump
 internal import Foundation
 internal import PropertyBased
 internal import SwiftUI
@@ -21,9 +22,43 @@ struct EditedProbe<Value: Equatable>: View {
     }
 }
 
+private enum Refusal: Error, Equatable {
+    case odd(Int)
+    case negative(Int)
+
+    static func halved(_ value: Int) throws(Self) -> Int {
+        switch value % 2 {
+        case 0: return value / 2
+        default: throw .odd(value)
+        }
+    }
+
+    static func doubled(_ value: Int) throws(Self) -> Int {
+        switch value {
+        case ..<0: throw .negative(value)
+        default: return value * 2
+        }
+    }
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct NumericScaleTests {
+    @Test func logarithmicAttractionIsIndependentOfTheNumberOfDecades() {
+        let scale = NumericScale.logarithmic(1e-250...1e250).attracting([1], within: .distance(0.02))
+        #expect(scale.snap(1.01) == 1)
+        #expect(scale.snap(1.03) == 1.03)
+        #expect(scale.attracting(within: .distance(0.04)).snap(1.03) == 1)
+        #expect(scale.snap(1.01, bypassingAttraction: true) == 1.01)
+        #expect(NumericScale.logarithmic(0...100).isEmpty)
+    }
+
+    @Test func aChoiceScaleRequiresFiniteValuesAndVisitsEachOnce() throws {
+        #expect(NumericScale.choices([1, .nan]) == nil)
+        #expect(NumericScale.choices([.infinity, 2]) == nil)
+        let scale = try #require(NumericScale.choices([8.0, 4, 4, 2].reversed()))
+        expectNoDifference(scale.ticks(fitting: 3), [2, 4, 8])
+    }
 
     // --- [BOUNDS]
 
@@ -118,7 +153,7 @@ struct NumericScaleTests {
 
     @Test(arguments: [(.preferred(3), false, 4.5), (.preferred(3), true, 4.4), (.grid(3), false, 6), (.grid(3), true, 3)] as [(NumericScale.Stops, Bool, Double)])
     func aFineMoveIsDrawnToNoValueAndStillEndsOnARequiredStop(stops: NumericScale.Stops, isFine: Bool, expected: Double) throws {
-        let scale = try #require(NumericScale(in: 0...10, position: .linear, stops: stops)).attracting([4.5], within: 0.1)
+        let scale = try #require(NumericScale(in: 0...10, position: .linear, stops: stops)).attracting([4.5], within: .fraction(0.1))
         #expect(scale.snap(4.4, bypassingAttraction: isFine) == expected)
         #expect(scale.snap(4.5, bypassingAttraction: isFine) == (stops == .grid(3) ? 6 : 4.5))
     }
@@ -303,13 +338,19 @@ struct AdjustmentTests {
     @Test(arguments: [(.shift, 55), ([.shift, .command], 51), (.option, 60)] as [(EventModifiers, Double)]) func centeredPrecisionAndAttractionAreIndependent(
         modifiers: EventModifiers, expected: Double
     ) {
-        let axis = AdjustableAxis("Value", on: NumericScale(in: 0...100, step: 1).attracting([55], within: 0.045))
+        let axis = AdjustableAxis("Value", on: NumericScale(in: 0...100, step: 1).attracting([55], within: .fraction(0.045)))
         let bar = adjustment([axis], .position(), metrics: AdjustmentMetrics().centered)
         #expect(drag(bar, SIMD2(50, 0), from: 50, to: 60, modifiers: modifiers).x == expected)
     }
 
+    @Test func aCenteredBarHonorsExplicitShortcutAssignments() {
+        let metrics = AdjustmentMetrics(coarse: .shift, fine: .option, bypass: .option).centered
+        #expect(metrics.response(to: .shift).factor == metrics.coarseFactor)
+        #expect(metrics.response(to: .option).bypassesAttraction)
+    }
+
     @Test func cancellingFineMovementAlsoRestoresAttractionInTheDefaultControl() {
-        let axis = AdjustableAxis("Value", on: NumericScale(in: 0...100, step: 1).attracting([62], within: 0.03))
+        let axis = AdjustableAxis("Value", on: NumericScale(in: 0...100, step: 1).attracting([62], within: .fraction(0.03)))
         #expect(drag(adjustment([axis], .position()), SIMD2(50, 0), from: 50, to: 60, modifiers: [.shift, .option]).x == 62)
     }
 
@@ -340,7 +381,7 @@ struct AdjustmentTests {
     @Test(arguments: [(-4.0...13, [-3.0, 10, 12], true), (11...13, [12], false)]) func fieldLimitsPreserveTheGridBeyondTheTrack(limits: ClosedRange<Double>, admitted: [Double], moves: Bool) throws {
         let scale = try #require(NumericScale(in: 0...10, position: .linear, stops: .grid(3)))
         let field = scale.field(in: limits)
-        #expect(admitted.map(field.snap) == admitted)
+        #expect(admitted.map { field.snap($0) } == admitted)
         #expect(scale.fraction(of: 12) == 1)
         #expect(scale.restricted(to: limits).canMove == moves)
         #expect(field.isStop(12))
@@ -445,15 +486,14 @@ struct AdjustmentTests {
 
     @Test(arguments: [true, false]) func anEditStartedByACallbackKeepsOwnership(replaceOnBegin: Bool) throws {
         var changes: [Bool] = []
-        var replace: (() -> Void)?
+        var replacements: [Bool: () -> Void] = [:]
         var successor: EditSession<Double>?
         let field = try session(
             of: Edited($value) { editing in
                 changes.append(editing)
-                let begin = editing == replaceOnBegin ? replace.take() : nil
-                begin?()
+                replacements.removeValue(forKey: editing)?()
             })
-        replace = { successor = field.begin() }
+        replacements[replaceOnBegin] = { successor = field.begin() }
         let first = field.begin()
         first.end()
         let current = try #require(successor)
@@ -536,6 +576,79 @@ struct AdjustmentTests {
         #expect(repeated == .alreadyEnded)
         #expect(!value.isActive)
         #expect(writes == expected)
+    }
+
+    @Test func aValueOfItsOwnStandsOverTheInheritedOneUntilItIsReset() {
+        let own = Binding<Double?>(storing: nil)
+        let field = EditSession(own).inheriting(4)
+        #expect(field.isInherited)
+        expectNoDifference([field.value, field.baseline], [4, 4])
+        field.set(7)
+        #expect(!field.isInherited)
+        expectNoDifference([own.wrappedValue, field.value, field.baseline], [7, 7, 4])
+        field.reset()
+        expectNoDifference([own.wrappedValue, field.value], [nil, 4])
+    }
+
+    @Test func aPartReturnsToItsOwnPartOfTheInheritedValue() {
+        let own = Binding<SIMD2<Double>?>(storing: nil)
+        let pair = EditSession(own).inheriting(SIMD2(1, 2))
+        pair.set(SIMD2(5, 6))
+        pair.part(\.x).reset()
+        expectNoDifference(own.wrappedValue, SIMD2(1, 6))
+        pair.part(\.y).reset()
+        expectNoDifference(own.wrappedValue, nil)
+    }
+
+    @Test func aValueWithoutAParentReturnsToTheOneItsOwnerNames() {
+        let stored = Binding(storing: 9.0)
+        let field = EditSession(stored).resetting(to: 3)
+        #expect(!field.isInherited)
+        field.reset()
+        expectNoDifference(stored.wrappedValue, 3)
+    }
+
+    @Test func aResetBelongsToTheClaimAndRestoresOnlyItsPart() throws {
+        let stored = Binding<SIMD2<Double>?>(storing: SIMD2(3, 6))
+        let pair = EditSession(stored, commit: .atEnd).inheriting(SIMD2(1, 2))
+        let first = try #require(pair.part(\.x).claim())
+        first.reset()
+        expectNoDifference(pair.value, SIMD2(1, 6))
+        expectNoDifference(stored.wrappedValue, SIMD2(3, 6))
+        first.end(reverting: true)
+        first.reset()
+        expectNoDifference(stored.wrappedValue, SIMD2(3, 6))
+        let next = try #require(pair.claim())
+        next.reset()
+        #expect(next.isInherited)
+        next.end()
+        #expect(stored.wrappedValue == nil)
+    }
+
+    @Test func aProjectionCannotWriteThroughAnUnreadableValue() throws {
+        let stored = Binding(storing: 8)
+        var refusals: [Refusal] = []
+        let field = try EditSession(stored).map(Refusal.halved, { part, _ throws(Refusal) in try Refusal.doubled(part) }, onRefusal: { refusals.append($0) })
+        stored.wrappedValue = 7
+        field.set(5)
+        #expect(stored.wrappedValue == 7)
+        expectNoDifference(refusals, [.odd(7)])
+    }
+
+    @Test func aRefusedValueLeavesTheOneBeforeItAndNamesItsFailure() throws {
+        let stored = Binding(storing: 8)
+        var refusals: [Refusal] = []
+        func half() throws(Refusal) -> EditSession<Int> {
+            try EditSession(stored).map(Refusal.halved, { next, _ throws(Refusal) -> Int in try Refusal.doubled(next) }, onRefusal: { refusal in refusals.append(refusal) })
+        }
+        let field = try half()
+        field.set(3)
+        field.set(-1)
+        expectNoDifference([field.value, stored.wrappedValue], [3, 6])
+        stored.wrappedValue = 5
+        expectNoDifference(field.value, 4)
+        expectNoDifference(refusals, [.negative(-1), .odd(5)])
+        #expect(throws: Refusal.odd(5)) { try half() }
     }
 
     @Test(arguments: [(1.0, false), (5, false), (5, true)]) func anInheritedPairIsOverriddenOnlyByExplicitCommit(proposed: Double, reverts: Bool) async throws {

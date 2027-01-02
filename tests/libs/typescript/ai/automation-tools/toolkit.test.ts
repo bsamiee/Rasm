@@ -58,7 +58,7 @@ it.effect('states each kind of act step once in the schema a model reads', () =>
     Effect.gen(function* () {
         const { act } = yield* listed();
         const { steps } = yield* decodeSteps(act?.inputSchema.properties);
-        const described = Formatter.formatJson(steps).split('Element or [x, y] point, with optional pen pressure and tilt');
+        const described = Formatter.formatJson(steps).split('Element, [x, y], [x, y, pressure]');
         assert.deepStrictEqual([steps.minItems, described.length - 1], [1, 1]);
     }),
 );

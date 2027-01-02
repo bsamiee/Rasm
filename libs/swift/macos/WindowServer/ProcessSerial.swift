@@ -1,20 +1,21 @@
 internal import AppKit
 @unsafe @preconcurrency internal import CoreFoundation
 package import CoreGraphics
+internal import Desktop
 internal import Encoding
 internal import MacOSSPI
 internal import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.package) package struct ProcessSerial: Hashable, Sendable {
-    @MemberwiseInit(.package) package struct FrontOptions: OptionSet, Hashable, Sendable {
-        package static let allWindows = Self(rawValue: 1 << 8)
-        package static let causedByUser = Self(rawValue: 1 << 9)
-        package static let noWindows = Self(rawValue: 1 << 10)
-        package static let dontUnhide = Self(rawValue: 1 << 11)
+@MemberwiseInit(.package) public struct ProcessSerial: Hashable, Sendable {
+    @MemberwiseInit(.public) public struct FrontOptions: OptionSet, Hashable, Sendable {
+        public static let allWindows = Self(rawValue: 1 << 8)
+        public static let causedByUser = Self(rawValue: 1 << 9)
+        public static let noWindows = Self(rawValue: 1 << 10)
+        public static let dontUnhide = Self(rawValue: 1 << 11)
 
-        package let rawValue: UInt32
+        public let rawValue: UInt32
     }
 
     package let number: UInt64
@@ -23,69 +24,63 @@ internal import MemberwiseInit
 
     private var psn: ProcessSerialNumber { ProcessSerialNumber(highLongOfPSN: UInt32(number >> UInt32.bitWidth), lowLongOfPSN: UInt32(truncatingIfNeeded: number)) }
 
-    private func call(_ body: (UnsafePointer<ProcessSerialNumber>) -> CGError?) -> CGError { withUnsafePointer(to: psn) { psn in unsafe body(psn) } ?? .notImplemented }
-
     // --- [QUERIES]
 
     package static func of(_ process: pid_t) -> Self? {
         var psn = ProcessSerialNumber()
-        return unsafe SLPSFindProcessByPID?(process, &psn) == true ? Self(psn) : nil
+        return psn.findProcess(byPID: process) ? Self(psn) : nil
     }
 
     package static func fromLaunchNotification(_ userInfo: [AnyHashable: Any]?) -> Self? {
-        let parts: (UInt32?, UInt32?) = (ServerTransport.integer(userInfo?["NSApplicationProcessSerialNumberHigh"]), ServerTransport.integer(userInfo?["NSApplicationProcessSerialNumberLow"]))
-        return switch parts {
-        case (let high?, let low?): Self(ProcessSerialNumber(highLongOfPSN: high, lowLongOfPSN: low))
-        case (nil, _), (_, nil): nil
-        }
+        let parts: (UInt32?, UInt32?) = (ServerTransport.integer(userInfo?[kNSApplicationProcessSerialNumberHigh]), ServerTransport.integer(userInfo?[kNSApplicationProcessSerialNumberLow]))
+        return parts.0.flatMap { high in parts.1.map { low in Self(ProcessSerialNumber(highLongOfPSN: high, lowLongOfPSN: low)) } }
     }
 
-    package static func front() throws(WindowServerError) -> Self? { try read { psn in unsafe SLPSGetFrontProcess?(&psn) } }
+    package static func front() throws(WindowServerError) -> Self? { try read { psn in psn.getFrontProcess() } }
 
     package static func keyFocus() throws(WindowServerError) -> Self? {
-        var flag: UInt8 = 0
-        return try read { psn in unsafe SLPSGetKeyFocusProcess?(&psn, &flag) }
+        try read { psn in
+            var flag: UInt8 = 0
+            return unsafe psn.getKeyFocusProcess(flag: &flag)
+        }
     }
 
     package static func frontProcess() throws(WindowServerError) -> pid_t? { try front()?.owner()?.process }
     package static func keyFocusProcess() throws(WindowServerError) -> pid_t? { try keyFocus()?.owner()?.process }
 
     package static func permittedFront() throws(WindowServerError) -> [Self] {
-        switch unsafe (_LSCopyMetaApplicationInformationItem, _LSASNExtractHighAndLowParts, ls_permitted_front_asns_array_key()) {
-        case (let copy?, let extract?, let key?):
-            switch unsafe copy(kLSDefaultSessionID, key)?.takeRetainedValue() {
-            case nil: return []
-            case let listed as [AnyObject]:
-                return try listed.map { entry throws(WindowServerError) in
-                    var psn = ProcessSerialNumber()
-                    try WindowServerError.require(unsafe extract(entry, &psn.highLongOfPSN, &psn.lowLongOfPSN).boolValue, .refused)
-                    return Self(psn)
-                }
-            case _?: throw .refused
+        let key = try WindowServerError.require(kLSPermittedFrontASNsArrayKey(), or: .absent)
+        switch LSCopyMetaApplicationInformationItem(kLSDefaultSessionID, key) {
+        case nil: return []
+        case let listed as [AnyObject]:
+            return try listed.map { entry throws(WindowServerError) in
+                var psn = ProcessSerialNumber()
+                try WindowServerError.require(psn.extractHighAndLowParts(of: entry), .refused)
+                return Self(psn)
             }
-        default: throw .absent
+        case _?: throw .refused
         }
     }
 
     package func owner(connectionID: Int32? = nil) throws(WindowServerError) -> (process: pid_t, version: UInt32)? {
         let resolved = try ServerTransport.connectionID(connectionID)
-        var connection: Int32 = 0
-        let status = unsafe call { psn in unsafe SLSGetConnectionIDForPSN?(resolved, psn, &connection) }
-        return try Self.present(status, connection).flatMap(ServerTransport.queryConnectionIdentity(of:))
+        var connection = SLSConnectionID(0)
+        let status = unsafe SLSConnectionID(resolved).getConnectionID(for: psn, &connection)
+        return try Self.present(status, connection.rawValue).flatMap(ServerTransport.queryConnectionIdentity(of:))
     }
 
     package func pendingEventAge(connectionID: Int32? = nil) throws(WindowServerError) -> Duration? {
         let resolved = try ServerTransport.connectionID(connectionID)
         var (seconds, flags): (Double, sls_application_responsiveness) = (0, [])
-        try WindowServerError.check(unsafe call { psn in unsafe SLSEventAppUnresponsiveStatus?(resolved, psn, &seconds, &flags) })
+        try WindowServerError.check(unsafe SLSConnectionID(resolved).eventAppUnresponsiveStatus(of: psn, seconds: &seconds, flags: &flags))
         let isUnresponsive = flags.contains(.unresponsive)
         try WindowServerError.require(!isUnresponsive || (0..<Double(Int64.max)).contains(seconds), .refused)
         return isUnresponsive ? .seconds(seconds) : nil
     }
 
-    private static func read(_ query: (inout ProcessSerialNumber) -> CGError?) throws(WindowServerError) -> Self? {
+    private static func read(_ query: (inout ProcessSerialNumber) -> CGError) throws(WindowServerError) -> Self? {
         var psn = ProcessSerialNumber()
-        return try present(query(&psn) ?? .notImplemented, Self(psn))
+        return try present(query(&psn), Self(psn))
     }
 
     private static func present<Value>(_ status: CGError, _ value: Value) throws(WindowServerError) -> Value? {
@@ -98,48 +93,45 @@ internal import MemberwiseInit
 
     // --- [MUTATIONS]
 
-    package func addToPermittedFront() throws(WindowServerError) { try WindowServerError.check(unsafe call { psn in unsafe SLPSAddToPermittedFrontPSNList?(psn) }) }
-    package func removeFromPermittedFront() throws(WindowServerError) { try WindowServerError.check(unsafe call { psn in unsafe SLPSRemoveFromPermittedFrontPSNList?(psn) }) }
+    package func setPermittedFront(_ permitted: Bool) throws(WindowServerError) { try WindowServerError.check(psn.setPermittedFront(permitted)) }
 
     package func setFront(windowID: CGWindowID = kCGNullWindowID, options: FrontOptions = [.allWindows, .causedByUser]) throws(WindowServerError) {
-        try WindowServerError.check(unsafe call { psn in unsafe _SLPSSetFrontProcessWithOptions?(psn, windowID, options.rawValue) })
+        try WindowServerError.check(psn.setFrontProcess(window: windowID, options: options.rawValue))
     }
 
     // --- [EVENTS]
 
-    package func focusKeyWindow(_ windowID: CGWindowID, options: FrontOptions, clicking: Bool = true) throws(WindowServerError) {
+    package func focusKeyWindow(_ windowID: CGWindowID, options: FrontOptions) throws(WindowServerError) {
         try setFront(windowID: windowID, options: options)
-        do throws(WindowServerError) { try clicking ? click(windowID) : nil } catch { throw error.afterSubmission }
+        do throws(WindowServerError) { try click(windowID) } catch { throw error.afterSubmission }
     }
 
     package func postWindowActivation(windowID: CGWindowID, receiver: pid_t, active: Bool) throws(WindowServerError) {
         let event = try Self.windowActivation(windowID: windowID, receiver: receiver, active: active)
-        let record = try unsafe WindowServerError.require(SLEventRecordPointer, or: .init(CGError.notImplemented))
-        try withExtendedLifetime(event) { event throws(WindowServerError) in
-            let pointer = try unsafe WindowServerError.require(record(event), or: .init(CGError.illegalArgument))
-            try WindowServerError.check(unsafe post(pointer))
-        }
+        try WindowServerError.check(psn.postEventRecord(of: event))
     }
 
     func postKeyFocus(_ windowID: CGWindowID, gained isGained: Bool) throws(WindowServerError) {
         let subtype = isGained ? NSEvent.EventSubtype.applicationActivated : .applicationDeactivated
-        try post(.appKitDefined, to: windowID) { record in record[0x8A] = UInt8(subtype.rawValue) }
+        try post(.appKitDefined, to: windowID) { record in unsafe record.data.compound.subType = subtype.rawValue }
     }
 
     static func windowActivation(windowID: CGWindowID, receiver: pid_t, active: Bool) throws(WindowServerError) -> CGEvent {
         let event = try WindowServerError.require(CGEvent(source: nil), or: .absent)
         let kind = active ? NSEvent.EventSubtype.applicationActivated : .applicationDeactivated
-        event.type = try WindowServerError.require(CGEventType.appKitDefined, or: .absent)
-        event.setIntegerValueField(try WindowServerError.require(CGEventField.compoundSubtype, or: .absent), value: Int64(kind.rawValue))
+        event.type = .appKitDefined
+        event.setIntegerValueField(.eventSubtype, value: Int64(kind.rawValue))
         event.setIntegerValueField(.eventSourceUnixProcessID, value: Int64(receiver))
-        event.setIntegerValueField(try WindowServerError.require(CGEventField.windowNumber, or: .absent), value: Int64(windowID))
+        event.setIntegerValueField(.windowNumber, value: Int64(windowID))
         return event
     }
 
-    private func click(_ windowID: CGWindowID) throws(WindowServerError) {
-        let write: (inout MutableRawSpan) -> Void = { record in
-            record.storeBytes(of: .init(repeating: 300_000), toByteOffset: 0x20, as: SIMD2<Double>.self)
-            record[0x3A] = 0x10
+    func click(_ windowID: CGWindowID) throws(WindowServerError) {
+        let bounds = try WindowServerError.catching { try Display.ids().reduce(CGRect.null) { $0.union($1.bounds) } }
+        try WindowServerError.require(bounds.isFiniteNonEmpty, .absent)
+        let write: (inout SLSEventRecord) -> Void = { record in
+            record.window_location = CGPoint(x: bounds.width.nextUp, y: bounds.height.nextUp)
+            record.flags = UInt32(CGEventFlags.maskCommand.rawValue)
         }
         try WindowServerError.withCleanup { () throws(WindowServerError) in
             try post(.leftMouseDown, to: windowID, write)
@@ -148,24 +140,9 @@ internal import MemberwiseInit
         }
     }
 
-    private func post(_ record: UnsafeRawPointer) -> CGError { unsafe call { psn in unsafe SLPSPostEventRecordTo?(psn, record) } }
-
-    private func post(_ kind: NSEvent.EventType, to windowID: CGWindowID, _ write: (inout MutableRawSpan) -> Void) throws(WindowServerError) {
-        var record = InlineArray<256, UInt8>(repeating: 0)
-        var bytes = MutableRawSpan(bytesOf: &record)
-        bytes[0x04] = 0xF8
-        bytes[0x08] = UInt8(kind.rawValue)
-        bytes.storeBytes(of: windowID, toByteOffset: 0x3C, as: CGWindowID.self)
-        write(&bytes)
-        try WindowServerError.check(withUnsafePointer(to: record) { pointer in unsafe post(pointer) })
+    private func post(_ kind: NSEvent.EventType, to windowID: CGWindowID, _ write: (inout SLSEventRecord) -> Void) throws(WindowServerError) {
+        var record = SLSEventRecord(type: UInt32(kind.rawValue), window: windowID)
+        write(&record)
+        try WindowServerError.check(psn.postEventRecord(record))
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension CGEventField {
-    static let windowNumber = Self(rawValue: 51)
-    fileprivate static let compoundSubtype = Self(rawValue: 83)
-}
-
-extension CGEventType { fileprivate static let appKitDefined = Self(rawValue: UInt32(NSEvent.EventType.appKitDefined.rawValue)) }

@@ -1,3 +1,4 @@
+internal import Fixtures
 internal import MaterialsLayout
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
@@ -51,6 +52,57 @@ internal import simd
         #expect(pose.lens == CameraLens(camera.lens))
         #expect(simd_distance(pose.eye, eye) <= 8 * Double(Float.ulpOfOne) * simd_length(eye))
         #expect(simd_distance(pose.up, up) <= 8 * Double(Float.ulpOfOne))
+    }
+
+    @Test func aHeldPresentationKeepsTheFirstIdentityThroughCancellationAndResize() async throws {
+        let viewport = MaterialViewport()
+        let studio = studio
+        let device = try GPU.current.device
+        let ring = try FrameRing(device: device)
+        let quality = MaterialViewport.Quality(moving: 16, resting: 16, samples: 2)
+        let sample = SIMD2(32, 32)
+        let pose = try #require(try await shown([.face], width: 64, height: 64).pose)
+        let camera = try #require(Camera(pose, aspect: 1))
+        @Sendable func draw(_ object: UInt32, _ framing: MaterialViewport.Framing, side: Int = 64) async throws -> MaterialViewport.Picture {
+            var plane = MaterialScene.Shape(.uniform(material_texel_unformed()), as: .plane)
+            plane.object = object
+            let shapes = [plane]
+            let frames = Recorded<MaterialViewport.Picture>()
+            try await viewport.draw(shapes, framing, by: studio, width: side, height: side, quality: quality, isIdentified: true) { frames.append($0) }
+            return try #require(frames.elements.last)
+        }
+        var first: MaterialViewport.Picture? = try await draw(7, .pose(pose))
+        #expect(first?.pose == pose)
+        let initial = try #require(try await first?.selection(at: sample))
+        #expect(initial.identity.object == 7)
+        let meters = try #require(initial.depthInMeters)
+        let buffer = try device.buffer(of: SIMD2<UInt32>.self, count: 1, options: .storageModeShared)
+        let ticket = try await ring.commandQueue.held {
+            let submission = try await ring.submit { [picture = first] graph throws(RenderingError) in
+                let picture = try RenderingError.require(picture, or: .unavailable(.plan))
+                graph.retain(picture)
+                let ids = try RenderingError.require(picture.identities, or: .unavailable(.plan))
+                let center = MTLRegionMake2D(sample.x, sample.y, 1, 1)
+                try graph.encode([.copy(from: ids, region: center, to: buffer, bytesPerRow: MemoryLayout<SIMD2<UInt32>>.stride)])
+            }
+            first = nil
+            let cancelled = Task {
+                Task.cancelCurrent()
+                return try await draw(8, .pose(pose))
+            }
+            await #expect(throws: RenderingError.cancelled) { try await cancelled.value }
+            let resized = try await draw(9, .camera(camera), side: 48)
+            #expect(resized.pose == nil)
+            let current = try await draw(10, .camera(camera))
+            let selection = try #require(try await current.selection(at: sample))
+            #expect(selection.identity.object == 10)
+            let depth = try #require(selection.depthInMeters)
+            #expect(abs(depth - meters) < 1e-4)
+            #expect(try await resized.selection(at: SIMD2(24, 24))?.identity.object == 9)
+            return submission
+        }
+        _ = try await ticket.completion()
+        #expect(try buffer.values(SIMD2<UInt32>.self, count: 1).first?.x == 7)
     }
 
     // --- [LIGHT]

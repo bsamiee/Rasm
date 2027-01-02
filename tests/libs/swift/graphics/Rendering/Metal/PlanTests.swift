@@ -16,6 +16,7 @@ private let shaders = """
     kernel void begun(constant uint& digit [[buffer(0)]], device uint& number [[buffer(1)]]) { number = digit; }
     kernel void incremented(device uint& digit [[buffer(0)]]) { digit += 1; }
     kernel void appended(constant uint& digit [[buffer(0)]], device uint& number [[buffer(1)]], constant uint& before [[buffer(2)]]) { number = before * 10 + digit; }
+    kernel void filled(metal::texture3d<float, metal::access::write> volume [[texture(0)]], uint3 at [[thread_position_in_grid]]) { volume.write(float4(1), at); }
     kernel void painted(metal::texture2d<float, metal::access::write> picture [[texture(0)]], uint2 at [[thread_position_in_grid]]) { picture.write(1, at); }
     """
 
@@ -36,7 +37,8 @@ extension scheduling_plan {
     private static let room = 1_024
 
     @unsafe fileprivate static func write(
-        _ function: StaticString, over side: UInt32 = 1, binding bound: [(scheduling_resource, scheduling_access)], counted: UInt32 = 0, at storage: UnsafeMutableRawPointer?
+        _ function: StaticString, over side: UInt32 = 1, binding bound: [(scheduling_resource, scheduling_access)], counted: UInt32 = 0, offset: UInt64 = 0, regions: [scheduling_region] = [],
+        at storage: UnsafeMutableRawPointer?
     ) -> Int {
         let arguments = unsafe bound.enumerated().map { index, binding in
             let (resource, access) = unsafe binding
@@ -55,9 +57,11 @@ extension scheduling_plan {
             let pass = unsafe scheduling_pass(
                 function: UnsafeRawPointer(function.utf8Start).assumingMemoryBound(to: CChar.self), linked: nil, linked_count: 0, chain: nil, constants: nil, constant_count: 0,
                 arguments: list(arguments), argument_count: arguments.count, draw: nil, grid: (side, side, 1), origin: (0, 0, 0), unit: .threads, group: (0, 0, 0), cut: [], counted: counted,
-                counted_offset: 0, weight: 0, block: 0)
+                counted_offset: offset, weight: 0, block: 0)
+            var resources = unsafe bound.map(\.0)
+            unsafe (resources[0].regions, resources[0].region_count) = (regions.isEmpty ? nil : list(regions), regions.count)
             var plan = unsafe Self()
-            unsafe (plan.resources, plan.resource_count, plan.passes, plan.pass_count) = (list(bound.map(\.0)), bound.count, list([pass]), 1)
+            unsafe (plan.resources, plan.resource_count, plan.passes, plan.pass_count) = (list(resources), bound.count, list([pass]), 1)
             unsafe storage.storeBytes(of: plan, as: Self.self)
             return unsafe free - storage
         } ?? room
@@ -133,12 +137,13 @@ extension scheduling_plan {
     }
 
     @Test func aPreparedResultIsReplacedOnceItsFrameFinishesAndTheOneBeforeItMayLookItUpAsItGoes() throws {
-        let (history, freed) = (FrameHistory(device: kernels.device), Recorded<Int?>())
-        let key = PreparedResources.Key(bundles: [], pipelines: ObjectIdentifier(kernels), shape: 0, outputs: [], inputs: [])
-        @Sendable func held() -> Int? { history.prepared.value(for: key)?.resources[0]?.buffer?.length }
-        func committed(_ buffer: any MTLBuffer) -> PlanChanges {
+        let (history, freed) = (FrameHistory(device: kernels.device), Recorded<[Int?]>())
+        let keys = [UInt64(0), 1].map { shape in PreparedResources.Key(bundles: [], pipelines: ObjectIdentifier(kernels), shape: shape, outputs: [], inputs: []) }
+        @Sendable func held() -> [Int?] { keys.map { key in history.prepared.value(for: key)?.resources[0]?.buffer?.length } }
+        func committed(_ first: any MTLBuffer, _ second: any MTLBuffer) -> PlanChanges {
             var changes = PlanChanges(revision: history.revision)
-            changes.prepared = [key: PreparedResources.Outputs([0: .buffer(buffer)], for: key, in: appending(1), library: .pipeline(kernels))]
+            changes.prepared = Dictionary(
+                uniqueKeysWithValues: zip(keys, [first, second]).map { key, buffer in (key, PreparedResources.Outputs([0: .buffer(buffer)], for: key, in: appending(1), library: .pipeline(kernels))) })
             changes.commit(in: history, isFinal: true)
             return changes
         }
@@ -151,16 +156,34 @@ extension scheduling_plan {
             }
             return try #require(buffer)
         }
-        try committed(watched()).finish(in: history)
-        let second = committed(try kernels.device.buffer([UInt64(0)]))
-        #expect(held() == 8)
+        let (short, long) = (try kernels.device.buffer([UInt32(0)]), try kernels.device.buffer([UInt64(0)]))
+        try committed(watched(), short).finish(in: history)
+        let second = committed(long, long)
+        #expect(held() == [8, 8])
         #expect(freed.elements == [])
         second.finish(in: history)
-        #expect(freed.elements == [8])
-        let third = committed(try kernels.device.buffer([UInt32(0)]))
-        #expect(held() == 4)
+        #expect(freed.elements == [[8, 8]])
+        let third = committed(short, long)
+        #expect(held() == [4, 8])
         third.fail(in: history)
-        #expect(held() == 8)
+        #expect(held() == [8, 8])
+
+        let late = committed(short, short)
+        history.removeAll()
+        history.prepared.removeAll()
+        let last = committed(long, short)
+        late.finish(in: history)
+        #expect(held() == [8, 4])
+        let other = FrameHistory(device: kernels.device)
+        #expect(keys.allSatisfy { key in other.prepared.value(for: key) == nil })
+        last.finish(in: history)
+        #expect(keys.map { key in other.prepared.value(for: key)?.resources[0]?.buffer?.length } == [8, 4])
+
+        let pair = PreparedResources.Outputs([0: .buffer(short), 1: .buffer(long)], for: keys[0], in: appending(1), library: .pipeline(kernels))
+        var cache = PreparedResources.cache(limit: pair.bytes - 1)
+        cache.insert(pair, forKey: keys[0])
+        #expect(cache.peek(keys[0]) == nil)
+        #expect(cache.totalCost == 0)
     }
 
     private var number: UInt32? { get throws(AllocationError) { try stream.submitted.states(of: Role.number).current?.buffer?.values(UInt32.self, count: 1).first } }
@@ -174,6 +197,47 @@ extension scheduling_plan {
         }
     }
 
+    // --- [VOLUMES]
+
+    @Test func aSparseVolumeMapsOnlyOnSubmissionAndKeepsItsOwnRegions() async throws {
+        let ring = try FrameRing.alone(on: kernels.device)
+        @Sendable func volume(_ extent: UInt32) -> Pass.Plan {
+            Pass.Plan(reading: [Role: Pass.Plan.Resource?](), stream: stream, library: .pipeline(kernels)) { _, storage, _, _ in
+                var resource = unsafe scheduling_resource(.volume, .next, .number, format: .rgba8_unorm, side: 64)
+                unsafe resource.extent.2 = 64
+                let box = scheduling_region(origin: (0, 0, 0), extent: (extent, extent, extent))
+                return unsafe scheduling_plan.write("filled", binding: [(resource, .written)], regions: [box], at: storage)
+            }
+        }
+        let abandoned = Recorded<any MTLTexture>()
+        await #expect(throws: RenderingError.cancelled) {
+            try await ring.submit { graph throws(RenderingError) in
+                try graph.encode(volume(1))
+                let texture = try RenderingError.require(stream.recorded(in: graph).states(of: Role.number).current?.texture, or: .unavailable(.plan))
+                abandoned.append(texture)
+                throw .cancelled
+            }
+        }
+        let unused = try #require(abandoned.elements.first)
+        #expect(VolumePages.of(unused)?.needsMapping == true)
+        func mapped(_ extent: UInt32) async throws -> any MTLTexture {
+            _ = try await volume(extent).run(label: "Volume", on: ring)
+            let texture = try #require(stream.submitted.states(of: Role.number).current?.texture)
+            #expect(VolumePages.of(texture)?.needsMapping == false)
+            return texture
+        }
+        let first = try await mapped(1)
+        let second = try await mapped(1)
+        let changed = try await mapped(64)
+        #expect(first !== second)
+        #expect(first !== changed)
+        let small = try #require(VolumePages.of(first))
+        let large = try #require(VolumePages.of(changed))
+        #expect(large.heap.size > small.heap.size)
+        let invalid = try await #require(throws: RenderingError.self) { try await mapped(65) }
+        #expect(invalid.refusal?.place == "resources[0].regions[0]")
+    }
+
     // --- [DESTINATIONS]
 
     @Test func indirectArgumentsAndCopiesMustFitTheDeclaredBufferRegion() async throws {
@@ -182,7 +246,7 @@ extension scheduling_plan {
         let output = try kernels.device.buffer(of: SIMD4<UInt32>.self, count: 1)
         let indirect = Pass.Plan(reading: [Role.digit: .buffer(large, length: 4)], writing: [Role.number: .buffer(output, length: 4)], library: .pipeline(kernels)) { _, storage, _, _ in
             unsafe scheduling_plan.write(
-                "begun", binding: [(scheduling_resource(.buffer, .caller, .digit), .read), (scheduling_resource(.buffer, .caller, .number), .written)], counted: 1, at: storage)
+                "begun", binding: [(scheduling_resource(.buffer, .caller, .digit), .read), (scheduling_resource(.buffer, .caller, .number), .written)], counted: 1, offset: 4, at: storage)
         }
         let update = Pass.Plan(reading: [Role.digit: .buffer(large, length: 3)], writing: [Role.digit: .buffer(output, length: 4)], library: .pipeline(kernels)) { _, storage, _, _ in
             unsafe scheduling_plan.write("incremented", binding: [(scheduling_resource(.buffer, .caller, .digit), .updated)], at: storage)

@@ -3,6 +3,7 @@ internal import CoreGraphics
 internal import CustomDump
 internal import Desktop
 internal import Foundation
+internal import Interface
 internal import PropertyBased
 internal import Tagged
 internal import Testing
@@ -12,13 +13,8 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct ZoneEditorTests {
-    enum Digit {
-        case untouched
-        case chosen(Int?)
-    }
-
     private static let size = CGSize(width: 1_000, height: 500)
-    private static let halves = ZoneEditorModel(layout: ZoneLayout(name: "Halves", kind: .columns(count: 2), spacing: 0), referenceSize: size)
+    private static let halves = ZoneEditorModel(layout: ZoneLayout(name: "Halves", kind: .columns(count: 2)), referenceSize: size)
 
     private static func zones(_ model: ZoneEditorModel) -> [CGRect] { model.layout.resolved(in: CGRect(origin: .zero, size: size)).rects }
 
@@ -89,6 +85,23 @@ struct ZoneEditorTests {
 
     // --- [DRAFTS]
 
+    @Test func aPreviousEditorCannotTakeTheCurrentEditorsDigit() throws(any Error) {
+        let layout = ZoneLayout(name: "Split", kind: .columns(count: 2), quickHotkey: 3)
+        var state = DesktopState([])
+        state.run(.zones(.assign(layout: layout, surface: primarySurface)))
+        state.run(.zones(.edit(surface: primarySurface)))
+        let previous = try #require(state.interactionMode[case: \.zoneEditing])
+        var draft = ZoneEditorModel(layout: layout, referenceSize: Self.size)
+        draft.quickHotkey = 4
+        _ = state.reduce(.zonesEdited(previous, draft: draft))
+        state.run(.zones(.edit(surface: primarySurface)))
+        let current = try #require(state.interactionMode[case: \.zoneEditing])
+        draft.quickHotkey = 5
+        _ = state.reduce(.zonesEdited(previous, draft: draft))
+        expectNoDifference(state.interactionMode[case: \.zoneEditing]?.id, current.id)
+        expectNoDifference(state.zones.quickHotkeys, [4: layout.id])
+    }
+
     @Test func aSecondCaptureNeverShowsTheDraftOfTheFirst() {
         let captures = ["Morning", "Evening"].map { name in DesktopCaptureEditorModel<WindowSnapshot.ID>(name: name, displays: [], windows: []) }
         var draft = Draft<DesktopCaptureEditorModel<WindowSnapshot.ID>>()
@@ -96,8 +109,9 @@ struct ZoneEditorTests {
         expectNoDifference(captures.map { capture in draft[of: capture].name }, ["Renamed", "Evening"])
     }
 
-    @Test(arguments: [(.untouched, true, [nil, 3]), (.chosen(3), true, [3, nil]), (.untouched, false, [3, nil]), (.chosen(nil), false, [nil, nil])] as [(Digit, Bool, [Int?])])
-    func applyingAnEditorMovesADigitOnlyWhenOneWasChosen(digit: Digit, isClaimed: Bool, digits: [Int?]) throws {
+    @Test(arguments: [([], true, [nil, 3]), ([3], true, [3, nil]), ([], false, [3, nil]), ([nil], false, [nil, nil])] as [([Int?], Bool, [Int?])]) func applyingAnEditorMovesADigitOnlyWhenOneWasChosen(
+        choices: [Int?], isClaimed: Bool, digits: [Int?]
+    ) throws {
         let edited = ZoneLayout(name: "Edited", kind: .columns(count: 2), quickHotkey: 3)
         let other = ZoneLayout(name: "Other", kind: .rows(count: 2), quickHotkey: isClaimed ? 3 : nil)
         var state = DesktopState([])
@@ -107,10 +121,7 @@ struct ZoneEditorTests {
         state.zones = state.zones.registering(other)
         var draft = ZoneEditorModel(layout: edited, referenceSize: Self.size)
         draft.name = "Renamed"
-        switch digit {
-        case .chosen(let digit): draft.quickHotkey = digit
-        case .untouched: ()
-        }
+        choices.forEach { digit in draft.quickHotkey = digit }
         _ = state.reduce(.zonesEdited(opening, draft: draft))
         expectNoDifference(state.zones.layouts[edited.id]?.name, "Renamed")
         expectNoDifference([edited, other].map { layout in state.zones.layouts[layout.id]?.quickHotkey }, digits)

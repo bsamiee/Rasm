@@ -1,14 +1,20 @@
 internal import Algorithms
-internal import AppKit
+internal import CasePathsCore
 public import Color
 public import Containers
-public import CoreHID
+public import CoreGraphics
 public import Desktop
+public import Effects
 public import Encoding
+internal import Files
 internal import Foundation
+public import HIDDevices
+public import Interface
 public import JSONRPC
 public import Keyboard
 internal import MemberwiseInit
+public import OrderedCollections
+internal import System
 public import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -18,8 +24,8 @@ public struct WindowSettings: Codable, Editable, Equatable, Sendable {
         public var eventTap: EventTapPolicy = .default
         public var deviceRefresh: DeviceRefreshPolicy = .init()
         public var multitouch: MultitouchPolicy = .default
-        public var windows: WindowFilterPolicy = .init(excludedTags: [], minimumAlpha: .zero)
-        public var hyperKey: HyperKeyPolicy?
+        public var windows: WindowFilterPolicy = .init(minSize: CGSize(width: 48, height: 48), excludedTags: [])
+        public var userKeyMapping: UserKeyMappings.Policy?
         public var eventBufferCapacity = 256
         @Init @Seconds public var reservedShortcutCacheTTL: Duration = .seconds(30)
         @Init @Seconds public var windowNotificationRetryInterval: Duration = .milliseconds(100)
@@ -36,7 +42,7 @@ public struct WindowSettings: Codable, Editable, Equatable, Sendable {
     }
 
     @MemberwiseInit(.public, optionalsDefaultNil: true) public struct Overlays: Codable, Equatable, Sendable {
-        public var radial: RadialMenuConfiguration = .init()
+        public var radial: RadialMenuConfiguration<Int, OverlayLighting> = .init()
         public var zones: ZonePreviewConfiguration = .init()
         public var focusBorder: FocusBorderConfiguration = .init()
         public var navigation: WorkspaceNavigationConfiguration = .init()
@@ -48,16 +54,18 @@ public struct WindowSettings: Codable, Editable, Equatable, Sendable {
         public var lockScreenLevel: Int32?
         public var accent: WindowAccent = .system
         public var avoidsOccupiedMenuBar = true
-        public var notchToasts = false
+        public var showsNoticesInNotch = false
+        public var noticeAlignment: CGPoint?
 
         fileprivate mutating func clamp() {
-            (radial, navigation) = (radial.clamped, navigation.clamped)
+            radial.style = radial.style?.clamped
+            navigation = navigation.clamped
             focusBorder.clamp()
             zones.clamp()
             switcher.clamp()
             proxy.clamp()
             proxyPixelBudget = proxyPixelBudget.map { max(0, $0) }
-            glassVariant = glassVariant.flatMap { variant in NSGlassEffectView.variantRange.contains(variant) ? variant : nil }
+            noticeAlignment = noticeAlignment.flatMap { point in point.isFinite ? point.clamped(to: CGRect(x: 0, y: 0, width: 1, height: 1)) : nil }
         }
     }
 
@@ -92,11 +100,6 @@ public struct WindowSettings: Codable, Editable, Equatable, Sendable {
         self.socket.clamp()
     }
 
-    public init(policy: DesktopPolicy = .standard, shortcuts: [KeyChord: WindowCommand]) {
-        self.init(policy: policy)
-        self.shortcuts = shortcuts
-    }
-
     public init(from decoder: any Decoder) throws(any Error) {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         try self.init(
@@ -104,14 +107,11 @@ public struct WindowSettings: Codable, Editable, Equatable, Sendable {
             input: fields.decode(forKey: .input), overlays: fields.decode(forKey: .overlays), motion: fields.decode(forKey: .motion), socket: fields.decode(forKey: .socket))
     }
 
-    public var shortcuts: [KeyChord: WindowCommand] {
-        get { Dictionary(uniqueKeysWithValues: bindings.bindings.lazy.map { link in (link.trigger, link.command) }) }
+    public var shortcuts: OrderedDictionary<KeyChord, WindowCommand> {
+        get { OrderedDictionary(uniqueKeysWithValues: bindings.bindings.lazy.map { link in (link.trigger, link.command) }) }
         set {
             let existing = bindings.bindings.keyed(by: \.trigger)
-            bindings = BindingStore(
-                bindings: newValue.sorted { lhs, rhs in lhs.key.description < rhs.key.description }.map { key, command in
-                    existing[key]?.assigning(command, to: key) ?? BindingLink(trigger: key, command: command)
-                })
+            bindings = BindingStore(bindings: newValue.map { key, command in existing[key]?.assigning(command, to: key) ?? BindingLink(trigger: key, command: command) })
         }
     }
 
@@ -128,35 +128,72 @@ public struct WindowSettings: Codable, Editable, Equatable, Sendable {
             case .stripViewport(let fallback): .stripViewport(fallback: fallback?.excludingDisplays(ids))
             }
         }
+        retained.displayLayoutModes = policy.displayLayoutModes.filter { display, _ in !ids.contains(display) }
         policy = retained
         return self
     }
 }
 
-@MemberwiseInit(.public) public struct HyperKeyPolicy: Codable, Equatable, Sendable {
-    private enum CodingKeys: CodingKey {
-        case source
-        case destination
+struct WindowSettingsFile: Sendable {
+    let path: FilePath
+    let defaults: WindowSettings
+
+    private var file: CodableFile<JSONValue> {
+        CodableFile(path.url, format: .json(encoder: JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]), decoder: JSONDecoder(allowsJSON5: true), endsWithNewline: true))
     }
 
-    public static let `default` = Self()
-
-    public var source: HIDUsage = .keyboardOrKeypad(.keyboardCapsLock)
-    public var destination: HIDUsage = .keyboardOrKeypad(.keyboardF18)
-
-    public init(from decoder: any Decoder) throws(any Error) {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
-        let usage = { (key: CodingKeys) throws(any Error) in
-            let value = try fields.decode(UInt64.self, forKey: key)
-            return try DecodingError.require(HIDUsage(mapping: value), or: .dataCorruptedError(forKey: key, in: fields, debugDescription: "Expected a HID usage page and usage"))
+    func load() throws(WindowControlError) -> (settings: WindowSettings, refused: JSONValue?)? {
+        try WindowControlError.persisting(path) { () throws(FileError) in
+            try file.read().map { stored throws(FileError) in
+                try FileError.catching {
+                    let (document, refused) = Self.accept(stored, over: try defaults.document)
+                    let settings: WindowSettings = try document.decoded()
+                    let unread = Self.unread(stored, in: try settings.document)
+                    return (settings, unread.map { unread in refused.map(unread.applying) ?? unread } ?? refused)
+                }
+            }
         }
-        (source, destination) = try (usage(.source), usage(.destination))
     }
 
-    public func encode(to encoder: any Encoder) throws(any Error) {
-        var fields = encoder.container(keyedBy: CodingKeys.self)
-        try fields.encode(source.mapping, forKey: .source)
-        try fields.encode(destination.mapping, forKey: .destination)
+    @discardableResult func save(_ settings: WindowSettings, over previous: WindowSettings, excludingDisplays ids: Set<UUID> = []) throws(WindowControlError) -> WindowControlError? {
+        try settings == previous
+            ? nil
+            : WindowControlError.persisting(path) { () throws(FileError) in
+                try file.update { stored in
+                    let base = try defaults.excludingDisplays(ids).document
+                    let edits = try previous.excludingDisplays(ids).document.patch(to: settings.excludingDisplays(ids).document)
+                    let held = stored ?? .object([:])
+                    try DecodingError.require(
+                        edits == nil || held.object != nil, .typeMismatch([String: JSONValue].self, .init(codingPath: [], debugDescription: "The stored settings are not an object")))
+                    return (try edits.map { edits in try base.patch(to: base.applying(held).applying(edits)) ?? .object([:]) } ?? held, ())
+                }.warning
+            }.map { cause in WindowControlError.statePersistenceFailed(path: cause.committedReplacement ?? path, cause: cause) }
+    }
+
+    private static func accept(_ patch: JSONValue, at path: [String] = [], over held: JSONValue) -> (document: JSONValue, refused: JSONValue?) {
+        func stating(_ value: JSONValue) -> JSONValue { path.reversed().reduce(value) { inner, key in .object([key: inner]) } }
+        let fields = patch.object ?? [:]
+        let removed = path.reduce(Optional(held)) { value, key in value?[key] }?.object?.filter { key, _ in fields[key] == nil }.mapValues { _ in JSONValue.null }
+        let replacement = patch.object.map { fields in JSONValue.object(fields.merging(removed ?? [:]) { stated, _ in stated }) }
+        func divided() -> (document: JSONValue, refused: JSONValue?) {
+            let parts = path.count < 2 ? fields.sorted { lhs, rhs in lhs.key < rhs.key } : []
+            return parts.reduce((document: held, refused: parts.isEmpty ? stating(patch) : nil)) { state, field in
+                let (document, refused) = accept(field.value, at: path + [field.key], over: state.document)
+                return (document, refused.map { refused in state.refused.map { earlier in earlier.applying(refused) } ?? refused } ?? state.refused)
+            }
+        }
+        let readable = [patch, replacement].lazy.compactMap(\.self).map { value in held.applying(stating(value)) }.first { document in (try? document.decoded(as: WindowSettings.self)) != nil }
+        return readable.map { document in (document, nil) } ?? divided()
+    }
+
+    private static func unread(_ patch: JSONValue, in document: JSONValue?) -> JSONValue? {
+        switch (patch, document) {
+        case (.object(let fields), .object(let held)?):
+            let missing = fields.compactMapKeyedValues { key, field in unread(field, in: held[key]) }
+            return missing.isEmpty ? nil : .object(missing)
+        case (.null, .some), (_, .some): return nil
+        case (let value, nil): return value == .null ? nil : value
+        }
     }
 }
 
@@ -173,9 +210,16 @@ public enum WindowMotion: Codable, Equatable, Sendable {
         case combined
     }
 
-    @MemberwiseInit(.public) public struct Timing: Codable, Equatable, Sendable {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Timing: Equatable, Sendable {
         @Init @Seconds public var duration: Duration = .milliseconds(180)
         @Init @Seconds public var interval: Duration? = nil
+        public var shape: MotionCurve.Shape = .easeOut
+
+        @MainActor var frames: FrameMotion {
+            let curve = MotionCurve(shape: shape, duration: duration)
+            return .system(curve.frames(every: interval))
+        }
+        fileprivate var clamped: Self { Self(duration: max(.zero, duration), interval: interval.map { interval in max(.zero, interval) }, shape: shape) }
     }
 
     case instant
@@ -183,16 +227,17 @@ public enum WindowMotion: Codable, Equatable, Sendable {
     case proxy(timing: Timing = Timing(), mode: WindowProxyMode = .card, rendering: ProxyRendering = .combined)
 
     fileprivate var clamped: Self {
-        func bounded(_ timing: Timing) -> Timing { Timing(duration: max(.zero, timing.duration), interval: timing.interval.map { max(.zero, $0) }) }
-        return switch self {
+        switch self {
         case .instant: self
-        case .frame(let timing): .frame(timing: bounded(timing))
-        case .proxy(let timing, let mode, let rendering): .proxy(timing: bounded(timing), mode: mode, rendering: rendering)
+        case .frame(let timing): .frame(timing: timing.clamped)
+        case .proxy(let timing, let mode, let rendering): .proxy(timing: timing.clamped, mode: mode, rendering: rendering)
         }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension WindowSettings { fileprivate var document: JSONValue { get throws(CodingError) { try JSONValue.object([:]).applying(JSONValue(encoding: self)) } } }
 
 extension BinaryFloatingPoint {
     func clamped(to limits: ClosedRange<Self> = 0...Self.greatestFiniteMagnitude, fallback: @autoclosure () -> Self) -> Self {
@@ -203,6 +248,7 @@ extension BinaryFloatingPoint {
 extension WindowCommand {
     fileprivate func excludingDisplays(_ ids: Set<UUID>) -> Self? {
         switch self {
+        case .place(.grid(let cell, let displays, let margins, let gaps)): .place(.grid(cell, displays: displays.filter { display, _ in !ids.contains(display) }, margins: margins, gaps: gaps))
         case .zones(.edit(let surface?)) where ids.contains(surface.displayUUID): .zones(.edit())
         case .zones(.assign(_, let surface)) where ids.contains(surface.displayUUID), .zones(.cycleTab(let surface, _, _)) where ids.contains(surface.displayUUID): nil
         case .workspace(.switchTo(let slot, let surface?)) where ids.contains(surface.displayUUID): .workspace(.switchTo(slot: slot))
@@ -213,8 +259,9 @@ extension WindowCommand {
             case [] where !steps.isEmpty: nil
             case let retained: .cycle(id: id, steps: retained, reverseOnShift: reverse)
             }
+        case .workspace(.capture(_, _, .display(let uuid))) where ids.contains(uuid), .workspace(.editCapture(_, _, .display(let uuid))) where ids.contains(uuid): nil
         case .paired(let primary, let opposite): primary.excludingDisplays(ids).flatMap { first in opposite.excludingDisplays(ids).map { second in .paired(primary: first, opposite: second) } }
-        default: self
+        case .focus, .place, .tile, .strip, .arrange, .switcher, .zones, .workspace, .display, .space, .moveToSpace, .system, .hideAtEdge, .restoreFromEdge: self
         }
     }
 }

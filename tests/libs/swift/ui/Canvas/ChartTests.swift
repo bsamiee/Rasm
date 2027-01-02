@@ -2,11 +2,11 @@ internal import Accessibility
 internal import AppKit
 internal import Charts
 internal import CoreGraphics
+internal import CoreTransferable
 internal import CustomDump
 internal import Fixtures
 internal import Foundation
 internal import ImageIO
-internal import Interface
 internal import OrderedCollections
 internal import SwiftUI
 internal import TestSupport
@@ -14,6 +14,7 @@ internal import Testing
 internal import UniformTypeIdentifiers
 
 @testable internal import Canvas
+@testable internal import Interface
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -37,6 +38,39 @@ private struct LeftwardChart: View {
             let (handle, proxy, frames) = try #require(measured)
             try body(handle, proxy, #require(frames))
         }
+    }
+}
+
+@Suite("Chart scales and sampled data") struct ChartSamplingTests {
+    @Test func decadesFollowBothEndsOfTheScale() {
+        #expect(ChartScale<Double>.logarithmic(in: 0.4...127).ticks == [1, 10, 100])
+        #expect(ChartScale<Double>.logarithmic(in: 1...16, base: 2).ticks == [1, 2, 4, 8, 16])
+        #expect(ChartScale<Double>.logarithmic(in: 1.2...8).ticks == nil)
+        #expect(ChartScale<Double>.logarithmic(in: -1...1).ticks == nil)
+    }
+
+    @Test(arguments: [Axis.horizontal, .vertical]) func barOrientationUsesTheOtherAxisForPositions(_ axis: Axis) {
+        let style = SeriesPlotStyle.bars(axis: axis)
+        #expect(style.layout.position != axis)
+        #expect(style.layout.position.dimensions.cross == axis)
+        #expect(style.layout.line == nil)
+        #expect(!style.layout.usesNativeStack)
+    }
+
+    @Test func denselySampledTicksKeepSeparateDecades() {
+        let ticks = ChartScale<Double>.wholeTicks(in: 0.5...16, unit: 0.5, intervals: 1, dense: 3)
+        #expect(ticks.map(\.count) == [1, 2, 3, 4, 8, 16, 32])
+        #expect(ticks.map(\.value) == [0.5, 1, 1.5, 2, 4, 8, 16])
+        #expect(ChartScale<Double>.wholeTicks(in: 1...10, unit: 0, intervals: 2).isEmpty)
+    }
+
+    @Test @MainActor func changedResolutionRebinsIdenticalInput() {
+        let samples = HistogramCache<[Double], Int>()
+        let points = [0.5, 1]
+        #expect(samples.bins(for: points, step: 0.5) { [2] } == [2])
+        #expect(samples.bins(for: points, step: 0.5) { [] } == [2])
+        #expect(samples.bins(for: points, step: 1) { [1] } == [1])
+        #expect(samples.bins(for: [], step: 1) { [] } == [])
     }
 }
 
@@ -144,6 +178,27 @@ struct ChartTests {
         expectNoDifference(pasteboard.data(forType: .init(UTType.commaSeparatedText.identifier)), Data(export.text.utf8))
         #expect(pasteboard.data(forType: .pdf)?.isEmpty == false)
         #expect(pasteboard.data(forType: .png)?.isEmpty == false)
+    }
+
+    @MainActor @Test func transferAndPrintKeepTheChosenTableAndPageAfterReplacement() async throws {
+        var current = Self.export(.init(width: 160, height: 72, scale: 2))
+        let held = current
+        current = Self.export(.init(width: 320, height: 90, scale: 1), includingGaps: false)
+        let plain = try await held.exported(as: .utf8PlainText)
+        let rows = try await held.exported(as: .commaSeparatedText)
+        expectNoDifference(plain, rows)
+        expectNoDifference(plain, try held.data(as: .utf8PlainText))
+        let replacement = try current.data(as: .commaSeparatedText)
+        #expect(rows != replacement)
+        expectNoDifference(rows, Data(held.text.utf8))
+        let pixels = try await held.exported(as: .png)
+        let source = try #require(CGImageSourceCreateWithData(pixels as CFData, nil))
+        let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        expectNoDifference([image.width, image.height], [320, 144])
+        let page = try await held.exported(as: .pdf)
+        let provider = try #require(CGDataProvider(data: page as CFData))
+        let paper = try #require(CGPDFDocument(provider)?.page(at: 1))
+        expectNoDifference(paper.getBoxRect(.mediaBox).size, CGSize(width: 160, height: 72))
     }
 
     @Test func aDatedTableKeepsWhatItsTimestampRoundsAway() throws {
@@ -276,6 +331,126 @@ struct ChartTests {
         }
     }
 
+    // --- [INSPECTION]
+
+    @Test func sortedSamplesKeepTheEarlierTieAndRejectMissingPositions() {
+        let samples = [SIMD2(1.0, 11), SIMD2(3, 33), SIMD2(3, 44), SIMD2(7, 77)]
+        let readings = SampledChartReadings(samples, position: \.x, series: [(\.y, AnyShapeStyle(.primary))]) { sample, _ in ChartReading(heading: String(sample.y), entries: []) }
+        #expect(readings.nearest(to: 0) == 0)
+        #expect(readings.nearest(to: 2) == 0)
+        #expect(readings.nearest(to: 2, preferUpperOnTie: true) == 1)
+        #expect(readings.nearest(to: 3) == 1)
+        #expect(readings.nearest(to: 8) == 3)
+        #expect(readings.nearest(to: .nan) == nil)
+        #expect(readings.reading(of: 2, in: .testPOSIX)?.heading == "44.0")
+        #expect(readings.reading(of: 4, in: .testPOSIX) == nil)
+        let empty = SampledChartReadings([Double](), position: \.self) { _, _ in ChartReading(heading: "", entries: []) }
+        #expect(empty.nearest(to: 1) == nil)
+    }
+
+    @MainActor @Test func readingsCompareScreenDistancesOnAReversedLogarithmicAxis() throws {
+        try LeftwardChart.withPlot(logarithmic: true) { _, proxy, _ in
+            let readings = SampledChartReadings([SIMD2(1.0, 40), SIMD2(100, 60)], position: \.x, series: [(\.y, AnyShapeStyle(.primary))]) { _, _ in ChartReading(heading: "", entries: []) }
+            let cursor = try #require(proxy.position(for: (20.0, 50.0)))
+            #expect(readings.nearest(to: 20) == 0)
+            #expect(readings.position(at: cursor, in: proxy) == 1)
+            #expect(readings.coordinate(of: 1, in: proxy) == proxy.position(forX: 100.0))
+            #expect(readings.marks(of: 1, in: proxy).first?.coordinate == proxy.position(forY: 60.0))
+            #expect(readings.marks(of: -1, in: proxy).isEmpty)
+            let rows = SampledChartReadings([SIMD3(40.0, 1, 100), SIMD3(60, 2, 10)], position: \.x, along: .vertical, series: [(\.y, AnyShapeStyle(.primary)), (\.z, AnyShapeStyle(.secondary))]) {
+                _, _ in ChartReading(heading: "", entries: [])
+            }
+            #expect(rows.axes == .vertical)
+            #expect(rows.coordinate(of: 1, in: proxy) == proxy.position(forY: 60.0))
+            #expect(rows.marks(of: 0, in: proxy).map(\.coordinate) == [1.0, 100].compactMap { proxy.position(forX: $0) })
+        }
+    }
+
+    @MainActor @Test func logScatterSeparatesTheStripAndKeepsCoincidentIdentities() throws {
+        let samples = [SIMD2(10.0, 10), SIMD2(0, 50), SIMD2(10, 90), SIMD2(10, 90), SIMD2(100, 12), SIMD2(20, .nan)]
+        let data = samples.enumerated().map { index, value in
+            ChartPoint(id: index, at: value, style: .init(symbol: .diamond), size: CGFloat(index + 1), annotation: Text(verbatim: String(index))) { locale in
+                ChartReading(heading: index.formatted(.number.locale(locale)), entries: [])
+            }
+        }
+        let scale = ChartScale<Double>(.logarithmic)
+        let scatter = ScatterReadings(data, x: scale, y: scale)
+        expectNoDifference(scatter.strip.map(\.id), [1, 5])
+        expectNoDifference(Array(scatter.positions), [0, 2, 3, 4])
+        expectNoDifference(scatter.coincident(with: 2).map(\.id), [2, 3])
+        #expect(scatter.points[2]?.size == 3)
+        expectNoDifference(scatter.neighbor(of: 0, toward: .up), 2)
+        expectNoDifference(scatter.neighbor(of: 2, toward: .right), 3)
+        expectNoDifference(scatter.neighbor(of: 3, toward: .down), 0)
+        #expect(scatter.reading(of: 3, in: .testPOSIX)?.heading == "3")
+        try LeftwardChart.withPlot(logarithmic: true) { _, proxy, _ in
+            let cursor = try #require(proxy.position(for: (10.0, 80.0)))
+            #expect(scatter.position(at: cursor, in: proxy) == 2)
+        }
+    }
+
+    @MainActor @Test func scatterNavigationUsesAxisFractionsAndLeavesOffScalePointsReachable() {
+        let values = [SIMD2(0.0, 0), SIMD2(1, 0.8), SIMD2(100, 0.1), SIMD2(1001, 1)]
+        let data = values.enumerated().map { index, value in
+            ChartPoint(id: index, at: value, suggestion: (SIMD2(value.x, 2), Text("Use"), { _ in })) { _ in ChartReading(heading: String(index), entries: []) }
+        }
+        let scatter = ScatterReadings(data, x: .init(), y: .init(), horizontal: 0...1000, vertical: 0...1)
+        expectNoDifference(scatter.strip.map(\.id), [3])
+        expectNoDifference(scatter.neighbor(of: 0, toward: .up), 2)
+        #expect(scatter.points[1]?.suggestion == nil)
+        #expect(scatter.neighbor(of: 3, toward: .down) == nil)
+    }
+
+    @MainActor @Test func scatterKeepsOneIdentityAcrossTheStripAndThePlotAndScalesToProposals() throws {
+        var accepted: [Int] = []
+        func point(_ id: Int, x: Double, suggested: Double) -> ChartPoint<Int> {
+            ChartPoint(id: id, at: SIMD2(x, 4), size: .infinity, suggestion: (SIMD2(x, suggested), Text("Use"), { accepted.append($0) })) { _ in ChartReading(heading: String(id), entries: []) }
+        }
+        let rows = [point(1, x: 0, suggested: 4), point(1, x: 3, suggested: 6), point(2, x: 5, suggested: 0), point(3, x: 8, suggested: 12)]
+        let log = ChartScale<Double>(.logarithmic)
+        let scatter = ScatterReadings(rows, x: log, y: log)
+        #expect(scatter.strip.map(\.id) == [1])
+        #expect(Array(scatter.positions) == [2, 3])
+        #expect(scatter.points[2]?.size == nil)
+        #expect(scatter.points[2]?.suggestion == nil)
+        #expect(scatter.vertical == 4...12)
+        let selected = try #require(scatter.points[3])
+        selected.accept(ifSelected: 2)
+        #expect(accepted.isEmpty)
+        selected.accept(ifSelected: 3)
+        #expect(accepted == [3])
+    }
+
+    @Test func aReversedHistogramClipsBeforeProjectionAndReservesAGap() {
+        let area = CGRect(x: 0, y: 0, width: 100, height: 30)
+        let bar = HistogramData.bar(1..<8, height: 0.5, in: area, domain: 3...10, spacing: 1) { 100 - 10 * $0 }
+        #expect(bar == CGRect(x: 20, y: 15, width: 49, height: 15))
+        let horizontal = HistogramData.bar(3..<8, height: 0.5, in: area, domain: 3...10, spacing: 1, from: .leading, direction: .rightToLeft) { $0 }
+        #expect(horizontal == CGRect(x: 50, y: 3, width: 50, height: 4))
+        #expect(HistogramData.bar(1..<3, height: 1, in: area, domain: 3...10, spacing: 0) { $0 } == nil)
+    }
+
+    @MainActor @Test func histogramGuidesFollowTheBinEdgeAndSkipGaps() throws {
+        let data = try #require(HistogramData(bins: [.init(range: 1..<3, count: 2), .init(range: 5..<8, count: 1)]))
+        #expect(data.place(of: .after(2)) == 3)
+        #expect(data.place(of: .after(3)) == nil)
+        #expect(data.place(of: .at(4)) == 4)
+        #expect(data.place(of: .value(1)) == 1)
+        #expect(data.place(of: .at(.nan)) == nil)
+        let guides = [ChartGuide<Double>(.after(2), label: "End"), ChartGuide(.value(1))]
+        let layers = ChartLayers(
+            underlay: { RuleMark(x: .value("Low", 4.0)).foregroundStyle(Color(red: 1, green: 0, blue: 0)).lineStyle(StrokeStyle(lineWidth: 3)) },
+            overlay: { RuleMark(x: .value("High", 6.0)).foregroundStyle(Color(red: 0, green: 1, blue: 0)).lineStyle(StrokeStyle(lineWidth: 3)) })
+        let plots = VStack {
+            Histogram(data, guides: guides, layers: layers)
+            Chart { HistogramMarks(data, guides: guides, height: { Double($0.count) / 3 }) }
+            SeriesChart(Self.wall, positions: .init("Offset"), values: .init("Heat"), layers: layers)
+        }
+        let image = try Offscreen().raster(of: plots, size: CGSize(width: 480, height: 540))
+        #expect(image.values.contains(SIMD4(255, 0, 0, 255)))
+        #expect(image.values.contains(SIMD4(0, 255, 0, 255)))
+    }
+
     // --- [DOMAINS]
 
     @Test(arguments: [([2, 3], nil, 1...4), ([120], 0...100, 0...121)] as [([Double], ClosedRange<Double>?, ClosedRange<Double>)]) @MainActor func anEditedAxisLeavesRoomForItsKnotsToMove(
@@ -349,6 +524,85 @@ struct ChartTests {
             #expect(!undo.canUndo)
             #expect(undo.canRedo == !cancel)
         }
+    }
+
+    @MainActor @Test(arguments: [false, true]) func aHorizontalPressKeepsItsRequestedHeightAcrossConstrainedReadbacks(cancel: Bool) throws {
+        try LeftwardChart.withPlot { handle, proxy, frames in
+            let origin = SIMD2(20.0, 80.0)
+            var point = origin
+            var requests: [SIMD2<Double>] = []
+            let root = EditSession(Binding(get: { point }, set: { point = $0 }))
+            let constrained = root.map(\.self) { next, _ in
+                requests.append(next)
+                return SIMD2(next.x, next.y - 1)
+            }
+            let handle = ChartHandle(id: 0, point: constrained, x: handle.tracks[0], y: handle.tracks[1], adjustment: root)
+            let mapping = ChartDomains.Mapping(proxy, in: frames)
+            let domains = ChartDomains()
+            let grip = ChartGrip(handle, active: nil, proxy: proxy, mapping: mapping, direction: .leftToRight, size: 10, reach: 16, radius: nil)
+            let start = try #require(grip.control?.center)
+            let contact = Contact(start: start, location: start, localLocation: start, velocity: .zero, timestamp: 0, duration: 0, modifiers: [])
+            let config = Drag.Configuration(minimumDistance: 0)
+            let held = ChartPress(contact, grip: grip, center: start, suggestion: nil, domains: domains, mapping: mapping, drag: config, metrics: .init())
+            try #require(domains.begin(mapping, for: held.source))
+            var drag = Drag(configuration: config)
+            _ = drag.receive(.began(location: start, timestamp: 0))
+            let first = try #require(handle.location(of: SIMD2(30, 80), on: proxy, in: frames, inset: 0, direction: .leftToRight))
+            let second = try #require(handle.location(of: SIMD2(40, 80), on: proxy, in: frames, inset: 0, direction: .leftToRight))
+            let packets: [Drag.Event] = [.changed(location: first, timestamp: 1), .changed(location: second, timestamp: 2), .ended(location: second, timestamp: 3)]
+            try packets.forEach { packet in
+                let sample = try #require(drag.receive(packet)?.sample)
+                #expect(held.advance(sample, for: grip, on: proxy, by: .init(), while: { true }))
+                #expect(grip.adjustment.claim() == nil)
+                #expect(held.matches(grip, in: proxy, mapping: mapping))
+            }
+            expectNoDifference(requests, [SIMD2(30, 80), SIMD2(40, 80)])
+            #expect(held.hasMoved)
+            held.end(reverting: cancel)
+            expectNoDifference(point, cancel ? origin : SIMD2(40, 79))
+            #expect(!domains.isEditing)
+            grip.adjustment.part(\.x).set(50)
+            #expect(point.x == 50)
+            #expect(requests.count == 2)
+        }
+    }
+
+    @MainActor @Test(arguments: [false, true]) func aMountedDragChoosesTheSelectedOverlappingGripAndCancelsItsClick(cancel: Bool) throws {
+        let origin = SIMD2(50.0, 50.0)
+        var point = origin
+        var choice: Int? = 1
+        var clicks: [Int] = []
+        var center: CGPoint?
+        var reset: Int?
+        let root = EditSession(Binding(get: { point }, set: { point = $0 }))
+        let axis = AdjustableAxis("Value", on: NumericScale(in: 0...100, step: 1))
+        let handles: [ChartHandle<Int>] = [1, 2].map { id in ChartHandle(id: id, point: root, x: axis, y: axis, reset: (Text("Reset"), { reset = id })) }
+        let chart = Chart { PointMark(x: .value("X", 50.0), y: .value("Y", 50.0)) }.chartXScale(domain: 0.0...100).chartYScale(domain: 0.0...100).chartBackground { proxy in
+            GeometryReader { geometry in
+                Color.clear.onChange(of: geometry.size, initial: true) {
+                    center = ChartPlotFrames(proxy, in: geometry).flatMap { handles[0].location(of: origin, on: proxy, in: $0, inset: 0, direction: .leftToRight) }
+                }
+            }
+        }.chartHandles(handles, selection: Binding(get: { choice }, set: { choice = $0 }), onClick: { id, _, _ in clicks.append(id) }).chartStyle {
+            $0.inspection.handleDrag = .init(allowsSimultaneousRecognition: true)
+        }
+        let size = CGSize(width: 400, height: 300)
+        let window = OffscreenWindow(size: size)
+        defer { window.close() }
+        window.contentView = Offscreen().host(chart, size: size)
+        let pointer = try #require(window.contacts.first { $0.drag?.allowsSimultaneousRecognition == true })
+        let start = try #require(center)
+        try pointer.drag(from: start, to: start, modifiers: .option)
+        #expect(reset == 1)
+        try pointer.drag(from: start, to: CGPoint(x: start.x + 40, y: start.y), cancel: cancel) {
+            #expect(root.isActive)
+            #expect(root.claim() == nil)
+            #expect(point.x > origin.x)
+        }
+        #expect(clicks.isEmpty)
+        #expect(choice == 1)
+        #expect(!root.isActive)
+        #expect((point == origin) == cancel)
     }
 
     @MainActor @Test func aStaleReleaseCannotUnpinEitherChart() throws {

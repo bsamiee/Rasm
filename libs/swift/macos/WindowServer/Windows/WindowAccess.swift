@@ -1,4 +1,5 @@
 internal import AccessibilityControl
+internal import Algorithms
 internal import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import AsyncAlgorithms
@@ -14,7 +15,7 @@ struct WindowAccess: Sendable {
         case position(CGPoint)
         case size(CGSize)
         case raise
-        case system(SystemWindowAction)
+        case system(SystemWindowAction, menuSearchDepth: Int? = nil)
     }
 
     let frame: @Sendable (CGWindowID, pid_t) throws(WindowServerError) -> CGRect?
@@ -52,27 +53,26 @@ struct WindowAccess: Sendable {
     }
 
     func perform<Value: Sendable>(
-        pid: pid_t, priority: AccessibilityClient.Priority = .high, ignoringCircuit: Bool = false, call: AccessibilityCall = .read, timeout: Duration? = nil,
+        pid: pid_t, priority: TaskPriority = .high, ignoringCircuit: Bool = false, call: AccessibilityCall = .read, timeout: Duration? = nil,
         operation: @escaping @Sendable () throws(WindowServerError) -> Value
     ) async throws(WindowServerError) -> Value {
         try WindowServerError.require(timeout.map { $0 >= .zero } != false, .accessibility(.init(.illegalArgument)))
         let start = currentInstant()
         let worker = try target == nil ? workers?(pid) : nil
-        let outcome: Result<Value, WindowServerError>
-        switch (target, worker) {
-        case (let target?, _):
-            outcome = try await WindowServerError.catching {
-                try await target.access(priority: priority, ignoringCircuit: ignoringCircuit, call: call, timeout: timeout, startingAt: start) { _ in Result(catching: operation) }
+        let limit = worker.flatMap { worker in worker.policy.messagingTimeout == .zero ? nil : worker.policy.messagingTimeout }
+        let outcome: Result<Value, WindowServerError> =
+            switch (target, worker) {
+            case (let target?, _):
+                try await WindowServerError.catching {
+                    try await target.access(priority: priority, ignoringCircuit: ignoringCircuit, call: call, timeout: timeout, startingAt: start) { _ in Result(catching: operation) }
+                }
+            case (nil, let worker?):
+                try await WindowServerError.catching {
+                    try await worker.perform(priority: priority, ignoringCircuit: ignoringCircuit, call: call, timeout: [timeout, timeout.flatMap { _ in limit }].compacted().min(), startingAt: start)
+                    { Result(catching: operation) }
+                }
+            case (nil, nil): Result(catching: operation)
             }
-        case (nil, let worker?):
-            let limit = worker.policy.messagingTimeout
-            outcome = try await WindowServerError.catching {
-                try await worker.perform(
-                    priority: priority, ignoringCircuit: ignoringCircuit, call: call, timeout: timeout.map { time -> Duration in limit == .zero ? time : min(time, limit) }, startingAt: start
-                ) { Result(catching: operation) }
-            }
-        case (nil, nil): outcome = Result(catching: operation)
-        }
         return try outcome.get()
     }
 
@@ -110,13 +110,17 @@ struct WindowAccess: Sendable {
                 try WindowServerError.require(access(id, pid) { window, _ throws(AccessibilityError) in try window.isSettable(attribute) }, or: .absent)
             },
             send: { action, id, pid throws(WindowServerError) in
-                let windowID = action == .system(.minimizeAll) ? nil : id
+                let windowID: CGWindowID? =
+                    switch action {
+                    case .system(.minimizeAll, _): nil
+                    case .position, .size, .raise, .system: id
+                    }
                 let sent: Void? = try access(windowID, pid, call: .action) { element, worker throws(AccessibilityError) in
                     switch action {
                     case .position(let origin): try element.set(.position, to: .point(value: origin))
                     case .size(let size): try element.set(.size, to: .size(value: size))
-                    case .raise: try element.perform(.raise)
-                    case .system(let command): try command.perform(on: element, windowID: windowID, through: worker, menuDepth: processes?.policy.menuSearchDepth ?? 0)
+                    case .raise: _ = try element.perform(.raise)
+                    case .system(let command, let depth): try command.perform(on: element, windowID: windowID, through: worker, menuDepth: depth ?? processes?.policy.menuSearchDepth ?? 0)
                     }
                 }
                 try WindowServerError.require(sent, or: .absent)

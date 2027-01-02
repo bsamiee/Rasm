@@ -19,43 +19,27 @@ internal import UniformTypeIdentifiers
         case lightIncreasedContrast
         case darkIncreasedContrast
 
-        public static let resolvedCases: [Self] = allCases.filter { $0.traits != nil }
+        public static let resolvedCases: [Self] = allCases.filter { $0.descriptor.traits != nil }
 
         init(scheme: ColorScheme, contrast: ColorSchemeContrast) {
             self =
-                switch (scheme, contrast) {
-                case (.light, .increased): .lightIncreasedContrast
-                case (.dark, .increased): .darkIncreasedContrast
-                case (.dark, _): .dark
-                default: .light
+                switch (scheme == .dark, contrast == .increased) {
+                case (false, false): .light
+                case (false, true): .lightIncreasedContrast
+                case (true, false): .dark
+                case (true, true): .darkIncreasedContrast
                 }
         }
 
-        public var layers: [Self] {
-            switch self {
-            case .all: [.all]
-            case .light, .dark: [.all, self]
-            case .lightIncreasedContrast: [.all, .light, self]
-            case .darkIncreasedContrast: [.all, .dark, self]
-            }
-        }
+        public var layers: [Self] { descriptor.layers }
 
-        var traits: (scheme: ColorScheme, contrast: ColorSchemeContrast)? {
+        var descriptor: (title: LocalizedStringResource, layers: [Self], traits: (scheme: ColorScheme, contrast: ColorSchemeContrast)?, mediaQuery: String?) {
             switch self {
-            case .all: nil
-            case .light: (.light, .standard)
-            case .dark: (.dark, .standard)
-            case .lightIncreasedContrast: (.light, .increased)
-            case .darkIncreasedContrast: (.dark, .increased)
-            }
-        }
-
-        fileprivate var mediaQuery: String? {
-            switch self {
-            case .all, .light: nil
-            case .dark: "(prefers-color-scheme: dark)"
-            case .lightIncreasedContrast: "(prefers-color-scheme: light) and (prefers-contrast: more)"
-            case .darkIncreasedContrast: "(prefers-color-scheme: dark) and (prefers-contrast: more)"
+            case .all: (.allAppearances, [.all], nil, nil)
+            case .light: (.light, [.all, self], (.light, .standard), nil)
+            case .dark: (.dark, [.all, self], (.dark, .standard), "(prefers-color-scheme: dark)")
+            case .lightIncreasedContrast: (.lightWithIncreasedContrast, [.all, .light, self], (.light, .increased), "(prefers-color-scheme: light) and (prefers-contrast: more)")
+            case .darkIncreasedContrast: (.darkWithIncreasedContrast, [.all, .dark, self], (.dark, .increased), "(prefers-color-scheme: dark) and (prefers-contrast: more)")
             }
         }
     }
@@ -69,15 +53,15 @@ internal import UniformTypeIdentifiers
         case destructive
         case info
 
-        var path: WritableKeyPath<SolvedColorScheme.Seeds, PerceptualColor> {
+        var descriptor: (path: WritableKeyPath<SolvedColorScheme.Seeds, PerceptualColor>, title: LocalizedStringResource) {
             switch self {
-            case .light: \.light
-            case .dark: \.dark
-            case .accent: \.accent
-            case .success: \.success
-            case .warning: \.warning
-            case .destructive: \.destructive
-            case .info: \.info
+            case .light: (\.light, .lightSeed)
+            case .dark: (\.dark, .darkSeed)
+            case .accent: (\.accent, .accentSeed)
+            case .success: (\.success, .successSeed)
+            case .warning: (\.warning, .warningSeed)
+            case .destructive: (\.destructive, .destructiveSeed)
+            case .info: (\.info, .informationSeed)
             }
         }
     }
@@ -162,23 +146,20 @@ internal import UniformTypeIdentifiers
     public init(from decoder: any Decoder) throws(any Error) {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         let version = try fields.decode(Int.self, forKey: .schemaVersion)
-        switch version {
-        case Self.currentVersion: ()
-        default:
-            throw DecodingError.dataCorrupted(
+        try DecodingError.require(
+            version == Self.currentVersion,
+            .dataCorrupted(
                 .init(
                     codingPath: fields.codingPath + [CodingKeys.schemaVersion], debugDescription: "Unsupported theme schema version \(version)",
-                    underlyingError: InterfaceError.unsupportedVersion(version)))
-        }
+                    underlyingError: InterfaceError.unsupportedVersion(version))))
         try decoder.rejectUnknownKeys(CodingKeys.self)
         let id = try fields.decode(UUID.self, forKey: .id)
         let name = try fields.decode(String.self, forKey: .name)
         let linearColors = try fields.decodeIfPresent([Appearance: [SolvedColorScheme.Role: [Double]]].self, forKey: .colors) ?? [:]
         let linearTokens = try fields.decodeIfPresent([Appearance: [String: [Double]]].self, forKey: .tokens) ?? [:]
-        switch Self.invalidField(name: name, colors: linearColors.values.lazy.flatMap(\.values), tokens: linearTokens.values.lazy.flatMap(\.values)) {
-        case let invalid?: throw DecodingError.dataCorruptedError(forKey: invalid.key, in: fields, debugDescription: invalid.description)
-        case nil: ()
-        }
+        try Self.invalidField(name: name, colors: linearColors.values.lazy.flatMap(\.values), tokens: linearTokens.values.lazy.flatMap(\.values)).map { invalid in
+            DecodingError.dataCorruptedError(forKey: invalid.key, in: fields, debugDescription: invalid.description)
+        }?.raise()
         self = Self(
             name: name, id: id, parent: try fields.decodeIfPresent(UUID.self, forKey: .parent), colors: linearColors.mapValues { layer in layer.mapValues(Self.color) },
             tokens: linearTokens.mapValues { layer in layer.mapValues(Self.color) }, seeds: try fields.decodeIfPresent([Seed: PerceptualColor].self, forKey: .seeds) ?? [:],
@@ -189,10 +170,9 @@ internal import UniformTypeIdentifiers
     public func encode(to encoder: any Encoder) throws(any Error) {
         let linearColors = colors.mapValues { layer in layer.mapValues(Self.channels) }
         let linearTokens = tokens.mapValues { layer in layer.mapValues(Self.channels) }
-        switch Self.invalidField(name: name, colors: linearColors.values.lazy.flatMap(\.values), tokens: linearTokens.values.lazy.flatMap(\.values)) {
-        case let invalid?: throw EncodingError.invalidValue(self, .init(codingPath: encoder.codingPath + [invalid.key], debugDescription: invalid.description))
-        case nil: ()
-        }
+        try Self.invalidField(name: name, colors: linearColors.values.lazy.flatMap(\.values), tokens: linearTokens.values.lazy.flatMap(\.values)).map { invalid in
+            EncodingError.invalidValue(self, .init(codingPath: encoder.codingPath + [invalid.key], debugDescription: invalid.description))
+        }?.raise()
         var fields = encoder.container(keyedBy: CodingKeys.self)
         try fields.encode(Self.currentVersion, forKey: .schemaVersion)
         try fields.encode(id, forKey: .id)
@@ -315,7 +295,7 @@ internal import UniformTypeIdentifiers
             ? .success(inherited?.solvedPalette)
             : Result { () throws(ColorError) in
                 var solving = SolvedColorScheme.default.configuration.seeds
-                merged.seeds.forEach { seed, color in solving[keyPath: seed.path] = color }
+                merged.seeds.forEach { seed, color in solving[keyPath: seed.descriptor.path] = color }
                 return try Palette(seeds: solving, variant: merged.variant ?? .fidelity)
             }
         return solvedPalette.map { Resolved(source: self, document: merged, solvedPalette: $0) }.mapError { InterfaceError.colorScheme(id, $0) }
@@ -323,12 +303,12 @@ internal import UniformTypeIdentifiers
 }
 
 extension ThemeDocument.Resolved {
-    public func css(over inherited: Theme = .default, tokens: [ColorToken] = [], selector: String = ":root", property: (String) -> String = { name in "--\(name.replacing(".", with: "-"))" }) -> String
+    public func css(over inherited: Theme = Theme(), tokens: [ColorToken] = [], selector: String = ":root", property: (String) -> String = { name in "--\(name.replacing(".", with: "-"))" }) -> String
     {
         let rules = applying(to: inherited).colors.variants().map { appearance, palette in
             let declarations = palette.named(tokens).map { name, color in "  \(property(name)): \(color.css);" }.joined(separator: "\n")
             let rule = "\(selector) {\n\(declarations)\n}"
-            return appearance.mediaQuery.map { query in "@media \(query) {\n\(rule)\n}" } ?? rule
+            return appearance.descriptor.mediaQuery.map { query in "@media \(query) {\n\(rule)\n}" } ?? rule
         }
         return rules.joined(separator: "\n\n") + "\n"
     }

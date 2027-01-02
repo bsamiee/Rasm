@@ -1,3 +1,4 @@
+internal import CDarwin.Process
 internal import Concurrency
 internal import Darwin
 internal import Dispatch
@@ -15,15 +16,9 @@ public enum ProcessExit: Equatable, Sendable {
         case codeSigning
         case decryption
 
-        private var note: Int32 {
-            switch self {
-            case .memory: NOTE_EXIT_MEMORY
-            case .codeSigning: NOTE_EXIT_CSERROR
-            case .decryption: NOTE_EXIT_DECRYPTFAIL
-            }
-        }
+        private static let notes: [(reason: Self, mask: Int32)] = [(.memory, NOTE_EXIT_MEMORY), (.codeSigning, NOTE_EXIT_CSERROR), (.decryption, NOTE_EXIT_DECRYPTFAIL)]
 
-        static func all(in data: Int32) -> [Self] { allCases.filter { detail in data & detail.note != 0 } }
+        static func all(in data: Int32) -> [Self] { notes.compactMap { reason, mask in data & mask != 0 ? reason : nil } }
     }
 
     case exited(TerminationStatus, detail: [Detail])
@@ -58,7 +53,7 @@ extension ProcessExit {
             case (.statusWithheld(let detail)?, true): .exited(TerminationStatus(waitStatus: status), detail: detail)
             case (let exit?, _): exit
             case (nil, true): .exited(TerminationStatus(waitStatus: status), detail: [])
-            default: .unobserved(nil)
+            case (nil, false): .unobserved(nil)
             }
     }
 
@@ -67,9 +62,14 @@ extension ProcessExit {
     fileprivate static func openWatch(of pid: pid_t) throws(Errno) -> OwnedFileDescriptor {
         try Errno.require(pid > 0, .noSuchProcess)
         let owner = try openQueue()
-        let (queue, notes) = (owner.descriptor.rawValue, NOTE_EXIT | UInt32(NOTE_EXIT_DETAIL))
-        do throws(Errno) { try register(pid, notes: notes | UInt32(NOTE_EXITSTATUS), on: queue) } catch .permissionDenied, .notPermitted { try register(pid, notes: notes, on: queue) }
+        let queue = owner.descriptor.rawValue
+        try registerExit { notes throws(Errno) in try register(pid, notes: notes, on: queue) }
         return owner
+    }
+
+    static func registerExit(_ install: (UInt32) throws(Errno) -> Void) throws(Errno) {
+        let notes = NOTE_EXIT | UInt32(NOTE_EXIT_DETAIL)
+        do throws(Errno) { try install(notes | UInt32(NOTE_EXITSTATUS)) } catch .permissionDenied, .notPermitted { try install(notes) }
     }
 
     private static func register(_ pid: pid_t, notes: UInt32, on queue: Int32) throws(Errno) {
@@ -82,11 +82,15 @@ extension ProcessExit {
         var now = timespec()
         let received = try fileCall(retryingInterrupts: true) { unsafe kevent(queue.rawValue, nil, 0, &event, 1, &now) }
         let pid = unsafe pid_t(truncatingIfNeeded: event.ident)
-        return switch (received, unsafe event.flags & UInt16(EV_ERROR), unsafe event.fflags & UInt32(NOTE_EXITSTATUS), unsafe Int32(truncatingIfNeeded: event.data)) {
-        case (0, _, _, _): nil
-        case (_, 1..., _, let error): throw Errno(rawValue: error)
-        case (_, _, 1..., let data): (pid, .exited(TerminationStatus(waitStatus: data), detail: Detail.all(in: data)))
-        case (_, _, _, let data): (pid, .statusWithheld(detail: Detail.all(in: data)))
+        return try unsafe Self.event(received: received, flags: event.flags, notes: event.fflags, data: Int32(truncatingIfNeeded: event.data)).map { (pid, $0) }
+    }
+
+    static func event(received: Int32, flags: UInt16, notes: UInt32, data: Int32) throws(Errno) -> Self? {
+        switch (received, flags & UInt16(EV_ERROR), notes & UInt32(NOTE_EXITSTATUS)) {
+        case (0, _, _): nil
+        case (_, 1..., _): throw Errno(rawValue: data)
+        case (_, _, 1...): .exited(TerminationStatus(waitStatus: data), detail: Detail.all(in: data))
+        default: .statusWithheld(detail: Detail.all(in: data))
         }
     }
 
@@ -104,11 +108,11 @@ extension ProcessExit {
                 case let current? where current == child:
                     try signal()
                     throw .system(error)
-                default: return nil
+                case nil, .some: return nil
                 }
             }
         }
-        while let child, let members = try prepare(ProcessInstance.living(inGroup: group)), !members.isEmpty, let owner = try prepare(openQueue()) {
+        while let child, let members = try prepare(ProcessInstance.running(inGroup: group)), !members.isEmpty, let owner = try prepare(openQueue()) {
             defer { extendLifetime(owner) }
             let queue = owner.descriptor
             let registrations = members.map { member in
@@ -120,7 +124,7 @@ extension ProcessExit {
             }
             switch try leader() {
             case child?: try signal()
-            default: return
+            case nil, .some: return
             }
             let pending = Set(
                 registrations.compactMap { pid, failure in
@@ -141,8 +145,13 @@ extension ProcessExit {
         source.setEventHandler {
             do throws(Errno) {
                 while let event = try readEvent(from: queue) {
-                    let last = pending.withLock { members in members.remove(event.pid) != nil && members.isEmpty }
-                    (last ? exit : nil)?.resolve(event.exit)
+                    let settled = pending.withLock { members -> ProcessExit? in members.remove(event.pid) != nil && members.isEmpty ? event.exit : nil }
+                    switch settled {
+                    case nil: continue
+                    case let result?:
+                        exit.resolve(result)
+                        return
+                    }
                 }
             } catch { exit.resolve(with: .failure(error)) }
         }
@@ -154,7 +163,6 @@ extension ProcessExit {
 
 extension ProcessInstance {
     static func ownChild(_ pid: pid_t) throws(Errno) -> (process: Self, exit: Deferred<ProcessExit, Never>) {
-        @Sendable func pending() -> Result<TerminationStatus?, Errno> { Result { () throws(Errno) in try TerminationStatus.unreaped(pid, options: WNOHANG) } }
         let watch = try? ProcessExit.openWatch(of: pid).relinquish()
         let exit = Deferred<ProcessExit, Never>()
         let reaper: any DispatchSourceProtocol & Sendable =
@@ -162,20 +170,12 @@ extension ProcessInstance {
             case let queue?: DispatchSource.makeReadSource(fileDescriptor: queue.rawValue, queue: .global(qos: .utility))
             case nil: DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .global(qos: .utility))
             }
-        reaper.setRegistrationHandler {
-            switch pending() {
-            case .success(.some), .failure(.noChildProcess): reaper.cancel()
-            case .success(nil), .failure: break
-            }
-        }
+        reaper.setRegistrationHandler { TerminationStatus.report(pid, options: WNOHANG, waitingOnError: true) { _ in reaper.cancel() } }
         reaper.setEventHandler { reaper.cancel() }
         reaper.setCancelHandler { exit.resolve(ProcessExit(reaping: pid, seenBy: watch)) }
         defer { reaper.activate() }
-        do throws(Errno) { return (try record(of: pid, includingEnded: true).instance, exit) } catch {
-            switch pending() {
-            case .success(nil): kill(pid, SIGKILL)
-            case .success(.some), .failure: break
-            }
+        do throws(Errno) { return (try record(of: pid, includingEnded: true).instance, exit) } catch where TerminationStatus.probe(pid, options: WNOHANG) == .success(nil) {
+            kill(pid, SIGKILL)
             throw error
         }
     }
@@ -187,13 +187,13 @@ extension ProcessInstance {
             let watch = try ProcessExit.openWatch(of: pid)
             defer { extendLifetime(watch) }
             switch try presence() {
-            case .replaced, .gone: return .unobserved(nil)
+            case .replaced, .absent: return .unobserved(nil)
             case .zombie:
                 return switch try ProcessExit.readEvent(from: watch.descriptor)?.exit {
                 case let exit?: exit
                 case nil: try await unobservedExit()
                 }
-            case .living:
+            case .running:
                 let observed = ProcessExit.observe([pid], on: watch.descriptor)
                 defer { await observed.end() }
                 return try await (observed.exit.outcome() ?? .failure(.canceled)).get()
@@ -202,15 +202,15 @@ extension ProcessInstance {
     }
 
     private func unobservedExit() async throws(Errno) -> ProcessExit {
-        let exit = Deferred<ProcessExit, Errno>()
-        DispatchQueue.global(qos: .utility).async { exit.resolve(with: Result(catching: self.terminationStatus).map(ProcessExit.unobserved)) }
-        return try await (exit.outcome() ?? .failure(.canceled)).get()
+        let status = await withTaskExecutorPreference(DispatchQueue.global(qos: .utility), isolation: nil) { Result(catching: self.terminationStatus) }
+        try Errno.require(!Task.isCancelled, .canceled)
+        return try .unobserved(status.get())
     }
 
     private func terminationStatus() throws(Errno) -> TerminationStatus? {
         do throws(Errno) {
             switch try presence() {
-            case .gone, .replaced, .living: return nil
+            case .absent, .replaced, .running: return nil
             case .zombie:
                 let status = try TerminationStatus.unreaped(pid)
                 return try presence() == .zombie ? status : nil
@@ -221,8 +221,8 @@ extension ProcessInstance {
 
 extension TerminationStatus {
     init(waitStatus status: Int32) {
-        let signal = status & _WSTOPPED
-        self = signal == 0 ? .exited(Code(UInt8(truncatingIfNeeded: status >> UInt8.bitWidth))) : .signaled(signal)
+        let decoded = waitStatus(status)
+        self = decoded.exited ? .exited(decoded.code) : .signaled(decoded.code)
     }
 
     static func unreaped(_ pid: pid_t, options: Int32 = 0) throws(Errno) -> Self? {
@@ -238,24 +238,29 @@ extension TerminationStatus {
 
     static func pending(for child: ProcessIdentifier) throws(Errno) -> Self? { try unreaped(child.value, options: WNOHANG) }
 
+    fileprivate static func probe(_ pid: pid_t, options: Int32) -> Result<Self?, Errno> { Result { () throws(Errno) in try unreaped(pid, options: options) } }
+
+    fileprivate static func report(_ pid: pid_t, options: Int32, waitingOnError: Bool = false, to finish: (Result<Self, Errno>) -> Void) {
+        switch probe(pid, options: options) {
+        case .success(let status?): finish(.success(status))
+        case .success(nil) where options & WNOHANG != 0: return
+        case .success(nil), .failure(.noChildProcess): finish(.failure(.noChildProcess))
+        case .failure where waitingOnError: return
+        case .failure(let error): finish(.failure(error))
+        }
+    }
+
     static func observe(_ child: ProcessIdentifier, finishing pipes: [ChunkReader], reportingExitSeparately: Bool = false) -> (exit: Deferred<Self, Errno>, end: @Sendable () async -> Void) {
         let exit = Deferred<Self, Errno>()
         let source = DispatchSource.makeProcessSource(identifier: child.value, eventMask: .exit, queue: .global(qos: .utility))
         @Sendable func finish(_ status: Result<Self, Errno>) {
-            pipes.forEach { pipe in pipe.finish(throwing: reportingExitSeparately ? nil : status.failure) }
+            source.cancel()
+            let failure = reportingExitSeparately ? nil : status.failure
+            pipes.forEach { pipe in pipe.finish(throwing: failure) }
             exit.resolve(with: status)
         }
-        @Sendable func report(_ options: Int32) {
-            do throws(Errno) {
-                switch try unreaped(child.value, options: options) {
-                case let status?: finish(.success(status))
-                case nil where options & WNOHANG != 0: break
-                case nil: finish(.failure(.noChildProcess))
-                }
-            } catch { finish(.failure(error)) }
-        }
-        source.setRegistrationHandler { report(WNOHANG) }
-        source.setEventHandler { (exit.isResolved ? nil : report)?(0) }
+        source.setRegistrationHandler { report(child.value, options: WNOHANG, to: finish) }
+        source.setEventHandler { report(child.value, options: 0, to: finish) }
         return (exit, monitor(source))
     }
 }

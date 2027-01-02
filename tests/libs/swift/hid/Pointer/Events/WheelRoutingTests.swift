@@ -65,10 +65,10 @@ private let gestures: [Gesture] = [
         steps: [begin, Step(timing: .direct(.began, at: 1_080), offered: nil, priorOwners: ["list"]), Step(timing: .direct(.ended, at: 1_100))]),
     Gesture(testDescription: "a cancelled gesture hands nothing to momentum", steps: [begin, Step(timing: .direct(.cancelled, at: 1_020), owner: "list"), .momentum(.began, at: 1_030, owner: nil)]),
     Gesture(
-        testDescription: "an orphan change starts a gesture that a stationary contact alone does not",
+        testDescription: "a change without a beginning starts a gesture that a stationary contact alone does not",
         steps: [Step(timing: .direct(.stationary, at: 990)), .start([.stationary, .changed], at: 1_000, owner: "list"), .change(at: 1_020, owner: "list")]),
     Gesture(
-        testDescription: "a policy refusing orphans leaves that change unowned", policy: WheelRoutingPolicy(admitsOrphanChange: false),
+        testDescription: "a policy refusing a change without a beginning leaves it unowned", policy: WheelRoutingPolicy(admitsChangeWithoutBegan: false),
         steps: [Step(timing: .direct(.changed, at: 1_000)), .start(.began, at: 1_020, owner: "list")]),
     Gesture(
         testDescription: "a wheel notch during a gesture takes its own target and leaves the gesture alone",
@@ -112,5 +112,26 @@ struct WheelRoutingTests {
         #expect(begun.owner == .some(nil))
         #expect(lifted.owner == .some(nil))
         #expect(lifted.capture == WheelCapture(owner: nil, phase: .handoff, timestamp: .milliseconds(1_020)))
+    }
+
+    // --- [SCROLL_GESTURES]
+
+    @Test func aReplacedMomentumIsReportedWithTheSpeedOfItsRelease() {
+        var gesture = ScrollGesture()
+        let steps: [(SIMD3<Double>, WheelEvent.Timing)] = [(SIMD3(0, 2, 0), .direct(.began, at: 0)), (SIMD3(0, 5, 0), .direct(.changed, at: 10)), (.zero, .direct(.ended, at: 20))]
+        let samples = steps.map { delta, timing in gesture.receive(delta, at: timing, replacingMomentum: true) }
+        expectNoDifference(samples.map { sample in sample?.phase }, [.began, .changed, .ended])
+        expectNoDifference(samples.last??.releaseVelocity, SIMD3(0, 500, 0))
+        expectNoDifference(gesture.receive(SIMD3(0, 3, 0), at: .momentum(.began, at: 30), replacingMomentum: true)?.isReplacedMomentum, true)
+    }
+
+    @Test func aKeptMomentumFollowsTheSystem() {
+        var gesture = ScrollGesture()
+        _ = gesture.receive(SIMD3(4, 0, 0), at: .direct(.began, at: 0), replacingMomentum: true)
+        gesture.keepMomentum()
+        let ended = gesture.receive(.zero, at: .direct(.ended, at: 10), replacingMomentum: true)
+        expectNoDifference([ended?.axis], [.horizontal])
+        expectNoDifference(ended?.releaseVelocity, nil)
+        expectNoDifference(gesture.receive(SIMD3(1, 0, 0), at: .momentum(.began, at: 20))?.isReplacedMomentum, false)
     }
 }

@@ -158,19 +158,19 @@ public struct GraphRouteRequest: Hashable, Sendable {
             let to = horizontal ? entry : CGPoint(x: entry.y, y: entry.x)
             let forward = horizontal ? outward.dx : outward.dy
             let shoulder = max(startLead, endLead, delta.dx / 4, delta.dy / 4)
-            let lane: [CGPoint]
+            let bends: [CGPoint]
             switch endEdge {
             case startEdge where from.y != to.y:
                 let x = forward > 0 ? max(from.x, to.x) : min(from.x, to.x)
-                lane = [CGPoint(x: x, y: from.y), CGPoint(x: x, y: to.y)]
+                bends = [CGPoint(x: x, y: from.y), CGPoint(x: x, y: to.y)]
             case startEdge.opposite where (to.x - from.x) * forward >= 0:
                 let x = from.x / 2 + to.x / 2
-                lane = [CGPoint(x: x, y: from.y), CGPoint(x: x, y: to.y)]
+                bends = [CGPoint(x: x, y: from.y), CGPoint(x: x, y: to.y)]
             default:
                 let y = from.y == to.y ? from.y + shoulder : from.y / 2 + to.y / 2
-                lane = [CGPoint(x: from.x, y: y), CGPoint(x: to.x, y: y)]
+                bends = [CGPoint(x: from.x, y: y), CGPoint(x: to.x, y: y)]
             }
-            middle = horizontal ? lane : lane.map { CGPoint(x: $0.y, y: $0.x) }
+            middle = horizontal ? bends : bends.map { CGPoint(x: $0.y, y: $0.x) }
         default:
             let (horizontal, vertical) = startEdge.isHorizontal ? (exit, entry) : (entry, exit)
             let bend = CGPoint(x: vertical.x, y: horizontal.y)

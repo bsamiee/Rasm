@@ -79,12 +79,8 @@ public struct MultitouchContact: Hashable, Sendable {
     public var identity: Identity { Identity(pathID: pathID, fingerID: fingerID) }
 
     public var area: Double? {
-        switch (majorAxis, minorAxis) {
-        case (let major?, let minor?):
-            let area = major * minor * .pi
-            return area.isFinite && area > 0 ? area : nil
-        default: return nil
-        }
+        let area = (majorAxis ?? 0) * (minorAxis ?? 0) * Double.pi
+        return area.isFinite && area > 0 ? area : nil
     }
 }
 
@@ -138,12 +134,8 @@ extension MultitouchDevice.Frame {
         let ordered = contacts.adjacentPairs().allSatisfy(precedes)
         let rows = ordered ? contacts : contacts.sorted(by: precedes)
         let unique = ordered || rows.adjacentPairs().allSatisfy(precedes)
-        switch rows {
-        case _ where !unique: return nil
-        case _ where rows.allSatisfy({ $0.state.isTouching && $0.hasSelectionGeometry }): return rows
-        case _ where rows.contains(where: { !$0.state.isKnown || $0.state.isTouching && !$0.hasSelectionGeometry }): return nil
-        default: return rows.filter(\.state.isTouching)
-        }
+        let isUsable = unique && rows.allSatisfy { contact in contact.state.isKnown && (!contact.state.isTouching || contact.hasSelectionGeometry) }
+        return isUsable ? rows.allSatisfy(\.state.isTouching) ? rows : rows.filter(\.state.isTouching) : nil
     }
 }
 

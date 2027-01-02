@@ -43,7 +43,28 @@ extension JSONDocument: Equatable where Known: Equatable {}
 extension JSONDocument: Hashable where Known: Hashable {}
 extension JSONDocument: Identifiable where Known: Identifiable { public var id: Known.ID { known.id } }
 
+@propertyWrapper public struct KeepingUnknown<Value: Identifiable> {
+    private var documents: [JSONDocument<Value>]
+
+    public init(wrappedValue: [Value]) { documents = wrappedValue.map { JSONDocument($0) } }
+
+    public var wrappedValue: [Value] {
+        get { documents.map(\.known) }
+        set { documents.replaceKnownValues(with: newValue) }
+    }
+}
+
+extension KeepingUnknown: Sendable where Value: Sendable {}
+extension KeepingUnknown: Equatable where Value: Equatable {}
+extension KeepingUnknown: Hashable where Value: Hashable {}
+
 // --- [CODING] --------------------------------------------------------------------------
+
+extension KeepingUnknown: Decodable where Value: Decodable {
+    public init(from decoder: any Decoder) throws(any Error) { documents = try decoder.singleValueContainer().decode([JSONDocument<Value>].self) }
+}
+
+extension KeepingUnknown: Encodable where Value: Encodable { public func encode(to encoder: any Encoder) throws(any Error) { try documents.encode(to: encoder) } }
 
 extension JSONDocument: Decodable where Known: Decodable { public init(from decoder: any Decoder) throws(any Error) { try self.init(from: decoder) { try $0.decode(Known.self) } } }
 
@@ -65,6 +86,12 @@ extension BidirectionalCollection {
     public func replacingKnownValues<Value: Identifiable>(with values: some Sequence<Value>) -> [Element] where Element == JSONDocument<Value> {
         var previous = Dictionary(grouping: reversed(), by: \.id)
         return values.map { Element($0, keeping: previous[$0.id]?.popLast()) }
+    }
+}
+
+extension RangeReplaceableCollection where Self: BidirectionalCollection {
+    public mutating func replaceKnownValues<Value: Identifiable>(with values: some Sequence<Value>) where Element == JSONDocument<Value> {
+        replaceSubrange(startIndex..<endIndex, with: replacingKnownValues(with: values))
     }
 }
 

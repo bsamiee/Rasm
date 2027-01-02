@@ -20,43 +20,43 @@ internal import Testing
 
 @Suite(.timeLimit(.minutes(1))) struct EventTapRouterTests {
     private static let policy = EventTapPolicy(holdLimit: .seconds(1), holdWindow: .seconds(10), recoveryDelay: .seconds(5), drag: nil)
-    private static let untriggered = EventTapPolicy(triggerModifier: nil, triggerButton: nil, drag: nil)
+    private static let untriggered = EventTapPolicy(triggerModifiers: [], triggerButtons: [], drag: nil)
     private static let switching = BindingLink(trigger: SystemShortcut(keyCode: Key.Special.tab.codes.key, modifiers: [.command]), command: WindowCommand.switcher(.open(slot: 1)))
 
     // --- [HOLDS]
 
     @Test func theTapGoesOffOnceSlowCallbacksHeldInputForTheLimit() throws {
-        let (double, router) = try TapDouble.started(Self.policy)
+        let (double, router) = try InMemoryEventTap.started(Self.policy)
         let admitted = try (1...4).map { _ in
             try double.deliver(.keyboard(.keyDown, code: 0), after: .seconds(2), holding: .milliseconds(300))
-            return router.admitsHeldInput
+            return router.acceptsHeldInput
         }
         expectNoDifference(admitted, [true, true, true, false])
         expectNoDifference(double.switches.elements, [true, false])
     }
 
     @Test func theNoticeOfItsOwnCutOffCountsForNothing() async throws {
-        let (double, router) = try TapDouble.started(Self.policy)
+        let (double, router) = try InMemoryEventTap.started(Self.policy)
         let received = double.events.stream()
         try double.deliver(.keyboard(.keyDown, code: 0), holding: .seconds(1))
         try double.deliver(.notice(), as: .tapDisabledByUserInput)
         double.wakes.resolve()
         #expect(await received.contains(.eventTapRestored))
         try double.deliver(.keyboard(.keyDown, code: 0), holding: .milliseconds(700))
-        #expect(router.admitsHeldInput)
+        #expect(router.acceptsHeldInput)
     }
 
     @Test(arguments: [(3, 3, [true, true, false]), (6, 6, Array(repeating: true, count: 6))]) func aTapTheSystemKeepsDisablingStaysOffOnlyWhenItIsOften(
         seconds: Int, count: Int, switches: [Bool]
     ) throws {
-        let (double, router) = try TapDouble.started(Self.policy)
+        let (double, router) = try InMemoryEventTap.started(Self.policy)
         try (1...count).forEach { _ in try double.deliver(.notice(), as: .tapDisabledByTimeout, after: .seconds(seconds)) }
         expectNoDifference(double.switches.elements, [true] + switches)
-        expectNoDifference(router.admitsHeldInput, switches.last)
+        expectNoDifference(router.acceptsHeldInput, switches.last)
     }
 
     @Test func theTapReturnsAfterAPauseThatDoublesWithEachCutOff() async throws {
-        let (double, router) = try TapDouble.started(Self.policy)
+        let (double, router) = try InMemoryEventTap.started(Self.policy)
         let received = double.events.stream()
         double.wakes.resolve()
         var pauses: [Duration] = []
@@ -68,13 +68,13 @@ internal import Testing
             expectNoDifference(restored, .eventTapRestored)
         }
         expectNoDifference(pauses, [.seconds(5), .seconds(10), .seconds(20)])
-        #expect(router.admitsHeldInput)
+        #expect(router.acceptsHeldInput)
     }
 
     // --- [INSTALLATION]
 
     @Test func unrelatedKeysPassWithoutReadingFlagsOrReplayingInput() async throws {
-        let (double, router) = try TapDouble.started(Self.untriggered)
+        let (double, router) = try InMemoryEventTap.started(Self.untriggered)
         let delivered = try await double.events.delivered {
             let swallowed = try [CGEventType.keyDown, .keyUp].map { kind in try double.deliver(.keyboard(kind, code: 0)) }
             expectNoDifference(swallowed, [false, false])
@@ -86,7 +86,7 @@ internal import Testing
     }
 
     @Test func inputPassesWhileTheNextTapIsMade() async throws {
-        let (double, router) = try TapDouble.started(Self.policy)
+        let (double, router) = try InMemoryEventTap.started(Self.policy)
         let key = try CGEvent.keyboard(.keyDown, code: 0)
         let (entered, release, installed) = (Deferred<Void, Never>(), Deferred<Void, Never>(), Deferred<Void, WindowControlError>())
         double.whileStarting.withLock { interruption in
@@ -108,7 +108,7 @@ internal import Testing
     }
 
     @Test(arguments: [CGEventTapOptions.defaultTap, .listenOnly]) func aTapThatWentOffUnannouncedIsTurnedOnAgain(options: CGEventTapOptions) throws {
-        let (double, router) = try TapDouble.started(Self.policy)
+        let (double, router) = try InMemoryEventTap.started(Self.policy)
         router.followPointer(true)
         double.disable()
         try router.start(secureInputActive: false)
@@ -116,7 +116,7 @@ internal import Testing
     }
 
     @Test(arguments: TapCondition.allCases) func noTapStandsWhileAConditionIsUnmet(condition: TapCondition) throws {
-        let (double, router) = try TapDouble.started(Self.policy)
+        let (double, router) = try InMemoryEventTap.started(Self.policy)
         router.setCondition(condition, isMet: false)
         try router.start(policy: Self.untriggered, secureInputActive: false)
         expectNoDifference(double.stopped, [true, true])
@@ -126,7 +126,7 @@ internal import Testing
     }
 
     @Test func startingAgainLeavesATapOffUntilItsPauseEnds() throws {
-        let (double, router) = try TapDouble.started(Self.policy)
+        let (double, router) = try InMemoryEventTap.started(Self.policy)
         try double.deliver(.keyboard(.keyDown, code: 0), holding: .seconds(1))
         try router.start(secureInputActive: false)
         #expect(double.installed(.defaultTap)?.isEnabled == false)
@@ -134,14 +134,44 @@ internal import Testing
 
     // --- [POINTER]
 
+    @Test func aLiftDuringABlockedObservationIsNeverReposted() async throws(any Error) {
+        let entered = Deferred<EventTapRouter.Raise, Never>()
+        let (release, done) = (Deferred<Void, Never>(), Deferred<Void, Never>())
+        var policy = Self.untriggered
+        policy.clickThrough = [.left]
+        let (double, router) = try InMemoryEventTap.started(policy) { request in
+            entered.resolve(request)
+            _ = await release.wait()
+            done.resolve()
+            return false
+        }
+        defer { await router.finish() }
+        let window = WindowSnapshot(1, frame: CGRect(x: 100, y: 0, width: 100, height: 100))
+        router.update { context in
+            context.desktop.projection.windows = [1: window]
+            context.desktop.projection.focused = WindowSnapshot(2)
+            context.desktop.focusVerificationTimeout = .zero
+        }
+        let point = CGPoint(x: window.frame.midX, y: window.frame.midY)
+        let down = try CGEvent.mouse(.leftMouseDown, at: point)
+        let up = try CGEvent.mouse(.leftMouseUp, at: point)
+        #expect(!double.deliver(down))
+        let request = try await entered.value()
+        #expect(!double.deliver(up, after: .seconds(1)))
+        expectNoDifference(router.focusAction(for: request), .readFocus)
+        release.resolve()
+        _ = await done.wait()
+        expectNoDifference(double.replays.elements, [])
+    }
+
     @Test(arguments: [(true, [.listenOnly]), (false, [])] as [(Bool, [CGEventTapOptions])]) func noTapThatCanHoldInputUpSeesThePointerMove(isTracked: Bool, options: [CGEventTapOptions]) throws {
-        let (double, router) = try TapDouble.started(EventTapPolicy(trackPointerMovement: isTracked, drag: nil))
+        let (double, router) = try InMemoryEventTap.started(EventTapPolicy(trackPointerMovement: isTracked, drag: nil))
         expectNoDifference(double.taps.withLock { taps in taps.filter { tap in tap.receives(.mouseMoved) }.map(\.options) }, options)
         #expect(router.isRunning)
     }
 
     @Test(arguments: [CGEventType.tapDisabledByTimeout, .tapDisabledByUserInput]) func thePointerIsWatchedOnlyWhileItIsFollowed(notice: CGEventType) async throws {
-        let (double, router) = try TapDouble.started(Self.policy)
+        let (double, router) = try InMemoryEventTap.started(Self.policy)
         let moves = try await router.pointerMoves.delivered {
             let steps: [() throws -> Void] = [{}, { router.followPointer(true) }, { try router.start(policy: Self.untriggered, secureInputActive: false) }, { router.followPointer(false) }]
             let watched = try steps.enumerated().map { index, step in
@@ -168,7 +198,7 @@ internal import Testing
             button: CGMouseButton, kinds: [CGEventType], distance: Double, actions: [RadialInput.Action], kept: [CGEventType]
         ) async throws
     {
-        let (double, router) = try TapDouble.started(EventTapPolicy(triggerModifier: nil, triggerButton: MouseButton(button), dragThreshold: 10, drag: nil))
+        let (double, router) = try InMemoryEventTap.started(EventTapPolicy(triggerModifiers: [], triggerButtons: [#require(MouseButton(button))], dragThreshold: 10, drag: nil))
         let delivered = try await double.events.delivered {
             let swallowed = try zip(kinds, [0, distance, distance]).map { kind, x in try double.deliver(.mouse(kind, at: CGPoint(x: x, y: 0), button: button)) }
             expectNoDifference(swallowed, [true, true, true])
@@ -180,7 +210,7 @@ internal import Testing
     }
 
     @Test func keysAreHeldWhileTheModifierIsDownUntilSecureInput() async throws {
-        let (double, router) = try TapDouble.started()
+        let (double, router) = try InMemoryEventTap.started()
         let (anchor, fn) = (CGPoint(x: 100, y: 100), Modifier.function.key)
         let delivered = try await double.events.delivered {
             let held = try [
@@ -208,7 +238,7 @@ internal import Testing
     // --- [SWITCHER]
 
     @Test func aCommandKeyActsByItsLetterOnThePresentLayout() async throws {
-        let (double, router) = try TapDouble.started(Self.untriggered)
+        let (double, router) = try InMemoryEventTap.started(Self.untriggered)
         let closing: CGKeyCode = 6
         router.update { context in
             context.desktop.bindings = BindingStore(bindings: [Self.switching])
@@ -224,7 +254,7 @@ internal import Testing
     }
 
     @Test func theSwitcherAnswersAReleaseInAPasswordField() async throws {
-        let (double, router) = try TapDouble.started(Self.untriggered)
+        let (double, router) = try InMemoryEventTap.started(Self.untriggered)
         #expect(!router.pressSecured(Self.switching.trigger))
         router.update { context in
             context.desktop.bindings = BindingStore(bindings: [Self.switching])

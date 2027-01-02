@@ -26,6 +26,24 @@ internal import System
         case didUnhide
     }
 
+    enum ActivationTarget {
+        case instance(NSRunningApplication)
+        case bundle(String)
+
+        @MainActor func yield() -> NSRunningApplication? {
+            let current = NSRunningApplication.current
+            switch (NSApp, self) {
+            case (let sender?, .instance(let app)) where current.isActive && !app.isEqual(current):
+                sender.yieldActivation(to: app)
+                return current
+            case (let sender?, .bundle(let identifier)) where current.isActive && current.bundleIdentifier != identifier:
+                sender.yieldActivation(toApplicationWithBundleIdentifier: identifier)
+                return current
+            case (_, .instance), (_, .bundle): return nil
+            }
+        }
+    }
+
     @MainActor private final class Registration {
         var invalidate: (@MainActor () -> Void)?
 
@@ -73,13 +91,13 @@ internal import System
 
     public func requireLive() throws(ApplicationError) {
         try ApplicationError.require(!application.isTerminated && application.processIdentifier == process.pid, .notRunning)
-        try ApplicationError.require(ApplicationError.catching(process.presence(), as: ApplicationError.system) == .living, .notRunning)
+        try ApplicationError.require(ApplicationError.catching(process.presence(), as: ApplicationError.system) == .running, .notRunning)
     }
 
     static func present(_ resolve: () throws(ApplicationError) -> Self) throws(ApplicationError) -> Self? { do throws(ApplicationError) { return try resolve() } catch .notRunning { return nil } }
     static func live(_ application: NSRunningApplication) throws(ApplicationError) -> Self? { try present { () throws(ApplicationError) in try Self(application) } }
 
-    func living() throws(ApplicationError) -> Self? {
+    func running() throws(ApplicationError) -> Self? {
         try Self.present { () throws(ApplicationError) in
             try requireLive()
             return self
@@ -92,21 +110,15 @@ internal import System
 
     @MainActor public static var frontmost: Self? { get throws(ApplicationError) { try NSWorkspace.shared.frontmostApplication.flatMap(live) } }
     @MainActor public static var menuBarOwner: Self? { get throws(ApplicationError) { try NSWorkspace.shared.menuBarOwningApplication.flatMap(live) } }
-    @MainActor public static var listed: [NSRunningApplication] { NSWorkspace.shared.runningApplications.map(\.self) }
+    @MainActor public static var listed: [NSRunningApplication] { Array(NSWorkspace.shared.runningApplications) }
 
-    public static func all(matching filter: (NSRunningApplication) -> Bool = { _ in true }) async throws(ApplicationError) -> [Self] {
-        try ApplicationError.checkCancellation()
-        return try await instances(in: listed.filter(filter))
-    }
-
-    public static func all(bundleIdentifier: String, by deadline: ContinuousClock.Instant? = nil) async throws(ApplicationError) -> [Self] {
+    public static func all(
+        bundleIdentifier: String? = nil, by deadline: ContinuousClock.Instant? = nil, matching filter: (NSRunningApplication) -> Bool = { _ in true }
+    ) async throws(ApplicationError) -> [Self] {
         try ApplicationError.checkDeadline(deadline)
-        let applications = await MainActor.run { NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier).map(\.self) }
-        return try await instances(in: applications, by: deadline)
-    }
-
-    private static func instances(in applications: [NSRunningApplication], by deadline: ContinuousClock.Instant? = nil) async throws(ApplicationError) -> [Self] {
-        try await blocking(by: deadline) { () throws(ApplicationError) in
+        let candidates = await MainActor.run { bundleIdentifier.map { Array(NSRunningApplication.runningApplications(withBundleIdentifier: $0)) } ?? listed }
+        let applications = candidates.filter(filter)
+        return try await blocking(by: deadline) { () throws(ApplicationError) in
             try applications.map { application throws(ApplicationError) in
                 try ApplicationError.checkDeadline(deadline)
                 return try live(application)
@@ -118,24 +130,28 @@ internal import System
 
     @MainActor public static func events(_ kinds: Set<Event> = Set(Event.allCases)) -> some AsyncSequence<(event: Event, application: NSRunningApplication), Never> & Sendable {
         let center = NSWorkspace.shared.notificationCenter
-        let changes: AsyncStream<(event: Event, application: NSRunningApplication)> = observations(buffering: .unbounded) { output in
-            let tokens = kinds.map { kind -> NotificationCenter.ObservationToken in
-                func observe<Message: NotificationCenter.MainActorMessage>(
-                    _ identifier: NotificationCenter.BaseMessageIdentifier<Message>, _ key: any KeyPath<Message, NSRunningApplication> & Sendable
-                ) -> NotificationCenter.ObservationToken where Message.Subject == NSWorkspace { center.addObserver(of: NSWorkspace.self, for: identifier) { output.yield((kind, $0[keyPath: key])) } }
-                return switch kind {
-                case .willLaunch: observe(.willLaunchApplication, \.application)
-                case .didLaunch: observe(.didLaunchApplication, \.application)
-                case .didTerminate: observe(.didTerminateApplication, \.application)
-                case .didActivate: observe(.didActivateApplication, \.application)
-                case .didDeactivate: observe(.didDeactivateApplication, \.application)
-                case .didHide: observe(.didHideApplication, \.application)
-                case .didUnhide: observe(.didUnhideApplication, \.application)
+        let changes: AsyncStream<(event: Event, application: NSRunningApplication)> =
+            kinds.isEmpty
+            ? AsyncStream { $0.finish() }
+            : observations(buffering: .unbounded) { output in
+                let tokens = kinds.map { kind -> NotificationCenter.ObservationToken in
+                    func observe<Message: NotificationCenter.MainActorMessage>(
+                        _ identifier: NotificationCenter.BaseMessageIdentifier<Message>, _ key: any KeyPath<Message, NSRunningApplication> & Sendable
+                    ) -> NotificationCenter.ObservationToken where Message.Subject == NSWorkspace {
+                        center.addObserver(of: NSWorkspace.self, for: identifier) { output.yield((kind, $0[keyPath: key])) }
+                    }
+                    return switch kind {
+                    case .willLaunch: observe(.willLaunchApplication, \.application)
+                    case .didLaunch: observe(.didLaunchApplication, \.application)
+                    case .didTerminate: observe(.didTerminateApplication, \.application)
+                    case .didActivate: observe(.didActivateApplication, \.application)
+                    case .didDeactivate: observe(.didDeactivateApplication, \.application)
+                    case .didHide: observe(.didHideApplication, \.application)
+                    case .didUnhide: observe(.didUnhideApplication, \.application)
+                    }
                 }
+                return { extendLifetime(tokens) }
             }
-            (tokens.isEmpty ? output : nil)?.finish()
-            return { extendLifetime(tokens) }
-        }
         return changes.prefix { _ in !Task.isCancelled }.singleReader()
     }
 
@@ -145,13 +161,11 @@ internal import System
             case .frontmost: \.frontmostApplication
             case .menuBarOwner: \.menuBarOwningApplication
             }
-        let changes = observe(key, options: [.initial, .new]) { change in
-            !change.isPrior && change.kind == .setting ? change.newValue.map { application in Result { () throws(ApplicationError) in try application.flatMap(live) } } : nil
-        }
+        let changes = observe(key, options: [.initial, .new]) { change in Result { () throws(ApplicationError) in try change.newValue.flatMap(\.self).flatMap(live) } }
         return changes.removeDuplicates { earlier, later in sameProcess(earlier.map { $0?.process }, later.map { $0?.process }) }
     }
 
-    @MainActor public static func listingChanges() -> some AsyncSequence<Void, Never> & Sendable { observe(\.runningApplications, buffering: .bufferingNewest(1)) { _ in .some(()) } }
+    @MainActor public static func listingChanges() -> some AsyncSequence<Void, Never> & Sendable { observe(\.runningApplications, buffering: .bufferingNewest(1)) { _ in () } }
 
     @MainActor public static func bundleChanges() -> some AsyncSequence<(opened: Set<String>, closed: Set<String>), Never> & Sendable {
         let bundles = observe(\.runningApplications) { _ in MainActor.assumeIsolated { Set(NSWorkspace.shared.runningApplications.lazy.compactMap(\.bundleIdentifier)) } }
@@ -160,15 +174,10 @@ internal import System
 
     @MainActor private static func observe<Value: Sendable, Element: Sendable>(
         _ property: KeyPath<NSWorkspace, Value>, options: NSKeyValueObservingOptions = .initial, buffering policy: AsyncStream<Element>.Continuation.BufferingPolicy = .unbounded,
-        _ read: @escaping @Sendable (NSKeyValueObservedChange<Value>) -> Element?
+        _ read: @escaping @Sendable (NSKeyValueObservedChange<Value>) -> Element
     ) -> some AsyncSequence<Element, Never> & Sendable {
         let changes: AsyncStream<Element> = observations(buffering: policy) { output in
-            let observation = NSWorkspace.shared.observe(property, options: options) { _, change in
-                switch read(change) {
-                case let element?: output.yield(element)
-                case nil: break
-                }
-            }
+            let observation = NSWorkspace.shared.observe(property, options: options) { _, change in output.yield(read(change)) }
             return { observation.invalidate() }
         }
         return changes.prefix { _ in !Task.isCancelled }.singleReader()
@@ -202,35 +211,28 @@ internal import System
             default: nil
             }
         }
-        @MainActor func observe() async -> Bool {
-            let (changes, output) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-            let observation = application.observe(property, options: .new) { _, change in (change.newValue == .some(target) ? output : nil)?.yield() }
-            let identity = application.observe(\.processIdentifier) { [process] app, _ in (app.processIdentifier != process.pid ? output : nil)?.finish() }
-            let ended = termination ? nil : application.observe(\.isTerminated) { app, _ in (app.isTerminated ? output : nil)?.finish() }
-            let watched = termination ? nil : self
-            async let _ = (watched?.processExited() == true ? output : nil)?.finish()
-            defer {
-                observation.invalidate()
-                identity.invalidate()
-                ended?.invalidate()
-            }
-            var updates = changes.makeAsyncIterator()
-            var answer = outcome()
-            while answer == nil, case .some = await updates.next(isolation: #isolation) { answer = outcome() }
-            return !Task.isCancelled && (answer ?? (termination && outcome() == true))
+        let (changes, output) = AsyncStream<Bool>.makeStream()
+        let observation = application.observe(property, options: .initial) { _, _ in output.yield(false) }
+        let identity = application.observe(\.processIdentifier) { _, _ in output.yield(false) }
+        let ended = termination ? nil : application.observe(\.isTerminated) { _, _ in output.yield(false) }
+        async let _: Void = { _ = output.yield(await processExited()) }()
+        defer {
+            observation.invalidate()
+            identity.invalidate()
+            ended?.invalidate()
         }
-        return if let answer = outcome() { answer } else { await observe() }
+        var updates = changes.makeAsyncIterator()
+        while let exited = await updates.next(isolation: #isolation) {
+            switch outcome() {
+            case let answer?: return answer
+            case nil where exited: return !Task.isCancelled && termination && (target as? Bool) == true
+            case nil: continue
+            }
+        }
+        return false
     }
 
-    public func waitForExit() async -> Bool {
-        let ended = await withTaskGroup(of: Bool.self) { group in
-            defer { group.cancelAll() }
-            group.addTask { [self] in await wait(for: \.isTerminated, equals: true) }
-            group.addTask { [self] in await processExited() }
-            return await group.contains(true)
-        }
-        return !Task.isCancelled && (ended || process.hasExited)
-    }
+    public func waitForExit() async -> Bool { await wait(for: \.isTerminated, equals: true) }
 
     @concurrent private func processExited() async -> Bool {
         switch await Result(catching: process.waitForExit) {
@@ -247,66 +249,65 @@ internal import System
         try ApplicationError.require(requestVisibility(hidden: hidden), refusal)
     }
 
-    @MainActor private func requestVisibility(hidden: Bool) -> Bool { application.isHidden == hidden || (hidden ? application.hide() : application.unhide()) || application.isHidden == hidden }
+    @MainActor func requestVisibility(hidden: Bool) -> Bool { application.isHidden == hidden || (hidden ? application.hide() : application.unhide()) || application.isHidden == hidden }
 
     @MainActor public func activate(options: NSApplication.ActivationOptions = [], unhide: Bool = true) throws(ApplicationError) {
         try ApplicationError.checkCancellation()
         try requireLive()
         try ApplicationError.require(application.activationPolicy == .regular || application.activationPolicy == .accessory, .refused)
         try ApplicationError.require(!unhide || requestVisibility(hidden: false), refusal)
-        let current = NSRunningApplication.current
-        let yielded = current.isActive && !application.isEqual(current) && NSApp?.yieldActivation(to: application) != nil
-        try ApplicationError.require(yielded ? application.activate(from: current, options: options) : application.activate(options: options), refusal)
+        let sender = ActivationTarget.instance(application).yield()
+        try ApplicationError.require(sender.map { application.activate(from: $0, options: options) } ?? application.activate(options: options), refusal)
     }
 
     // --- [TERMINATION]
 
     @MainActor public func requestTermination(force: Bool = false, by deadline: ContinuousClock.Instant? = nil) throws(ApplicationError) {
-        try ApplicationError.checkCancellation()
-        try requireLive()
         try ApplicationError.checkDeadline(deadline)
+        try requireLive()
         try ApplicationError.require(force ? application.forceTerminate() : application.terminate(), refusal)
     }
 
-    public func quit(within limit: Duration) async throws(ApplicationError) { try await beginQuit(by: ContinuousClock.now.advanced(by: limit))() }
+    public func quit(within limit: Duration? = nil, force: Bool = false, clock: some Clock<Duration> = ContinuousClock()) async throws(ApplicationError) {
+        try await beginQuit(by: limit.map { clock.now.advanced(by: $0) }, clock: clock, force: force)()
+    }
 
-    @MainActor private func beginQuit(by deadline: ContinuousClock.Instant) throws(ApplicationError) -> @Sendable () async throws(ApplicationError) -> Void {
-        do throws(ApplicationError) { try requestTermination(by: deadline) } catch .notRunning { return {} }
+    @MainActor private func beginQuit<C: Clock<Duration>>(
+        by deadline: C.Instant?, clock: C = ContinuousClock(), force: Bool = false
+    ) throws(ApplicationError) -> @Sendable () async throws(ApplicationError) -> Void {
+        try ApplicationError.checkDeadline(deadline, clock: clock)
+        do throws(ApplicationError) { try requestTermination(force: force) } catch .notRunning { return {} }
         return { () async throws(ApplicationError) in
-            let ended = await Task.withDeadline(at: deadline, clock: ContinuousClock(), waitForExit)
+            let ended: Bool? =
+                switch deadline {
+                case let deadline?: await Task.withDeadline(at: deadline, clock: clock, waitForExit)
+                case nil: await waitForExit()
+                }
             try ApplicationError.checkCancellation()
             let exited = try ApplicationError.require(ended, or: .terminationTimedOut)
             let remaining = try exited ? nil : ApplicationError.catching(process.presence(), as: ApplicationError.system)
-            try ApplicationError.require(remaining != .living, .refused)
+            try ApplicationError.require(remaining != .running, .refused)
         }
     }
 
     // --- [RELAUNCH]
 
     public static func relaunching<Value>(
-        bundleIdentifier: String, within limit: Duration, _ work: () async -> Value
-    ) async throws(ApplicationError) -> (value: Value, reopened: [Self], restorationFailure: ApplicationError?) {
-        let start = ContinuousClock.now
-        let running = try await all(bundleIdentifier: bundleIdentifier, by: start.advanced(by: limit))
-        return try await relaunching(running, within: limit, starting: start, work)
-    }
-
-    static func relaunching<Value>(
-        _ running: [Self], within limit: Duration, starting start: ContinuousClock.Instant = .now, _ work: () async -> Value
+        _ running: [Self], within limit: Duration, _ work: () async -> Value
     ) async throws(ApplicationError) -> (value: Value, reopened: [Self], restorationFailure: ApplicationError?) {
         try ApplicationError.checkCancellation()
-        switch running {
-        case []: return (await work(), [], nil)
-        default: break
-        }
-        let deadline = start.advanced(by: limit)
+        let deadline = ContinuousClock.now.advanced(by: limit)
         let captured = await MainActor.run { running.uniqued(on: \.process).map { instance in (instance: instance, activates: instance.isActive, hides: instance.isHidden) } }
-        let slots = try await blocking(by: deadline) { () throws(ApplicationError) in
+        let slots = try await blocking(by: captured.isEmpty ? nil : deadline) { () throws(ApplicationError) in
             var copies: [URL: Installation] = [:]
             return try captured.map { entry throws(ApplicationError) in
                 try ApplicationError.checkDeadline(deadline)
                 let url = try ApplicationError.require(entry.instance.bundleURL, or: .absent)
-                let copy = if let existing = copies[url] { existing } else { try Installation(resolvedDirectory: url) }
+                let copy =
+                    switch copies[url] {
+                    case let copy?: copy
+                    case nil: try Installation(resolvedDirectory: url)
+                    }
                 copies[url] = copy
                 try entry.instance.requireLive()
                 try ApplicationError.require(copy.runs(entry.instance.application), .absent)
@@ -319,7 +320,7 @@ internal import System
                 try await withTaskCancellationShield { () async throws(ApplicationError) in try await exit() }
             }
             try ApplicationError.checkCancellation()
-            let front = await foreground()
+            let front: Result<Self?, ApplicationError>? = slots.isEmpty ? nil : await foreground()
             try ApplicationError.checkCancellation()
             return (owner: front, value: await work())
         }
@@ -339,7 +340,7 @@ internal import System
     @MainActor private static func restore(
         _ slots: [(instance: Self, installation: Installation, activates: Bool, hides: Bool)], ownedBy before: Result<Self?, ApplicationError>?, by deadline: ContinuousClock.Instant
     ) async -> (reopened: [Self], failures: [ApplicationError?]) {
-        let after = foreground()
+        let after: Result<Self?, ApplicationError> = slots.isEmpty ? .success(nil) : foreground()
         func keepsOwner(_ reading: Result<Self?, ApplicationError>) -> Bool { sameProcess(after.map { $0?.process }, reading.map { $0?.process }) }
         var failures = [before?.failure, after.failure]
         var isUndisturbed = before.map(keepsOwner) == true
@@ -347,38 +348,37 @@ internal import System
         var known = slots.map(\.instance)
         let required = Dictionary(grouping: slots.lazy.map(\.installation), by: \.url)
         var inventory: [URL: Result<[Self], ApplicationError>] = [:]
-        @MainActor func replacements(for instance: Self, at url: URL) async throws(ApplicationError) -> [Self]? {
+        @MainActor func reopen(_ slot: (instance: Self, installation: Installation, activates: Bool, hides: Bool)) async throws(ApplicationError) -> [Self] {
             try ApplicationError.checkDeadline(deadline)
-            switch try ApplicationError.catching(instance.process.presence(), as: ApplicationError.system) {
-            case .living: return nil
-            case .gone, .zombie, .replaced: inventory = try await inventory.isEmpty ? Installation.replacements(for: required, including: known, by: deadline) : inventory
+            switch try ApplicationError.catching(slot.instance.process.presence(), as: ApplicationError.system) {
+            case .running: return []
+            case .absent, .zombie, .replaced: inventory = try await inventory.isEmpty ? Installation.replacements(for: required, including: known, by: deadline) : inventory
             }
+            let url = slot.installation.url
+            let count = required[url]?.count ?? 0
             switch try ApplicationError.require(inventory[url], or: .absent) {
-            case .success(let existing): return existing
+            case .success(let existing) where existing.count < count:
+                defer { inventory = [:] }
+                var activates = false
+                let copy = try await slot.installation.open(existing: existing, by: deadline, stateRestoration: .restore) { configuration in
+                    let current = foreground()
+                    isUndisturbed = isUndisturbed && keepsOwner(current)
+                    activates = slot.activates && isUndisturbed
+                    failures.append(current.failure)
+                    (configuration.activates, configuration.hides, configuration.createsNewApplicationInstance) = (activates, slot.hides, count > 1)
+                }
+                activated = activated ?? (activates ? copy : nil)
+                return [copy]
+            case .success: return []
             case .failure(let error):
                 failures += failures.contains(error) ? [] : [error]
-                return nil
+                return []
             }
         }
         await slots.async.forEach { slot in
             do throws(ApplicationError) {
-                let url = slot.installation.url
-                let copies = required[url]?.count ?? 0
-                switch try await replacements(for: slot.instance, at: url) {
-                case let existing? where existing.count < copies:
-                    defer { inventory = [:] }
-                    var activates = false
-                    let copy = try await slot.installation.open(existing: existing, by: deadline, stateRestoration: .restore) { configuration in
-                        let current = foreground()
-                        isUndisturbed = isUndisturbed && keepsOwner(current)
-                        activates = slot.activates && isUndisturbed
-                        failures.append(current.failure)
-                        (configuration.activates, configuration.hides, configuration.createsNewApplicationInstance) = (activates, slot.hides, copies > 1)
-                    }
-                    known.append(copy)
-                    activated = activated ?? (activates ? copy : nil)
-                default: break
-                }
+                let launched = try await reopen(slot)
+                known += launched
             } catch { failures += error == .deadlineExpired && failures.contains(error) ? [] : [error] }
         }
         let copies = Array(known.dropFirst(slots.count))
@@ -393,7 +393,7 @@ internal import System
             let owner = activated ?? after.success.flatMap(\.self)
             let front = try owner == nil ? nil : frontmost
             let wanted = front.flatMap { $0 != owner && copies.contains($0) ? owner : nil }
-            let recipient = try activated == nil ? wanted?.living() : wanted
+            let recipient = try activated == nil ? wanted?.running() : wanted
             try ApplicationError.checkDeadline(deadline)
             try recipient?.activate(unhide: false)
         }

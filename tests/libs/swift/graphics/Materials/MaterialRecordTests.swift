@@ -65,6 +65,20 @@ struct MaterialRecordTests {
         expectNoDifference(vertices.tangents, frames.flatMap { frame in Array(repeating: frame, count: 3) })
     }
 
+    @Test(.temporaryFolder) func anAdjacentVerifierCannotBorrowTheInstalledReaderOrReachTheMissingListing() async throws {
+        let folder = try TemporaryFolder.current.url
+        let installed = folder.appending(component: "lib", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: installed, withIntermediateDirectories: false)
+        let name = "lib\(libraryNameForMaterialsLayout)"
+        let verify = "uint32_t material_interface_verify(uint64_t digest) { record(\"verify\"); return 0; }"
+        let reader = "const void *material_interface_read(void) { record(\"read\"); static void *table[256]; return table; }"
+        let complete = try await NativeImage(named: name, in: installed).built(from: verify + reader, defining: [])
+        let adjacent = try await NativeImage(named: name, in: folder).built(from: verify, defining: [], reexporting: complete)
+        #expect(throws: RenderingError.functionNotFound(["material_interface_read"])) { try MaterialLibrary(folder: folder) }
+        #expect(try adjacent.calls == ["open", "verify"])
+        #expect(try complete.calls == ["open"])
+    }
+
     @Test(.temporaryFolder) func aFolderWithoutTheLibraryIsRefused() throws {
         let folder = try TemporaryFolder.current.url
         #expect(throws: RenderingError.unavailable(.materials)) { try MaterialLibrary(folder: folder) }

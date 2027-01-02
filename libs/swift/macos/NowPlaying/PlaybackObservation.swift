@@ -68,14 +68,17 @@ extension Playback.Player {
             let wake = workspace.signals(of: NSWorkspace.self, for: .didWake)
             let active = workspace.signals(of: NSWorkspace.self, for: .sessionDidBecomeActive)
             let clock = NotificationCenter.default.signals(of: Date.self, for: .systemClockDidChange)
-            let opening = ThrowingStream<Void, Never> { [application] start in
+            let opening = ThrowingStream<Bool, Never> { [application] start in
                 @Sendable func launched() async -> Bool { await application.wait(for: \.isFinishedLaunching, equals: true) }
                 let ready = application.isFinishedLaunching ? true : await Task.withDeadline(in: timeout, clock: ContinuousClock(), launched)
-                (ready == false ? nil : start)?.yield()
-                let late = ready == nil ? await launched() : false
-                (late ? start : nil)?.yield()
+                switch ready {
+                case let finished?: start.yield(finished)
+                case nil:
+                    start.yield(true)
+                    start.yield(await launched())
+                }
             }
-            let refreshes = merge(opening, commands, merge(wake, active, clock)).map { _ in true }
+            let refreshes = merge(opening.filter { $0 }, merge(commands, wake, merge(active, clock)).map { _ in true })
             let revisions = merge(notifications, refreshes).reductions(UInt.zero) { revision, refresh in refresh ? revision &+ 1 : revision }
             async let _: Void = revisions.forEach { output.yield($0) }
             _ = await application.waitForExit()

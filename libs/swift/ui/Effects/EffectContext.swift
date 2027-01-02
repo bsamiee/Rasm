@@ -65,7 +65,8 @@ public struct EffectContext: Editable, Equatable, Sendable {
             case let part:
                 let peak = headroom.map { left in max(left, other.headroom ?? left) } ?? other.headroom
                 let weight = SIMD4(repeating: part)
-                return Self(sRGB: simd_mix(sRGB, other.sRGB, weight), displayP3: simd_mix(displayP3, other.displayP3, weight), rec2020: simd_mix(rec2020, other.rec2020, weight), headroom: peak)
+                return Self(
+                    sRGB: simd.mix(sRGB, other.sRGB, t: weight), displayP3: simd.mix(displayP3, other.displayP3, t: weight), rec2020: simd.mix(rec2020, other.rec2020, t: weight), headroom: peak)
             }
         }
 
@@ -154,7 +155,7 @@ public struct EffectContext: Editable, Equatable, Sendable {
         destination: PixelColorSpace = .extendedLinearDisplayP3, frameTiming: FrameTiming? = nil, headroom: Float = 1, lighting: LayerLighting? = nil, reduceHighlightingEffects: Bool = false
     ) {
         (self.interaction, self.time, self.appearance) = (interaction, time, appearance)
-        themeColors = ThemeColors(theme ?? Theme.default.uniforms(in: appearance.environmentValues))
+        themeColors = ThemeColors(theme ?? Theme().uniforms(in: appearance.environmentValues))
         self.reduceHighlightingEffects = reduceHighlightingEffects
         (self.isRTL, self.destination, self.frameTiming, self.headroom, self.lighting) = (isRTL, destination, frameTiming, headroom, lighting)
     }

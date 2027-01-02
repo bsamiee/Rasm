@@ -33,13 +33,11 @@ extension Installation {
 
     // --- [SELECTION]
 
-    public var runningInstances: [RunningApplication] { get async throws(ApplicationError) { try await runningInstances(by: nil) } }
-
-    public func runningInstances(by deadline: ContinuousClock.Instant?) async throws(ApplicationError) -> [RunningApplication] {
+    public func runningInstances(by deadline: ContinuousClock.Instant? = nil, countingStarting: Bool = false) async throws(ApplicationError) -> [RunningApplication] {
         try await Self.snapshot(by: deadline) { listed throws(ApplicationError) in
             try Self.applications(
-                listed: listed, starting: { () throws(ApplicationError) in try Self.startingApplications(at: executablePath.map { [$0] } ?? [], by: deadline).filter { runs($0.application) } },
-                resolving: resolve)
+                listed: listed, countingStarting: countingStarting,
+                starting: { () throws(ApplicationError) in try Self.startingApplications(at: executablePath.map { [$0] } ?? [], by: deadline).filter { runs($0.application) } }, resolving: resolve)
         }
     }
 
@@ -84,7 +82,7 @@ extension Installation {
                 Result { () throws(ApplicationError) in
                     let copy = group[0]
                     let observed = try listed.map(copy.resolve).compactMap(\.self)
-                    let retained = try known.filter { copy.runs($0.application) }.map { instance throws(ApplicationError) in try instance.living() }.compactMap(\.self)
+                    let retained = try known.filter { copy.runs($0.application) }.map { instance throws(ApplicationError) in try instance.running() }.compactMap(\.self)
                     let existing = chain(observed, retained).uniqued(on: \.process)
                     return (copy: copy, existing: existing, path: try existing.count < group.count ? copy.executablePath : nil)
                 }
@@ -124,16 +122,17 @@ extension Installation {
         configure: @MainActor (NSWorkspace.OpenConfiguration) -> Void = { _ in }
     ) async throws(ApplicationError) -> RunningApplication {
         let candidates = try await blocking(by: deadline) { () throws(ApplicationError) in
+            try requireSelection()
             try Self.requireReachable(documents, by: deadline)
             return try existing.map { instance throws(ApplicationError) in
                 let matches = runs(instance.application)
-                let living = try instance.living()
-                try ApplicationError.require(living == nil || matches, .absent)
-                return living
+                let current = try instance.running()
+                try ApplicationError.require(current == nil || matches, .absent)
+                return current
             }.compactMap(\.self)
         }
         let configuration = try Self.configuration(by: deadline, configure)
-        let running = try candidates.map { instance throws(ApplicationError) in try instance.living() }.compactMap(\.self)
+        let running = try candidates.map { instance throws(ApplicationError) in try instance.running() }.compactMap(\.self)
         let configured = !configuration.arguments.isEmpty || !configuration.environment.isEmpty || configuration.architecture != CPU_TYPE_ANY
         let reuses = try reusesInstance(of: running.map(\.process), creating: configuration.createsNewApplicationInstance, configured: configured)
         let creates = configuration.createsNewApplicationInstance || configured
@@ -146,20 +145,21 @@ extension Installation {
                 .event(class: AEEventClass(kCoreEventClass), id: AEEventID(kAEOpenApplication), target: nil, parameters: [(AEKeyword(keyAERestoreAppState), NSAppleEventDescriptor(enumCode: option))])
             }
         let activates = configuration.activates && !configuration.hides
-        let current = NSRunningApplication.current
-        let yields = activates && current.isActive
-        let launched = try await Self.launch(by: deadline, matching: self, excluding: creates ? candidates : []) { answer throws(ApplicationError) in
-            switch running.first?.application {
-            case let recipient? where yields && reuses && running.count == 1 && !recipient.isEqual(current): NSApp?.yieldActivation(to: recipient)
-            case _ where yields && !reuses && current.bundleIdentifier != identifier: NSApp?.yieldActivation(toApplicationWithBundleIdentifier: identifier)
-            default: break
+        let target: RunningApplication.ActivationTarget? =
+            switch (activates, reuses, running.count) {
+            case (true, false, _): .bundle(identifier)
+            case (true, true, 1): running.first.map { .instance($0.application) }
+            case (true, true, _), (false, _, _): nil
             }
+        let launched = try await Self.launch(by: deadline, matching: self, excluding: creates ? candidates : []) { answer throws(ApplicationError) in
+            _ = target?.yield()
             try ApplicationError.checkDeadline(deadline)
             documents.isEmpty
                 ? NSWorkspace.shared.openApplication(at: url, configuration: configuration, completionHandler: answer)
                 : NSWorkspace.shared.open(documents, withApplicationAt: url, configuration: configuration, completionHandler: answer)
         }
-        _ = activates && launched.isHidden && !Task.isCancelled && deadline.map { ContinuousClock.now < $0 } != false && launched.application.unhide()
+        try ApplicationError.checkDeadline(deadline)
+        try ApplicationError.require(!activates || launched.requestVisibility(hidden: false), .refused)
         return launched
     }
 

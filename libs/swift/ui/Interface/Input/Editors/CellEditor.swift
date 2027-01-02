@@ -1,3 +1,4 @@
+private import CasePathsCore
 internal import Color
 public import SwiftUI
 
@@ -74,44 +75,55 @@ public struct CellEditor: View {
 
     // --- [EDITING]
 
-    private func press(_ cell: Int) {
-        end()
-        begin(at: cell)
-        end()
+    private enum Effect {
+        case begin(Int)
+        case extend(Int)
+        case end
     }
 
-    private func begin(at cell: Int) {
-        (isEditable && marks.indices.contains(cell) ? paint : nil).map { paint in
-            stroke = Stroke(paint: paint, onEditingChanged: onEditingChanged)
-            onEditingChanged(true)
-            extend(to: cell)
+    private func press(_ cell: Int) { apply([.end, .begin(cell), .end]) }
+
+    private func apply(_ effects: [Effect]) {
+        effects.forEach { effect in
+            switch effect {
+            case .begin(let cell):
+                stroke = isEditable && marks.indices.contains(cell) ? paint.map { Stroke(paint: $0, onEditingChanged: onEditingChanged) } : nil
+                stroke?.onEditingChanged(true)
+                extend(to: cell)
+            case .extend(let cell): extend(to: cell)
+            case .end: end()
+            }
         }
     }
 
     private func extend(to place: Int) {
         let path = stroke?.place.map { start in crossed(from: start, to: place) } ?? [place]
         let last = stroke?.cells.last
-        let painted = path.filter(marks.indices.contains).drop { cell in cell == last }
-        stroke?.place = place
-        stroke?.cells.append(contentsOf: painted)
-        cursor = painted.last ?? cursor
-        (painted.isEmpty ? nil : stroke).map { stroke in stroke.paint(stroke.cells) }
+        let painted = path.filter(marks.indices.contains).drop { $0 == last }
+        switch (stroke, painted.last) {
+        case (var current?, let cell?):
+            current.place = place
+            current.cells.append(contentsOf: painted)
+            (stroke, cursor) = (current, cell)
+            current.paint(current.cells)
+        case (.some, nil), (nil, _): stroke?.place = place
+        }
     }
 
     private func end() { stroke.take()?.onEditingChanged(false) }
 
     private func drag(_ transition: Drag.Transition) {
+        let effects: [Effect]
         switch (transition.phase, transition.sample) {
         case (.active, let sample?):
             let cell = place(at: sample.location)
-            (stroke == nil ? sample.startLocation : nil).map { start in begin(at: place(at: start)) }
-            (stroke?.place == cell ? nil : cell).map(extend)
-        case (.ended, let sample?) where stroke != nil:
-            extend(to: place(at: sample.location))
-            end()
-        case (.ended, _), (.cancelled, _): end()
-        case (.idle, _), (.pending, _), (.active, nil): ()
+            let start = stroke == nil ? place(at: sample.startLocation) : nil
+            effects = (start.map { [.begin($0)] } ?? []) + ((start ?? stroke?.place) == cell ? [] : [.extend(cell)])
+        case (.ended, let sample?) where stroke != nil: effects = [.extend(place(at: sample.location)), .end]
+        case (.ended, _), (.cancelled, _): effects = [.end]
+        case (.idle, _), (.pending, _), (.active, nil): effects = []
         }
+        apply(effects)
     }
 
     private func move(_ delta: RovingDelta) -> Bool {
@@ -142,7 +154,8 @@ public struct CellEditor: View {
         let cell = CGSize(width: size.width / CGFloat(columns), height: size.height / CGFloat(rows))
         func frame(_ index: Int) -> CGRect { CGRect(origin: CGPoint(x: CGFloat(shownColumn(index % columns)) * cell.width, y: CGFloat(index / columns) * cell.height), size: cell) }
         let filled = marks.indices.filter { index in marks[index].isFilled }.map(frame)
-        context.fill(Path { path in path.addRects(filled) }, with: .style(.theme(isEnabled ? .accent : .disabled)))
+        let (fill, ink, filledInk): (SolvedColorScheme.Role, SolvedColorScheme.Role, SolvedColorScheme.Role) = isEnabled ? (.accent, .primary, .accentForeground) : (.disabled, .disabled, .canvas)
+        context.fill(Path { path in path.addRects(filled) }, with: .style(.theme(fill)))
         let named = Set(marks.compactMap(\.name))
         let texts = Dictionary(
             uniqueKeysWithValues: named.compactMap { name -> (String, GraphicsContext.ResolvedText)? in
@@ -150,21 +163,17 @@ public struct CellEditor: View {
                 let measured = text.measure(in: CGSize(width: CGFloat.infinity, height: CGFloat.infinity))
                 return measured.width <= cell.width && measured.height <= cell.height ? (name, text) : nil
             })
-        let ink: SolvedColorScheme.Role = isEnabled ? .primary : .disabled
-        let filledInk: SolvedColorScheme.Role = isEnabled ? .accentForeground : .canvas
-        marks.enumerated().forEach { index, mark in
-            mark.name.flatMap { name in texts[name] }.map { label in
-                let rect = frame(index)
-                var text = label
-                text.shading = .style(mark.isFilled ? filledInk : ink)
-                context.draw(text, at: CGPoint(x: rect.midX, y: rect.midY))
-            }
+        marks.enumerated().compactMap { index, mark in mark.name.flatMap { texts[$0] }.map { (index, mark, $0) } }.forEach { index, mark, label in
+            let rect = frame(index)
+            var text = label
+            text.shading = .style(mark.isFilled ? filledInk : ink)
+            context.draw(text, at: CGPoint(x: rect.midX, y: rect.midY))
         }
         let lines = Path { path in
             (0...columns).forEach { column in path.addLines([CGPoint(x: CGFloat(column) * cell.width, y: 0), CGPoint(x: CGFloat(column) * cell.width, y: size.height)]) }
             (0...rows).forEach { row in path.addLines([CGPoint(x: 0, y: CGFloat(row) * cell.height), CGPoint(x: size.width, y: CGFloat(row) * cell.height)]) }
         }
         context.stroke(lines, with: .style(.theme(.controlBorder)), lineWidth: hairline)
-        focus.map { cell in context.stroke(Path(frame(cell)), with: .style(.theme(.borderFocused)), lineWidth: focusRingWidth) }
+        context.stroke(focus.map { Path(frame($0)) } ?? Path(), with: .style(.theme(.borderFocused)), lineWidth: focusRingWidth)
     }
 }

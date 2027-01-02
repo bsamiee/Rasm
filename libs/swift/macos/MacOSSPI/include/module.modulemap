@@ -1,5 +1,4 @@
 module MacOSSPI {
     umbrella "."
-    private textual header "weak_symbol.h"
     export *
 }

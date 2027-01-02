@@ -1,7 +1,7 @@
-private import AppKit
+private import CasePathsCore
 internal import Color
 internal import CoreGraphics
-private import Desktop
+private import Files
 internal import Foundation
 internal import InputMapping
 internal import Interface
@@ -11,342 +11,276 @@ internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct BindingsView: View {
-    private enum Destination: Equatable {
-        case row(UUID)
-        case rule(UUID)
-    }
+struct BindingsHeader: View {
+    @Environment(Session.self) private var session
+    @Environment(\.theme.spacing) private var spacing
 
-    let scroll: ScrollViewProxy
+    var body: some View {
+        HStack(spacing: spacing.sm) {
+            RecordButton(target: .find)
+            session.input.lastInput.map { input in
+                TriggerLabel(trigger: input.trigger, modifiers: input.modifiers).padding(.horizontal, spacing.sm).padding(.vertical, spacing.xxs).background(.theme(.hover), in: .capsule)
+            }
+            Spacer()
+            Group {
+                Button("Timing", systemImage: "timer") { session.navigation.show(.timing) }.help("Timing and usage")
+                Button("Event viewer", systemImage: "waveform.path.ecg") { session.navigation.present(.events) }.help("Event viewer")
+            }.labelStyle(.iconOnly)
+        }
+    }
+}
+
+struct BindingsView: View {
+    @Binding var scroll: ScrollPosition
     let phase: ScrollPhase
 
     @Environment(Session.self) private var session
+    @Environment(\.theme.symbols) private var symbols
     @Environment(\.theme.spacing) private var spacing
     @State private var editing: UUID?
-    @State private var pending: Destination?
-
-    private var destination: Destination? { phase == .idle ? pending : nil }
+    @State private var pending: UUID?
 
     var body: some View {
         @Bindable var store = session.store
-        let input = session.input
-        let rules = store.preferences.bindings.rules
+        let rules = $store.snapshot.rules
+        let gestures = session.input.unboundGestures.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
         VStack(spacing: spacing.section) {
-            HStack {
-                RecordButton(target: .find)
-                if let input = input.lastInput { Label(input.modifiers.bindingSymbols + input.trigger.title, systemImage: input.trigger.symbol).lineLimit(1).foregroundStyle(.theme(.secondary)) }
-                Spacer()
-                Group {
-                    Button("Timing", systemImage: "timer") { session.navigation.show(.timing) }.help("Timing and usage")
-                    Button("Event viewer", systemImage: "list.bullet.rectangle") { session.navigation.present(.events) }.help("Event viewer")
-                }.labelStyle(.iconOnly)
-            }
-            VStack(spacing: spacing.section) {
-                ForEach(rules) { rule in
-                    if let value = Binding($store.preferences.bindings.rules[dynamicMember: \.[existing: rule.id]]) { RuleSection(rule: value, editing: $editing).reorderItem(rule.id).id(rule.id) }
-                }.reorderable()
-            }.reorders(rules) { ids, destination in
-                let current = store.preferences.bindings.rules
-                store.preferences.bindings.rules = current.moving(ids, to: destination) ?? current
-            }
-            inherited
-            HStack {
-                Button("New rule", systemImage: "plus") {
-                    let rule = InputRule<ActionValue>(name: "")
-                    store.preferences.bindings.rules.append(rule)
-                    editing = rule.id
+            VStack(spacing: spacing.section) { ForEach(rules) { $rule in RuleSection(rule: $rule, editing: $editing).reorderItem(rule.id).id(rule.id) }.reorderable() }.reorders(rules, id: \.id)
+            gestures.isEmpty
+                ? nil
+                : PanelSection("macOS") {
+                    ForEach(gestures, id: \.self) { gesture in
+                        Button {
+                            session.addBinding(gesture)
+                        } label: {
+                            HStack {
+                                TriggerLabel(trigger: gesture)
+                                Spacer()
+                                Image(systemName: symbols.add.name).accessibilityLabel("Add binding")
+                            }.foregroundStyle(.theme(.secondary))
+                        }.buttonStyle(.menuRow(dismissesPanel: false)).help(gesture.settingsHint ?? Text(gesture.title))
+                    }
                 }
-                Spacer()
-                Button("Presets", systemImage: "square.grid.2x2") { session.navigation.show(.presets) }
-            }
-        }.onChange(of: input.selectedRow, initial: true) { _, row in pending = row.map(Destination.row) }.onChange(of: editing) { _, rule in pending = rule.map(Destination.rule) }.onChange(
-            of: destination
-        ) {
-            switch destination {
-            case .row(let id): scroll.scrollTo(id)
-            case .rule(let id): scroll.scrollTo(id, anchor: .top)
-            case nil: return
-            }
-            pending = nil
-        }
-    }
-
-    @ContentBuilder private var inherited: some View {
-        let gestures = session.input.unboundGestures.triggersByTitle
-        if !gestures.isEmpty {
-            PanelSection("macOS") {
-                ForEach(gestures, id: \.trigger) { gesture, title in
-                    Button {
-                        session.addBinding(gesture)
-                    } label: {
-                        HStack {
-                            Label(title, systemImage: gesture.symbol)
-                            Spacer()
-                            Text("Inherited")
-                            Image(systemName: "plus").accessibilityLabel("Add binding")
-                        }.foregroundStyle(.theme(.secondary))
-                    }.buttonStyle(.menuRow(dismissesPanel: false)).help(gesture.settingsHint ?? title)
+            PanelSection(rows: Theme.panel.menu.row) {
+                HStack {
+                    Button("New rule", systemImage: symbols.add.name) {
+                        let rule = MappingRule<ActionValue>()
+                        rules.wrappedValue.append(rule)
+                        editing = rule.id
+                    }
+                    Spacer()
+                    Button("Presets", systemImage: "square.grid.2x2") { session.navigation.show(.presets) }
                 }
             }
+        }.scrollTargetLayout().onChange(of: session.input.selectedRow, initial: true) { _, id in pending = id }.onChange(of: editing) { _, id in pending = id }.onChange(
+            of: phase == .idle ? pending : nil
+        ) { _, id in
+            scroll = id.map { ScrollPosition(id: $0, anchor: $0 == editing ? .top : nil) } ?? scroll
+            pending = phase == .idle ? nil : pending
         }
     }
 }
 
-struct RecordButton: View {
-    let target: RecordingTarget
-
-    @Environment(Session.self) private var session
-    @Environment(\.windowObserver) private var window
-    @State private var request: UUID?
-
-    private var compound: InputTrigger? {
-        switch target {
-        case .member(_, let original, _): original
-        default: nil
-        }
-    }
+struct TriggerLabel: View {
+    let trigger: Trigger
+    var modifiers: CGEventFlags = []
 
     var body: some View {
-        let input = session.input
-        let active = input.recording == request ? request : nil
-        let listening = active != nil
-        let hint: LocalizedStringResource =
-            switch target {
-            case .find: "Perform an input to find its binding or create one"
-            case .replace: "Replace the entire trigger and its required modifiers with the next input"
-            case .member: "Replace only this input in the chord or sequence"
-            case .append: "Add a binding to this rule using the next input"
-            case .macro: "Record a trigger for this macro or open the binding that already uses it"
-            }
-        Button(listening ? "Stop" : "Record", systemImage: listening ? "stop.circle.fill" : "record.circle") {
-            switch active {
-            case .some: stop()
-            case nil: request = input.record(target)
-            }
-        }.foregroundStyle(.theme(listening ? .info : .primary)).help(listening ? "Perform a trigger, including Escape, or press Stop" : hint).background {
-            if let active, let window, window.visibility.isEffectivelyVisible {
-                let panel = window.frame
-                GeometryReader { geometry in
-                    let viewport = geometry.bounds(of: .scrollView) ?? .infinite
-                    SwiftUI.Color.clear.windowAnchor { view, host in
-                        let visible = view.visibleRect.intersection(viewport)
-                        let frame = visible.isEmpty ? nil : host?.convertToScreen(view.convert(visible, to: nil)).intersection(panel)
-                        input.router.placeStop(frame?.applying(.quartzToAppKit), for: active)
-                    }
-                }.allowsHitTesting(false)
-            }
-        }.onChange(of: compound, stop).onDisappear(perform: stop)
-    }
-
-    private func stop() {
-        switch session.input.recording {
-        case let id? where id == request: session.input.stopRecording()
-        default: break
-        }
-    }
-}
-
-extension Session {
-    fileprivate func addBinding(_ trigger: InputTrigger, to rule: UUID? = nil) {
-        switch store.preferences.bindings.add(InputBinding(trigger: trigger), to: rule) {
-        case let id?:
-            input.selectedRow = id
-            navigation.present(.binding(id))
-        case nil: report("The rule was removed before the binding could be added.")
-        }
-    }
-
-    func removeBinding(_ id: UUID) {
-        switch input.selectedRow {
-        case id: input.selectedRow = nil
-        default: break
-        }
-        store.preferences.bindings[row: id] = nil
+        HStack {
+            modifiers.isEmpty ? nil : ShortcutBadge([modifiers.modifierSymbols])
+            if trigger.isKeyboardKey { ShortcutBadge([trigger.title]) } else { Label(trigger.title, systemImage: trigger.symbol) }
+        }.lineLimit(1)
     }
 }
 
 private struct RuleSection: View {
-    @Binding var rule: InputRule<ActionValue>
+    @Binding var rule: MappingRule<ActionValue>
     @Binding var editing: UUID?
 
     @Environment(Session.self) private var session
+    @Environment(\.theme.symbols) private var symbols
     @Environment(\.theme.spacing) private var spacing
-    @FocusState private var naming: Bool
+    @Environment(\.hairlineWidth) private var hairline
 
     var body: some View {
-        let editingRule = editing == rule.id
-        let rows = rule.rows
-        let layers = Set(rows.lazy.filter { $0.enabled && $0.disposition == .run }.flatMap(\.outputs).filter { $0.phase != .released }.compactMap(\.assignment))
+        let editable = editing == rule.id ? $rule : nil
+        let rows = rule.bindings
+        let layers = Set(
+            rows.lazy.filter { $0.enabled && $0.disposition == .run }.flatMap(\.outputs).filter { $0.phase != .released }.compactMap(\.action.assignment).map { assignment in
+                RuleCondition.variable(assignment.name, assignment.value)
+            })
         let match = ConditionMatch(rule.condition, in: session.input)
-        PanelSection {
+        PanelSection(rows: Theme.panel.menu.row) {
             HStack {
-                if editingRule {
-                    TextField("Rule name", text: $rule.name).focused($naming).onAppear { naming = true }.onSubmit { editing = nil }
-                } else {
-                    Text(rule.name.isEmpty ? "Untitled rule" : rule.name).fontWeight(.medium).lineLimit(1)
+                switch editable {
+                case let edit?: EditableCell(Text("Rule name"), value: edit.name, rule: .nonEmpty()).fontWeight(.medium)
+                case nil:
+                    Button {
+                        editing = rule.id
+                    } label: {
+                        (rule.name.isEmpty ? Text("Untitled rule") : Text(rule.name)).fontWeight(.medium).lineLimit(1)
+                    }.buttonStyle(.plain).help("Name and conditions")
                 }
                 Spacer()
-                if rule.condition != .all([]) { match.label.labelStyle(.iconOnly) }
-                if rows.contains(where: \.trigger.usesKeyboardService) {
-                    let routed = session.store.preferences.keyboard.remap && session.keyboard.connected && !session.access.keyboardBusy
-                    Button("Keyboard settings", systemImage: "keyboard") { session.navigation.show(.keyboards) }.labelStyle(.iconOnly).foregroundStyle(.theme(routed ? .secondary : .info)).help(
-                        routed ? "Keyboard service connected" : "Keyboard service inactive")
+                rule.condition.isAlways ? nil : match.label.labelStyle(.iconOnly)
+                rows.first { $0.trigger.leaves.contains(where: \.isKeyboardInput) }.map { _ in
+                    let state: (tone: SolvedColorScheme.Role, help: Text) = session.keyboard.connected ? (.secondary, Text("Keyboard service connected")) : (.info, Text("Keyboard service inactive"))
+                    return Button("Keyboard settings", systemImage: symbols.shortcuts.name) { session.navigation.show(.keyboards) }.labelStyle(.iconOnly).foregroundStyle(.theme(state.tone)).help(
+                        state.help)
                 }
-                Button("Edit rule", systemImage: rule.condition == .all([]) ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill") { editing = editingRule ? nil : rule.id }
-                    .labelStyle(.iconOnly).help("Name and conditions")
                 Toggle("Enable rule", isOn: $rule.enabled).labelsHidden()
-            }.panelRow()
-            if editingRule {
-                ConditionEditor(condition: $rule.condition).panelRow(.detail)
-                HStack {
-                    Button("Delete rule", systemImage: "trash", role: .destructive) {
-                        let id = rule.id
-                        let input = session.input
-                        input.selectedRow = rows.contains { $0.id == input.selectedRow } ? nil : input.selectedRow
-                        session.store.preferences.bindings.rules[existing: id] = nil
-                        editing = nil
-                    }
-                    Spacer()
-                    Button("Done") { editing = nil }
-                }.panelRow(.detail)
+            }
+            editable.map { edit in
+                Group {
+                    ConditionEditor(condition: edit.condition).rowMetrics(.detail)
+                    HStack {
+                        Button("Delete rule", systemImage: symbols.delete.name, role: .destructive) {
+                            session.store.snapshot[rule: rule.id] = nil
+                            editing = nil
+                        }
+                        Spacer()
+                        Button("Done") { editing = nil }
+                    }.rowMetrics(.detail)
+                }
             }
             VStack(spacing: 0) {
-                ForEach(rows) { row in
-                    let dependent = !layers.isEmpty && row.condition.leaves.contains(where: layers.contains)
-                    BindingRow(row: row, enabled: rule.enabled && match != .waiting).padding(.leading, dependent ? spacing.xl : 0).reorderItem(row.id).id(row.id)
+                ForEach($rule.bindings) { $row in
+                    let layer = row.condition.leaves.first(where: layers.contains)
+                    BindingRow(row: $row, isActive: rule.enabled && match != .waiting).padding(.leading, layer == nil ? 0 : spacing.xl).overlay(alignment: .leading) {
+                        layer.map { _ in Rectangle().fill(.theme(.borderSubtle)).frame(width: hairline).padding(.leading, spacing.md) }
+                    }.reorderItem(row.id).id(row.id)
                 }.reorderable()
-            }.reorders(rows) { ids, destination in
-                let current = rule.rows
-                rule.rows = current.moving(ids, to: destination) ?? current
-            }
-            if editingRule || rows.isEmpty {
-                HStack {
+            }.reorders($rule.bindings, id: \.id).rowInsets(.all, 0)
+            editable != nil || rows.isEmpty
+                ? HStack {
                     TriggerMenu { trigger in
                         session.addBinding(trigger, to: rule.id)
                     } label: {
-                        Label("Add trigger", systemImage: "plus")
+                        Label("Add trigger", systemImage: symbols.add.name)
                     }
                     RecordButton(target: .append(ruleID: rule.id))
                     Spacer()
-                    Menu("Arrange rule", systemImage: "line.3.horizontal") { ReorderButtons(rule.id) }.labelStyle(.iconOnly).menuIndicator(.hidden)
-                }.panelRow(.detail)
-            }
+                    Menu("Arrange rule", systemImage: "line.3.horizontal") { ReorderButtons(rule.id) }.menuStyle(.accessory())
+                }.rowMetrics(.detail) : nil
         }.alignedColumns()
     }
 }
 
 private struct BindingRow: View {
-    let row: InputBinding<ActionValue>
-    let enabled: Bool
+    @Binding var row: TriggerBinding<ActionValue>
+    let isActive: Bool
 
     @Environment(Session.self) private var session
+    @Environment(\.theme.symbols) private var symbols
     @Environment(\.theme.spacing) private var spacing
 
     var body: some View {
-        let open = session.input.selectedRow == row.id
         let outputs = row.disposition == .run ? row.outputsByPhase : [:]
         let phases = outputs.keys
+        let state: (selection: UUID?, badges: OrderedSet<BindingPhase>.SubSequence, detail: OrderedSet<BindingPhase>?, disclosure: Text) =
+            session.input.selectedRow == row.id ? (nil, phases.prefix(0), phases, Text("Expanded")) : (row.id, phases.dropFirst(), nil, Text("Collapsed"))
         let match = ConditionMatch(row.condition, in: session.input)
-        let active = Binding(get: { row.enabled }, set: { session.store.preferences.bindings[row: row.id]?.enabled = $0 })
         VStack(spacing: 0) {
             Button {
-                session.input.selectedRow = open ? nil : row.id
+                session.input.selectedRow = state.selection
             } label: {
                 HStack {
-                    Label(row.title, systemImage: row.trigger.symbol).alignedColumn(0, width: .shared()).help(row.trigger.settingsHint ?? row.stage.hint)
+                    TriggerLabel(trigger: row.trigger, modifiers: row.required).alignedColumn(0, width: .shared()).help(row.trigger.settingsHint ?? Text(row.stage.hint))
                     result(outputs.values.first?.first)
-                    if !row.enabled { Image(systemName: "pause.circle").accessibilityLabel("Binding disabled").help("Binding disabled") }
-                    if row.condition != .all([]) { match.label.labelStyle(.iconOnly) }
+                    row.enabled ? nil : Image(systemName: "pause.circle").accessibilityLabel("Binding disabled").help("Binding disabled")
+                    row.condition.isAlways ? nil : match.label.labelStyle(.iconOnly)
                     Spacer(minLength: spacing.item)
-                    if open {
-                        Image(systemName: "chevron.up").foregroundStyle(.theme(.secondary)).accessibilityHidden(true)
-                    } else {
-                        ForEach(phases.dropFirst(), id: \.self) { phase in Label(phase.title, systemImage: phase.symbol).labelStyle(.iconOnly).help(phase.title) }
+                    ForEach(state.badges, id: \.self) { phase in Label(phase.title, systemImage: phase.symbol).labelStyle(.iconOnly).help(phase.title) }
+                }.lineLimit(1).foregroundStyle(.theme(isActive && row.enabled && match != .waiting ? .primary : .muted))
+            }.buttonStyle(.menuRow(dismissesPanel: false)).accessibilityValue(state.disclosure)
+            state.detail.map { phases in
+                VStack(spacing: 0) {
+                    ForEach(phases, id: \.self) { phase in
+                        let actions = outputs[phase] ?? []
+                        Button {
+                            session.navigation.present(.binding(row.id, phase: phase))
+                        } label: {
+                            HStack {
+                                Label(phase.title, systemImage: phase.symbol).foregroundStyle(.theme(.secondary)).alignedColumn(0, width: .shared())
+                                result(actions.first)
+                                actions.count > 1 ? Text("\(actions.count - 1) more").foregroundStyle(.theme(.secondary)) : nil
+                            }.lineLimit(1)
+                        }.buttonStyle(.menuRow(dismissesPanel: false)).help(
+                            actions.map { action in
+                                let title = String(localized: session.title(for: action.action))
+                                return action.modifiers.isEmpty ? title : String(localized: "\(action.modifiers.symbols) \(title)")
+                            }.formatted(.list(type: .and)))
                     }
-                }.lineLimit(1).foregroundStyle(.theme(enabled && row.enabled && match != .waiting ? .primary : .muted))
-            }.buttonStyle(.menuRow(dismissesPanel: false)).accessibilityValue(open ? Text("Expanded") : Text("Collapsed"))
-            if open {
-                ForEach(phases, id: \.self) { phase in
-                    let actions = outputs[phase] ?? []
-                    Button {
-                        session.navigation.present(.binding(row.id, phase: phase))
-                    } label: {
-                        HStack {
-                            Label(phase.title, systemImage: phase.symbol).foregroundStyle(.theme(.secondary)).alignedColumn(0, width: .shared())
-                            result(actions.first)
-                            if actions.count > 1 { Text("+\(actions.count - 1)").foregroundStyle(.theme(.secondary)) }
-                        }.lineLimit(1)
-                    }.buttonStyle(.menuRow(dismissesPanel: false)).help(actions.map { $0.modifiers.symbols + session.title(for: $0.action) }.joined(separator: " → "))
+                    switch row.disposition {
+                    case .run:
+                        let available = BindingPhase.allCases.filter { !phases.contains($0) }
+                        available.isEmpty
+                            ? nil
+                            : Menu("Phase", systemImage: symbols.add.name) {
+                                ForEach(available, id: \.self) { phase in Button(phase.title, systemImage: phase.symbol) { session.navigation.present(.binding(row.id, phase: phase)) } }
+                            }.foregroundStyle(.theme(.secondary)).modifier(RowMetrics.detail)
+                    case .pass, .consume: Button("Edit binding") { session.navigation.present(.binding(row.id)) }.modifier(RowMetrics.detail)
+                    }
                 }
-                HStack {
-                    Button("Edit", systemImage: "slider.horizontal.3") { session.navigation.present(.binding(row.id)) }
-                    if row.disposition == .run, phases.count < InputPhase.allCases.count {
-                        Menu("Phase", systemImage: "plus") {
-                            ForEach(InputPhase.allCases.filter { !phases.contains($0) }, id: \.self) { phase in
-                                Button(phase.title, systemImage: phase.symbol) { session.navigation.present(.binding(row.id, phase: phase)) }
-                            }
-                        }
-                    }
-                    Spacer()
-                    Menu("Arrange", systemImage: "line.3.horizontal") { ReorderButtons(row.id) }.menuIndicator(.hidden).labelStyle(.iconOnly)
-                    Toggle("Enable binding", isOn: active).labelsHidden()
-                }.panelRow(.detail)
             }
-        }.background(open ? AnyShapeStyle(.theme(.selected)) : AnyShapeStyle(SwiftUI.Color.clear)).contextMenu {
+        }.contextMenu {
+            ReorderButtons(row.id)
             Button("Edit binding") { session.navigation.present(.binding(row.id)) }
-            Toggle("Enabled", isOn: active)
-            Button("Delete", role: .destructive) { session.removeBinding(row.id) }
+            Toggle("Enabled", isOn: $row.enabled)
+            Button("Delete", role: .destructive) { session.store.snapshot[binding: row.id] = nil }
         }
     }
 
-    @ContentBuilder private func result(_ output: InputOutput<ActionValue>?) -> some View {
+    @ContentBuilder private func result(_ output: TriggerBinding<ActionValue>.Output?) -> some View {
         switch (row.disposition, output) {
-        case (.run, let output?): Label(output.modifiers.symbols + session.title(for: output.action), systemImage: output.action.symbol)
+        case (.run, let output?): OutputLabel(output: output)
         case (.run, nil): Text("Add action").foregroundStyle(.theme(.secondary))
-        case (.pass, _): Text("Pass through")
-        case (.consume, _): Text("Block")
+        case (.pass, _), (.consume, _): Text(row.disposition.title)
+        }
+    }
+}
+
+struct OutputLabel: View {
+    let output: TriggerBinding<ActionValue>.Output
+    @Environment(Session.self) private var session
+
+    var body: some View {
+        let descriptor = output.action.descriptor
+        let title = descriptor.name(session)
+        HStack {
+            output.modifiers.isEmpty ? nil : ShortcutBadge([output.modifiers.symbols])
+            if descriptor.emitsKeys { ShortcutBadge([String(localized: title)]) } else { Label(title, systemImage: descriptor.symbol) }
         }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension Array where Element: Identifiable, Element.ID == UUID {
-    subscript(existing id: UUID) -> Element? {
-        get { first { $0.id == id } }
-        set {
-            switch (firstIndex { $0.id == id }, newValue) {
-            case (let index?, let value?): self[index] = value
-            case (let index?, nil): remove(at: index)
-            case (nil, _): break
-            }
-        }
+extension Session {
+    fileprivate func addBinding(_ trigger: Trigger, to rule: UUID? = nil) {
+        let row = TriggerBinding<ActionValue>(trigger: trigger)
+        do throws(InputMappingError) {
+            try store.snapshot.insert(row, into: rule)
+            input.selectedRow = row.id
+            navigation.present(.binding(row.id))
+        } catch { report(error.message) }
     }
 }
 
-extension InputStage {
-    var hint: String {
-        switch self {
-        case .substitution: "The first immediate Pressed action can substitute a HID usage or mouse click before rules run"
-        case .rule: "Rules run after substitutions and before function keys"
-        case .function: "Function keys run after rules"
-        }
-    }
-}
+extension Trigger { fileprivate var settingsHint: Text? { self[case: \.gesture].map { $0.0.settingsHint(fingers: $0.fingers) } } }
 
-extension InputTrigger {
-    fileprivate var settingsHint: String? {
-        switch self {
-        case .gesture(.tap, 1): "System Settings → Trackpad → Point & Click → Tap to click"
-        case .gesture(.force, _): "System Settings → Trackpad → Point & Click → Force Click and haptic feedback"
-        case .gesture(.click, 2), .gesture(.tap, 2): "System Settings → Trackpad → Point & Click → Secondary click"
-        case .gesture(.pinchIn, _), .gesture(.pinchOut, _): "System Settings → Trackpad → Scroll & Zoom → Zoom in or out"
-        case .gesture(.clockwise, _), .gesture(.counterclockwise, _): "System Settings → Trackpad → Scroll & Zoom → Rotate"
-        case .gesture(.swipeUp, _): "System Settings → Trackpad → More Gestures → Mission Control"
-        case .gesture(.swipeDown, _): "System Settings → Trackpad → More Gestures → App Exposé"
-        case .gesture(.swipeLeft, _), .gesture(.swipeRight, _): "System Settings → Trackpad → More Gestures → Swipe between pages or full-screen applications"
-        case .gesture: "System Settings → Trackpad"
-        default: nil
+extension ContactGesture {
+    fileprivate func settingsHint(fingers: Int) -> Text {
+        switch (self, fingers) {
+        case (.tap, 1): Text("In System Settings, open Trackpad and choose Tap to click under Point & Click.")
+        case (.force, _): Text("In System Settings, open Trackpad and choose Force Click and haptic feedback under Point & Click.")
+        case (.click, 2), (.tap, 2): Text("In System Settings, open Trackpad and choose Secondary click under Point & Click.")
+        case (.pinchIn, _), (.pinchOut, _): Text("In System Settings, open Trackpad and choose Zoom in or out under Scroll & Zoom.")
+        case (.clockwise, _), (.counterclockwise, _): Text("In System Settings, open Trackpad and choose Rotate under Scroll & Zoom.")
+        case (.swipeUp, _): Text("In System Settings, open Trackpad and choose Mission Control under More Gestures.")
+        case (.swipeDown, _): Text("In System Settings, open Trackpad and choose App Exposé under More Gestures.")
+        case (.swipeLeft, _), (.swipeRight, _): Text("In System Settings, open Trackpad and choose Swipe between pages or full-screen applications under More Gestures.")
+        case (.rest, _), (.tap, _), (.click, _): Text("Open Trackpad in System Settings.")
         }
     }
 }

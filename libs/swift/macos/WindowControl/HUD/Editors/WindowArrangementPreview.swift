@@ -1,6 +1,6 @@
 internal import Color
 internal import Desktop
-public import IdentifiedCollections
+internal import IdentifiedCollections
 public import Interface
 internal import MemberwiseInit
 public import SwiftUI
@@ -15,9 +15,9 @@ public import SwiftUI
     public var isFocused: Bool = false
     public var isMinimized: Bool = false
 
-    public func normalizedRect(within displayFrame: CGRect) -> CGRect { frame.normalized(in: displayFrame) }
+    func normalizedRect(within displayFrame: CGRect) -> CGRect { frame.normalized(in: displayFrame) }
 
-    public func accessibilityDimensionsLabel(within displayFrame: CGRect) -> String {
+    fileprivate func accessibilityDimensionsLabel(within displayFrame: CGRect) -> String {
         let normalized = normalizedRect(within: displayFrame)
         let style = FloatingPointFormatStyle<Double>.Percent.percent.precision(.fractionLength(0))
         func percent(_ value: CGFloat) -> String { Double(value.isFinite ? value : 0).formatted(style) }
@@ -25,55 +25,17 @@ public import SwiftUI
     }
 }
 
-struct HUDTileFrame: LayoutValueKey { static let defaultValue = CGRect(x: 0, y: 0, width: 1, height: 1) }
-
-struct HUDCanvasLayout: Layout {
-    let referenceSize: CGSize
-    let minimumTileEdge: CGFloat
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
-        let size = referenceSize.isPositiveFinite ? referenceSize : CGSize(width: 1, height: 1)
-        let proposed = proposal.replacingUnspecifiedDimensions(by: CGSize(width: CGFloat.infinity, height: CGFloat.infinity))
-        let fit = min(proposed.width / size.width, proposed.height / size.height)
-        let scale = fit.clamped(fallback: idealScale(for: subviews, within: CGRect(origin: .zero, size: size)))
-        return CGSize(width: size.width * scale, height: size.height * scale)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
-        let minimum = CGSize(width: minimumTileEdge, height: minimumTileEdge)
-        subviews.forEach { subview in
-            let candidate = subview[HUDTileFrame.self].denormalized(in: bounds)
-            let intersection = bounds.intersection(candidate)
-            let visible = intersection.isNull ? CGRect(x: candidate.midX, y: candidate.midY, width: 0, height: 0) : intersection
-            let target = visible.clamped(to: bounds, minSize: minimum)
-            subview.place(at: CGPoint(x: target.midX, y: target.midY), anchor: .center, proposal: ProposedViewSize(target.size))
-        }
-    }
-
-    private func idealScale(for subviews: Subviews, within reference: CGRect) -> CGFloat {
-        let minimum = minimumTileEdge / min(reference.width, reference.height)
-        return min(
-            max(1, minimum),
-            subviews.reduce(minimum) { scale, subview in
-                let ideal = subview.sizeThatFits(.unspecified)
-                let visible = reference.intersection(subview[HUDTileFrame.self].denormalized(in: reference))
-                let size = visible.isFiniteNonEmpty ? visible.size : reference.size
-                return max(scale, ideal.width / size.width, ideal.height / size.height)
-            })
-    }
-}
-
 public struct WindowArrangementPreview<WindowID: Hashable & Sendable>: View {
     @Environment(\.theme) private var theme
     @Environment(\.layoutDirection) private var layoutDirection
 
-    public let displayFrame: CGRect
-    public let windows: IdentifiedArrayOf<WindowArrangementItem<WindowID>>
-    @Binding public var selectedID: WindowID?
-    public let onActivate: ((WindowID) -> Void)?
-    public let emptyTitle: LocalizedStringResource
-    public var minimumTileEdge: CGFloat?
-    public var hoverDwell: HoverDwell
+    private let displayFrame: CGRect
+    private let windows: IdentifiedArrayOf<WindowArrangementItem<WindowID>>
+    @Binding private var selectedID: WindowID?
+    private let onActivate: ((WindowID) -> Void)?
+    private let emptyTitle: LocalizedStringResource
+    private let minimumTileEdge: CGFloat?
+    private let hoverDwell: HoverDwell
 
     @State private var hoveredID: WindowID?
 
@@ -89,10 +51,11 @@ public struct WindowArrangementPreview<WindowID: Hashable & Sendable>: View {
     }
 
     public var body: some View {
-        HUDCanvasLayout(referenceSize: displayFrame.size, minimumTileEdge: minimumTileEdge?.clamped(fallback: theme.spacing.md) ?? theme.spacing.md) {
+        let edge = minimumTileEdge?.clamped(fallback: theme.spacing.md) ?? theme.spacing.md
+        ProportionalFrameLayout(referenceSize: displayFrame.size, minimumSize: CGSize(width: edge, height: edge)) {
             Group {
                 windows.isEmpty ? Text(emptyTitle).font(theme.typography.callout).foregroundStyle(theme.colors.foreground(theme.colors[.muted])).frame(maxWidth: .infinity, maxHeight: .infinity) : nil
-                ForEach(windows) { item in windowTile(for: item).layoutValue(key: HUDTileFrame.self, value: item.normalizedRect(within: displayFrame)) }
+                ForEach(windows) { item in windowTile(for: item).proportionalFrame(item.normalizedRect(within: displayFrame)) }
             }.environment(\.layoutDirection, layoutDirection)
         }.environment(\.layoutDirection, .leftToRight).padding(theme.spacing.sm).surface(.panel)
     }
@@ -101,21 +64,15 @@ public struct WindowArrangementPreview<WindowID: Hashable & Sendable>: View {
         let isSelected = selectedID == item.id
         let outline = theme.surfaceShape(.control)
         let idle: SurfaceStyle.Tier = hoveredID == item.id || item.isFocused ? .control(isInteractive: true) : .clearPanel
-        let surfaceTier: SurfaceStyle.Tier? = item.isMinimized ? nil : isSelected ? .accent(item.tint) : idle
+        let tier: SurfaceStyle.Tier = item.isMinimized ? .opaque(.disabledSurface) : isSelected ? .accent(item.tint) : idle
 
         return Button {
             selectedID = item.id
             onActivate?(item.id)
         } label: {
-            let tile = Text(item.title).font(theme.typography.caption).lineLimit(1).truncationMode(.tail).padding(.horizontal, theme.spacing.xs).frame(
-                minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
-            switch surfaceTier {
-            case nil:
-                tile.foregroundStyle(theme.colors.foreground(theme.colors[.muted], on: theme.colors[.disabledSurface])).background(theme.colors[.disabledSurface], in: outline).hairlineBorder(
-                    theme.colors[isSelected ? .accent : .border], in: outline
-                ).contentShape([.interaction, .focusEffect], outline)
-            case let tier?: tile.surface(tier, in: outline)
-            }
+            Text(item.title).font(theme.typography.caption).lineLimit(1).truncationMode(.tail).padding(.horizontal, theme.spacing.xs).frame(
+                minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity
+            ).surface(tier, in: outline).hairlineBorder(theme.colors[.accent], in: outline, widthMultiplier: isSelected ? 1 : 0).contentShape([.interaction, .focusEffect], outline)
         }.buttonStyle(.plain).onHoverIntent(item.id, tracking: $hoveredID, in: outline, dwell: hoverDwell).accessibilityLabel(Text(item.title)).accessibilityValue(
             Text(item.accessibilityDimensionsLabel(within: displayFrame))
         ).accessibilityAddTraits(isSelected ? .isSelected : [])

@@ -18,6 +18,13 @@ private let objects: Generator<[String: JSONValue], some SendableSequenceType> =
 
 // --- [MODELS]
 
+private struct Row: Codable, Identifiable {
+    let id: Int
+    var name: String
+}
+
+@DefaultedCodable private struct Rows { @KeepingUnknown var rows: [Row] = [] }
+
 private struct Token: Codable, Equatable {
     var accessToken: String
     var expiresAt: Double?
@@ -135,6 +142,28 @@ func decoded<Value: Decodable>(_ type: Value.Type, _ text: String, using decoder
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct JSONDocumentTests {
+    @Test func editingAndReorderingRepeatedIDsKeepsEachOccurrencesUnknownFields() throws {
+        var items = try decoded(Rows.self, #"{"rows":[{"id":1,"name":"old","x":1},{"id":2,"name":"b","z":3},{"id":1,"name":"c","x":2}]}"#)
+        items.rows = [items.rows[1], Row(id: 1, name: "a"), items.rows[2], Row(id: 3, name: "d")]
+        expectNoDifference(try json(items), #"{"rows":[{"id":2,"name":"b","z":3},{"id":1,"name":"a","x":1},{"id":1,"name":"c","x":2},{"id":3,"name":"d"}]}"#)
+        expectNoDifference(try json(decoded(Rows.self, "{}")), #"{"rows":[]}"#)
+    }
+
+    @Test func anOptionalLossyFieldLeavesTheRestOfTheRecordIntact() throws {
+        struct Event: Decodable {
+            let startedAt: Date
+            @Lossy var count: Int?
+        }
+        let data = #"{"started_at":"1970-01-01T00:00:00Z","count":"bad"}"#
+        let event = try decoded(Event.self, data, using: JSONDecoder(dateDecodingStrategy: .iso8601, keyDecodingStrategy: .convertFromSnakeCase))
+        expectNoDifference(event.startedAt, Date(timeIntervalSince1970: 0))
+        expectNoDifference(event.count, nil)
+        let samples = try decoded([Lossy<Int>].self, #"[1,null,"bad",2]"#)
+        expectNoDifference(samples.map(\.wrappedValue), [1, nil, nil, 2])
+        struct Cancelled: Decodable { init(from _: any Decoder) throws(any Error) { throw CancellationError() } }
+        #expect(throws: CancellationError.self) { try decoded(Lossy<Cancelled>.self, "{}") }
+    }
+
     @Test(arguments: ["1.00000000000000001", "-0.99999999999999999", "1.234567890123456789", "9007199254740993.25"]) func preservesAnUnknownDecimalWhenEditingItsNeighbor(gain: String) throws {
         var document = try decoded(JSONDocument<Item>.self, #"{"login":{"accessToken":"a","gain":\#(gain)}}"#)
         let value = try #require(document.known.login?.unknown["gain"])
@@ -234,6 +263,8 @@ struct JSONValueTests {
     @Test(arguments: [Double.nan, Double.infinity, -Double.infinity]) func refusesNonfiniteFoundationNumbersAtTheirOriginalPath(value: Double) throws {
         let invalid = ["samples": [NSNumber(value: 3), NSNumber(value: value)]]
         let failure = try #require(throws: CodingError.self) { try JSONValue(foundation: invalid) }
+        expectNoDifference(failure.formattedCodingPath, "samples/1")
+        #expect(failure.errorDescription?.contains("samples/1") == true)
         switch failure {
         case .encoding(.invalidValue(_, let context)):
             #expect(context.codingPath.count == 2)

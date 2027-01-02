@@ -1,6 +1,6 @@
 private import Algorithms
 internal import AsyncAlgorithms
-private import CasePathsCore
+private import CasePaths
 internal import Concurrency
 public import Foundation
 public import Observation
@@ -15,26 +15,53 @@ public enum ActionConcurrencyPolicy: Hashable, CaseIterable, Codable, Sendable {
 }
 
 @MainActor @Observable public final class ActionRun {
-    @MainActor private final class Attempt {
-        enum State {
-            case running
+    @MainActor fileprivate final class Attempt {
+        @CasePathable fileprivate enum Stage {
+            case launching
+            case running(Task<Void, Never>)
             case stopping
-            case superseded
         }
 
         let progress = ProgressManager(totalCount: nil)
-        let owner: ObjectIdentifier?
-        var state: State = .running
+        var completion: (@MainActor () -> Void)?
+        private let owner: ObjectIdentifier?
+        private var stage = Stage.launching
 
         init(_ owner: ObjectIdentifier?) { self.owner = owner }
 
+        private var isStopping: Bool { stage.is(\.stopping) }
+
         func perform<Output: Sendable, Failure: Error>(_ action: @MainActor (ProgressManager) async throws(Failure) -> Output) async -> Result<Output, Failure>? {
-            let outcome: Result<Output, Failure>? = state == .running ? await Result { () async throws(Failure) in try await action(self.progress) } : nil
+            let outcome: Result<Output, Failure>? = !isStopping ? await Result { () async throws(Failure) in try await action(self.progress) } : nil
             return switch outcome {
-            case .failure(let error)? where error is CancellationError || (error as? InterfaceError)?.is(\.cancelled) == true: nil
-            case .success? where state != .running: nil
-            default: outcome
+            case .failure(let error)? where error.isCancellation: nil
+            case .success? where isStopping: nil
+            case .success?, .failure?, nil: outcome
             }
+        }
+
+        func follow(_ launched: Task<Void, Never>) {
+            switch stage {
+            case .launching: stage = .running(launched)
+            case .running, .stopping: launched.cancel()
+            }
+        }
+
+        @discardableResult func stop() -> Bool {
+            switch exchange(&stage, with: .stopping) {
+            case .launching: return true
+            case .running(let task):
+                task.cancel()
+                return true
+            case .stopping: return false
+            }
+        }
+
+        @discardableResult func stop(where isOwner: (ObjectIdentifier) -> Bool) -> Bool { owner.map(isOwner) == true && stop() }
+
+        func supersede() {
+            completion = nil
+            stop()
         }
     }
 
@@ -43,12 +70,11 @@ public enum ActionConcurrencyPolicy: Hashable, CaseIterable, Codable, Sendable {
     private var attempt: Attempt?
     private var ending: ExecutionState<any Error> = .idle
 
-    @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var launches: OrderedDictionary<ObjectIdentifier, @MainActor () -> Bool> = [:]
 
     public init() {}
 
-    isolated deinit { cancel(ownedBy: attempt?.owner) }
+    isolated deinit { attempt?.stop { _ in true } }
 
     public var execution: ExecutionState<any Error> { attempt.map { .running(progress: $0.progress.determinateFraction) } ?? ending }
     public var isRunning: Bool { attempt != nil }
@@ -60,12 +86,12 @@ public enum ActionConcurrencyPolicy: Hashable, CaseIterable, Codable, Sendable {
 
     @discardableResult public func start<Output: Sendable, Failure: Error>(
         _ policy: ActionConcurrencyPolicy = .ignoreWhileRunning, action: @escaping @MainActor (ProgressManager) async throws(Failure) -> Output,
-        onCompletion: @escaping @MainActor (Result<Output, Failure>?) -> Void
-    ) -> Bool { start(policy, owner: nil, action: action, onCompletion: onCompletion) }
+        onSuccess: @escaping @MainActor (Output) -> Void = { _ in }, onFailure: @escaping @MainActor (Failure) -> Void = { _ in }, onCancel: @escaping @MainActor () -> Void = {}
+    ) -> Bool { start(policy, owner: nil, action: action, onSuccess: onSuccess, onFailure: onFailure, onCancel: onCancel) }
 
     func start<Output: Sendable, Failure: Error>(
-        _ policy: ActionConcurrencyPolicy, owner: ObjectIdentifier?, action: @escaping @MainActor (ProgressManager) async throws(Failure) -> Output,
-        onCompletion: @escaping @MainActor (Result<Output, Failure>?) -> Void
+        _ policy: ActionConcurrencyPolicy, owner: ObjectIdentifier?, action: @escaping @MainActor (ProgressManager) async throws(Failure) -> Output, onSuccess: @escaping @MainActor (Output) -> Void,
+        onFailure: @escaping @MainActor (Failure) -> Void, onCancel: @escaping @MainActor () -> Void
     ) -> Bool {
         switch (attempt, policy) {
         case (_?, .ignoreWhileRunning): return false
@@ -74,46 +100,33 @@ public enum ActionConcurrencyPolicy: Hashable, CaseIterable, Codable, Sendable {
             return false
         case (nil, _), (_?, .restartLatest):
             let next = Attempt(owner)
-            let previous = task.take()
-            exchange(&attempt, with: next)?.state = .superseded
-            progress = next.progress
-            previous?.cancel()
-            let launched = Task.immediate { @MainActor [weak self] in
-                let answer = await next.perform(action)
-                switch next.state {
-                case .superseded: break
-                case .running, .stopping:
-                    self?.settle(answer)
-                    onCompletion(answer)
+            var answer: Result<Output, Failure>?
+            next.completion = { [weak self] in
+                self?.settle(answer)
+                switch answer {
+                case .success(let output)?: onSuccess(output)
+                case .failure(let error)?: onFailure(error)
+                case nil: onCancel()
                 }
             }
-            switch next.state {
-            case .running where attempt === next: task = launched
-            default: launched.cancel()
-            }
+            let replaced = exchange(&attempt, with: next)
+            progress = next.progress
+            replaced?.supersede()
+            next.follow(
+                Task.immediate { @MainActor in
+                    answer = await next.perform(action)
+                    next.completion.take()?()
+                })
             return true
         }
     }
 
-    @discardableResult public func cancel() -> Bool {
-        switch attempt {
-        case let attempt? where attempt.state == .running:
-            attempt.state = .stopping
-            task.take()?.cancel()
-            return true
-        default: return false
-        }
-    }
+    @discardableResult public func cancel() -> Bool { attempt?.stop() ?? false }
 
-    private func cancel(ownedBy owner: ObjectIdentifier?) {
-        switch attempt?.owner {
-        case let id? where id == owner: cancel()
-        default: ()
-        }
-    }
+    public func settled() async { _ = await Observations { self.isRunning }.contains(false) }
 
     private func settle<Output: Sendable, Failure: Error>(_ outcome: Result<Output, Failure>?) {
-        (attempt, task) = (nil, nil)
+        attempt = nil
         (ending, failures) =
             switch outcome {
             case .success?: (.succeeded, failures)
@@ -128,7 +141,7 @@ public enum ActionConcurrencyPolicy: Hashable, CaseIterable, Codable, Sendable {
 
     func detach(_ owner: ObjectIdentifier) {
         launches.removeValue(forKey: owner)
-        cancel(ownedBy: owner)
+        attempt?.stop { $0 == owner }
     }
 }
 
@@ -148,7 +161,7 @@ extension ProgressManager.Properties {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension Double { var unitFraction: Self? { isFinite ? min(1, max(0, self)) : nil } }
+extension BinaryFloatingPoint { var unitFraction: Self? { isFinite ? Swift.min(1, Swift.max(0, self)) : nil } }
 
 extension ProgressManager {
     public var determinateFraction: Double? { isIndeterminate ? nil : fractionCompleted.unitFraction }

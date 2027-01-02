@@ -1,7 +1,5 @@
-private import Darwin
 internal import Foundation
 internal import PackagePlugin
-private import System
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -15,13 +13,10 @@ extension NativeModule {
     fileprivate var isProvider: Bool { name == Self.parameters && target is SystemLibraryTarget }
 
     fileprivate func declaration(_ access: String) throws(PluginError) -> String {
-        try withUnsafeTemporaryAllocation(of: CChar.self, capacity: Int(MAXPATHLEN)) { buffer throws(PluginError) in
-            switch unsafe realpath(headers.filePath, buffer.baseAddress) {
-            case nil:
-                let cause = Errno(rawValue: errno)
-                throw .declaration(headers, "\(name) (\(cause))")
-            case let path?: return unsafe "\(access) import \(name)\t\(String(platformString: path))"
-            }
+        let directory = headers.standardizedFileURL.resolvingSymlinksInPath()
+        switch try directory.resolvedKind {
+        case .directory: return "\(access) import \(name)\t\(directory.filePath)"
+        default: throw .declaration(headers, name)
         }
     }
 }

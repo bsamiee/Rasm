@@ -1,5 +1,6 @@
 public import AppKit
 internal import Foundation
+internal import OrderedCollections
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -7,7 +8,7 @@ public import SwiftUI
 open class SurfacePanelWindow: NSPanel {
     enum EscapeOwner: Comparable { case recording, contact, pointerLock }
 
-    private struct EscapeClaim {
+    private struct EscapeHandler {
         weak var monitor: EventMonitor?
         let owner: EscapeOwner
         let accepts: @MainActor (NSEvent) -> Bool
@@ -26,8 +27,8 @@ open class SurfacePanelWindow: NSPanel {
     var editingRegion: CGRect?
     var presentationID: UUID?
     private var shadowRefresh: Task<Void, Never>?
-    private var escapeClaims: [EscapeClaim] = []
-    private var escapeActions: [EscapeAction] = []
+    private var escapeHandlers: [EscapeHandler] = []
+    private var escapeActions: OrderedDictionary<ObjectIdentifier, EscapeAction> = [:]
     private var forwardingEscape = false
 
     public override var canBecomeKey: Bool { allowsKeyFocus }
@@ -38,21 +39,20 @@ open class SurfacePanelWindow: NSPanel {
     public override func setFrame(_ frameRect: NSRect, display flag: Bool) {
         let previous = frame.size
         super.setFrame(frameRect, display: flag)
-        switch frame.size {
-        case previous: ()
-        default: refreshShadow()
-        }
+        refreshShadow(resizedFrom: previous)
     }
 
     open func glassChanged(to _: NSGlassEffectView?) {}
 
-    func refreshShadow() {
+    func refreshShadow(resizedFrom previous: CGSize? = nil) {
         shadowRefresh =
             shadowRefresh
-            ?? Task { [weak self] in
-                self?.shadowRefresh = nil
-                self?.invalidateShadow()
-            }
+            ?? (previous == frame.size
+                ? nil
+                : Task { [weak self] in
+                    self?.shadowRefresh = nil
+                    self?.invalidateShadow()
+                })
     }
 
     public override func layoutIfNeeded() {
@@ -66,20 +66,22 @@ open class SurfacePanelWindow: NSPanel {
         isBlockedByModalInput || hasMarkedText || NSTextInputContext.isComposing || (firstResponder as? NSTextView)?.isEditable == true || (firstResponder as? NSControl)?.currentEditor() != nil
     }
 
-    func registerEscapeMonitor(_ monitor: EventMonitor, for owner: EscapeOwner, accepting accepts: @escaping @MainActor (NSEvent) -> Bool) {
-        escapeClaims.removeAll { $0.monitor === monitor || $0.monitor?.isActive != true }
-        escapeClaims.append(EscapeClaim(monitor: monitor, owner: owner, accepts: accepts))
+    func registerEscapeMonitor(_ monitor: EventMonitor?, for owner: EscapeOwner?, accepting accepts: @escaping @MainActor (NSEvent) -> Bool) {
+        let others = escapeHandlers.filter { $0.monitor?.isActive == true && $0.monitor !== monitor }
+        escapeHandlers = others + (owner.map { [EscapeHandler(monitor: monitor, owner: $0, accepts: accepts)] } ?? [])
     }
 
-    func acceptsEscape(_ event: NSEvent, for monitor: EventMonitor) -> Bool { !defersEscape && claimant(of: event) === monitor }
+    func acceptsEscape(_ event: NSEvent, for monitor: EventMonitor) -> Bool { !defersEscape && responder(of: event) === monitor }
 
-    fileprivate func register(_ slot: EscapeSlot) { escapeActions.append(EscapeAction(slot: slot)) }
-    fileprivate func unregister(_ slot: EscapeSlot) { escapeActions.removeAll { $0.slot == nil || $0.slot === slot } }
+    fileprivate func register(_ slot: EscapeSlot) {
+        escapeActions.removeAll { $0.value.slot == nil }
+        escapeActions[ObjectIdentifier(slot)] = EscapeAction(slot: slot)
+    }
 
-    func retireEscapeActions() { (escapeActions, escapeClaims, presentationID) = ([], [], nil) }
+    func retireEscapeActions() { (escapeActions, escapeHandlers, presentationID) = ([:], [], nil) }
 
     func handleMonitoredEscape(_ event: NSEvent, while isCurrent: () -> Bool = { true }) -> Bool {
-        event.isUnmodifiedEscape && isCurrent() && claimant(of: event) == nil && handleEscape(while: isCurrent)
+        event.isUnmodifiedEscape && isCurrent() && responder(of: event) == nil && handleEscape(while: isCurrent)
     }
 
     public override func keyDown(with event: NSEvent) {
@@ -111,7 +113,7 @@ open class SurfacePanelWindow: NSPanel {
         let presentation = presentationID
         func focused() -> EscapeSlot? {
             let inside = trap.map { FocusTrap.containsResponder(responder, inside: $0) } != false
-            return inside ? escapeActions.reversed().lazy.compactMap(\.slot).first { $0.belongs(to: self, inside: trap) } : nil
+            return inside ? escapeActions.values.reversed().lazy.compactMap(\.slot).first { $0.belongs(to: self, inside: trap) } : nil
         }
         func offer() -> Bool {
             let owner = focused()
@@ -121,8 +123,8 @@ open class SurfacePanelWindow: NSPanel {
         return !defersEscape && offer()
     }
 
-    private func claimant(of event: NSEvent) -> EventMonitor? {
-        escapeClaims.reversed().lazy.filter { claim in claim.monitor?.isActive == true && claim.accepts(event) }.min { first, second in first.owner < second.owner }?.monitor
+    private func responder(of event: NSEvent) -> EventMonitor? {
+        escapeHandlers.reversed().lazy.filter { handler in handler.monitor?.isActive == true && handler.accepts(event) }.min { first, second in first.owner < second.owner }?.monitor
     }
 
     // --- [PRESS]
@@ -149,29 +151,28 @@ open class SurfacePanelWindow: NSPanel {
 }
 
 @MainActor private final class EscapeSlot {
-    private weak var anchor: NSView?
-    private var presentation: UUID?
-    private weak var panel: SurfacePanelWindow?
-    private(set) var action: (@MainActor () -> Bool)?
+    private struct Mount {
+        weak var anchor: NSView?
+        weak var panel: SurfacePanelWindow?
+        let presentation: UUID?
+        let action: @MainActor () -> Bool
+    }
 
-    isolated deinit { panel?.unregister(self) }
+    private var mount: Mount?
+
+    var action: (@MainActor () -> Bool)? { mount?.action }
 
     func belongs(to panel: SurfacePanelWindow, inside trap: NSView?) -> Bool {
-        self.panel === panel && presentation == panel.presentationID
-            && anchor.map { anchor in (unsafe anchor.window) === panel && !anchor.isHiddenOrHasHiddenAncestor && trap.map { anchor.isDescendant(of: $0) } != false } == true
+        mount.map { mount in
+            mount.panel === panel && mount.presentation == panel.presentationID
+                && mount.anchor.map { anchor in (unsafe anchor.window) === panel && !anchor.isHiddenOrHasHiddenAncestor && trap.map { anchor.isDescendant(of: $0) } != false } == true
+        } == true
     }
 
     func update(_ action: @escaping @MainActor () -> Bool, from anchor: NSView, in window: NSWindow?, presentation: UUID?) {
-        let panel = window as? SurfacePanelWindow
-        switch window {
-        case nil where self.anchor !== anchor: return
-        case _ where self.panel === panel && self.presentation == presentation: ()
-        default:
-            self.panel?.unregister(self)
-            (self.panel, self.presentation) = (panel, presentation)
-            panel?.register(self)
-        }
-        (self.anchor, self.action) = (anchor, panel == nil ? nil : action)
+        let isStale = window == nil && mount?.anchor !== anchor
+        mount = isStale ? mount : (window as? SurfacePanelWindow).map { Mount(anchor: anchor, panel: $0, presentation: presentation, action: action) }
+        mount?.panel?.register(self)
     }
 }
 

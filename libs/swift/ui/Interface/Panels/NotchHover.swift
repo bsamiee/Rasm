@@ -29,28 +29,28 @@ struct NotchHover: Equatable, Sendable {
 
     func acceptsPress(at time: TimeInterval, after delay: Duration) -> Bool { pointerOpenedAt.map { opened in time >= opened + delay / .seconds(1) } ?? true }
 
-    mutating func resetPointer() {
-        (mustLeave, intent) = (false, HoverIntentState())
+    mutating func resetPointer(_ resets: Bool = true) {
+        (mustLeave, intent) = resets ? (false, HoverIntentState()) : (mustLeave, intent)
         pointerOpenedAt = isOpen ? pointerOpenedAt : nil
     }
 
-    mutating func receive(_ event: Event, in regions: [CGRect], dwell: HoverDwell?, at time: TimeInterval) {
+    mutating func receive(_ event: Event?, in regions: [CGRect], dwell: HoverDwell?, at time: TimeInterval) {
         let wasOpen = isOpen
         switch (event, dwell) {
-        case (.moved(let place, let isOverOwnWindow), let dwell?): point(inside: regions.contains { $0.includes(place) } || (wasOpen && isOverOwnWindow), dwell)
-        case (.regionChanged(let place), let dwell?): point(inside: intent.isInside || regions.contains { $0.includes(place) }, dwell)
-        case (.dwelled(let target), .some): intent.complete(target)
-        case (.moved, nil), (.regionChanged, nil), (.dwelled, nil): ()
-        case (.clicked, _), (.opened, _): (mustLeave, isOpened) = (false, true)
-        case (.closed, _): (mustLeave, isOpened, intent) = (intent.isInside, false, HoverIntentState())
-        case (.stopped, _): (mustLeave, isOpened, intent) = (false, false, HoverIntentState())
-        case (.held(let id), _): holds.insert(id)
-        case (.released(let id), _): holds.remove(id)
+        case (.moved(let place, let isOverOwnWindow)?, let dwell?): point(inside: regions.contains { $0.includes(place) } || (wasOpen && isOverOwnWindow), dwell)
+        case (.regionChanged(let place)?, let dwell?): point(inside: intent.isInside || regions.contains { $0.includes(place) }, dwell)
+        case (.dwelled(let target)?, .some): intent.complete(target)
+        case (.moved?, nil), (.regionChanged?, nil), (.dwelled?, nil), (nil, _): ()
+        case (.clicked?, _), (.opened?, _): (mustLeave, isOpened) = (false, true)
+        case (.closed?, _): (mustLeave, isOpened, intent) = (intent.isInside, false, HoverIntentState())
+        case (.stopped?, _): (mustLeave, isOpened, intent) = (false, false, HoverIntentState())
+        case (.held(let id)?, _): holds.insert(id)
+        case (.released(let id)?, _): holds.remove(id)
         }
         pointerOpenedAt =
             switch (event, wasOpen, isOpen) {
             case (_, true, true): pointerOpenedAt
-            case (.moved, false, true), (.regionChanged, false, true), (.dwelled, false, true), (.clicked, false, true): time
+            case (.moved?, false, true), (.regionChanged?, false, true), (.dwelled?, false, true), (.clicked?, false, true): time
             case (_, false, true), (_, _, false): nil
             }
     }
@@ -65,8 +65,8 @@ struct NotchHover: Equatable, Sendable {
 struct NotchSwipe: Equatable, Sendable {
     private var travel: CGFloat?
 
-    func next(on event: WheelEvent, isInside: Bool, distance: CGFloat, lineHeight: CGFloat = 1) -> (state: Self, opens: Bool?) {
-        let delta = event.delta.dy * (event.unit == .lines ? lineHeight : 1)
+    func next(on event: WheelEvent, isInside: Bool, distance: CGFloat, lineHeight: @autoclosure () -> CGFloat = 1) -> (state: Self, opens: Bool?) {
+        let delta = event.delta.dy * (event.unit == .lines ? lineHeight() : 1)
         let rise = delta.isFinite ? delta : 0
         let (moved, isOver, isMoving): (CGFloat?, Bool, Bool) =
             switch event.timing.stage {

@@ -4,6 +4,7 @@ internal import CustomDump
 internal import Encoding
 internal import Fixtures
 internal import Keyboard
+internal import MacOSSPI
 internal import OrderedCollections
 internal import Pointer
 internal import Processes
@@ -55,7 +56,7 @@ private final class Desktop: Sendable {
                     },
                     postEvent: { [self] event, pid in
                         let version = versions.withLock { $0.take() }
-                        let window = CGEventField.windowNumber.map(event.getIntegerValueField) ?? 0
+                        let window = event.getIntegerValueField(.windowNumber)
                         state.withLock { $0.posted.append(Post(type: event.type, pid: pid, window: window, version: version)) }
                     }, hardwareButtonHeld: { [self] button in state.withLock { $0.held == button } }, windows: { [self] _, _, _, _ in [window] })))
         host.front = { nil }
@@ -66,9 +67,9 @@ private final class Desktop: Sendable {
     }
 }
 
-private func timeline(_ contact: InputContact, along path: [SIMD2<Double>] = [], pacing: ActionStep.Pacing = .init(hold: .milliseconds(30))) throws -> sending InputTimeline {
+private func timeline(_ contact: InputContact, along path: [SIMD2<Double>] = [], timing: ActionStep.PressTiming = .init(hold: .milliseconds(30))) throws -> sending InputTimeline {
     let source = try #require(CGEventSource(stateID: .privateState))
-    let input = Input(contact, along: path.map { point in ActionStep.Sample(at: point) }, pacing: pacing)
+    let input = Input(contact, along: path.map { point in ActionStep.Sample(at: point) }, timing: timing)
     var generator = SeededGenerator(seed: 1)
     let plan = try input.timeline(doubleClick: .milliseconds(500), keyRepeat: nil, frame: { _ in .milliseconds(8) }, layout: { _, _ in nil }, clickState: 1, using: &generator, source: source)
     return InputTimeline(owed: PendingReleases(source: source), events: plan.events, partials: plan.partial.map { [$0] } ?? [], dwellAfterLastEvent: .zero)
@@ -122,7 +123,7 @@ struct InputRouteTests {
     // --- [HOLDS]
 
     @Test(
-        arguments: [(.button(.left), .button(.left), [.leftMouseDown, .leftMouseUp]), (.wheel(by: SIMD2(3, -8), unit: .pixel), .wheel(by: .zero, unit: .pixel), [.scrollWheel, .scrollWheel])]
+        arguments: [(.button(.left), .button(.left), [.leftMouseDown, .leftMouseUp]), (.wheel(by: SIMD3(3, -8, 0), unit: .pixel), .wheel(by: .zero, unit: .pixel), [.scrollWheel, .scrollWheel])]
             as [(InputContact, InputContact, [CGEventType])]) func aLiftInALaterStepEndsThePressOnceFromItsOwnSource(press: InputContact, release: InputContact, types: [CGEventType]) async throws
     {
         let held = try await hold(press)
@@ -133,9 +134,9 @@ struct InputRouteTests {
     }
 
     @Test func aScrollLiftThatCouldEndEitherOfTwoHoldsEndsNeither() async throws {
-        _ = try await hold(.wheel(by: SIMD2(3, -8), unit: .pixel))
-        _ = try await hold(.wheel(by: SIMD2(0, 5), unit: .pixel))
-        let lifting = Input<ActionStep.PointerTarget>(.wheel(by: .zero, unit: .pixel), pacing: .init(edge: .up))
+        _ = try await hold(.wheel(by: SIMD3(3, -8, 0), unit: .pixel))
+        _ = try await hold(.wheel(by: SIMD3(0, 5, 0), unit: .pixel))
+        let lifting = Input<ActionStep.PointerTarget>(.wheel(by: .zero, unit: .pixel), timing: .init(edge: .up))
         #expect(throws: AutomationError.refused) { try environment.contact(endedBy: lifting, on: nil, in: [], through: InputRoute.Kind.allowed(from: nil, through: nil)) }
         expectNoDifference(environment.drain(), [])
         expectNoDifference(desktop.state.withLock(\.posted), posts([.mouseMoved, .scrollWheel, .mouseMoved, .scrollWheel, .scrollWheel, .scrollWheel]))
@@ -152,7 +153,7 @@ struct InputRouteTests {
         let route = InputRoute.window(number: shown.id)
         var held: ActionStep.HeldContact?
         _ = try await route.post(
-            timeline(contact, along: [SIMD2(120, 220)], pacing: .init(edge: .down)), for: owner.pid, on: desktop.host(), clock: HeldClock(), expected: (shown, owner), matching: { _ in true },
+            timeline(contact, along: [SIMD2(120, 220)], timing: .init(edge: .down)), for: owner.pid, on: desktop.host(), clock: HeldClock(), expected: (shown, owner), matching: { _ in true },
             onPosted: { release, window, receiver in
                 held = release.map { release in
                     ActionStep.HeldContact(
@@ -165,7 +166,7 @@ struct InputRouteTests {
     }
 
     private func lift(_ contact: InputContact, pressure: Double? = nil, ending held: ActionStep.HeldContact) async throws -> Int {
-        let input = Input(contact, along: [ActionStep.Sample(at: SIMD2(120, 220), pressure: pressure)], pacing: .init(edge: .up))
+        let input = Input(contact, along: [ActionStep.Sample(at: SIMD2(120, 220), pressure: pressure)], timing: .init(edge: .up))
         let host = ActionStep.InputEnvironment<HeldClock>.Host(displays: [], doubleClick: .milliseconds(500), keyRepeat: nil, keyboard: nil)
         var generator = SeededGenerator(seed: 1)
         let raised = try environment.assemble([input], clickState: held.clickState, releasing: held, on: host, using: &generator) { () throws(AutomationError) in throw .refused }

@@ -1,4 +1,5 @@
 internal import CustomDump
+internal import Foundation
 internal import Testing
 
 @testable internal import Pointer
@@ -34,10 +35,23 @@ struct TransferTests {
         #expect(throws: PointerError.malformedTable(offset: offset, fault)) { try AccelerationTable(parsing: bytes.span.bytes) }
     }
 
+    @Test func customTablesEncodeInDriverOrderAndRejectCollidingKnots() throws {
+        let table = try AccelerationTable(scale: 1, rows: [(0, [SIMD2(1, 2), SIMD2(3, 5)])])
+        expectNoDifference(Array(table.data), tableBytes([(0, [(1, 2), (3, 5)])]))
+        #expect(throws: PointerError.malformedTable(offset: 24, .order)) { try AccelerationTable(scale: 1, rows: [(0, [SIMD2(1, 2), SIMD2(1 + 1e-8, 3)])]) }
+    }
+
     @Test func crossingRowsInterpolateAtEveryKnotOfBoth() throws {
         let table = try accelerationTable([(0, [(1, 8), (2, 10)]), (1, [(1, 4), (3, 12)])])
         expectNoDifference(try table.points(at: 0), [SIMD2(1, 8), SIMD2(2, 10)])
         expectNoDifference(try table.points(at: 0.25), [SIMD2(1, 5), SIMD2(2, 8.5), SIMD2(3, 12)])
+    }
+
+    @Test func aTableIsStoredAsTheBytesItWasReadFrom() throws {
+        let rows: [(selector: Double, points: [(Double, Double)])] = [(0, [(1, 8), (2, 10)]), (1, [(1, 4), (3, 12)])]
+        let stored = try JSONEncoder().encode(accelerationTable(rows))
+        expectNoDifference(Array(try JSONDecoder().decode(Data.self, from: stored)), tableBytes(rows))
+        expectNoDifference(try JSONDecoder().decode(AccelerationTable.self, from: stored), try accelerationTable(rows))
     }
 
     // --- [POINTER]
@@ -84,10 +98,47 @@ struct TransferTests {
         expectNoDifference(try middle.encoded()[.quartic], 3 / 65_536)
     }
 
+    @Test func higherOrderTangentsSurviveInterpolationAndEncoding() throws {
+        let first = try ParametricCurve(linear: 1, cubicRoot: 2, quarticRoot: 5)
+        let second = try ParametricCurve(linear: 1, cubicRoot: 4, quarticRoot: 7)
+        let middle = try ParametricCurve(interpolating: [(0, first), (1, second)], at: 0.5).encoded()
+        let response = AccelerationCurve.parametric(first)
+        #expect(abs(response(3) - cbrt(20.0)) < 1e-12)
+        #expect(abs(response(5) - cbrt(44.0)) < 1e-12)
+        let boundary = cbrt(44.0)
+        let beyond = (44 * boundary + 16 * boundary).squareRoot().squareRoot()
+        #expect(abs(response(6) - beyond) < 1e-12)
+        expectNoDifference([middle[.cubicRoot], middle[.quarticRoot]], [3, 6])
+        #expect(throws: PointerError.malformedCurve(row: nil, .quarticRoot)) { try first.replacing(.quarticRoot, with: 1) }
+    }
+
     @Test func aRootSegmentContinuesFromItsOwnTransition() throws {
         let curve = try AccelerationCurve.parametric(ParametricCurve(linear: 2, rollOff: 2))
         expectNoDifference(curve(2), 4)
         #expect(abs(curve(3) - 18.0.squareRoot()) < 1e-12)
+    }
+
+    @Test func aCurveRunsThroughItsGainsItsTangentAndItsRoot() throws {
+        let gains = try AccelerationCurve.parametric(ParametricCurve(linear: 1, cubic: 0.5, quartic: 0.25))
+        expectNoDifference([gains.gain(at: 2, scale: 1), gains(2)], [1.53125, 3.0625])
+        let segments = try AccelerationCurve.parametric(ParametricCurve(linear: 1, parabolic: 1, knee: 2, rollOff: 4))
+        expectNoDifference([1, 2, 3, 4, 6].map { speed in segments(speed) }, [2, 6, 11, 16, 24])
+    }
+
+    @Test(arguments: [(2.5, 3.0), (2, 1)]) func equallyNearReadingsKeepTheIndexNearestTheCurrentOne(current: Double, index: Double) throws {
+        expectNoDifference(try AccelerationCurve.selection(among: [1, 3], nearest: 3, current: current, by: .difference) { index in index + 1 }.index, index)
+    }
+
+    @Test func aRatioWeighsAReadingByTheSmallerOfThePair() throws {
+        expectNoDifference(try AccelerationCurve.selection(among: [1, 2], nearest: 2, current: 1.5) { index in index * index }.index, 1)
+        expectNoDifference(try AccelerationCurve.selection(among: [1, 2], nearest: 2.1, current: 1.5) { index in index * index }.index, 2)
+    }
+
+    @Test func aSeriesOutOfOrderAndAGainBeyondFixedPointAreRefused() throws {
+        let curve = try ParametricCurve(linear: 1)
+        #expect(throws: PointerError.malformedCurve(row: 1, nil)) { try ParametricCurve(interpolating: [(1, curve), (1, curve)], at: 1) }
+        #expect(throws: PointerError.malformedCurve(row: nil, nil)) { try ParametricCurve(interpolating: [], at: 1) }
+        #expect(throws: PointerError.unrepresentable(40_000)) { try ParametricCurve(linear: 40_000).encoded() }
     }
 
     @Test func transitionsThatRoundTogetherCannotBeEncoded() throws {

@@ -1,56 +1,47 @@
 public import AppIntents
-internal import Desktop
 public import Foundation
-internal import MemberwiseInit
+public import IdentifiedCollections
 internal import Search
 internal import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct WindowCommandEntity: AppEntity, Hashable, Sendable {
-    public static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "Window Command")
+public struct WindowCommandEntity: AppEntity, Hashable, Sendable {
+    public static let typeDisplayRepresentation = TypeDisplayRepresentation(name: .init("Window Command", bundle: .module))
     public static let defaultQuery = WindowCommandEntityQuery()
-
-    public static let catalog: [Self] =
-        PlacementPreset.catalog.map { entry in Self(id: entry.id, title: entry.title, command: entry.preset.command) } + [
-            Self(id: "stash-left", title: String(localized: "Stash Left", bundle: .module), command: .stash(edge: .left)),
-            Self(id: "stash-right", title: String(localized: "Stash Right", bundle: .module), command: .stash(edge: .right)),
-            Self(id: "unstash-left", title: String(localized: "Unstash Left", bundle: .module), command: .unstash(edge: .left)),
-            Self(id: "unstash-right", title: String(localized: "Unstash Right", bundle: .module), command: .unstash(edge: .right))
-        ]
-        + [
-            ("tile-promote", .tile(.promote)), ("tile-toggle-float", .tile(.toggleFloating)), ("tile-balance", .tile(.balance)), ("tile-flatten", .tile(.flatten)), ("tile-all", .arrange(.tile())),
-            ("cascade-all", .arrange(.cascade)), ("reverse-all", .arrange(.reverse)), ("strip-center", .strip(.centerColumn)), ("strip-toggle-tabbed", .strip(.toggleTabbed)),
-            ("strip-expel", .strip(.expel)), ("undo", .place(.undo)), ("initial", .place(.initial)), ("edit-zones", .zones(.edit())), ("switcher-open", .switcher(.open()))
-        ].map { (id: String, command: WindowCommand) in Self(id: id, title: String(localized: command.title), command: command) }
+    public static let catalog = IdentifiedArray(uniqueElements: WindowCommand.catalog.compactMap(\.entity), id: \.id)
 
     public let id: String
-    public let title: String
     public let command: WindowCommand
 
-    public var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "\(title)") }
+    public var title: String { String(localized: command.descriptor.title) }
+
+    public var displayRepresentation: DisplayRepresentation {
+        let descriptor = command.descriptor
+        return DisplayRepresentation(title: descriptor.title, image: .init(systemName: descriptor.symbol))
+    }
 }
 
 public struct WindowCommandEntityQuery: EntityStringQuery, EnumerableEntityQuery {
     public init() {}
 
-    public func entities(for identifiers: [WindowCommandEntity.ID]) -> [WindowCommandEntity] { allEntities().identified(by: identifiers) { $0.id } }
+    public func entities(for identifiers: [WindowCommandEntity.ID]) -> [WindowCommandEntity] { identifiers.compactMap { WindowCommandEntity.catalog[id: $0] } }
 
     public func entities(matching text: String) -> [WindowCommandEntity] { allEntities().matching(text) { SearchableCandidate(title: $0.title, keywords: [$0.id]) } }
 
-    public func allEntities() -> [WindowCommandEntity] { WindowCommandEntity.catalog }
+    public func allEntities() -> [WindowCommandEntity] { WindowCommandEntity.catalog.elements }
 }
 
 public struct WindowEntity: AppEntity {
-    public static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "Window")
+    public static let typeDisplayRepresentation = TypeDisplayRepresentation(name: .init("Window", bundle: .module))
     public static let defaultQuery = WindowEntityQuery()
 
     public let id: UUID
-    @Property(title: "Title") public var title: String
-    @Property(title: "App") public var app: String
-    @Property(title: "Minimized") public var isMinimized: Bool
-    @Property(title: "Hidden") public var isHidden: Bool
-    @Property(title: "Full Screen") public var isFullscreen: Bool
+    @Property(title: .init("Title", bundle: .module)) public var title: String
+    @Property(title: .init("App", bundle: .module)) public var app: String
+    @Property(title: .init("Minimized", bundle: .module)) public var isMinimized: Bool
+    @Property(title: .init("Hidden", bundle: .module)) public var isHidden: Bool
+    @Property(title: .init("Full Screen", bundle: .module)) public var isFullscreen: Bool
 
     public init?(_ window: WindowSnapshot) {
         switch window.instance {
@@ -61,7 +52,7 @@ public struct WindowEntity: AppEntity {
         }
     }
 
-    public var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "\(title)", subtitle: "\(app)") }
+    public var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: .init("\(title)", bundle: .module), subtitle: .init("\(app)", bundle: .module)) }
 }
 
 public struct WindowEntityQuery: EntityStringQuery, EnumerableEntityQuery {
@@ -81,19 +72,21 @@ public struct WindowEntityQuery: EntityStringQuery, EnumerableEntityQuery {
 }
 
 public struct WorkspaceLayoutEntity: AppEntity {
-    public static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "Workspace Layout")
+    public static let typeDisplayRepresentation = TypeDisplayRepresentation(name: .init("Workspace Layout", bundle: .module))
     public static let defaultQuery = WorkspaceLayoutEntityQuery()
 
     public let id: UUID
-    @Property(title: "Name") public var name: String
-    @Property(title: "Windows") public var windowCount: Int
+    @Property(title: .init("Name", bundle: .module)) public var name: String
+    @Property(title: .init("Windows", bundle: .module)) public var windowCount: Int
 
     public init(_ layout: WorkspaceLayoutSnapshot) {
         id = layout.id.rawValue
         (name, windowCount) = (layout.name, layout.apps.count)
     }
 
-    public var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "\(name)", subtitle: "\(windowCount) windows") }
+    public var displayRepresentation: DisplayRepresentation {
+        DisplayRepresentation(title: .init("\(name)", bundle: .module), subtitle: LocalizedStringResource("^[\(windowCount) window](inflect: true)", bundle: .module))
+    }
 
     fileprivate func apply(using controller: WindowController, onProgress: @Sendable (WorkspacePlacementProgress) -> Void = { _ in }) async throws(WindowControlError) {
         try await controller.applyWorkspaceLayout(.init(rawValue: id), onProgress: onProgress)
@@ -125,19 +118,8 @@ extension Array {
         filter { [wanted = Set(identifiers)] in identifier($0).map(wanted.contains) == true }
     }
 
-    fileprivate func matching(_ text: String, by candidate: (Element) -> SearchableCandidate) -> Self {
-        let matcher = SearchMatcher(text, matching: .words, folding: .localizedSearch)
-        return matcher.isEmpty
-            ? self
-            : matcher.withMatching { _, match in
-                compactMap { entry -> (entry: Element, distance: Double)? in
-                    let fields = candidate(entry)
-                    var contains: Bool {
-                        fields.title.localizedStandardContains(text) || fields.subtitle?.localizedStandardContains(text) == true || fields.keywords.contains { $0.localizedStandardContains(text) }
-                    }
-                    return match(fields).map { (entry, $0.distance) } ?? (contains ? (entry, .infinity) : nil)
-                }.sorted(using: KeyPathComparator(\.distance)).map(\.entry)
-            }
+    fileprivate func matching(_ text: String, by candidate: (Element) -> SearchableCandidate?) -> Self {
+        SearchMatcher(text, matching: .words, folding: .localizedSearch).ranked(self, candidate: candidate)
     }
 }
 
@@ -150,20 +132,20 @@ public struct WindowControlIntentsPackage: AppIntentsPackage, Sendable {}
 public struct PlaceWindowIntent: AppIntent {
     public static let allowedExecutionTargets: IntentExecutionTargets = .main
     public static let supportedModes: IntentModes = [.background]
-    public static let title: LocalizedStringResource = "Place Window"
-    public static let description: IntentDescription? = IntentDescription("Applies a window placement, tiling, or layout command.")
+    public static let title = LocalizedStringResource("Place Window", bundle: .module)
+    public static let description: IntentDescription? = IntentDescription(.init("Places, tiles, moves, or closes a window.", bundle: .module))
 
     public static var parameterSummary: some ParameterSummary { Summary("Apply \(\.$command) to \(\.$window)") }
 
-    @Parameter(title: "Command", description: "What happens to the window.") public var command: WindowCommandEntity
-    @Parameter(title: "Window", description: "The window to place, or none for the window in use.") public var window: WindowEntity?
+    @Parameter(title: .init("Command", bundle: .module), description: .init("What happens to the window.", bundle: .module)) public var command: WindowCommandEntity
+    @Parameter(title: .init("Window", bundle: .module), description: .init("The window to place, or none for the window in use.", bundle: .module)) public var window: WindowEntity?
     @Dependency private var controller: WindowController
 
     public init() {}
     public init(command: WindowCommandEntity, window: WindowEntity? = nil) { (self.command, self.window) = (command, window) }
 
     public func perform() async throws(WindowControlError) -> some IntentResult & ReturnsValue<WindowEntity?> {
-        let placed = try await controller.execute(command.command, target: window.map { .instance(id: $0.id) } ?? .focused).resolvedWindow
+        let placed = try await controller.execute(command.command, on: window.map { .instance(id: $0.id) } ?? .focused).windows.first
         return .result(value: placed.flatMap(WindowEntity.init))
     }
 }
@@ -171,14 +153,14 @@ public struct PlaceWindowIntent: AppIntent {
 public struct ApplyWorkspaceLayoutIntent: ProgressReportingIntent {
     public static let allowedExecutionTargets: IntentExecutionTargets = .main
     public static let supportedModes: IntentModes = [.background]
-    public static let title: LocalizedStringResource = "Apply Workspace Layout"
+    public static let title = LocalizedStringResource("Apply Workspace Layout", bundle: .module)
 
     public static let description: IntentDescription? = IntentDescription(
-        "Arranges windows and launches apps for a saved layout. Some windows may fail or time out. Applying another layout ends the wait.")
+        .init("Arranges windows and launches apps for a saved layout. Some windows may fail or time out. Applying another layout ends the wait.", bundle: .module))
 
     public static var parameterSummary: some ParameterSummary { Summary("Arrange windows as \(\.$layout)") }
 
-    @Parameter(title: "Layout", description: "The saved arrangement of windows.") public var layout: WorkspaceLayoutEntity
+    @Parameter(title: .init("Layout", bundle: .module), description: .init("The saved arrangement of windows.", bundle: .module)) public var layout: WorkspaceLayoutEntity
     @Dependency private var controller: WindowController
 
     public init() {}
@@ -195,20 +177,22 @@ public struct ApplyWorkspaceLayoutIntent: ProgressReportingIntent {
 public struct CaptureWorkspaceLayoutIntent: AppIntent {
     public static let allowedExecutionTargets: IntentExecutionTargets = .main
     public static let supportedModes: IntentModes = [.background]
-    public static let title: LocalizedStringResource = "Capture Workspace Layout"
-    public static let description: IntentDescription? = IntentDescription("Saves the desktop arrangement or opens it for review. Review can continue after this action finishes.")
+    public static let title = LocalizedStringResource("Capture Workspace Layout", bundle: .module)
+    public static let description: IntentDescription? = IntentDescription(
+        .init("Saves the desktop arrangement or opens it for review. Review can continue after this action finishes.", bundle: .module))
 
     public static var parameterSummary: some ParameterSummary { Summary("Save the desktop as \(\.$layoutName)") { \.$review } }
 
-    @Parameter(title: "Layout Name", description: "The name the layout is saved under.") public var layoutName: String
-    @Parameter(title: "Review before Saving", description: "Choose the windows to keep before the layout is saved.", default: false) public var review: Bool
+    @Parameter(title: .init("Layout Name", bundle: .module), description: .init("The name the layout is saved under.", bundle: .module)) public var layoutName: String
+    @Parameter(title: .init("Review before Saving", bundle: .module), description: .init("Choose the windows to keep before the layout is saved.", bundle: .module), default: false) public var review:
+        Bool
     @Dependency private var controller: WindowController
 
     public init() {}
 
     public func perform() async throws(WindowControlError) -> some IntentResult & ReturnsValue<WorkspaceLayoutEntity?> {
         let id = WorkspaceLayoutSnapshot.ID(UUID())
-        _ = try await controller.execute(.workspace(.capture(named: layoutName, reviewing: review, id: id)))
+        try await controller.execute(.workspace(.capture(named: layoutName, reviewing: review, id: id)))
         return .result(value: await controller.snapshot.workspaceLayouts.first { layout in layout.id == id }.map(WorkspaceLayoutEntity.init))
     }
 }
@@ -216,34 +200,34 @@ public struct CaptureWorkspaceLayoutIntent: AppIntent {
 public struct SwitchWorkspaceIntent: AppIntent {
     public static let allowedExecutionTargets: IntentExecutionTargets = .main
     public static let supportedModes: IntentModes = [.background]
-    public static let title: LocalizedStringResource = "Switch Virtual Workspace"
-    public static let description: IntentDescription? = IntentDescription("Switches the active virtual workspace slot.")
+    public static let title = LocalizedStringResource("Switch Virtual Workspace", bundle: .module)
+    public static let description: IntentDescription? = IntentDescription(.init("Switches the active virtual workspace slot.", bundle: .module))
 
     public static var parameterSummary: some ParameterSummary { Summary("Switch to workspace \(\.$workspaceSlot)") }
 
-    @Parameter(title: "Workspace", description: "The number of the workspace, from 1.") public var workspaceSlot: Int
+    @Parameter(title: .init("Workspace", bundle: .module), description: .init("The number of the workspace, from 1.", bundle: .module)) public var workspaceSlot: Int
     @Dependency private var controller: WindowController
 
     public init() {}
     public init(workspaceSlot: Int) { self.workspaceSlot = workspaceSlot }
 
     public func perform() async throws(WindowControlError) -> some IntentResult {
-        _ = try await controller.execute(.workspace(.switchTo(slot: .init(rawValue: workspaceSlot))))
+        try await controller.execute(.workspace(.switchTo(slot: .init(rawValue: workspaceSlot))))
         return .result()
     }
 }
 
 public struct WorkspaceFocusFilter: SetFocusFilterIntent {
     public static let allowedExecutionTargets: IntentExecutionTargets = .main
-    public static let title: LocalizedStringResource = "Set Window Layout"
-    public static let description: IntentDescription? = IntentDescription("Arranges windows as a saved layout when a Focus begins.")
+    public static let title = LocalizedStringResource("Set Window Layout", bundle: .module)
+    public static let description: IntentDescription? = IntentDescription(.init("Arranges windows as a saved layout when a Focus begins.", bundle: .module))
 
-    @Parameter(title: "Layout", description: "The layout to arrange when the Focus begins.") public var layout: WorkspaceLayoutEntity?
+    @Parameter(title: .init("Layout", bundle: .module), description: .init("The layout to arrange when the Focus begins.", bundle: .module)) public var layout: WorkspaceLayoutEntity?
     @Dependency private var controller: WindowController
 
     public init() {}
 
-    public var displayRepresentation: DisplayRepresentation { layout?.displayRepresentation ?? "No layout" }
+    public var displayRepresentation: DisplayRepresentation { layout?.displayRepresentation ?? DisplayRepresentation(title: LocalizedStringResource("No layout", bundle: .module)) }
 
     public func perform() async throws(WindowControlError) -> some IntentResult {
         try await layout?.apply(using: controller)

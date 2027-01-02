@@ -29,12 +29,13 @@ public struct RecentSearches: RawRepresentable, Codable, Equatable, Sendable {
 }
 
 struct RecentSearchMenu: View {
+    @Environment(\.theme.symbols) private var symbols
     let searches: [String]
     let clear: () -> Void
     let choose: (String) -> Void
 
     var body: some View {
-        let icon = Image(systemName: "magnifyingglass").imageScale(.small).accessibilityHidden(true)
+        let icon = Image(systemName: symbols.search.name).imageScale(.small).accessibilityHidden(true)
         if searches.isEmpty {
             icon.foregroundStyle(.theme(.secondary))
         } else {

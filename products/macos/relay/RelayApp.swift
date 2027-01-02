@@ -10,14 +10,16 @@ internal import Files
 internal import Foundation
 internal import Host
 internal import Hosting
+internal import IdentifiedCollections
 internal import Interface
 internal import Logging
 internal import Network
 internal import Observation
+internal import Privacy
+internal import PrivacyUI
 internal import Processes
 internal import RelayWidget
 internal import ServiceLifecycle
-internal import ServiceManagement
 internal import Subprocess
 internal import SwiftUI
 internal import UserNotifications
@@ -25,22 +27,39 @@ internal import UserNotifications
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @MainActor @Observable final class MenuBar: Service {
-    static let loginItemKey: ConfigKey = "login.open"
-    static let selectionKey = "provider"
+    private static let providerKey: ConfigKey = "provider"
 
     let store: AccountStore
-    private(set) var loginStatus = SMAppService.Status.notRegistered
-    private let loginChanges = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    var provider: Provider { didSet { keep(provider.rawValue, forKey: Self.providerKey) } }
+    enum Destination: Sendable { case usage, alerts }
+    private enum Feature: String { case notifications }
+    private static let alerts = Permission.notifications([.alert, .badge, .providesAppNotificationSettings])
+    var showsAlerts = false
+
+    let login = LoginItem()
+    let updates: SoftwareUpdate.Presentation
+    let permissions = PermissionMonitor([
+        PermissionFeature(
+            Feature.notifications, title: "Account alerts", reason: "See when a usage limit resets or an account needs sign-in.", symbol: .system("bell"),
+            items: [PermissionList.Item(MenuBar.alerts, reason: "See when a usage limit resets or an account needs sign-in.", symbol: .system("bell.badge"))])
+    ])
+    private let identity: AppIdentity?
     private let limitAlert: Double
     private let notifications: NotificationDelivery?
     private var latestOpening: (id: UUID, date: Date)?
     @ObservationIgnored private var openings: [AccountNotice.Scope: Deque<Date>] = [:]
-    private let widgets: UsageFile?
-    private let shows: AsyncStream<Void>
+    private let widgets: DocumentModel<[UsageEntry]>?
+    private let shows: AsyncStream<Destination>
     private let logger = Logger(label: String(reflecting: MenuBar.self))
 
-    init(store: AccountStore, limitAlert: Double? = nil, notifications: NotificationDelivery? = nil, widgets: UsageFile? = nil, shows: AsyncStream<Void> = .init { $0.finish() }) {
-        (self.store, self.limitAlert, self.notifications, self.widgets, self.shows) = (store, limitAlert ?? 0.95, notifications, widgets, shows)
+    init(
+        store: AccountStore, identity: AppIdentity? = nil, notifications: NotificationDelivery? = nil, widgets: DocumentModel<[UsageEntry]>? = nil,
+        shows: AsyncStream<Destination> = .init { $0.finish() }, updates: SoftwareUpdate.Presentation = .init()
+    ) {
+        self.updates = updates
+        (self.store, self.identity, self.notifications, self.widgets, self.shows) = (store, identity, notifications, widgets, shows)
+        limitAlert = identity?.settings.double(forKey: "usage.alert") ?? 0.95
+        provider = identity?.settings.string(forKey: Self.providerKey).flatMap(Provider.init(rawValue:)) ?? .claude
     }
 
     var status: (needsAttention: Bool, reading: LocalizedStringResource?) {
@@ -70,27 +89,33 @@ internal import UserNotifications
                 return StatusItemDescription(name: "Relay", value: reading, help: reading)
             }, label: { [self] in StatusItemGlyph(hasStatusDot: status.needsAttention) { Image(.mark).resizable().scaledToFit() } })
         panel.onPresented = menuOpened
-        panel.onDismiss = { [store, loginChanges] _ in
+        panel.onDismiss = { [store, permissions] _ in
             store.menuClosed()
-            loginChanges.continuation.yield()
+            permissions.refresh()
         }
         NSApplication.shared.unhideWithoutActivation()
         session.install()
         defer { session.tearDownSession() }
         let present = { @MainActor (provider: Provider?) in
-            UserDefaults.standard.setValuesForKeys([Self.selectionKey: provider?.rawValue].compactMapValues(\.self))
+            self.provider = provider ?? self.provider
             session.isPresented = true
         }
         let tracking = Observations { session.isMenuTracking }.map { @Sendable _ in () }
-        let statuses = LaunchdService.mainApp.statuses(refreshingOn: merge(tracking, loginChanges.stream))
+        let refreshes = merge(tracking, permissions.refreshes)
         let usage = Observations { [store] in store.phase.is(\.ready) && !store.isRefreshing ? UsageEntry.changes(of: store.accounts) : nil }
         let names = Observations { [store] in store.accounts.map(\.account.identifyingName) }.removeDuplicates()
         await withDiscardingTaskGroup { group in
             let clockChanges = NotificationCenter.default.signals(of: Date.self, for: .systemClockDidChange)
             group.addTask(name: "Clock changes") { await clockChanges.forEach { _ in await self.store.reschedule() } }
-            group.addTask(name: "Show usage") { [shows] in await shows.filter { _ in await self.isRunning }.forEach { _ in await present(nil) } }
-            group.addTask(name: "Login status") { @MainActor in await statuses.forEach { status in self.loginStatus = status } }
-            group.addTask(name: "Widgets") { [widgets, logger] in await widgets?.publish(usage, logger: logger) }
+            group.addTask(name: "Show usage") { [shows] in
+                await shows.filter { _ in await self.isRunning }.forEach { @MainActor destination in
+                    self.showsAlerts = destination == .alerts
+                    present(nil)
+                }
+            }
+            group.addTask(name: "Open at login") { await self.login.run(refreshingOn: refreshes) }
+            group.addTask(name: "Notification settings") { await self.permissions.run() }
+            group.addTask(name: "Widgets") { await self.publish(usage) }
             group.addTask(name: "Shortcut parameters") { await names.forEach { _ in RelayShortcuts.updateAppShortcutParameters() } }
             group.addTask(name: "Notices") { await self.deliverNotices() }
             group.addTask(name: "Notification responses") { [notifications] in await self.answer(notifications?.responses ?? .init { $0.finish() }, present: present) }
@@ -114,114 +139,106 @@ internal import UserNotifications
 
     func menuOpened() {
         let date = store.menuOpened()
-        switch notifications {
-        case .some:
-            AccountNotice.Scope.allCases.forEach { openings[$0, default: []].append(date) }
-            latestOpening = (UUID(), date)
-        case nil: break
-        }
-        loginChanges.continuation.yield()
+        AccountNotice.Scope.allCases.forEach { openings[$0, default: []].append(date) }
+        latestOpening = (UUID(), date)
+        permissions.refresh()
     }
 
     func deliverNotices() async {
-        switch notifications {
-        case let center?:
-            async let resets: Void = observeNotices(.reset, through: center) { [store] in store.resetNotices }
-            async let signIn: Void = observeNotices(.signIn, through: center) { [store] in store.signInNotices }
-            _ = await (resets, signIn)
-        case nil: break
-        }
+        async let resets: Void = observeNotices(.reset) { [store] in store.resetNotices }
+        async let signIn: Void = observeNotices(.signIn) { [store] in store.signInNotices }
+        _ = await (resets, signIn)
     }
 
-    private func observeNotices(_ scope: AccountNotice.Scope, through center: NotificationDelivery, _ read: @escaping @MainActor @Sendable () -> [AccountNotice]?) async {
+    private func observeNotices(_ scope: AccountNotice.Scope, _ read: @escaping @MainActor @Sendable () -> [AccountNotice]?) async {
         var delivered: [AccountNotice]?
         func acknowledge() async throws(HostingError) {
             try await openings[scope]?.async.forEach { date async throws(HostingError) in
                 switch scope {
-                case .reset: try await center.removeDelivered(in: scope.rawValue, through: date)
+                case .reset: try await notifications?.removeDelivered(in: scope.rawValue, through: date)
                 case .signIn:
                     delivered = nil
-                    try await center.schedule([], in: scope.rawValue)
+                    try await notifications?.schedule([], in: scope.rawValue)
                     delivered = []
                 }
                 _ = openings[scope]?.popFirst()
             }
         }
-        let changes = Observations { [self] in (latestOpening?.id, read(), store.signInsCheckedAt) }
-        await changes.cancelOnGracefulShutdown().forEach { _ in
+        let changes = Observations { [self] in (latestOpening?.id, read(), store.signInsCheckedAt, permissions[Self.alerts]) }
+        var authorization: Permission.Status?
+        await changes.cancelOnGracefulShutdown().forEach { _, _, _, status in
+            delivered = authorization == status ? delivered : nil
+            authorization = status
             do throws(HostingError) {
                 try await acknowledge()
                 let now = store.now()
-                switch read()?.filter({ notice in notice.deliversAt.map { $0 > now } ?? true }) {
-                case let notices? where isRunning && openings[scope]?.isEmpty != false && delivered != notices:
-                    let keep: (@Sendable (String, Date) -> Bool)? =
-                        switch scope {
-                        case .reset: { [openedAt = latestOpening?.date] _, date in openedAt.map { date > $0 } ?? true }
-                        case .signIn: nil
-                        }
-                    delivered = nil
-                    delivered = try await center.schedule(notices.map(\.request), in: scope.rawValue, keepingDelivered: keep) ? notices : nil
-                case .some, nil: break
-                }
-            } catch { logger.log(level: error.errors.allSatisfy { $0.is(\.cancelled) } ? .debug : .error, "notices not delivered", error: error) }
+                let eligible = read()?.filter { notice in notice.deliversAt.map { $0 > now } ?? true }
+                let keep: (@Sendable (String, Date) -> Bool)? =
+                    switch scope {
+                    case .reset: { [openedAt = latestOpening?.date] _, date in openedAt.map { date > $0 } ?? true }
+                    case .signIn: nil
+                    }
+                delivered =
+                    switch eligible {
+                    case let notices? where isRunning && openings[scope]?.isEmpty != false && delivered != notices:
+                        try await notifications?.schedule(notices.map(\.request), in: scope.rawValue, keepingDelivered: keep) == true ? notices : nil
+                    case .some, nil: delivered
+                    }
+            } catch {
+                delivered = nil
+                logger.log(level: error.errors.allSatisfy { $0.is(\.cancelled) } ? .debug : .error, "notices not delivered", error: error)
+            }
         }
         await withTaskCancellationShield { do throws(HostingError) { try await acknowledge() } catch { logger.error("notice acknowledgement failed", error: error) } }
     }
 
     func answer(_ responses: AsyncStream<NotificationDelivery.Response>, present: @MainActor (Provider?) -> Void) async {
-        await responses.cancelOnGracefulShutdown().filter { response in await self.opensMenu(after: response) }.forEach { response in
-            present(response.information["provider"].flatMap(Provider.init(rawValue:)))
+        enum Action: Sendable {
+            case open(Provider?)
+            case switchAccount(UUID, Provider)
+        }
+        let actions = responses.cancelOnGracefulShutdown().compactMap { response -> Action? in
+            let provider = response.information["provider"].flatMap(Provider.init(rawValue:))
+            let account = response.information["account"].flatMap(UUID.init(uuidString:))
+            return switch (response.action, response.category, response.scope.flatMap(AccountNotice.Scope.init(rawValue:)), account, provider) {
+            case (.chosen(AccountNotice.switchAction), AccountNotice.category.identifier, .reset?, let id?, let provider?): .switchAccount(id, provider)
+            case (.opened, _, _, _, _): .open(provider)
+            case (.chosen, _, _, _, _), (.dismissed, _, _, _, _), (.answered, _, _, _, _): nil
+            }
+        }
+        await actions.prefix { _ in await self.isRunning }.forEach { action in
+            switch action {
+            case .open(let provider): present(provider)
+            case .switchAccount(let id, let provider):
+                _ = await Observations { [store] in !store.phase.is(\.connecting) }.contains(true)
+                switch (isRunning, store.accounts[id: id]?.provider) {
+                case (false, _): return
+                case (true, let owner?) where owner == provider:
+                    do throws(AccountError) { try await store.switchAccount(to: id) } catch where error.isCancellation || !isRunning { return } catch { present(provider) }
+                case (true, _): present(provider)
+                }
+            }
         }
     }
 
-    private func opensMenu(after response: NotificationDelivery.Response) async -> Bool {
-        switch (response.action, response.information["account"].flatMap(UUID.init(uuidString:))) {
-        case (.chosen(AccountNotice.switchAction), let id?) where response.category == AccountNotice.switchAction:
-            do throws(AccountError) {
-                try await store.switchAccount(to: id)
-                return false
-            } catch { return !error.isCancellation && isRunning }
-        case (.opened, _): return isRunning
-        case (.chosen, _), (.answered, _), (.dismissed, _): return false
-        }
+    // --- [SETTINGS]
+
+    private func keep(_ value: some Sendable, forKey key: ConfigKey) {
+        do throws(HostingError) { try identity?.store(value, forKey: key) } catch { logger.error("setting not stored", error: error, metadata: ["key": "\(key)"]) }
     }
 
-    // --- [LOGIN_ITEM]
+    // --- [WIDGETS]
 
-    func openAtLogin(_ isWanted: Bool) async {
-        defer { loginChanges.continuation.yield() }
-        do throws(HostingError) {
-            let change: @MainActor () async throws(HostingError) -> Void = isWanted ? requestLogin : LaunchdService.mainApp.unregister
-            try await change()
-            try AppIdentity.current.store(isWanted, forKey: Self.loginItemKey)
-        } catch { logger.error("login item change refused", error: error) }
-    }
-
-    private func requestLogin() async throws(HostingError) {
-        switch try await LaunchdService.mainApp.register() {
-        case .awaitingApproval, .requestedApproval: LaunchdService.openSettings()
-        case .unchanged, .registered: ()
+    private func publish(_ usage: some AsyncSequence<[UsageEntry]?, Never> & Sendable) async {
+        await usage.compactMap(\.self).forEach { entries in
+            do throws(FileError) { try await widgets?.save({ previous in previous == entries ? nil : entries }, publishing: { _ in entries.reloadWidgets() }) } catch {
+                logger.error("widget usage not written", error: error)
+            }
         }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension UsageFile {
-    @concurrent fileprivate nonisolated func publish(_ usage: some AsyncSequence<[UsageEntry]?, Never> & Sendable, logger: Logger) async {
-        var published: [UsageEntry]?
-        await usage.forEach { update in
-            switch update {
-            case let entries? where entries != published:
-                do {
-                    try publish(entries)
-                    published = entries
-                } catch { logger.error("widget usage not written", error: error) }
-            case .some, nil: break
-            }
-        }
-    }
-}
 
 extension UsageEntry {
     static func changes(of accounts: some Sequence<AccountModel>) -> [Self] {
@@ -259,21 +276,30 @@ extension RefreshSchedule.Conditions {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+private func widgetUsage() -> DocumentModel<[UsageEntry]>? {
+    do throws(FileError) { return DocumentModel(.file(try [UsageEntry].location()), initial: [], options: .init(replacesInvalidContents: true)) } catch {
+        Logger.current.error("widget usage unavailable", error: error)
+        return nil
+    }
+}
+
 public func runRelay() -> Never {
-    let settings = AppIdentity.current.settings
     let ready = Deferred<AccountStore, Never>()
-    let (shows, show) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    let (shows, show) = AsyncStream<MenuBar.Destination>.makeStream(bufferingPolicy: .bufferingNewest(1))
     unsafe AppDependencyManager.shared.add(dependency: { @Sendable () async throws(any Error) -> AccountStore in try await ready.value() })
-    unsafe AppDependencyManager.shared.add(dependency: UsagePresenter { show.yield() })
-    let notifications = NotificationDelivery(.init(presenting: [.banner, .list], asking: [.alert, .badge, .provisional], bufferingPolicy: .unbounded), categories: [AccountNotice.category])
+    unsafe AppDependencyManager.shared.add(dependency: UsagePresenter { show.yield(.usage) })
+    let updates = SoftwareUpdate.Presentation()
+    let notifications = NotificationDelivery(.init(presenting: [.banner, .list], bufferingPolicy: .unbounded, openSettings: { _ in show.yield(.alerts) }), categories: [AccountNotice.category])
     var app = AppLifecycle(scopes: [MenuBar.self], observability: .process(logging: .init(file: .init(age: .seconds(45 * 86_400))))) {
         let store = AccountStore(state: AppIdentity.current.state)
         ready.resolve(store)
-        return [MenuBar(store: store, limitAlert: settings.double(forKey: "usage.alert"), notifications: notifications, widgets: .shared, shows: shows)]
+        return [MenuBar(store: store, identity: .current, notifications: notifications, widgets: widgetUsage(), shows: shows, updates: updates)]
     }
-    app.loginItems = { _ in settings.bool(forKey: MenuBar.loginItemKey, default: true) ? [.mainApp] : [] }
+    app.loginItems = nil
+    app.offersInstallation = true
+    app.updates = SoftwareUpdate(configuration: .automatic, controls: updates)
     app.reopen = { _, _ in
-        show.yield()
+        show.yield(.usage)
         return false
     }
     app.main()

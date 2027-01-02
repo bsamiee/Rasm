@@ -48,9 +48,11 @@ private final class DestructionObserver: NativeObserver {
 
     let listings = Recorded<AXElementHandle>()
     let identities = Recorded<pid_t>()
-    let confirmed = Deferred<Void, Never>()
+    private let (identified, identify) = AsyncStream<pid_t>.makeStream()
 
-    func withWindows(pid: pid_t, capacity: Int, afterListings count: Int, _ exercise: (ProcessRequests, ProcessWindows) async throws -> Void) async throws {
+    func confirmed(afterLookups count: Int) async { _ = await identified.dropFirst(count).first { _ in true } }
+
+    func withWindows(pid: pid_t, capacity: Int, _ exercise: (ProcessRequests, ProcessWindows) async throws -> Void) async throws {
         let process = ProcessInstance(pid: pid, started: 100)
         var calls = application(process) { [listings] element in
             listings.append(AXElementHandle(element))
@@ -60,9 +62,9 @@ private final class DestructionObserver: NativeObserver {
         let client = AccessibilityClient(clock: HeldClock.stopped, calls: calls)
         defer { await client.finish() }
         let worker = try client.worker(for: process)
-        let windows = ProcessWindows(worker: worker, policy: .init(windowCacheCapacity: capacity, hiddenWindowSearch: .init(limit: 0))) { [identities, confirmed] _, pid in
+        let windows = ProcessWindows(worker: worker, policy: .init(windowCacheCapacity: capacity, hiddenWindowSearch: .init(limit: 0))) { [identities, identify] _, pid in
             identities.append(pid)
-            (identities.elements.count == count + 1 ? confirmed : nil)?.resolve()
+            identify.yield(pid)
             return 7
         }
         defer {
@@ -76,9 +78,9 @@ private final class DestructionObserver: NativeObserver {
 
 private func application(_ process: ProcessInstance, listing windows: @escaping @Sendable (AXUIElement) -> [AXUIElement]) -> HostCalls {
     HostCalls(
-        localPID: -1, instance: { _ in process }, presence: { _ in .living }, exit: { _ async throws(Errno) in try await (Deferred<Void, Errno>().outcome() ?? .failure(.canceled)).get() },
+        localPID: -1, instance: { _ in process }, presence: { _ in .running }, exit: { _ async throws(Errno) in try await (Deferred<Void, Errno>().outcome() ?? .failure(.canceled)).get() },
         processes: { _ in (process.pid, process.pid) }, setTimeout: { _, _ in .success },
-        copyAttributes: { application, names, output in
+        copyAttributes: { application, names, _, output in
             let absent: AnyObject? = AXValue.encode(AXError.noValue)
             output =
                 (names as? [String] ?? []).map { name -> AnyObject in
@@ -96,10 +98,10 @@ private func application(_ process: ProcessInstance, listing windows: @escaping 
 struct WindowIdentityTests {
     private let now = ContinuousClock().systemEpoch
     private var retry: ContinuousClock.Instant { now.advanced(by: .seconds(5)) }
-    private static let tabKeys: [(shown: [Set<CGWindowID>], separate: Set<CGWindowID>, prior: [CGWindowID: String], expected: [CGWindowID: String])] = [
-        ([[1]], [], [1: "a", 2: "a"], [1: "a", 2: "a"]), ([[1], [2]], [], [1: "a", 2: "a"], [1: "a", 2: "2"]), ([[1], [2]], [], [1: "a", 2: "a", 3: "a"], [1: "a", 2: "2", 3: "3"]),
-        ([], [1], [1: "a", 2: "a", 3: "a"], [2: "a", 3: "a"]), ([[1, 3]], [], [1: "a", 2: "b", 3: "b"], [1: "b", 2: "b", 3: "b"]),
-        ([[1, 3], [2]], [], [1: "a", 2: "b", 3: "b"], [1: "a", 2: "b", 3: "a"]), ([[1, 9]], [], [:], [1: "1"])
+    private static let tabKeys: [(shown: [Set<CGWindowID>], separate: Set<CGWindowID>, prior: [CGWindowID: UInt64], expected: [CGWindowID: UInt64])] = [
+        ([[1]], [], [1: 101, 2: 101], [1: 101, 2: 101]), ([[1], [2]], [], [1: 101, 2: 101], [1: 101, 2: 2]), ([[1], [2]], [], [1: 101, 2: 101, 3: 101], [1: 101, 2: 2, 3: 3]),
+        ([], [1], [1: 101, 2: 101, 3: 101], [2: 101, 3: 101]), ([[1, 3]], [], [1: 101, 2: 102, 3: 102], [1: 102, 2: 102, 3: 102]),
+        ([[1, 3], [2]], [], [1: 101, 2: 102, 3: 102], [1: 101, 2: 102, 3: 101]), ([[1, 9]], [], [:], [1: 1])
     ]
 
     private static let elements: [UInt64: HiddenWindows.Answer] = [2: .window(70), 5: .window(71), 6: .part, 9: .window(72)]
@@ -147,12 +149,12 @@ struct WindowIdentityTests {
             }
         }
         let found = await Result { () async throws(AccessibilityError) in try await worker.access(worker.application) { _ throws(AccessibilityError) in try windows.read(7) { _ in true } } }
-        expectNoDifference(found.mapError(\.cause), expected)
+        expectNoDifference(found, expected)
     }
 
-    @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func repeatedLookupsShareOnePendingWatchAtCapacity(revoked: Bool) async throws {
+    @Test(.timeLimit(.minutes(1)), arguments: [(CGWindowID(8), true), (7, false)]) func repeatedLookupsShareOnePendingWatchAtCapacity(forgotten: CGWindowID, isWatched: Bool) async throws {
         let observer = DestructionObserver()
-        try await observer.withWindows(pid: 702, capacity: 1, afterListings: 2) { worker, windows in
+        try await observer.withWindows(pid: 702, capacity: 1) { worker, windows in
             let reads = try await worker.access(worker.application) { target throws(AccessibilityError) in
                 try [7, 7].map { (id: CGWindowID) throws(AccessibilityError) in try windows.read(id) { element in element == target } }
             }
@@ -161,23 +163,23 @@ struct WindowIdentityTests {
             #expect(windows.observation(for: 7) == nil)
             expectNoDifference(observer.listings.elements.count, 2)
             expectNoDifference(observer.identities.elements, [702, 702])
-            (revoked ? windows : nil)?.invalidate(7)
+            windows.invalidate(forgotten)
             observer.reply.resolve()
-            try await (revoked ? observer.removed : observer.confirmed).value()
+            try await isWatched ? observer.confirmed(afterLookups: 2) : observer.removed.value()
             let cached = try await worker.access(worker.application) { target throws(AccessibilityError) in
                 try windows.observation(for: 7).flatMap { watch throws(AccessibilityError) in try windows.read(7) { element in element == target && element == watch.handle.element } }
             }
-            expectNoDifference(cached, revoked ? nil : true)
+            expectNoDifference(cached, isWatched ? true : nil)
             expectNoDifference(observer.listings.elements.count, 2)
         }
-        expectNoDifference(observer.identities.elements, revoked ? [702, 702] : [702, 702, 702, 702])
+        expectNoDifference(observer.identities.elements, Array(repeating: 702, count: isWatched ? 4 : 2))
         expectNoDifference(observer.registrations.elements, [.uiElementDestroyed])
         expectNoDifference(observer.removals.elements, [.uiElementDestroyed])
     }
 
     @Test(.timeLimit(.minutes(1))) func aRevokedCallbackAndAnOldLookupFailureLeaveTheReplacementWatchAlone() async throws {
         let observer = DestructionObserver()
-        try await observer.withWindows(pid: 703, capacity: 3, afterListings: 3) { worker, windows in
+        try await observer.withWindows(pid: 703, capacity: 3) { worker, windows in
             let first = try await worker.access(worker.application) { _ throws(AccessibilityError) in try windows.read(7) { _ in true } }
             expectNoDifference(first, true)
             try await observer.registered.value()
@@ -195,8 +197,8 @@ struct WindowIdentityTests {
                     }
                 }
             }
-            expectNoDifference(old.mapError(\.cause), .failure(.notOpen))
-            try await observer.confirmed.value()
+            expectNoDifference(old, .failure(.notOpen))
+            await observer.confirmed(afterLookups: 3)
             let published = try await worker.perform { windows.observation(for: 7)?.key }
             let replacement = try #require(published)
             late()
@@ -238,8 +240,11 @@ struct WindowIdentityTests {
     }
 
     @Test(arguments: Self.tabKeys) func aBarAWindowShowsWinsOverTheGroupItWasLastSeenIn(
-        shown: [Set<CGWindowID>], separate: Set<CGWindowID>, prior: [CGWindowID: String], expected: [CGWindowID: String]
-    ) { expectNoDifference(TabGroups<String>.keys(of: shown, apart: separate, in: [1, 2, 3], retaining: prior), expected) }
+        shown: [Set<CGWindowID>], separate: Set<CGWindowID>, prior: [CGWindowID: UInt64], expected: [CGWindowID: UInt64]
+    ) {
+        let keys = TabGroups<String>.keys(of: shown, apart: separate, in: [1, 2, 3], retaining: prior.mapValues(WindowIdentity.TabGroupID.init(rawValue:)))
+        expectNoDifference(keys.mapValues(\.rawValue), expected)
+    }
 
     // --- [HIDDEN_WINDOWS]
 
@@ -264,7 +269,7 @@ struct WindowIdentityTests {
         hidden.record(search(71, 0, 100), for: 71, retryingAt: retry)
         expectNoDifference([70, 71, 72].map { id in hidden.lookup(id, at: now) }, [.known(2), .known(5), .unknown(from: 6)])
         hidden.record(search(72, 6, 2), for: 72, retryingAt: retry)
-        expectNoDifference([now, retry].map { instant in hidden.lookup(72, at: instant) }, [.resting, .unknown(from: 7)])
+        expectNoDifference([now, retry].map { instant in hidden.lookup(72, at: instant) }, [.deferred, .unknown(from: 7)])
         hidden.record(search(72, 7, 100), for: 72, retryingAt: retry)
         expectNoDifference(hidden.lookup(72, at: now), .known(9))
         expectNoDifference(asked, [0, 1, 2, 3, 4, 5, 6, 7, 7, 8, 9])

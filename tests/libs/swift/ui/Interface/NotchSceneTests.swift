@@ -48,7 +48,7 @@ struct NotchSceneTests {
         var scene = scene(parts.merging([.before: CGSize(width: 30, height: 30), .below: CGSize(width: 200, height: 40)]) { first, _ in first })
         scene.peek = CGSize(width: 280, height: 60)
         let (window, frame) = (scene.envelope, scene.frame(in: stage))
-        expectNoDifference(([frame] + scene.companions(in: stage)).filter { !window.contains($0) }, [])
+        expectNoDifference(([frame] + scene.accessories(in: stage)).filter { !window.contains($0) }, [])
         #expect(scene.contains(CGPoint(x: frame.midX - window.minX, y: 10), in: stage, of: window))
         #expect(!scene.contains(CGPoint(x: frame.maxX - window.minX + 2, y: 10), in: stage, of: window))
     }

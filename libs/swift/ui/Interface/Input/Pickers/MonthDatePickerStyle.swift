@@ -112,26 +112,26 @@ private struct MonthCalendar<Label: View, Day: View, Footer: View>: View {
             }
         }.onChange(of: current) { _, day in spoken = isFocused ? day : spoken }.onChange(of: selected) { _, days in
             cursor = cursor.flatMap { day in day == days.lowerBound || day == days.upperBound ? day : nil }
-        }.task(id: midnight.map { [now, $0] }) {
-            switch midnight {
-            case let midnight?:
-                let observer = NotificationCenter.default.addObserver(of: Date.self, for: .systemClockDidChange) { _ in now = .now }
-                defer { NotificationCenter.default.removeObserver(observer) }
-                do {
-                    try await clock.sleep(for: .seconds(max(0, midnight.timeIntervalSinceNow)))
-                    try Task.checkCancellation()
-                    now = .now
-                } catch { return }
-            case nil: break
+        }.background {
+            midnight.map { deadline in
+                SwiftUI.Color.clear.task(id: [now, deadline]) {
+                    let observer = NotificationCenter.default.addObserver(of: Date.self, for: .systemClockDidChange) { _ in now = .now }
+                    defer { NotificationCenter.default.removeObserver(observer) }
+                    do {
+                        try await clock.sleep(for: .seconds(max(0, deadline.timeIntervalSinceNow)))
+                        try Task.checkCancellation()
+                        now = .now
+                    } catch { return }
+                }
             }
         }
     }
 
     private func header(_ month: Range<Date>, current: Date) -> some View {
         HStack(spacing: theme.spacing.xs) {
-            NavigationDirection.back.button(.previousMonth) { cursor = RovingDelta.pageUp().day(from: current, in: calendar) }.disabled(month.lowerBound <= bounds.lowerBound)
+            NavigationDirection.back.button(.previousMonth, symbols: theme.symbols) { cursor = RovingDelta.pageUp().day(from: current, in: calendar) }.disabled(month.lowerBound <= bounds.lowerBound)
             Text(month.lowerBound, format: format.month(.wide).year()).textRole(.headline).foregroundStyle(.theme(.primary)).frame(maxWidth: .infinity).accessibilityAddTraits(.isHeader)
-            NavigationDirection.forward.button(.nextMonth) { cursor = RovingDelta.pageDown().day(from: current, in: calendar) }.disabled(bounds.upperBound < month.upperBound)
+            NavigationDirection.forward.button(.nextMonth, symbols: theme.symbols) { cursor = RovingDelta.pageDown().day(from: current, in: calendar) }.disabled(bounds.upperBound < month.upperBound)
         }.labelStyle(.iconOnly).buttonStyle(.surface)
     }
 
@@ -160,17 +160,23 @@ private struct MonthCalendar<Label: View, Day: View, Footer: View>: View {
             cursor = delta.day(from: current, in: calendar) ?? current
             return true
         }.onFieldKey([.return, .space], phases: .down) { press in
-            let isPick = isEnabled && press.heldModifiers.isEmpty
-            (isPick ? pick : nil)?(current)
-            return isPick
+            switch press.heldModifiers {
+            case let modifiers where modifiers.isEmpty && isEnabled && bounds.contains(current):
+                pick(current)
+                return true
+            default: return false
+            }
         }
     }
 
     private func cell(_ day: Date, in month: Range<Date>, isCurrent: Bool) -> some View {
         let metrics = theme.calendar
         let shape = theme.surfaceShape(metrics.dayCorners)
-        let (isEnd, isToday) = (day == selected.lowerBound || day == selected.upperBound, calendar.isDate(day, inSameDayAs: today ?? now))
-        let ink: SolvedColorScheme.Role = !isEnabled || !bounds.contains(day) ? .disabled : isEnd || month.contains(day) ? .primary : .muted
+        let isInBounds = bounds.contains(day)
+        let isSelected = selected.contains(day)
+        let isEnd = day == selected.lowerBound || day == selected.upperBound
+        let isToday = calendar.isDate(day, inSameDayAs: today ?? now)
+        let ink: SolvedColorScheme.Role = !isEnabled || !isInBounds ? .disabled : isEnd || month.contains(day) ? .primary : .muted
         return Button {
             pick(day)
         } label: {
@@ -180,22 +186,19 @@ private struct MonthCalendar<Label: View, Day: View, Footer: View>: View {
             }.frame(minWidth: metrics.daySize.width, maxWidth: .infinity, maxHeight: .infinity, alignment: .top).foregroundStyle(.theme(ink)).grounded(
                 on: isEnd ? theme.colors[metrics.selectedColor] : nil
             ).background {
-                switch (isEnd, selected.contains(day)) {
-                case (true, _): shape.fill(.theme(metrics.selectedColor))
-                case (false, true):
-                    switch metrics.rangeCorners {
-                    case let tier?: theme.surfaceShape(tier).fill(.theme(metrics.rangeColor))
-                    case nil: Rectangle().fill(.theme(metrics.rangeColor))
-                    }
-                case (false, false): EmptyView()
+                switch (isEnd, isSelected, metrics.rangeCorners) {
+                case (true, _, _): shape.fill(.theme(metrics.selectedColor))
+                case (false, true, let tier?): theme.surfaceShape(tier).fill(.theme(metrics.rangeColor))
+                case (false, true, nil): Rectangle().fill(.theme(metrics.rangeColor))
+                case (false, false, _): EmptyView()
                 }
             }.focusVisibleRing(isFocused: isFocused && isCurrent, in: shape).hairlineBorder(.theme(metrics.todayColor), in: shape, widthMultiplier: isToday && !isEnd ? metrics.todayBorder : 0)
                 .contentShape(.rect)
-        }.buttonStyle(.plain).focusable(false).disabled(!bounds.contains(day)).accessibilityFocused($spoken, equals: day).accessibilityLabel { existing in
+        }.buttonStyle(.plain).focusable(false).disabled(!isInBounds).accessibilityFocused($spoken, equals: day).accessibilityLabel { existing in
             Text(day, format: format.weekday(.wide).month(.wide).day().year())
             existing
         }.accessibilityValue(Text(day, format: Date.AnchoredRelativeFormatStyle(anchor: day, allowedFields: [.day], presentation: .named)), isEnabled: isToday).accessibilityAddTraits(
-            selected.contains(day) ? .isSelected : [])
+            isSelected ? .isSelected : [])
     }
 
     private func pick(_ day: Date) {
@@ -238,15 +241,14 @@ extension RovingDelta {
             let weekday = calendar.component(.weekday, from: day)
             return calendar.days(inWeekContaining: date).first { calendar.component(.weekday, from: $0) == weekday }
         }
-        return switch self {
-        case .left: calendar.day(before: day)
-        case .right: calendar.day(after: day)
-        case .up: calendar.days(inWeekContaining: day).first.flatMap(calendar.day(before:)).flatMap(matchingWeekday(inWeekContaining:))
-        case .down: calendar.days(inWeekContaining: day).last.flatMap(calendar.day(after:)).flatMap(matchingWeekday(inWeekContaining:))
-        case .pageUp: calendar.date(byAdding: .month, value: -1, to: day)
-        case .pageDown: calendar.date(byAdding: .month, value: 1, to: day)
-        case .home: calendar.dateInterval(of: .month, for: day)?.start
-        case .end: calendar.dateInterval(of: .month, for: day).flatMap { calendar.day(before: $0.end) }
+        switch move {
+        case .boundary(let end): return calendar.dateInterval(of: .month, for: day).flatMap { end ? calendar.day(before: $0.end) : $0.start }
+        case .step(_, let delta, true): return calendar.date(byAdding: .month, value: delta.signum(), to: day)
+        case .step(.horizontal, let delta, false): return delta < 0 ? calendar.day(before: day) : calendar.day(after: day)
+        case .step(.vertical, let delta, false):
+            let week = calendar.days(inWeekContaining: day)
+            let adjacent = delta < 0 ? week.first.flatMap(calendar.day(before:)) : week.last.flatMap(calendar.day(after:))
+            return adjacent.flatMap(matchingWeekday(inWeekContaining:))
         }
     }
 }

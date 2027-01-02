@@ -95,14 +95,14 @@ extension FrontMark.Course {
         case .point(let position):
             let point = position.point(in: size, following: frame.context.interaction)
             let origin = placed(UnitPoint(x: point.x / max(size.width, 1), y: point.y / max(size.height, 1)))
-            let length = simd_length(simd_max(abs(origin), abs(extent - origin)))
-            return (wipe, 0, length, SIMD4(origin.x, origin.y, 0, 0), { point in simd_length(point - origin) / max(length, .leastNormalMagnitude) })
+            let length = simd.length(pointwiseMax(abs(origin), abs(extent - origin)))
+            return (wipe, 0, length, SIMD4(origin.x, origin.y, 0, 0), { point in simd.length(point - origin) / max(length, .leastNormalMagnitude) })
         case .line(let angle):
             let origin = placed(.center)
             (wipe.corners, wipe.angle) = (1, Float(angle.radians))
             let direction = SIMD2(cos(Double(wipe.angle)), sin(Double(wipe.angle)))
-            let length = simd_dot(extent, abs(direction))
-            return (wipe, 0, length, SIMD4(direction.x, direction.y, 1, 0), { point in (simd_dot(point - origin, direction) + length / 2) / max(length, .leastNormalMagnitude) })
+            let length = simd.dot(extent, abs(direction))
+            return (wipe, 0, length, SIMD4(direction.x, direction.y, 1, 0), { point in (simd.dot(point - origin, direction) + length / 2) / max(length, .leastNormalMagnitude) })
         case .turn(let angle, let center):
             let origin = placed(center)
             (wipe.winding, wipe.angle) = (1, Float(angle.radians))

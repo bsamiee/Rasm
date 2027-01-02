@@ -14,34 +14,35 @@ struct LayoutPersistence: Sendable {
     let delete: @Sendable (WorkspaceLayoutSnapshot.ID) async throws(WindowControlError) -> Void
     var located: @Sendable (WorkspaceLayoutSnapshot) async -> WorkspaceLayoutSnapshot = { layout in layout }
 
-    static func file(directory: FilePath, onFailure: @escaping @Sendable (WindowControlError) -> Void = { _ in }) -> Self {
+    static func file(directory: FilePath, onAccess: @escaping @Sendable (WindowControlError?) -> Void = { _ in }) -> Self {
         let path: @Sendable (WorkspaceLayoutSnapshot.ID) -> FilePath = { id in directory.appending("\(id.rawValue.uuidString).json") }
-        let stored: @Sendable (FilePath) -> StoredLayout? = { file in
-            do throws(WindowControlError) {
-                return try WindowControlError.persisting(file) { url in try url.contents().map { data in try JSONDecoder(dateDecodingStrategy: .iso8601).decode(StoredLayout.self, from: data) } }
-            } catch {
-                onFailure(error)
+        let file: @Sendable (FilePath) -> CodableFile<StoredLayout> = { path in
+            CodableFile(path.url, format: .json(encoder: JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]), endsWithNewline: true))
+        }
+        let stored: @Sendable (FilePath) -> StoredLayout? = { path in
+            do throws(WindowControlError) { return try WindowControlError.persisting(path) { () throws(FileError) in try file(path).read() } } catch {
+                onAccess(error)
                 return nil
             }
         }
         return Self(
             loadAll: { () throws(WindowControlError) in
-                let files = try WindowControlError.persisting(directory) { url in
-                    try FileError.ifPresent { try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil, options: .skipsHiddenFiles) } ?? []
+                let files = try WindowControlError.persisting(directory) { () throws(FileError) in
+                    try FileError.ifPresent(directory.url) { try FileManager.default.contentsOfDirectory(at: directory.url, includingPropertiesForKeys: nil, options: .skipsHiddenFiles) } ?? []
                 }
                 return files.filter { file in file.pathExtension == "json" }.sorted { lhs, rhs in lhs.lastPathComponent < rhs.lastPathComponent }.compactMap { file in
                     stored(directory.appending(file.lastPathComponent)).map { $0.located($0.layout) }
                 }
             },
             save: { layout throws(WindowControlError) in
-                let diagnostic = try WindowControlError.replacing(path(layout.id), with: StoredLayout(layout))
-                [diagnostic].compactMap(\.self).forEach(onFailure)
-            }, delete: { id throws(WindowControlError) in _ = try WindowControlError.persisting(path(id)) { url in try url.remove() } },
+                let destination = path(layout.id)
+                try onAccess(WindowControlError.replacing(destination) { () throws(FileError) in try file(destination).write(StoredLayout(layout)) })
+            }, delete: { id throws(WindowControlError) in _ = try WindowControlError.persisting(path(id)) { () throws(FileError) in try path(id).url.remove() } },
             located: { layout in stored(path(layout.id))?.located(layout) ?? layout })
     }
 }
 
-private struct StoredLayout: Codable {
+private struct StoredLayout: Codable, Sendable {
     private enum CodingKeys: String, CodingKey { case bookmarks }
 
     let layout: WorkspaceLayoutSnapshot
@@ -86,11 +87,7 @@ extension WorkspaceAppSnapshot {
     fileprivate func replacingFiles(with current: (URL) -> URL) -> Self {
         var app = self
         app.documentURL = documentURL.map(current)
-        app.launchTarget =
-            switch launchTarget {
-            case .file(let url): .file(url: current(url))
-            case .appBundle, .url, .executable, nil: launchTarget
-            }
+        app.launchTarget = launchTarget?.file.map { url in .file(url: current(url)) } ?? launchTarget
         return app
     }
 }

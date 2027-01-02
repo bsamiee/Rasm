@@ -32,45 +32,54 @@ extension NumericFormatStyle {
 }
 
 private struct Calculation {
+    private enum Expectation { case value, operation }
+    private enum Operation { case multiply, divide }
+
     private struct Group {
         var total = 0.0
         var term = 1.0
-        var divides = false
+        var operation = Operation.multiply
 
         var result: Double { total + term }
     }
 
     private var groups = [Group()]
-    private var expectsValue = true
+    private var expects = Expectation.value
 
     static func result(of text: String, reading number: @escaping (Substring) -> (value: Double, end: String.Index)?) -> Double? {
         var calculation = Self()
         let steps = sequence(first: text[...]) { rest in calculation.read(rest, number: number).flatMap { next in next.startIndex > rest.startIndex ? next : nil } }
         let rest = steps.reduce(text[...]) { _, rest in rest }
-        return rest.isEmpty && !calculation.expectsValue && calculation.groups.count == 1 ? calculation.groups.first?.result : nil
+        return rest.isEmpty && calculation.expects == .operation && calculation.groups.count == 1 ? calculation.groups.first?.result : nil
     }
 
     private mutating func read(_ text: Substring, number: (Substring) -> (value: Double, end: String.Index)?) -> Substring? {
         let current = groups.count - 1
-        switch (expectsValue ? number(text) : nil, expectsValue, text.first) {
-        case (let read?, _, _):
-            take(read.value)
-            return text[read.end...]
-        case (nil, _, let symbol?) where symbol.isWhitespace: break
-        case (nil, true, "("): groups.append(Group())
-        case (nil, true, "-"), (nil, true, "−"): groups[current].term.negate()
-        case (nil, false, ")") where current > 0: take(groups.removeLast().result)
-        case (nil, false, let symbol?) where "*×/÷".contains(symbol): (groups[current].divides, expectsValue) = ("/÷".contains(symbol), true)
-        case (nil, false, let symbol?) where "+-−".contains(symbol): (groups[current], expectsValue) = (Group(total: groups[current].result, term: symbol == "+" ? 1 : -1), true)
-        default: return nil
+        switch (expects, text.first) {
+        case (_, let symbol?) where symbol.isWhitespace: return text.dropFirst()
+        case (.value, "("): groups.append(Group())
+        case (.value, _):
+            switch number(text) {
+            case let read?:
+                take(read.value)
+                return text[read.end...]
+            case nil where text.first == "-" || text.first == "−": groups[current].term.negate()
+            case nil: return nil
+            }
+        case (.operation, ")") where current > 0: take(groups.removeLast().result)
+        case (.operation, "*"), (.operation, "×"): (groups[current].operation, expects) = (.multiply, .value)
+        case (.operation, "/"), (.operation, "÷"): (groups[current].operation, expects) = (.divide, .value)
+        case (.operation, "+"): (groups[current], expects) = (Group(total: groups[current].result), .value)
+        case (.operation, "-"), (.operation, "−"): (groups[current], expects) = (Group(total: groups[current].result, term: -1), .value)
+        case (.operation, _): return nil
         }
         return text.dropFirst()
     }
 
     private mutating func take(_ value: Double) {
         let current = groups.count - 1
-        groups[current].term = groups[current].divides ? groups[current].term / value : groups[current].term * value
-        expectsValue = false
+        groups[current].term = groups[current].operation == .divide ? groups[current].term / value : groups[current].term * value
+        expects = .operation
     }
 }
 

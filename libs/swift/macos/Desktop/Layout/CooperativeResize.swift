@@ -20,14 +20,14 @@ public struct CooperativeResize<Key: Hashable>: Equatable {
 
     public var originalFrames: [Key: CGRect] { members.mapValues(\.frame) }
 
-    public init(of anchor: Key, among frames: [Key: CGRect], tolerance: CGFloat) {
+    public init(of anchor: Key, among frames: [Key: CGRect], tolerance: CGSize) {
         let original = frames[anchor] ?? .null
-        let distance = tolerance.isFinite ? max(0, tolerance) : 0
+        let distance = tolerance.nonnegative
         self.original = original
         let attached = original.isFiniteNonEmpty
         let others = attached ? frames.filter { _, frame in frame.isFiniteNonEmpty && frame != original } : [:]
-        let horizontal = SharedEdge.contacts(of: original, among: others, tolerance: distance)
-        let vertical = SharedEdge.contacts(of: original.facing(.down), among: others.mapValues { $0.facing(.down) }, tolerance: distance)
+        let horizontal = SharedEdge.contacts(of: original, among: others, tolerance: distance.width)
+        let vertical = SharedEdge.contacts(of: original.facing(.down), among: others.mapValues { $0.facing(.down) }, tolerance: distance.height)
         members = frames.compactMapKeyedValues { id, frame in
             switch (horizontal[id], vertical[id]) {
             case (nil, nil) where attached && frame == original: Member(frame: frame, horizontal: .both, vertical: .both)
@@ -38,20 +38,16 @@ public struct CooperativeResize<Key: Hashable>: Equatable {
     }
 
     public func frames(to proposed: CGRect, in bounds: CGRect, moving edges: Set<Direction>? = nil, limits: (Key) -> (minimum: CGSize, maximum: CGSize?)) -> [Key: CGRect] {
-        switch (members.isEmpty, proposed.isFiniteNonEmpty, bounds.isFiniteNonEmpty) {
-        case (false, true, true):
-            let reach = members.reduce((x: Reach.free, y: Reach.free)) { reach, entry in
-                let (member, frame) = (entry.value, entry.value.frame)
-                let (minimum, maximum) = limits(entry.key)
-                let x = reach.x.including(member.horizontal, length: frame.width, first: bounds.minX - frame.minX, last: bounds.maxX - frame.maxX, minimum: minimum.width, maximum: maximum?.width)
-                let y = reach.y.including(member.vertical, length: frame.height, first: bounds.minY - frame.minY, last: bounds.maxY - frame.maxY, minimum: minimum.height, maximum: maximum?.height)
-                return (x, y)
-            }
-            let x = reach.x.movement(from: original, to: proposed, along: .right, moving: edges)
-            let y = reach.y.movement(from: original.facing(.down), to: proposed.facing(.down), along: .down, moving: edges)
-            return x == .zero && y == .zero ? originalFrames : members.mapValues { $0.moved(by: x, y) }
-        default: return originalFrames
+        let reach = members.reduce((x: Reach.free, y: Reach.free)) { reach, entry in
+            let (member, frame) = (entry.value, entry.value.frame)
+            let (minimum, maximum) = limits(entry.key)
+            let x = reach.x.including(member.horizontal, length: frame.width, first: bounds.minX - frame.minX, last: bounds.maxX - frame.maxX, minimum: minimum.width, maximum: maximum?.width)
+            let y = reach.y.including(member.vertical, length: frame.height, first: bounds.minY - frame.minY, last: bounds.maxY - frame.maxY, minimum: minimum.height, maximum: maximum?.height)
+            return (x, y)
         }
+        let x = reach.x.movement(from: original, to: proposed, along: .right, moving: edges)
+        let y = reach.y.movement(from: original.facing(.down), to: proposed.facing(.down), along: .down, moving: edges)
+        return proposed.isFiniteNonEmpty && bounds.isFiniteNonEmpty && (x != .zero || y != .zero) ? members.mapValues { $0.moved(by: x, y) } : originalFrames
     }
 }
 
@@ -74,21 +70,14 @@ private enum SharedEdge: Sendable {
             let distance = min(before, after)
             return distance <= tolerance && distance < aligned && current.verticalOverlap(with: frame).shared >= -tolerance ? (before < after ? .preceding : .following) : nil
         }
-        switch opposing.count {
-        case 0, frames.count: return opposing
-        default:
-            let preceding = opposing.compactMap { id, edge in edge == .preceding ? frames[id] : nil }
-            let following = opposing.compactMap { id, edge in edge == .following ? frames[id] : nil }
-            return frames.compactMapKeyedValues { id, frame in
-                switch opposing[id] {
-                case let edge?: return edge
-                case nil:
-                    let starts = abs(frame.minX - current.minX) <= tolerance && preceding.contains { touches($0, frame) }
-                    let ends = abs(frame.maxX - current.maxX) <= tolerance && following.contains { touches($0, frame) }
-                    return starts ? (ends ? .both : .near) : (ends ? .far : nil)
-                }
-            }
+        let neighbors = { (edge: Self) in opposing.compactMap { id, opposite in opposite == edge ? frames[id] : nil } }
+        let (preceding, following) = (neighbors(.preceding), neighbors(.following))
+        let alongside = { (frame: CGRect) -> Self? in
+            let starts = abs(frame.minX - current.minX) <= tolerance && preceding.contains { touches($0, frame) }
+            let ends = abs(frame.maxX - current.maxX) <= tolerance && following.contains { touches($0, frame) }
+            return starts ? (ends ? .both : .near) : (ends ? .far : nil)
         }
+        return frames.compactMapKeyedValues { id, frame in opposing[id] ?? alongside(frame) }
     }
 
     func offsets(for movement: Movement) -> Movement {
@@ -176,8 +165,8 @@ extension CooperativeResize: Sendable where Key: Sendable {}
 
 extension Dictionary where Value == CGRect {
     public func resizingCooperatively(
-        _ anchor: Key, to proposed: CGRect, in bounds: CGRect, tolerance: CGFloat = 6, minimumSize: (Key) -> CGSize = { _ in CGSize(width: 100, height: 100) },
-        maximumSize: (Key) -> CGSize? = { _ in nil }, moving edges: Set<Direction>? = nil
+        _ anchor: Key, to proposed: CGRect, in bounds: CGRect, tolerance: CGSize = .zero, minimumSize: (Key) -> CGSize = { _ in .zero }, maximumSize: (Key) -> CGSize? = { _ in nil },
+        moving edges: Set<Direction>? = nil
     ) -> Self {
         let moved = CooperativeResize(of: anchor, among: self, tolerance: tolerance).frames(to: proposed, in: bounds, moving: edges) { id in (minimumSize(id), maximumSize(id)) }
         return moved.count == count ? moved : merging(moved) { _, adjusted in adjusted }

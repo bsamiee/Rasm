@@ -39,6 +39,36 @@ struct ChartAxes: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ChartScale where Value == Double {
+    public static func logarithmic(in domain: ClosedRange<Double>, base: Double = 10) -> Self {
+        let lower = log(domain.lowerBound) / log(base)
+        let upper = log(domain.upperBound) / log(base)
+        let values = lower.isFinite && upper.isFinite && base.isFinite && base >= 2 ? stride(from: floor(lower), through: ceil(upper), by: 1).map { pow(base, $0) }.filter(domain.contains) : []
+        return Self(.logarithmic, ticks: values.isEmpty ? nil : values)
+    }
+
+    public static func wholeTicks(in domain: ClosedRange<Double>, unit: Double, intervals: Int, dense: Int = 0, base: Int = 2) -> [(count: Int, value: Double)] {
+        let limit = domain.upperBound / unit
+        switch Int(exactly: limit.rounded(.down)) {
+        case let end? where end > 0 && unit > 0 && domain.lowerBound > 0 && intervals > 0 && base >= 2:
+            let crowded = 1 / expm1(log(domain.upperBound / domain.lowerBound) / Double(intervals))
+            let first = max(1, Int(exactly: (domain.lowerBound / unit).rounded(.down)) ?? 1)
+            let last = min(end, max(dense, Int(exactly: crowded.rounded(.up)) ?? end))
+            let local = first <= last ? Array(first...last) : []
+            let powers = sequence(first: 1) { $0 <= end / base ? $0 * base : nil }.drop { $0 <= last }
+            return (local + powers).compactMap { count in
+                let value = Double(count) * unit
+                return domain.contains(value) ? (count, value) : nil
+            }
+        default: return []
+        }
+    }
+
+    public func samples(in domain: ClosedRange<Double>, intervals: Int, including knots: [Double] = []) -> [Double] {
+        let scale = projection == .linear ? NumericScale(in: domain) : NumericScale.logarithmic(domain)
+        let steps = max(1, intervals)
+        return Set((0...steps).map { scale.value(at: Double($0) / Double(steps)) }).union(knots.filter(domain.contains)).sorted()
+    }
+
     var transform: (@Sendable (Double) -> Double)? {
         switch projection {
         case .linear: nil
@@ -60,8 +90,10 @@ extension ChartScale where Value == Double {
         }
     }
 
+    func limits(_ requested: ClosedRange<Double>?) -> ClosedRange<Double>? { requested.flatMap { admits($0.lowerBound) && admits($0.upperBound) ? $0 : nil } }
+
     func domain(_ requested: ClosedRange<Double>?, covering extent: ClosedRange<Double>?, baseline: Bool = false) -> ClosedRange<Double> {
-        let stated = requested.flatMap { admits($0.lowerBound) && admits($0.upperBound) ? $0 : nil }
+        let stated = limits(requested)
         let range = stated ?? extent ?? ticks?.filter(admits).extent
         switch (projection, range) {
         case (.linear, _): return (range ?? 0...1).widened
@@ -82,15 +114,15 @@ extension ChartData {
         let base = origin == nil ? self : relative(to: domain?.lowerBound ?? origin)
         let axes = base.axes(for: style, positions: positions, values: values)
         let data = base.plotted(on: axes)
-        let remapped = positions.ticks != nil && data.isBanded(on: style.positionAxis) && data.supplied.count != supplied.count
+        let remapped = positions.ticks != nil && data.isBanded(on: style.layout.position) && data.supplied.count != supplied.count
         return (data, remapped ? data.axes(for: style, positions: positions, values: values) : axes)
     }
 
     func axes(for style: SeriesPlotStyle, positions: ChartScale<Position.PrimitivePlottable>, values: ChartScale<Double>) -> ChartAxes {
-        let axis = style.positionAxis
+        let axis = style.layout.position
         let projection: NumericScale.Position = Self.isNumeric && axis == .horizontal && origin == nil ? positions.projection : .linear
         let position = ChartScale(projection, ticks: positions.ticks?.compactMap { offset(of: $0, on: axis) })
-        return ChartAxes(position: position, value: style.usesNativeStack ? ChartScale(.linear, ticks: values.ticks) : values)
+        return ChartAxes(position: position, value: style.layout.usesNativeStack ? ChartScale(.linear, ticks: values.ticks) : values)
     }
 
     func offsetRange(of domain: ClosedRange<Position.PrimitivePlottable>?, along axis: Axis, on scale: ChartScale<Double>) -> ClosedRange<Double>? {
@@ -106,8 +138,8 @@ extension ChartData {
         on axes: ChartAxes, style: SeriesPlotStyle, positions: ChartDimension<Position>, values: ChartDimension<Double>, positionDomain: ClosedRange<Position.PrimitivePlottable>?,
         valueDomain: ClosedRange<Double>?, guides: [ChartGuide<Position>] = [], bars: ClosedRange<Double>? = nil, limits: ChartDomains.AxisLimits? = nil
     ) -> (position: ClosedRange<Double>, value: ClosedRange<Double>) {
-        let banded = isBanded(on: style.positionAxis)
-        let places = guides.compactMap { guide in place(of: guide.anchor, on: style.positionAxis) }
+        let banded = isBanded(on: style.layout.position)
+        let places = guides.compactMap { guide in place(of: guide.anchor, on: style.layout.position) }
         let (baseline, edges): (Bool, ClosedRange<Double>?) =
             switch style {
             case .bars: (true, barEnds)
@@ -122,15 +154,15 @@ extension ChartData {
             default: bars
             }
         let levels = [span, values.span].compacted().flatMap { [$0.lowerBound, $0.upperBound] }
-        let observed = style.usesNativeStack ? nil : extremes
+        let observed = style.layout.usesNativeStack ? nil : extremes
         let samples = [observed?.min.value, observed?.max.value, baseline ? 0 : nil].compacted()
         let across = (ends + places.filter { !$0.isLevel }.map(\.place)).filter(axes.position.admits).extent
         let up = (levels + samples + places.filter(\.isLevel).map(\.place)).filter(axes.value.admits).extent
         let offsets = self.positions.lazy.compactMap(offset(of:))
         let ordinates = series.lazy.flatMap { $0.occurrences.lazy.compactMap(\.value) }
-        let valueAxis: Axis = style.positionAxis == .horizontal ? .vertical : .horizontal
-        let x = banded ? nil : offsetRange(of: positionDomain, along: style.positionAxis, on: axes.position) ?? limits?.fitted(offsets, on: style.positionAxis, suggesting: across)
-        let y = valueDomain ?? (style.usesNativeStack ? limits?.fitted(levels, on: valueAxis, suggesting: up) : limits?.fitted(ordinates, on: valueAxis, suggesting: up))
+        let valueAxis: Axis = style.layout.position.dimensions.cross
+        let x = banded ? nil : offsetRange(of: positionDomain, along: style.layout.position, on: axes.position) ?? limits?.fitted(offsets, on: style.layout.position, suggesting: across)
+        let y = valueDomain ?? (style.layout.usesNativeStack ? limits?.fitted(levels, on: valueAxis, suggesting: up) : limits?.fitted(ordinates, on: valueAxis, suggesting: up))
         let position = banded ? -0.5...(Double(supplied.count) - 0.5) : axes.position.domain(x, covering: across, baseline: edges.map { $0.lowerBound <= 0 } == true)
         return (position, axes.value.domain(y, covering: up, baseline: baseline))
     }

@@ -21,6 +21,7 @@ import { AutomationTools } from '#/tools';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type InspectParameters = Tool.Parameters<(typeof AutomationTools)['tools']['inspect']>;
+type Parameter = typeof InterfaceQuery.Parameterized.cases.attribute.fields.parameter.Type;
 type TreeParameters = Predicate.Refinement.Out<typeof AutomationTools.isSemanticRead>;
 type Node = ReturnType<InterfaceOutline['find']>[number];
 
@@ -41,6 +42,18 @@ const inspectionRoot = (target: ApplicationInterface, address: InspectParameters
         Match.orElse((ref) => Effect.succeed('_tag' in ref ? ref : cases.element.make({ ref }))),
     );
 };
+
+const resolveParameter = (target: ApplicationInterface, parameter: Parameter): Effect.Effect<Parameter, Error, AutomationClient | InterfaceMaps | Handle> =>
+    Match.value(parameter).pipe(
+        Match.tag('list', (list) =>
+            Effect.map(
+                Effect.forEach(list.values, (item) => resolveParameter(target, item)),
+                (values) => ({ ...list, values }),
+            ),
+        ),
+        Match.tag('element', (element) => (Predicate.isNumber(element.ref) ? Effect.map(target.element(element.ref), (ref) => ({ ...element, ref })) : Effect.succeed(element))),
+        Match.orElse(Effect.succeed<Parameter>),
+    );
 
 const showInspection = Effect.fnUntraced(function* ({ xml, ...capture }: typeof InterfaceQuery.Results.fields.inspection.schema.Type) {
     const uri = `urn:uuid:${capture.root.session}#${capture.root.slot}`;
@@ -66,13 +79,14 @@ const inspectNative = Effect.fnUntraced(function* (target: ApplicationInterface,
     const { root, attribute } = guards.point(selected) || Option.isSome(position) ? yield* locate : { root: selected, attribute: parameterized };
     const candidates = query?.candidates;
     const search = candidates?._tag === 'search' && Predicate.isNumber(candidates.start) ? { candidates: { ...candidates, start: yield* target.element(candidates.start) } } : {};
-    const read = attribute === undefined ? { inspection: inspection ?? {} } : { parameterized: attribute };
+    const resolved = attribute?._tag === 'attribute' ? { ...attribute, parameter: yield* resolveParameter(target, attribute.parameter) } : attribute;
+    const read = resolved === undefined ? { inspection: inspection ?? {} } : { parameterized: resolved };
     const projection = query === undefined ? read : { ...query, ...search };
     const answer = yield* target.request((client) => client.query({ instance: target.watched.instance, query: { root, ...projection } }));
     const location = { ...Struct.pick(answer, ['visited', 'limits']), ...(root._tag === 'point' && Struct.omit(root, ['_tag'])) };
-    return yield* Match.value(projection).pipe(
-        Match.when(Predicate.hasProperty('inspection'), () => (answer.inspection === undefined ? AutomationError.of({ _tag: 'invalidReply' }, 'inspection') : Effect.map(showInspection(answer.inspection), (capture) => ({ inspection: { ...capture, ...location } })))),
-        Match.when(Predicate.hasProperty('parameterized'), () => (answer.parameterized === undefined ? AutomationError.of({ _tag: 'invalidReply' }, 'parameterized') : Effect.succeed({ parameterized: { ...answer.parameterized, ...location } }))),
+    return yield* Match.value({ inspection: 'inspection' in projection, parameterized: 'parameterized' in projection }).pipe(
+        Match.when({ inspection: true }, () => (answer.inspection === undefined ? AutomationError.of({ _tag: 'invalidReply' }, 'inspection') : Effect.map(showInspection(answer.inspection), (capture) => ({ inspection: { ...capture, ...location } })))),
+        Match.when({ parameterized: true }, () => (answer.parameterized === undefined ? AutomationError.of({ _tag: 'invalidReply' }, 'parameterized') : Effect.succeed({ parameterized: { ...answer.parameterized, ...location } }))),
         Match.orElse(() => Effect.succeed({ query: { matches: answer.matches, ...location } })),
     );
 });

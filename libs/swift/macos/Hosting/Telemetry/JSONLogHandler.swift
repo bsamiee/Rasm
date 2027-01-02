@@ -14,9 +14,25 @@ public import os
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+public enum LogPrivacy: Int64, Logging.Logger.MetadataValueAttributes.Attribute {
+    case `private`
+    case `public`
+
+    static func of(_ value: Logging.Logger.MetadataValue) -> Self {
+        switch (value.attributes[Self.self], value) {
+        case (let policy?, _): policy
+        case (nil, .stringConvertible(is Bool)), (nil, .stringConvertible(is any BinaryInteger)), (nil, .stringConvertible(is any BinaryFloatingPoint)): .public
+        case (nil, .array(let values)): values.allSatisfy { of($0) == .public } ? .public : .private
+        case (nil, .dictionary(let fields)): fields.values.allSatisfy { of($0) == .public } ? .public : .private
+        case (nil, .string), (nil, .stringConvertible): .private
+        }
+    }
+}
+
 public struct JSONLogHandler: LogHandler {
     @MemberwiseInit(.public) public struct Configuration: Equatable, Sendable {
         public var redactionMarker = "<private>"
+        public var includesPrivateMetadataInFiles = false
         public var sourceLocationMinimumLevel: Logging.Logger.Level = .warning
         public var backtraceMinimumLevel: Logging.Logger.Level = .error
         public var errorMaximumCauseDepth = 2
@@ -35,10 +51,12 @@ public struct JSONLogHandler: LogHandler {
     private static let standardError = Mutex(
         Result { () throws(Errno) in
             let descriptor = FileDescriptor.standardError
-            switch try descriptor.stat().type {
-            case .fifo, .socket: try descriptor.suppressBrokenPipeSignal()
-            default: ()
-            }
+            let prepare: (() throws(Errno) -> Void)? =
+                switch try descriptor.stat().type {
+                case .fifo, .socket: descriptor.suppressBrokenPipeSignal
+                default: nil
+                }
+            try prepare?()
             return descriptor
         })
 
@@ -124,10 +142,11 @@ public struct JSONLogHandler: LogHandler {
             }
         }
         do {
-            try file?.append(line(attributes, masked: false), at: now)
-            accepting(terminal)?.log(event: forwarded)
-            let console = file == nil || consoleLevel.map({ $0 <= event.level }) == true ? writeStandardError : nil
-            console?(redacted)
+            try file?.append(line(configuration.includesPrivateMetadataInFiles ? attributes : redacted, masked: !configuration.includesPrivateMetadataInFiles), at: now)
+            let outputs: [(minimum: Logging.Logger.Level?, write: () -> Void)] = [
+                (terminal?.logLevel, { terminal?.log(event: forwarded) }), (file == nil ? .trace : consoleLevel, { writeStandardError(redacted) })
+            ]
+            outputs.lazy.filter { $0.minimum.map { $0 <= event.level } == true }.forEach { $0.write() }
         } catch {
             redacted["log.file.error"] = .array(error.loggedCauses(maximumDepth: configuration.errorMaximumCauseDepth).map { cause in .string(cause.identity.description) })
             writeStandardError(redacted)
@@ -193,6 +212,10 @@ extension ErrorCause {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Logging.Logger.MetadataValue.StringInterpolation {
+    public mutating func appendInterpolation(_ value: some Any, privacy: LogPrivacy) { appendInterpolation(value) { attributes in attributes[LogPrivacy.self] = privacy } }
+}
 
 extension Error {
     func loggedCauses(maximumDepth: Int) -> [ErrorCause] {

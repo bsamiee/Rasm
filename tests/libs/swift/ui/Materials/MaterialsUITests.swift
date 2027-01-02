@@ -1,7 +1,12 @@
+internal import AppKit
 internal import CoreGraphics
 internal import CustomDump
+internal import Foundation
+internal import Materials
 internal import Rendering
 internal import ShadingLayout
+internal import SwiftUI
+internal import TestSupport
 internal import Testing
 
 @testable internal import MaterialsUI
@@ -9,6 +14,100 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct MaterialsUITests {
+
+    // --- [INSPECTOR]
+
+    @MainActor @Test func anAboveWhiteChannelDoesNotAuthorAHeadroomTagOrReplaceCoverage() {
+        let pigment = MaterialWell.pigment([2, 0.5, 0.25, 0.125])
+        #expect(pigment.headroom == nil)
+        expectNoDifference([pigment.linearRed, pigment.linearGreen, pigment.linearBlue, pigment.opacity], [2, 0.5, 0.25, 1])
+    }
+
+    // --- [PICKER]
+
+    @MainActor @Test func onlyTheActiveQueryCanPublishItsSelectionHoverOrOpenResult() {
+        let (previous, current) = (UUID(), UUID())
+        let row = MaterialResults.Row(results: current, index: 0)
+        let other = MaterialResults.Row(results: previous, index: 0)
+        let (a, b) = (NSObject(), NSObject())
+        let (first, second) = (ObjectIdentifier(a), ObjectIdentifier(b))
+        #expect(!other.accepts(first, in: current, selected: first))
+        #expect(!row.accepts(first, in: current, selected: second))
+        #expect(row.accepts(first, in: current, selected: second, hovered: first))
+        #expect(!row.accepts(first, in: current, selected: nil))
+        #expect(row.accepts(second, in: current, selected: second))
+        #expect(!row.accepts(second, in: nil, selected: second))
+    }
+
+    // --- [EXPORT]
+
+    @Test(.temporaryFolder, arguments: MaterialFormat.Container.allCases) func confirmedNamesKeepTheirSpelling(container: MaterialFormat.Container) throws {
+        let root = try TemporaryFolder.current.url
+        let destination = MaterialExporter.Destination(stem: "Oak", container: container)
+        let typed = root.appending(component: "Oak." + container.rawValue.uppercased())
+        let target = destination.url(in: destination.usesFolder ? root : typed)
+        let output = MaterialExporter.Output.document(container.format)
+        try output.require(target, at: destination)
+        #expect(target == (destination.usesFolder ? root.appending(component: destination.name) : typed))
+    }
+
+    @Test(.temporaryFolder, arguments: ["Oak.usdz", "Oak.usd", "Oak"]) func anotherSuffixIsRefusedBeforePreparingAnExport(name: String) throws {
+        let url = try TemporaryFolder.current.url.appending(component: name)
+        let refused = try #require(throws: RenderingError.self) { try MaterialExporter.Output.document(.gltf).require(url, at: nil) }
+        #expect(refused.refusal?.reason == .unsupported)
+        #expect(refused.refusal?.place == url.path(percentEncoded: false))
+    }
+
+    @MainActor @Test func cancellingAChooserAndAbortingItNeverStartAWriter() {
+        let operation = MaterialExporter.Operation()
+        let destination = MaterialExporter.Destination(stem: "Oak", container: .glb)
+        var reports: [Result<[URL], RenderingError>] = []
+        [NSApplication.ModalResponse.cancel, .abort].forEach { answer in
+            operation.answer(
+                answer, selected: nil, at: destination, of: nil,
+                writing: { _ in
+                    Issue.record("Unexpected export")
+                    return []
+                }, reporting: { reports.append($0) })
+            #expect(!operation.isActive)
+            #expect(operation.receipt == nil)
+        }
+        #expect(reports.count == 1)
+        #expect(reports.first.map { result in (try? result.get()) == nil } == true)
+    }
+
+    @MainActor @Test(.temporaryFolder) func replacingTheEditorCannotRedirectOrCancelTheOriginalReceipt() async throws {
+        let operation = MaterialExporter.Operation()
+        let root = try TemporaryFolder.current.url
+        var reports: [Result<[URL], RenderingError>] = []
+        func start(_ variant: String) throws -> (Task<Void, Never>, URL) {
+            let destination = MaterialExporter.Destination(stem: variant, container: .glb)
+            let file = root.appending(component: destination.name)
+            operation.answer(
+                .OK, selected: file, at: destination, of: variant,
+                writing: { url async throws(RenderingError) in
+                    let outcome: Result<[URL], RenderingError> = Task.isCancelled ? .failure(.cancelled) : .success([url])
+                    return try outcome.get()
+                }, reporting: { reports.append($0) })
+            return (try #require(operation.job), file)
+        }
+        let (first, waxed) = try start("Waxed")
+        operation.detach()
+        #expect(operation.progress == nil)
+        await first.value
+        #expect(operation.receipt?.variant == "Waxed")
+        #expect(operation.receipt?.destination == waxed)
+        #expect(operation.receipt?.outcome == .success([waxed]))
+        let (second, raw) = try start("Raw")
+        operation.cancel()
+        await second.value
+        #expect(!operation.isActive)
+        #expect(operation.progress == nil)
+        #expect(operation.receipt?.variant == "Raw")
+        #expect(operation.receipt?.destination == raw)
+        #expect(operation.receipt?.outcome == .failure(.cancelled))
+        #expect(reports == [.success([waxed]), .failure(.cancelled)])
+    }
 
     // --- [RESPONSE]
 
