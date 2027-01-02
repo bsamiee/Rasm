@@ -4,15 +4,11 @@ Run a model from the project through Pi or T3. For a Python kernel, use Google's
 
 ## [01]-[MODELS]
 
-Select Colab in T3, or run `pi-colab` from the project directory. The build is abliterated.
+Select Colab in T3 or run `pi-colab` from the project directory.
 
-| [INDEX] | [MODEL]                  | [ID]                       | [GPU] |
-| :-----: | :----------------------- | :------------------------- | :---- |
-|  [01]   | DeepSeek V4.1 Flash 1214 | `deepseek-v4.1-flash-1214` | G4    |
-
-- `pi-colab` requests a runtime on the first inference. A new runtime downloads 294 GiB, so its first reply takes about 25 minutes. Later short replies take about 25 seconds
-- `google <account> pi-colab` selects the payer. Otherwise the service prefers an account that holds a G4, then the account active in Relay, then one with no assignment, then the largest balance
-- Pi sessions share one lease from `google serve`. With no G4 to reuse, it asks each funded account in turn, in four rounds 15 seconds apart
+- Use `/colab` in Pi to pick a payer or `google <account> pi-colab` to pin the process. Automatic selection follows Relay, then looks for an attached GPU, an idle account and the largest balance
+- Pi requests compute on the first inference. It reuses a GPU on the chosen account or requests an L4. Only a capacity refusal triggers a T4 High-RAM request on that account
+- A fresh VM downloads the selected weights and vision projector on Colab. Use the same host for concurrent sessions to share the lease and loaded model
 - Pi runs project tools on its host and passes prompts, attachments and tool output over SSH to llama.cpp on the runtime
 - The service releases a runtime after 60 idle minutes. Closing Pi keeps it. A service restart leaves it billing with no idle timer until the next message reuses it
 - `GET http://127.0.0.1:7493/` lists live leases with their account and model. Release one with `DELETE http://127.0.0.1:7493/colab/leases/<id>?release=true` on the same host. Without a lease, use `<account>_delete_runtime`. `colab stop` returns 404 for these runtimes
@@ -57,7 +53,4 @@ Use the [Colab API](https://developers.google.com/colab/api) for programmatic al
 
 ### [03.1]-[SITE_GRANTS]
 
-Colab site is granted machines the API is refused. On December 16, 2026 the API refused an A100 five times with `NO_RUNTIMES`. The site was granted an A100 in 26 seconds on the same account, minutes after one refusal. Neither was granted a G4 or H100 that week.
-
-- When the API refuses a G4, run `google <account> open colab`, select a G4 with standard memory under Runtime → Change runtime type and press Connect. Send the message again
-- Runtimes connected on the site appear in the API with their `connectionInfo`. The service serves from one and releases it after the idle window
+If the API reports no capacity, open a blank notebook on the same account. Choose a GPU under Runtime → Change runtime type, connect and retry the message in Pi. The service can release that VM and its files after the idle window. Save other notebook work before sharing its runtime.
