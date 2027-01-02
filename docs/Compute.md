@@ -10,7 +10,7 @@ Navgan runs commands from a Git checkout on Boat. It transfers the working tree,
 |  [02]   | Installed command         | [Forge package](https://github.com/bsamiee/Parametric_Forge/blob/main/packages/navgan.nix)                                 |
 |  [03]   | Repository and toolchains | [Rasm shell](../.config/nix/shells.nix) and [Forge shell builder](https://github.com/bsamiee/Parametric_Forge/blob/main/modules/dev/envs/shells.nix) |
 |  [04]   | Machine settings          | [Forge host rows](https://github.com/bsamiee/Parametric_Forge/tree/main/modules/hosts)                                     |
-|  [05]   | Boat environments         | [Cloud program](../infra/cloud-resources.ts) and [repository definitions](../infra/repositories.ts)                       |
+|  [05]   | Boat environments         | [Boat provisioning](../infra/cloud-resources.ts)                       |
 |  [06]   | Other systems             | [Forge run-on](https://github.com/bsamiee/Parametric_Forge/blob/main/modules/dev/run-on.nix)                               |
 |  [07]   | Runner labels             | [Delivery workflows](Workflows.md) read `CI_RUNNERS` from Forge's inventory                                                |
 
@@ -41,7 +41,7 @@ Build with `nx build navgan --configuration=release`. The `dist_fat_lto` profile
 - A serve without a command prints links for `--expose` and `--desktop`. It waits while holding local or reverse forwards.
 - A serve holds one lease and opens its own SSH connection for forwarding. Use `run` to send edits to its checkout. A serve command stops after `--max-minutes`, which defaults to 120. Zero disables the cap.
 - `fetch` resolves relative paths inside the sandbox checkout, follows symlinks and defaults to copying into the current directory. Pass `--merge` to merge into an existing copy. `--member` or `NAVGAN_MEMBER` selects the sandbox when the checkout ran on a different one.
-- `start` reserves a sandbox. `release` finds the checkout’s assignments in local state, including those recorded under earlier project names. Active commands retain their leases. Releasing an unassigned checkout does nothing. An independent helper can remove idle workers after the worktree disappears. It leaves newly assigned workers, pending demand and start limits alone. A successful release reports the local change, while Boat confirms any deletion separately.
+- `start` reserves a sandbox. `release` clears assignments across pools, including earlier project names. Active commands keep their leases. An unassigned checkout succeeds without contacting Boat. A helper can reclaim idle workers after worktree removal. It respects new assignments, waiting requests and start limits. Boat confirms deletions separately.
 
 ### [02.1]-[LINKED_PROGRAMS]
 
@@ -56,13 +56,12 @@ Forge puts links before the real tools on `PATH`. Linked programs use Boat when 
 - `bash`, `git`, `nix`, `sh` and `ssh` resolve locally. Nix-supplied formatters such as `rustfmt` and `clang-format` stay on the caller.
 - `[run] own` keeps commands such as Docker on the checkout's sandbox. A shared call can use the sandbox while a command holds it, without synchronizing over that command's files.
 - When a linked command starts listening on a TCP port, the engine attempts to forward it to the caller's loopback address and shares the sandbox with compatible calls.
-- Sandboxes serve linked builds and suites. Commands selecting local execution run in the caller's checkout under its own shell and limits.
 - Both Ogden and the Mac use the project account for linked commands. Macs keep local toolchain drivers (`devSandbox.drivers = false`) and route `nx`, `vitest` and `docker` to Boat sandboxes where `devSandbox.docker = true` provides Docker, handing Darwin-only targets back through `CALLER_PLATFORM=darwin`.
 - Keep related commands on one warm checkout. Fetch ignored outputs from the member that produced them before release.
 
 ### [02.2]-[WORKTREES]
 
-[Forge](https://github.com/bsamiee/Parametric_Forge/blob/main/modules/dev/t3.nix) sets T3’s project scripts. A new Mac worktree runs `dev-setup` in the default shell. On Ogden the first linked command acquires a worker. T3 runs `navgan release` when the last thread using that checkout settles. Release before removing a worktree by hand.
+[Forge](https://github.com/bsamiee/Parametric_Forge/blob/main/modules/dev/t3.nix) sets T3’s project scripts. **Setup** enters the checkout’s shell asynchronously and runs `dev-setup headless` when setup is local. When `dev-setup` links to Navgan, the first command that needs Boat prepares the worker. T3 runs `navgan release` when the last thread using that checkout settles. Release before removing a worktree by hand.
 
 Shell entry selects tools for the current directory. A setup terminal cannot export its environment to the agent. Plain `python` runs on the caller, even when linked `uv` and `dev-setup` run on Boat. Moving to a temporary directory can leave the project shell entirely.
 
@@ -106,13 +105,7 @@ navgan run --scratch "$dir" blender --background --python-exit-code 1 --python p
 
 From a checkout with a commit and `BOAT_API_KEY`, run `navgan run -- git status`. Navgan uses the repository’s fetch remote to name the project. The host, nonstandard port and repository path distinguish forks. Linked worktrees of a local repository share the identity of its common Git directory. Each checkout has its own lease.
 
-A root `navgan.toml` is optional. Set a name to share a known pool across clones or keep a stable snapshot name through a repository move.
-
-```toml
-project.name = "example"
-```
-
-Names start with a lowercase ASCII letter or digit and contain up to 60 lowercase ASCII letters, digits or hyphens. Configure the settings the project needs.
+An optional root `navgan.toml` can set `project.name = "example"` to share a pool across clones or keep a stable snapshot name through a move. Names start with a lowercase ASCII letter or digit and contain up to 60 lowercase ASCII letters, digits or hyphens.
 
 | [INDEX] | [NEED]                            | [KEYS]                                                       |
 | :-----: | :-------------------------------- | :----------------------------------------------------------- |
@@ -143,13 +136,7 @@ Rasm requests full history for Nx and fetches sparse assets during sandbox prepa
 
 ### [03.2]-[ACCOUNT]
 
-Set `BOAT_API_KEY` for Boat access. A custom endpoint can set `BOAT_API_URL`. Explicit commands work without an account file. To enable linked commands, name the machine once in that file.
-
-```toml
-account.machine = "laptop"
-```
-
-The default account file is `~/.config/navgan/account.toml`. State lives under `~/.local/state/navgan`. XDG directory overrides apply. An absolute `NAVGAN_HOME` selects its own `config` and `state` directories. The machine name distinguishes worker pools on the same Boat account. With no name, Navgan derives a suffix from the host, user and state directory. The sandbox checkout path stays `/home/user/<project>` across machines.
+Boat reads `BOAT_API_KEY` and an optional `BOAT_API_URL`. For linked commands set `account.machine = "laptop"` in `~/.config/navgan/account.toml`. Explicit commands can derive the pool suffix from the host, user and state directory. Each host has its own pool. The sandbox path stays `/home/user/<project>` across machines. State lives in `~/.local/state/navgan`. XDG overrides apply. An absolute `NAVGAN_HOME` selects its own `config` and `state` directories.
 
 | [INDEX] | [KEY UNDER DEFAULTS]         | [WITHOUT AN ACCOUNT OVERRIDE] | [EFFECT]                                               |
 | :-----: | :--------------------------- | :--------------------------- | :----------------------------------------------------- |
