@@ -21,21 +21,25 @@ struct darwin_vision_request;
 struct darwin_power_observation;
 struct darwin_unified_log;
 
-typedef CF_CLOSED_ENUM(uint8_t, darwin_vision_status) { darwin_vision_status_pending, darwin_vision_status_ready, darwin_vision_status_failed } CF_SWIFT_NAME(RecognitionStatus);
+typedef enum __attribute__((enum_extensibility(closed))) darwin_vision_status : uint8_t {
+    darwin_vision_status_pending,
+    darwin_vision_status_ready,
+    darwin_vision_status_failed
+} CF_SWIFT_NAME(RecognitionStatus) darwin_vision_status;
 
-typedef CF_CLOSED_ENUM(uint8_t, darwin_cf_integer_representation) {
+typedef enum __attribute__((enum_extensibility(closed))) darwin_cf_integer_representation : uint8_t {
     darwin_cf_integer_representation_invalid,
     darwin_cf_integer_representation_signed,
     darwin_cf_integer_representation_unsigned
-} CF_SWIFT_NAME(IntegerRepresentation);
+} CF_SWIFT_NAME(IntegerRepresentation) darwin_cf_integer_representation;
 
-typedef CF_ENUM(uint8_t, darwin_unified_log_privacy) {
+typedef enum __attribute__((enum_extensibility(open))) darwin_unified_log_privacy : uint8_t {
     darwin_unified_log_privacy_private,
     darwin_unified_log_privacy_public,
     darwin_unified_log_privacy_private_hash OS_SWIFT_NAME(privateHash),
     darwin_unified_log_privacy_sensitive,
     darwin_unified_log_privacy_sensitive_hash OS_SWIFT_NAME(sensitiveHash)
-} CF_SWIFT_NAME(UnifiedLogPrivacy);
+} CF_SWIFT_NAME(UnifiedLogPrivacy) darwin_unified_log_privacy;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
