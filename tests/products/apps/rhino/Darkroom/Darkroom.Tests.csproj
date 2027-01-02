@@ -17,7 +17,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Projects">
-        <ProjectReference Include="../../../../../products/apps/rhino/Darkroom/Darkroom.csproj" />
+        <ProjectReference Include="../../../../../products/apps/rhino/Darkroom/Darkroom.csproj" OutputItemType="RhinoPlugIn" />
         <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Drafting/Rasm.Drafting.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Editing/Rasm.Editing.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />

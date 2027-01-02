@@ -125,7 +125,7 @@ const MSBuild = {
             const referencesOf = Function.memoize((node: Node) => node.references.flatMap((reference) => Array.fromNullishOr(roots.get(reference.root)).map((target) => ({ ...reference, node, target }))));
             const reachable = (start: readonly Node[], follow: (reference: ReturnType<typeof referencesOf>[number]) => boolean = Function.constTrue, excludeStart = false) => Traversal.from(start, (project) => referencesOf(project).values().filter(follow).map(Struct.get('target')), excludeStart);
             return {
-                analyzer: Struct.pick(MsbuildAnalyzer, ['environment', 'maxCpuCount']),
+                analyzer: { ...Struct.pick(MsbuildAnalyzer, ['environment', 'maxCpuCount']), cli: (yield* MsbuildAnalyzer.sdk(workspaceRoot)).cli },
                 program: analyzer.program.map((sources) => posix.join('{workspaceRoot}', sources)),
                 stamp: track,
                 solutions: Record.fromEntries(solutions),
@@ -134,7 +134,10 @@ const MSBuild = {
                 referencesOf,
                 reachable,
                 runtimeProjects: (node: Node) => reachable([node], (reference) => reference.linked && (reference.node !== node || reference.copied)),
-                archives: (closure: readonly Node[]) => Array.dedupe(closure.flatMap((project) => project.nativeAssets.filter(({ archive }) => archive !== '').map(Struct.get('project')))),
+                archives: (closure: readonly Node[]) => {
+                    const assets = closure.flatMap((project) => project.nativeAssets).filter(({ archive }) => archive !== '');
+                    return { projects: Array.dedupe(assets.map(Struct.get('project'))), files: Record.fromIterableWith(assets, ({ file, archive }) => [posix.basename(file), archive]) };
+                },
                 refuse: (file: string) => Effect.fail(errors.get(file) ?? NxError.of({ _tag: 'Missing', expected: file }, 'MSBuild')),
             };
         });

@@ -401,7 +401,7 @@ Projects under `tests/` state their references and the host they run in. Names, 
 - Each run stages reports privately, then the SDK's per-module results replace `.artifacts/dotnet/test/<project path>/<configuration>`
 - `tests/support/dotnet/Rasm.Testing` owns test scope and assertions, and `Rasm.Benchmarking` owns benchmark execution and profiles
 - `Rasm.Testing.Containers` owns image pins and shared server fixtures, and its cases hand out connection strings, buckets, and clients
-- Suites reference their plug-in as any other project. The Rhino harness finds it under `products/apps/rhino` and passes its `.rhp` to the host
+- Suites mark the plug-in project reference with `OutputItemType="RhinoPlugIn"`. The SDK references the body DLL normally and the harness takes the shell path from the referenced project
 - Suites compile against the plug-in's body assembly, and its native package assets are copied beside the suite
 
 Subjects, what their projects state, and what a case opens:
@@ -479,7 +479,7 @@ Release projects state `Version` in their project file and are packable or publi
 - Root props supply authors, license, project URL, and repository, and leave every other project unpackable and unpublishable
 - `pack` writes `.artifacts/dotnet/package/<project>/<version>/`, and `Darbast` packs as an `MSBuildSdk` with `Sdk/` and `tools/`
 - Rhino SDK packages pass their compile assets to consumers of a packed library, and the host supplies their assemblies
-- Libraries naming AppKit or Metal types pass `Microsoft.macOS.Ref` on through NuGet compile references
+- The macOS and Windows desktop reference packs supply compile-time assemblies to the projects that declare them. Consumers using AppKit or Metal APIs need a macOS target or the corresponding reference assembly supplied by their host
 - `Rasm.Metal` builds its embedded Metal library in-repo via `.config/dotnet/Metal.targets` and `.config/metal.cfg`
 - Projects compiling shaders with C headers of their own need `clang++` and the patched `ClangSharpPInvokeGenerator` on `PATH`, and those binding a native library `cmake` too
 - Packable projects place each `NativeLibrary` file for the running host under `runtimes/<rid>/native/` on a local pack, and stop when any file of a target runtime is missing under `-c release` (`PackAllNativeRuntimes=true`)
@@ -496,12 +496,12 @@ Release projects state `Version` in their project file and are packable or publi
 - Version actions of `@rasm/nx-dotnet` write `Version` in the project file and move `AnalyzerReleases.Unshipped.md` rows under a release
 
 Rhino plug-ins:
-- Set `PlugInId` and declare `Definition` on `<ProjectName>PlugIn` in the root namespace, or give its qualified type name in `PlugInDefinition`
+- Set `PlugInId` for a host entry class. Projects under `products/apps/rhino` select an isolated body by setting `PlugInDefinition` to `<ProjectName>PlugIn` in the root namespace unless the project specifies another qualified type
 - Set `PlugInKind` to `Import`, `Export`, `Digitizer` or `Render` for a specialized Rhino base class. Its definition must implement the corresponding `IDefined<T>` contract
-- The package compiles one entry source for both the body and the small host assembly. A `.rhp` derives from Rhino’s `PlugIn` and a `.gha` from Grasshopper’s `Plugin`
-- Use `GrasshopperDefinition` to add Grasshopper components to a Rhino plug-in. A standalone `.gha` uses `PlugInDefinition` by default
+- The SDK compiles a normal library and its dependency file. A second compilation uses a separate intermediate directory for the host entry point. `PublishExtension` selects the shell extension and defaults to `.rhp`. A `.rhp` derives from Rhino’s `PlugIn` and a `.gha` from Grasshopper’s `Plugin`
+- Use `GrasshopperDefinition` alone to build a standalone `.gha`, or together with `PlugInDefinition` to add Grasshopper components to a Rhino plug-in
 - The shell loads the adjacent body DLL through its own `AssemblyLoadContext` and resolves dependencies from the SDK’s `.deps.json`. Only runtime delegates and host types cross that boundary
-- `icons/mark.svg` becomes the plug-in icon and package icon, and `icons/*.svg` become light and dark command icons
+- `icons/mark.svg` becomes the plug-in icon and package icon. Each command SVG embeds once per theme as `name.svg` and `name_darkmode.svg`, the pair Rhino resolves
 - `usvg`, `resvg` and `svg_to_ico` paint those SVG files
 - Without a source SVG, `icons/mark.ico` and `icons/mark.png` supply the plug-in and package icons independently
 - Suites load the built shell. Yak packs the SDK publish folder
@@ -510,7 +510,7 @@ Rhino plug-ins:
 - Rhino bindings use `LibraryScope="Process"` because plug-ins register classes and commands in the same host. On macOS the resolver tries the library’s install name before the adjacent file, and each binding checks its headers against the loaded image
 - A managed library that registers Objective-C classes declares `<AssemblyMetadata Include="ObjectiveCClasses" Value="true" />`. Mac shells share the library and its packaged dependencies only when their module identities match. Install matching builds of plug-ins that share the library. Each shell still loads its own product body
 - `Darbast` writes `manifest.yml` from the project’s assembly and package properties. It lists the SDK publish files in `yak-files.json` by `SupportedPlatform` (consuming `PlugInNativeLibrary` and `PlugInExcludedPublishFile` supplied by the consumer's MSBuild targets), omitting assemblies and runtime folders for other systems
-- On a local publish, `SelectPlugInLibraries` in `products/apps/rhino/Directory.Build.targets` passes only the running host's native libraries and `Darbast` lists only the host Yak platform when native libraries are present. Under `-c release` (`PackAllNativeRuntimes=true`), it selects every target runtime's native libraries, checks their interface digests, and stops when any file is missing
+- On a local publish, `SelectPlugInLibraries` in `products/apps/rhino/Directory.Build.targets` selects native libraries and `YakPlatform` items for the running host. Under `-c release` (`PackAllNativeRuntimes=true`), it selects every target runtime's native libraries, checks their interface digests, and stops when any file is missing
 - `nx pack` builds one Yak archive per key (`mac`, `win`, or both) from a single publish. Each list gives sorted paths from the publish folder with `/`, including `manifest.yml` and excluding `yak-files.json`
 - Release packages for macOS include Metal archives from the publish list. A freshly built archive takes precedence beside its matching dylib
 - Without `yak-files.json`, the Nx plugin packs the publish folder apart from earlier archives, targeting `mac`, `win`, or `any` from the plug-in's `SupportedPlatform` items

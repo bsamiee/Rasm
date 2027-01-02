@@ -8,7 +8,7 @@
 
     <PropertyGroup Label="Rhino Plug-Ins">
         <RhinoEnableWindowsFormsTargeting>false</RhinoEnableWindowsFormsTargeting>
-        <TargetExt>.rhp</TargetExt>
+        <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
         <IsPublishable>true</IsPublishable>
     </PropertyGroup>
 </Project>

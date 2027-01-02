@@ -7,7 +7,7 @@
         <EmbeddedResource Include="$(NativeOutputRoot)$(NativePreset)/$(MetalLibrary)/$(MetalLibrary).metallib" LogicalName="$([MSBuild]::ValueOrDefault('$(MetalResource)', '$(AssemblyName)')).metallib" WithCulture="false" />
     </ItemGroup>
 
-    <ItemGroup Label="Image Records">
+    <ItemGroup Label="Image Records" Condition="'$(RecordForm)' != '' and '$(RecordPackage)' == ''">
         <ImageRecord Include="$(NativeSources)imaging/camera/aperture.h;$(NativeSources)imaging/camera/exposure.h;$(NativeSources)imaging/camera/lens.h;$(NativeSources)imaging/camera/motion_blur.h" MethodClassName="CameraTypes" />
         <ImageRecord Include="$(NativeSources)imaging/camera/diffraction.h" MethodClassName="StarTypes" />
         <ImageRecord Include="$(NativeSources)imaging/analysis/stripes.h;$(NativeSources)imaging/analysis/structure_tensor.h;$(NativeSources)imaging/painting/hatching.h" MethodClassName="MediaTypes" />
@@ -51,7 +51,7 @@
         <RecordHeader Include="$(NativeSources)effects/transitions/scene.h;$(NativeSources)shading/fields/star_crack.h;$(NativeSources)shading/textures.h" Namespace="Rasm.Imaging.Transitions" />
     </ItemGroup>
 
-    <ItemGroup Label="Record Types">
+    <ItemGroup Label="Record Types" Condition="'$(RecordForm)' != ''">
         <RecordType Include="Rasm.Imaging.Color.ColorEncoding" Declaration="shading_color_encoding" />
         <RecordType Include="Rasm.Imaging.Color.Gamut" Declaration="shading_color_gamut" />
         <RecordType Include="Rasm.Imaging.Color.Transfer" Declaration="shading_transfer" Looks="true" />

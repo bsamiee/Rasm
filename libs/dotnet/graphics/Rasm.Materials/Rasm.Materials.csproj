@@ -54,7 +54,6 @@
     <ItemGroup Label="Native Libraries">
         <NativeLibrary Update="$(InterfaceLibrary)" NxImplicitDependency="$(MetalLibrary)" />
         <NativeLibrary Include="$(MetalLibrary)" RuntimeIdentifiers="$(MacOSRuntimeIdentifier)" />
-        <AssemblyMetadata Include="pipeline archive" Value="$(MetalLibrary).mtl4archive" />
     </ItemGroup>
 
     <ItemGroup Label="Bindings">

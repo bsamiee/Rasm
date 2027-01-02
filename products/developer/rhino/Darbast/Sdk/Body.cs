@@ -40,8 +40,7 @@ internal sealed class Body(string path, AssemblyLoadContext host, Dictionary<str
 
     private static Assembly Open() {
         Assembly shell = typeof(Body).Assembly;
-        string file = shell.GetCustomAttributes<AssemblyMetadataAttribute>().Single(attribute => attribute.Key is nameof(Body)).Value!;
-        string path = Path.GetFullPath(file, Path.GetDirectoryName(shell.Location)!);
+        string path = Path.ChangeExtension(shell.Location, ".dll");
         AssemblyLoadContext host = GetLoadContext(shell) ?? Default;
         Dictionary<string, AssemblyLoadContext> shared = shell.GetExportedTypes().Select(static type => type.BaseType!.Assembly)
             .Append(typeof(Rhino.PlugIns.PlugIn).Assembly).Append(typeof(object).Assembly).Distinct()

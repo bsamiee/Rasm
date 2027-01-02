@@ -34,7 +34,7 @@ const plugin = Plugin({
             const source = options.source === undefined ? {} : { source: context.resolveOutput(options.source, root, name) };
             const hosts = YAK_HOSTS.filter((host) => platforms.length === 0 || platforms.includes(host));
             const closure = evaluation.runtimeProjects(node);
-            const pipelines = hosts.includes('darwin') ? evaluation.archives(closure) : [];
+            const archives = evaluation.archives(hosts.includes('darwin') ? closure : []);
             const packs = Array.dedupe(
                 closure
                     .filter((project) => hosts.some((host) => project.nativeRuntimes.includes(host)))
@@ -51,9 +51,9 @@ const plugin = Plugin({
                 configurations: configurationPlatforms,
                 target: {
                     ...target,
-                    dependsOn: [...target.dependsOn, ...(pipelines.length > 0 ? [{ projects: pipelines, target: context.targetName('archive') }] : [])],
+                    dependsOn: [...target.dependsOn, ...(archives.projects.length > 0 ? [{ projects: archives.projects, target: context.targetName('archive') }] : [])],
                     executor: context.executor('pack'),
-                    options: { ...source, outputPath, platform: Predicate.isTupleOf(hosts, 1) ? Yak.platforms[hosts[0]] : 'any', outputs: [posix.join(escapeGlob(outputPath), Yak.archives)] },
+                    options: { ...source, outputPath, platform: Predicate.isTupleOf(hosts, 1) ? Yak.platforms[hosts[0]] : 'any', ...(archives.projects.length > 0 && { archives: archives.files }), outputs: [posix.join(escapeGlob(outputPath), Yak.archives)] },
                     metadata: { description: `Packs ${name} into Rhino Yak archives` },
                 },
             };

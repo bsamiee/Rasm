@@ -24,17 +24,23 @@ const packExecutor = executor(
         source: Yak.source,
         outputPath: Schema.NonEmptyString.annotate({ description: 'Workspace-relative directory receiving the new Yak archives in place of earlier ones' }),
         platform: executor.withDefault(Schema.Literals([...Record.values(Yak.platforms), 'any']), 'any', 'Yak --platform target derived from MSBuild SupportedPlatform when yak-files.json is absent'),
+        archives: Schema.optionalKey(Schema.Record(Schema.String, Schema.NonEmptyString)).annotate({ description: 'Pipeline archive filename for each native library in a release' }),
         outputs: executor.outputs,
     }).annotate({ description: "Builds Rhino Yak archives from the project's publish directory, with the same bytes for the same files" }),
-    function* ({ source, outputPath, platform, __unparsed__ }, context) {
+    function* ({ source, outputPath, platform, archives, __unparsed__ }, context) {
         const fs = yield* FileSystem.FileSystem;
         const files = yield* Effect.cached(context.files);
         const { folder, distributions } = yield* Yak.published({ ...context, files }, source);
         const destination = resolve(context.root, outputPath);
         const packages = Option.match(distributions, { onNone: () => [[platform, undefined] as const], onSome: (lists) => Struct.keys(lists).map((system) => [system, lists[system]] as const) });
-        const outputs = context.configurationName === 'release' && packages.some(([system]) => system !== Yak.platforms.win32) ? yield* files : [];
-        const pipelines = outputs.filter((file) => extname(file) === '.mtl4archive').map((file) => resolve(context.root, file));
-        const archives = new Map<string, string>(pipelines.filter((file) => !NxWorkspace.isContained(relative(folder, file))).map((file) => [`lib${basename(file, '.mtl4archive')}.dylib`, file] as const));
+        const outputs = context.configurationName === 'release' && archives !== undefined ? yield* files : [];
+        const external = new Map(
+            outputs
+                .map((file) => resolve(context.root, file))
+                .filter((file) => !NxWorkspace.isContained(relative(folder, file)))
+                .map((file) => [basename(file), file]),
+        );
+        const pipelines = new Map(Record.toEntries(archives ?? {}).map(([library, archive]) => [library, external.get(archive)]));
         const earlier = yield* fs.glob(YAK_ARCHIVES, { root: destination });
         const built = yield* Effect.forEach(
             packages,
@@ -42,9 +48,9 @@ const packExecutor = executor(
                 const stage = yield* paths === undefined
                     ? Effect.tap(fs.makeTempDirectoryScoped(), (root) => cloneFile(folder, root, { recursive: true, dereference: true, filter: (path) => extname(path).toLowerCase() !== '.yak' }).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `Failed to stage Yak package from ${folder}`))))
                     : install.stage(paths.map((file) => [file, join(folder, file)] as const));
-                const libraries = system === Yak.platforms.win32 || archives.size === 0 ? [] : (paths ?? (yield* fs.glob('**/*.dylib', { root: stage })));
+                const libraries = system === Yak.platforms.win32 || external.size === 0 ? [] : (paths ?? (yield* install.files(stage)));
                 yield* Effect.all(
-                    libraries.flatMap((file) => Array.fromNullishOr(archives.get(basename(file))).map((archive) => cloneFile(archive, join(stage, dirname(file), basename(archive))))),
+                    libraries.flatMap((file) => Array.fromNullishOr(pipelines.get(basename(file))).map((archive) => cloneFile(archive, join(stage, dirname(file), basename(archive))))),
                     { concurrency: 'unbounded', discard: true },
                 );
                 yield* runProcess(['yak', 'build', '--platform', system, ...__unparsed__], { cwd: stage });

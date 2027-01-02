@@ -1,20 +1,31 @@
 <Project>
     <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.targets', '$(MSBuildThisFileDirectory)../'))" />
 
+    <PropertyGroup Label="Plug-In Body">
+        <PlugInDefinition Condition="'$(PlugInDefinition)' == ''">$(RootNamespace).$(MSBuildProjectName)PlugIn</PlugInDefinition>
+    </PropertyGroup>
+
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup>
         <ProjectReference Include="$(RepositoryRoot)products/developer/rhino/Darbast/Darbast.csproj" OutputItemType="RhinoToolbarWriter" ReferenceOutputAssembly="false" Private="false" />
+        <EmbeddedResource Include="messages/*.json" LogicalName="messages/%(Filename)%(Extension)" WithCulture="false" />
     </ItemGroup>
 
     <!-- [IMPORTS] ─────────────────────────────────────────────────────────────────── -->
 
     <Import Project="$(RepositoryRoot)products/developer/rhino/Darbast/Sdk/Sdk.targets" />
 
+    <ItemGroup Label="Icon Tools">
+        <NxRuntimeInput Include="usvg --version" Condition="'@(RhinoIcon)' != ''" />
+        <NxRuntimeInput Include="resvg --version;svg_to_ico --version" Condition="'@(RhinoIcon->WithMetadataValue('Filename', 'mark'))' != ''" />
+    </ItemGroup>
+
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
     <Target Name="SelectPlugInLibraries" AfterTargets="ResolveNativeAssets" Condition="'$(PlugInId)' != '' and '@(_LoadedNativeAsset)' != ''">
         <ItemGroup>
+            <YakPlatform Remove="@(YakPlatform)" Condition="'$(PackAllNativeRuntimes)' != 'true' and !$([MSBuild]::IsOSPlatform('%(YakPlatform.Identity)'))" />
             <_SelectedPlugInNative Include="@(_RuntimeNativeAsset)" Condition="'$(PackAllNativeRuntimes)' != 'true'" />
             <_SelectedPlugInNative Include="@(_LoadedNativeAsset->Distinct())" Condition="'$(PackAllNativeRuntimes)' == 'true' and $([System.String]::Copy(';$(NativeRuntimeIdentifiers);').Contains(';%(_LoadedNativeAsset.RuntimeIdentifier);'))" />
             <PlugInNativeLibrary Include="@(_SelectedPlugInNative)" RelativePath="%(_SelectedPlugInNative.PackagePath)%(_SelectedPlugInNative.Filename)%(_SelectedPlugInNative.Extension)" />
@@ -23,5 +34,12 @@
             <_BoundNativeAsset Include="@(PlugInNativeLibrary->HasMetadata('BindingDigest'))" Exclude="@(_RuntimeNativeAsset)" Condition="'$(PackAllNativeRuntimes)' == 'true' and '$(_IsPublishing)' == 'true'" />
         </ItemGroup>
         <Error Condition="'@(_MissingPlugInNative)' != ''" Text="$(MSBuildProjectName) packs a library for each system it runs on and lacks @(_MissingPlugInNative->'%(FullPath) (%(NxImplicitDependency) for %(RuntimeIdentifier))', ' and ')" />
+    </Target>
+
+    <Target Name="SelectPipelineArchives" BeforeTargets="WriteYakManifest">
+        <ItemGroup>
+            <PlugInExcludedPublishFile Include="@(ResolvedFileToPublish->WithMetadataValue('Extension', '.mtl4archive'))" Condition="'$(Configuration)' != 'Release'" />
+            <ResolvedFileToPublish Condition="'%(ResolvedFileToPublish.Extension)' == '.mtl4archive'" SupportedPlatforms="macOS" />
+        </ItemGroup>
     </Target>
 </Project>

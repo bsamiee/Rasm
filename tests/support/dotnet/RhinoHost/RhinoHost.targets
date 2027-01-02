@@ -91,8 +91,6 @@
         <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
         <ProjectReference Include="$(RepositoryRoot)libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />
         <ProjectReference Include="$(RepositoryRoot)libs/dotnet/data/Rasm.Traversals/Rasm.Traversals.csproj" />
-        <ProjectReference Update="$(RepositoryRoot)products/apps/rhino/*/*.csproj" OutputItemType="RhinoPlugIn" ReferenceOutputAssembly="false" Private="false" /> <!-- Suites load the shell Rhino loads and compile against its body -->
-        <ProjectReferenceTargets Include="Build" Targets="GetPlugInBody" SkipNonexistentTargets="true" Condition="@(ProjectReference->AnyHaveMetadataValue('OutputItemType', 'RhinoPlugIn'))" />
     </ItemGroup>
 
     <ItemGroup Label="Host">
@@ -124,9 +122,9 @@
     <ItemGroup Label="Rhino for Unix" Condition="'$(TargetPlatformIdentifier)' == ''">
         <Compile Include="$(MSBuildThisFileDirectory)Unix.cs" LinkBase="Host" />
         <NativeLibrary Include="rasm-background" RuntimeIdentifiers="$(MacOSRuntimeIdentifier)" Inserted="true" AddressSanitizerRuntimeSidecar=".asan-runtime" />
-        <_RhinoMacAssembly Include="$(RhinoMacAssemblies)/System.Drawing.Common.dll" />
-        <Reference Include="@(_RhinoMacAssembly)" ExternallyResolved="true" Private="false" />
-        <NxExternalPath Include="@(_RhinoMacAssembly)" />
+        <RhinoHostAssembly Include="$(RhinoMacAssemblies)/System.Drawing.Common.dll" />
+        <Reference Include="@(RhinoHostAssembly)" ExternallyResolved="true" Private="false" />
+        <NxExternalPath Include="@(RhinoHostAssembly)" />
     </ItemGroup>
 
     <ItemGroup Label="Rhino for Linux" Condition="'$(TargetPlatformIdentifier)' == '' and $([MSBuild]::IsOSPlatform(`Linux`))">
@@ -293,33 +291,10 @@
         <Error Condition="'@(_StaleRhinoCopy)' != ''" Text="Rebuild $(MSBuildProjectName) with Rhino installed at '$(_RhinoApplicationPath)' to remove host assemblies from its output (@(_StaleRhinoCopy->'%(Filename)%(Extension)', ', '))" />
     </Target>
 
-    <Target Name="ReferencePlugInBody" BeforeTargets="ResolveAssemblyReferences" DependsOnTargets="ResolveProjectReferences;ResolvePackageAssets" Condition="@(ProjectReference->AnyHaveMetadataValue('OutputItemType', 'RhinoPlugIn'))">
-        <ItemGroup>
-            <_PlugInBodyProject Include="@(_MSBuildProjectReferenceExistent->WithMetadataValue('OutputItemType', 'RhinoPlugIn'))" />
-        </ItemGroup>
-        <MSBuild Projects="@(_PlugInBodyProject)" Targets="GetPlugInBody" BuildInParallel="$(BuildInParallel)"
-            Properties="%(_PlugInBodyProject.SetConfiguration);%(_PlugInBodyProject.SetPlatform);%(_PlugInBodyProject.SetTargetFramework)"
-            RemoveProperties="%(_PlugInBodyProject.GlobalPropertiesToRemove)$(_GlobalPropertiesToRemoveFromProjectReferences)">
-            <Output TaskParameter="TargetOutputs" ItemName="_PlugInBody" />
-        </MSBuild>
-        <ItemGroup>
-            <_PlugInBodyNative Include="@(_PlugInBody->WithMetadataValue('AssetType', 'native'))" />
-        </ItemGroup>
-        <SelectRuntimeIdentifierSpecificItems TargetRuntimeIdentifier="$(RuntimeIdentifier)" Items="@(_PlugInBodyNative)" RuntimeIdentifierGraphPath="$(RuntimeIdentifierGraphPath)"
-            Condition="'@(_PlugInBodyNative)' != '' and '$(RuntimeIdentifier)' != ''">
-            <Output TaskParameter="SelectedItems" ItemName="_PlugInBodyRuntimeNative" />
-        </SelectRuntimeIdentifierSpecificItems>
-        <ItemGroup>
-            <_PlugInBodyRuntimeNative Remove="@(NativeCopyLocalItems)" MatchOnMetadata="Filename;Extension" MatchOnMetadataOptions="CaseInsensitive" />
-            <Reference Include="@(_PlugInBody)" Exclude="@(_PlugInBodyNative)" Private="true" />
-            <ReferenceCopyLocalPaths Include="@(_PlugInBodyRuntimeNative)" DestinationSubDirectory="" />
-        </ItemGroup>
-    </Target>
-
     <Target Name="ResolveRhinoPlugIn" AfterTargets="ResolveProjectReferences" Condition="'$(_IsHostTargetFramework)' == 'true' and '$(DesignTimeBuild)' != 'true' and @(ProjectReference->AnyHaveMetadataValue('OutputItemType', 'RhinoPlugIn'))">
-        <Error Condition="'@(RhinoPlugIn->Count())' != '1' or !Exists('@(RhinoPlugIn->'%(FullPath)')')" Text="$(MSBuildProjectName) requires one built Rhino plug-in output from @(ProjectReference->WithMetadataValue('OutputItemType', 'RhinoPlugIn')->'%(Filename)')" />
+        <Error Condition="'@(RhinoPlugIn->Count())' != '1' or !Exists('@(RhinoPlugIn->'%(PlugInPath)')')" Text="$(MSBuildProjectName) requires one built Rhino plug-in output from @(ProjectReference->WithMetadataValue('OutputItemType', 'RhinoPlugIn')->'%(Filename)')" />
         <ItemGroup>
-            <RuntimeHostConfigurationOption Include="RhinoPlugIn" Value="@(RhinoPlugIn->'%(FullPath)')" />
+            <RuntimeHostConfigurationOption Include="RhinoPlugIn" Value="@(RhinoPlugIn->'%(PlugInPath)')" />
         </ItemGroup>
     </Target>
 </Project>

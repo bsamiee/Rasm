@@ -106,7 +106,7 @@ public static partial class Scene {
                         $"Rhino {hostBuild} is incompatible with RhinoCommon {sdkBuild}. Tests require Rhino {sdkBuild.Major} at or above {sdkBuild}."));
                 Require(RhinoApp.CanSave, $"Rhino has no saving license ({RhinoApp.NodeType}, validated {RhinoApp.IsLicenseValidated})");
                 string applicationData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-                Require(string.Equals(applicationData, support, StringComparison.Ordinal), "Rhino application data resolved to " + applicationData);
+                Require(string.Equals(Canonical(applicationData), Canonical(support), StringComparison.Ordinal), $"Rhino application data resolved to {applicationData}, expected {support}.");
                 (PlugIn Product, AssemblyLoadContext Context, string Library) first = Installed(shells[0]);
                 string[] before = LoadedRhinoLibraries();
                 Require(before is [] || before.SequenceEqual([first.Library], StringComparer.Ordinal),
@@ -358,14 +358,12 @@ public static partial class Scene {
             Require(shell.GetCustomAttribute<GuidAttribute>() is { Value: var value } && Guid.Parse(value) == id && id == plugin.Id,
                 $"Rhino registered {path} under a different product id.");
             string folder = Path.GetDirectoryName(path)!;
-            string body = shell.GetCustomAttributes<AssemblyMetadataAttribute>().Single(static item => item.Key is "Body").Value
-                ?? throw new InvalidOperationException($"Missing body assembly name for {path}");
-            string name = Path.GetFileNameWithoutExtension(body);
+            string name = Path.GetFileNameWithoutExtension(path);
             AssemblyLoadContext owner = AssemblyLoadContext.All.Single(context => string.Equals(context.Name, name, StringComparison.Ordinal));
             Assembly loaded = owner.Assemblies.Single(assembly => string.Equals(assembly.GetName().Name, name, StringComparison.Ordinal));
             string location = Canonical(loaded.Location);
             Require(owner != AssemblyLoadContext.Default && owner != AssemblyLoadContext.GetLoadContext(shell)
-                && DirectoryUnder(Canonical(folder), location) && string.Equals(location, Canonical(Path.Combine(folder, body)), StringComparison.Ordinal),
+                && DirectoryUnder(folder, location) && string.Equals(location, Canonical(Path.ChangeExtension(path, ".dll")), StringComparison.Ordinal),
                 $"Expected a private body from {path}, found {location} in {owner}.");
             string icon = shell.GetCustomAttributes<PlugInDescriptionAttribute>().Single(static item => item.DescriptionType is DescriptionType.Icon).Value;
             int[] sizes = [16, 24, 32, 48, 256];
@@ -392,7 +390,10 @@ public static partial class Scene {
     // --- [PATHS]
 
     internal static bool DirectoryUnder(string directory, string path) {
-        string relative = Path.GetRelativePath(directory, path);
+        string full = Path.GetFullPath(path);
+        if (!Path.Exists(full))
+            return Path.GetDirectoryName(full) is { } parent && DirectoryUnder(directory, parent);
+        string relative = Path.GetRelativePath(Canonical(directory), Canonical(full));
         return !Path.IsPathRooted(relative) && relative is not ".." && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal);
     }
 

@@ -475,7 +475,7 @@ Metal suites build and run on Apple silicon, one case on the GPU at a time:
 - `target_metallib` writes `<target>.metallib` under `CMAKE_RUNTIME_OUTPUT_DIRECTORY`. `INTERFACE` names sources whose contents pair it with a listing of the folder, written beside it as `<target>.json`
 - Plans use `within_limits(record, record.member)` for a record and `entry_within_limits<&Record::list>(entry, row, entry.member)` for a list entry. Both functions in `graphics/scheduling/limits.hxx` check all declared ranges when the member arguments are omitted
 - Whoever links a package reads its looks from `presets.h`, which lists them in `<FOLDER>_PRESETS(APPLY)`. [SwiftPM](Swift.md#03-manifests) generates Swift extensions from the same listing
-- Both generators report and skip looks that follow a field, define a response or hold a picture or pointer
+- Both generators keep storage for fixed rows and single records behind pointers to const. They report and skip looks with fields, responses, pictures, paths or pointers requiring runtime storage
 - Faults name their file and line, all in one run. Those of a listed package stop its build, and one of a package it draws from warns and leaves out that look or limit
 - Other hosts read a look by its name from the listing
 - A package adds facts of its own through a `listing.jq` beside its headers, as materials do for stages and channels

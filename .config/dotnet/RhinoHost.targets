@@ -5,8 +5,8 @@
     <ItemGroup Label="Packages">
         <PackageReference Include="Microsoft.WindowsDesktop.App.Ref" /> <!-- Rasm.RhinoCommon compiles against WindowsBase 10, which collides with the WindowsBase 4 facade of net10.0 in Rhino projects downstream (MSB3277) -->
         <PackageReference Include="RhinoCommon;System.Drawing.Common" />
-        <PackageReference Update="Grasshopper2;RhinoCommon;System.Drawing.Common" ExcludeAssets="runtime" PrivateAssets="analyzers;build;buildTransitive;contentfiles" />
-        <PackageReference Update="@(_RhinoMacAssembly->'%(Filename)')" ExcludeAssets="compile;runtime" />
+        <PackageReference Update="Grasshopper2;RhinoCommon;System.Drawing.Common" ExcludeAssets="runtime;build;buildTransitive" PrivateAssets="analyzers;build;buildTransitive;contentfiles" />
+        <PackageReference Update="@(RhinoHostAssembly->'%(Filename)')" ExcludeAssets="compile;runtime;build;buildTransitive" />
     </ItemGroup>
 
     <ItemGroup Label="Rhino SDK Internals" Condition="'@(Publicize)' != ''">
