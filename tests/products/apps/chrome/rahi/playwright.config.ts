@@ -2,4 +2,4 @@ import { playwrightConfig } from '@rasm/testing/playwright/config';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-export default playwrightConfig({ media: {} });
+export default playwrightConfig(import.meta.dirname, { media: {} });

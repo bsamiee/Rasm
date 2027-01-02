@@ -1,3 +1,4 @@
+import process from 'node:process';
 import { chromium, type Page } from '@playwright/test';
 import { UnpackedExtension } from '@rasm/web-extension/unpacked.node';
 import { Array, Effect, Option, Predicate, Record, Scope } from 'effect';
@@ -48,6 +49,7 @@ const ChromeExtension = {
         test.extend<{ readonly closeTabs: () => Promise<void>; readonly extension: ChromeExtension }>({
             browser: [
                 async ({ headless, launchOptions }, use, { project }) => {
+                    process.env['PW_CHROMIUM_ATTACH_TO_OTHER'] = '1';
                     const { viewport, deviceScaleFactor, colorScheme, locale, timezoneId, contextOptions } = project.use;
                     const { args, ...launch } = UnpackedExtension.launch;
                     await using context = await chromium.launchPersistentContext('', {

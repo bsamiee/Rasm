@@ -91,6 +91,7 @@ const withBrowserDefaults = (artifacts: string, project: TestProjectInlineConfig
                           commands: { ...clipboardTurns, emulateMedia: (({ page }, features) => page.emulateMedia(features)) satisfies BrowserCommand<Parameters<Page['emulateMedia']>> },
                           locators: { errorFormat: 'aria' },
                           screenshotDirectory: join(artifacts, 'screenshots'),
+                          trace: { mode: 'off', tracesDir: join(artifacts, 'traces') },
                       },
                   },
               },
@@ -99,7 +100,7 @@ const withBrowserDefaults = (artifacts: string, project: TestProjectInlineConfig
 
 const vitestConfig = (folder: string, suites: { readonly packages: string; readonly projects?: (member: ReturnType<typeof locate>) => readonly TestProjectInlineConfiguration[] } | { readonly projects: NonNullable<Parameters<typeof suiteProjects>[1]> }): ViteUserConfig => {
     const workspace = searchForWorkspaceRoot(folder);
-    const cache = resolve(workspace, process.env['CACHE_DIR'] ?? '.cache');
+    const cache = resolve(workspace, process.env['CACHE_DIR'] ?? '.cache/.build');
     const artifacts = resolve(workspace, process.env['ARTIFACTS_DIR'] ?? '.artifacts', 'vitest');
     const suite = locate('packages' in suites ? workspace : folder, cache);
     const members =

@@ -15,7 +15,6 @@ node_modules/
 *.tsbuildinfo
 .swiftpm/configuration/registries.json
 .swiftpm/xcode/package.xcworkspace/contents.xcworkspacedata
-test-results/.last-run.json
 __pycache__/
 
 # --- [OUTPUTS] --------------------------------------------------------------------------

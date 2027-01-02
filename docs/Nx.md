@@ -181,7 +181,7 @@ Workspace configuration and operations for Nx plugins.
 - Batch executors return the text of a task in `terminalOutput`, which Nx prints and caches, and write to the console text belonging to no task alone
 - Vitest projects with a browser provider run in a task apart from their Node siblings under one `test`
 - Playwright targets set `parallelism: false` where Playwright starts the `webServer` itself, as its address belongs to the whole machine
-- Playwright targets take `-c headed` for browsers on the display, a channel their default run keeps closed
+- Playwright targets use Chromium’s headless shell for ordinary pages. `-c headed` opens a browser on the display
 - SwiftPM locks its scratch directory, and Swift executors lock the DerivedData of each `xcodebuild` run
 - Tasks waiting 5 seconds for a file lock another task holds print its path once
 - `--verbose` lists the fibers of a task once none of them moved for 5 seconds, each with its `Effect.fn` name and what it waits on

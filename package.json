@@ -80,6 +80,7 @@
         "oxfmt": "catalog:",
         "oxlint": "catalog:",
         "oxlint-plugin-taraz": "workspace:*",
+        "playwright-core": "catalog:",
         "postcss": "catalog:",
         "publint": "catalog:",
         "stylelint": "catalog:",

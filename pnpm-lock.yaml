@@ -1415,6 +1415,9 @@ importers:
       oxlint-plugin-taraz:
         specifier: workspace:*
         version: link:products/developer/oxlint/taraz
+      playwright-core:
+        specifier: 'catalog:'
+        version: 1.67.0-alpha-2026-12-27(patch_hash=b7d76f452bdddc5b91ba1d6bb5737d7a1a9f5a41c78184fd12775d7f2c73c7e8)
       postcss:
         specifier: 'catalog:'
         version: 8.5.35

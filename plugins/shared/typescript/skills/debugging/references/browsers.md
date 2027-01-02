@@ -4,8 +4,9 @@ Pages debug through js-debug `pwa-chrome`, which maps URLs to files under `webRo
 
 ## [01]-[LAUNCH]
 
-`session` `launch` with `url` starts Chrome on a fresh profile:
-- `cwd` is the served root, and `settings` `{"runtimeArgs": ["--headless=new"]}` hides the window
+- For a visible page, `session` `launch` with `url` and the served root as `cwd` starts Chrome on a fresh profile
+- For a headless page, attach to Playwright's `chromium.launch({ args: ['--remote-debugging-port=<port>'] })` with the default shell
+- Full Chrome with `--headless=new` still adds a Dock tile on macOS
 - Pages with ES modules load over HTTP, as `file://` URLs match neither `<cwd>` nor their source maps
 
 ## [02]-[ATTACH]

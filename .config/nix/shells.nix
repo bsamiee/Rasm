@@ -362,9 +362,7 @@
 
         browser =
           let
-            inherit (pkgs.local) playwright-nix-ld;
-            packages = lib.optional isLinux playwright-nix-ld;
-            loader = lib.optionalString isLinux (lib.getExe playwright-nix-ld);
+            packages = lib.optional isLinux pkgs.local.playwright-nix-ld;
           in
           {
             requires = [
@@ -376,21 +374,10 @@
             variables = {
               PLAYWRIGHT_TRANSFORM_CACHE_DIR = "$CACHE_DIR/playwright/transform";
             }
-            // lib.optionalAttrs isLinux playwright-nix-ld.variables
-            // lib.optionalAttrs isDarwin {
-              PLAYWRIGHT_BROWSERS_PATH = "\${PLAYWRIGHT_BROWSERS_PATH:-$XDG_CACHE_HOME/ms-playwright}";
-            };
+            // lib.optionalAttrs isLinux pkgs.local.playwright-nix-ld.variables;
             setup.browsers = {
               needs = [ "pnpm" ];
-              run = ''
-                stamp_file="$PLAYWRIGHT_BROWSERS_PATH/.stamp"
-                key="$(playwright --version):${loader}"
-                ${lib.optionalString isLinux ''test -e "$PLAYWRIGHT_BROWSERS_PATH/nix-ld" && ''}test "$(cat "$stamp_file" 2>/dev/null || true)" = "$key" && exit 0
-                mkdir -p "$PLAYWRIGHT_BROWSERS_PATH"
-                playwright install chromium firefox webkit
-                ${loader}
-                printf '%s\n' "$key" > "$stamp_file.$$" && mv -f "$stamp_file.$$" "$stamp_file"
-              '';
+              run = lib.concatLines ([ "playwright install chromium firefox webkit" ] ++ map lib.getExe packages);
             };
           };
 
