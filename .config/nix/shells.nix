@@ -411,11 +411,13 @@
 
         windows = lib.mkIf (isLinux && isx86_64) {
           requires = [ "cpp" ];
+          cpp.environmentIdentity = [ pkgs.local.llvm-mingw ];
           dotnet = { };
           variables.LLVM_MINGW = "${pkgs.local.llvm-mingw}";
         };
 
         release.requires = [
+          "browser"
           "python"
           "dotnet"
           "cpp"
@@ -613,6 +615,7 @@
       legacyPackages.windows-toolchain = {
         exact = {
           clangsharp = versions.ClangSharpPInvokeGenerator;
+          llvm = lib.getVersion llvmPackages.llvm;
           inherit (versions)
             dotnet
             node
@@ -625,10 +628,7 @@
         // lib.genAttrs [ "dotnet-aspnetcore" "dotnet-desktop" ] (
           _: pkgs.local.dotnet-sdk.hostRuntime.version
         );
-        channels = [
-          "cmake"
-          "llvm"
-        ];
+        channels = [ "cmake" ];
         folders = pkgs.linkFarm "windows-toolchain-folders" {
           inherit (config.devEnvs.dotnet.variables)
             NUGET_FALLBACK_PACKAGES
