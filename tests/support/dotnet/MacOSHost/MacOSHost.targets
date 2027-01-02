@@ -18,7 +18,9 @@
     <Target Name="PlaceFilesBesideManagedAssemblies" AfterTargets="ComputeResolvedFilesToPublishList">
         <ItemGroup>
             <ResolvedFileToPublish Update="@(ResolvedFileToPublish)" PublishFolderType="Assembly"
-                Condition="'%(ResolvedFileToPublish.TargetPath)' == '$(AssemblyName).testconfig.json' or ('%(Extension)' == '.dylib' and '%(ResolvedFileToPublish.PathInPackage)' != '' and '%(ResolvedFileToPublish.PublishFolderType)' == '')" />
+                Condition="'%(ResolvedFileToPublish.TargetPath)' == '$(AssemblyName).testconfig.json' or
+                    ('%(ResolvedFileToPublish.PublishFolderType)' == '' and
+                     ('%(Extension)' == '.webp' or ('%(Extension)' == '.dylib' and '%(ResolvedFileToPublish.PathInPackage)' != '')))" />
         </ItemGroup>
     </Target>
 
