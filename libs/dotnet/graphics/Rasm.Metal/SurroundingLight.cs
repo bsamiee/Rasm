@@ -16,11 +16,11 @@ namespace Rasm.Metal;
 public static class SurroundingLight {
     extension(VolumeScene scene) {
         public Fin<SurroundingVolumes> Around(Camera camera, NodaTime.Duration time, Option<Picture> depth = default, Option<Picture> behind = default, Option<Accumulation> averaged = default, Option<SurroundingVolumes> before = default,
-            HashMap<string, Picture> pictures = default, HashMap<SceneSight, (Camera Camera, Picture Depth)> sights = default, Option<SpriteScene> embers = default,
+            HashMap<string, Picture> pictures = default, HashMap<SceneSight, (Camera Camera, Picture Depth)> sights = default, Option<SpriteScene> embers = default, uint stream = 0u,
             params Seq<VolumeGrid> grids) => scene.Given(grids.Count)
                 .Bind(_ => Fault.Unless(embers.ForAll(held => held.Camera == camera), ImagingReason.Mismatch, nameof(SpriteScene.Camera))).Bind(_ => scene.Pictured(file => pictures.Find(file).ToFin(Fault.Of(ImagingReason.Missing, file)))).Map(masks => {
                     Option<DrawnSlices> last = before.Bind(static light => light.Drawn);
-                    VolumePicture held = new(scene, camera, time.TotalSeconds, 0u) { Scene = behind, Depth = depth, Grids = grids, Masks = masks, Shades = scene.Shaded(sights), Embers = embers.Map(static held => (held.Rows, held.Count)) };
+                    VolumePicture held = new(scene, camera, time.TotalSeconds, stream) { Scene = behind, Depth = depth, Grids = grids, Masks = masks, Shades = scene.Shaded(sights), Embers = embers.Map(static held => (held.Rows, held.Count)) };
                     PixelExtent extent = camera.Lens.Extent;
                     effect_froxels cut = Cut(held);
                     KernelOutput slices = new KernelOutput.Volume(PixelExtent.Validated((extent.Width - 1) / scene.View.Pixels + 1, (extent.Height - 1) / scene.View.Pixels + 1).ThrowIfFail(), scene.View.Slices);

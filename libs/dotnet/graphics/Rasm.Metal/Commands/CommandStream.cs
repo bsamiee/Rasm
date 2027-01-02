@@ -26,21 +26,46 @@ namespace Rasm.Metal.Commands;
 internal enum CommandPurpose { Own, Lent, Rehearsal }
 
 internal sealed class CommandStream : MPSCommandBuffer {
-    private enum Submission { Open, Submitted, Abandoned }
+    private enum Submission { Open, Handing, Submitted, Abandoned, Closed }
+
+    internal sealed class Observation {
+        private bool _succeeded;
+
+        internal bool Succeeded => Volatile.Read(ref _succeeded);
+        internal Task<Fin<Unit>> Ended { get; }
+        internal (double GpuStart, double ScheduleStart, double GpuEnd, double ScheduleEnd) Timing { get; private set; }
+
+        internal Observation(IMTLCommandBuffer command) {
+            TaskCompletionSource<Fin<Unit>> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            Ended = completion.Task;
+            IMTLCommandBuffer buffer = command is MPSCommandBuffer wrapped ? wrapped.RootCommandBuffer : command;
+            using BaseWrapper? wrapper = ReferenceEquals(buffer, command) ? null : buffer as BaseWrapper;
+            ignore(WorkEnd.Follow(buffer, done => _ = completion.TrySetResult(Try.lift(() => done.ToFin(Errors.Closed).Bind(Completed)).Run())));
+        }
+
+        private Fin<Unit> Completed(IMTLCommandBuffer command) {
+            using BaseWrapper? wrapper = command as BaseWrapper;
+            Timing = Try.lift(() => (command.GpuStartTime, command.KernelStartTime, command.GpuEndTime, command.KernelEndTime)).Run().IfFail(static _ => default);
+            Fin<Unit> outcome = Outcome(command);
+            Volatile.Write(ref _succeeded, outcome.IsSucc);
+            return outcome;
+        }
+    }
 
     private readonly PacedQueue _queue;
-    private readonly List<(IMTLCommandBuffer Buffer, Task<Fin<Unit>> Ended)> _segments = [];
+    private readonly CancellationToken _cancellation;
+    private readonly List<Observation> _segments = [];
     private readonly List<(NativeHandle Source, Seq<KernelResource> Asked, IMTLBuffer Shared, Func<IMTLBuffer, Func<KernelResource, Fin<object>>> Opened)> _readings = [];
     private readonly TaskCompletionSource<Fin<Unit>> _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly List<(IMTLResource Resource, bool Written)[]> _touched = [];
+    private IMTLCommandBuffer? _root;
     private IMTLComputeCommandEncoder? _dispatching;
     private Action? _onDrop;
     private IO<Unit>? _copyOutput;
     private Action<Fin<Unit>>? _onComplete;
+    private Observation _current;
     private Submission _submission;
-    private int _closed;
-    private int _publishing;
-    private CancellationToken _cancellation;
+    private Fin<Unit> _failure = Errors.Closed;
     private Seq<(IMTLSharedEvent Event, ulong Value)> _waits;
     private HashMap<WorkKey, double> _work;
     private double _seconds;
@@ -48,6 +73,8 @@ internal sealed class CommandStream : MPSCommandBuffer {
     private Option<(double Gpu, double Schedule)> _started;
 
     internal CommandResources Resources { get; } = new();
+    internal IMTLCommandBuffer Root => _root ?? throw new ObjectDisposedException(nameof(CommandStream));
+    internal (IMTLCommandBuffer Buffer, Observation End) Current => (Root, _current);
     internal CommandCache Cache { get; }
     internal PipelineCache Pipelines { get; }
     internal WorkPace Pace { get; }
@@ -57,9 +84,10 @@ internal sealed class CommandStream : MPSCommandBuffer {
     internal CommandStream(
         IMTLCommandBuffer first, TexturePool textures, Action finished, PipelineCache pipelines, PacedQueue queue, WorkPace pace, CommandPurpose purpose, CancellationToken cancellation)
         : base(first) {
+        _root = RootCommandBuffer;
+        _current = new Observation(_root);
         (Cache, Pipelines, Purpose) = (new CommandCache(textures, Resources, finished), pipelines, purpose);
         (_queue, Pace, _cancellation) = (queue, pace, cancellation);
-        ignore(purpose is CommandPurpose.Lent ? WorkEnd.Follow(first, done => done.Match(Some: Completed, None: () => _ = PublishAsync(Errors.Closed, default))) : unit);
     }
 
     internal static Fin<IMTLCommandBuffer> Opened(IMTLCommandQueue queue) {
@@ -77,7 +105,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
             .Map(output => {
                 _onComplete = completed;
                 _copyOutput = output.IfNone(() => IO.pure(unit)).Bind(_ => IO.lift(() => order.Iter(held => held.Signals.Iter(signal =>
-                    Settled().RootCommandBuffer.EncodeSignal(signal.Event, signal.Value)))));
+                    Settled().Root.EncodeSignal(signal.Event, signal.Value)))));
                 return unit;
             });
 
@@ -88,7 +116,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
                source.PixelFormat, target.PixelFormat)
            let blit = conversion.IsNone && source.PixelFormat == target.PixelFormat && !target.FramebufferOnly
            let type = source.TextureType
-           let device = RootCommandBuffer.Device
+           let device = Root.Device
            from supported in Fault.Unless(type is MTLTextureType.k2D or MTLTextureType.k2DArray
                && (blit ? source.Supports(device, MTLTextureUsage.Unknown, type) && target.Supports(device, MTLTextureUsage.Unknown, type)
                    : source.Presentable && source.Supports(device, MTLTextureUsage.ShaderRead, type) && target.Writable(device, type))
@@ -187,7 +215,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
     internal IO<Lifetime<ComputeProgram>> Kernel(KernelRecord record) => IO.lift(() => Pipelines.Kernel(record, compiles: Purpose is not CommandPurpose.Lent));
 
     internal IO<Unit> Blit(Action<IMTLBlitCommandEncoder> encode, [CallerMemberName] string operation = "")
-        => use(static () => new NSAutoreleasePool()).Bind(_ => Encoded(() => Settled().RootCommandBuffer.BlitCommandEncoder, encode, operation)).Bracket();
+        => use(static () => new NSAutoreleasePool()).Bind(_ => Encoded(() => Settled().Root.BlitCommandEncoder, encode, operation)).Bracket();
 
     internal static IO<Unit> Encoded<T>(Func<T?> open, Action<T> encode, object subject) where T : class, IMTLCommandEncoder
         => IO.lift(() => Optional(open()).ToFin(Fault.Of(MetalReason.Refused, subject)))
@@ -195,7 +223,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
 
     internal Fin<IMTLComputeCommandEncoder> Dispatching(WorkKey work, double threads, (IMTLResource Resource, bool Written)[] touched) {
         ignore(Spent(work, threads));
-        return Optional(_dispatching ??= RootCommandBuffer.ComputeCommandEncoderDispatch(MTLDispatchType.Concurrent)).ToFin(Fault.Of(MetalReason.Refused, work.Function))
+        return Optional(_dispatching ??= Root.ComputeCommandEncoderDispatch(MTLDispatchType.Concurrent)).ToFin(Fault.Of(MetalReason.Refused, work.Function))
             .Map(pass => {
                 if (_touched.Count > 0 && ReferenceEquals(_touched[^1], touched))
                     return pass;
@@ -217,7 +245,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
         using MTLRenderPassDescriptor pass = new();
         MTLRenderPassColorAttachmentDescriptor color = pass.ColorAttachments[0];
         (color.Texture, color.LoadAction, color.StoreAction) = (target, load, MTLStoreAction.Store);
-        return Settled().RootCommandBuffer.CreateRenderCommandEncoder(pass);
+        return Settled().Root.CreateRenderCommandEncoder(pass);
     }
 
     internal CommandStream Settled() {
@@ -229,47 +257,45 @@ internal sealed class CommandStream : MPSCommandBuffer {
 
     // --- [SUBMISSION]
 
-    public override void Commit() => ignore(Handed());
-
-    internal Unit Handed()
-        => Interlocked.CompareExchange(ref _submission, Submission.Submitted, Submission.Open) is Submission.Open ? Submitted() : unit;
+    public override void Commit() => ignore(IO.liftVAsync(HandedAsync).Run());
 
     internal CommandStream Written() {
         Interlocked.Exchange(ref _copyOutput, value: null)?.Run();
         return Settled();
     }
 
-    private Unit Submitted() {
-        using NSAutoreleasePool pool = new();
-        _cancellation = CancellationToken.None;
+    internal async ValueTask<Unit> HandedAsync() {
+        if (Interlocked.CompareExchange(ref _submission, Submission.Handing, Submission.Open) is not Submission.Open)
+            return unit;
         try {
-            ignore(Written());
-            return Purpose is CommandPurpose.Own ? Committed() : unit;
-        } catch (Exception error) when (Purpose is CommandPurpose.Own) {
-            Fin<Unit> failure = LanguageExt.Common.Error.New(error);
-            _ = PublishAsync((failure, Try.lift(() => ignore(Settled())).Run()).Apply(static (_, _) => unit).As(), default);
-            throw;
-        } catch {
-            _submission = Submission.Abandoned;
+            using (NSAutoreleasePool pool = new())
+                ignore(Written());
+
+            if (Purpose is CommandPurpose.Own)
+                _ = await _queue.CommitAsync(Root, _work, _added, Pace, Following(base.Commit), _cancellation).ConfigureAwait(false);
+        } catch (Exception error) {
+            _failure = LanguageExt.Common.Error.New(error);
+            _ = Interlocked.Exchange(ref _submission, Submission.Abandoned);
+            Dispose();
             throw;
         }
 
-        Unit Committed() {
-            AddCompletedHandler(Completed);
-            return _queue.Commit(RootCommandBuffer, _work, _added, Pace, Following(base.Commit), _cancellation);
-        }
+        _ = PublishAsync(_current, unit);
+        if (Interlocked.Exchange(ref _submission, Submission.Submitted) is Submission.Closed || Purpose is not CommandPurpose.Own)
+            Dispose();
+        return unit;
     }
 
     internal Unit After(Seq<(IMTLSharedEvent Event, ulong Value)> waits) {
         _waits = Purpose is CommandPurpose.Own ? waits : [];
-        return Purpose is CommandPurpose.Lent ? waits.Iter(signal => Settled().RootCommandBuffer.EncodeWait(signal.Event, signal.Value)) : unit;
+        return Purpose is CommandPurpose.Lent ? waits.Iter(signal => Settled().Root.EncodeWait(signal.Event, signal.Value)) : unit;
     }
 
     private Action Following(Action commit)
         => () => {
             Seq<(IMTLSharedEvent Event, ulong Value)> waits = _waits;
             _waits = [];
-            ignore(waits.IsEmpty ? unit : Opened(RootCommandBuffer.CommandQueue).Map(gate => {
+            ignore(waits.IsEmpty ? unit : Opened(Root.CommandQueue).Map(gate => {
                 using (gate) {
                     ignore(waits.Iter(signal => gate.EncodeWait(signal.Event, signal.Value)));
                     gate.Commit();
@@ -280,50 +306,38 @@ internal sealed class CommandStream : MPSCommandBuffer {
             commit();
         };
 
-    private void Completed(IMTLCommandBuffer command) {
-        using NSAutoreleasePool pool = new();
-        Fin<Unit> outcome = Try.lift(() => Outcome(command)).Run();
-        (double GpuStart, double ScheduleStart, double GpuEnd, double ScheduleEnd) timing = Try.lift(() =>
-            (command.GpuStartTime, command.KernelStartTime, command.GpuEndTime, command.KernelEndTime)).Run().IfFail(static _ => default);
-        _ = PublishAsync(outcome, timing);
-    }
-
-    private async Task PublishAsync(Fin<Unit> final, (double GpuStart, double ScheduleStart, double GpuEnd, double ScheduleEnd) timing) {
-        if (Interlocked.Exchange(ref _publishing, 1) is not 0)
-            return;
-
+    private async Task PublishAsync(Observation root, Fin<Unit> handed) {
+        Fin<Unit> final = await root.Ended.ConfigureAwait(false);
         Fin<Unit> joined = await Joined().RunSafeAsync().ConfigureAwait(false);
         using NSAutoreleasePool pool = new();
-        Fin<Unit> outcome = (joined, final).Apply(static (_, _) => unit).As();
+        Fin<Unit> outcome = (joined, handed.Bind(_ => final)).Apply(static (_, _) => unit).As();
+        (double GpuStart, double ScheduleStart, double GpuEnd, double ScheduleEnd) timing = root.Timing;
         (double gpu, double schedule) = _started.IfNone((timing.GpuStart, timing.ScheduleStart));
-        Took = (double.Max(timing.GpuEnd - gpu, 0d), double.Max(timing.ScheduleEnd - schedule, 0d));
+        Took = (PacedQueue.Seconds(gpu, timing.GpuEnd), PacedQueue.Seconds(schedule, timing.ScheduleEnd));
         _ = Interlocked.Exchange(ref _onDrop, value: null);
         _completion.TrySetResult((
             outcome,
             Try.lift(() => Interlocked.Exchange(ref _onComplete, value: null)?.Invoke(outcome)).Run(),
-            Try.lift(() => Cache.Release(published: outcome.IsSucc && _submission is Submission.Submitted)).Run())
+            Try.lift(() => Cache.Release(published: outcome.IsSucc && Purpose is not CommandPurpose.Rehearsal)).Run())
             .Apply(static (_, _, _) => unit).As());
     }
 
     internal static Task<Fin<Unit>> EndAsync(IMTLCommandBuffer command) {
         return command switch {
             CommandStream stream => stream._completion.Task,
-            { Status: MTLCommandBufferStatus.NotEnqueued or MTLCommandBufferStatus.Enqueued } => Observed(command).Ended,
+            { Handle: var handle } when handle == NativeHandle.Zero => Task.FromResult<Fin<Unit>>(Errors.Closed),
+            { Status: MTLCommandBufferStatus.NotEnqueued or MTLCommandBufferStatus.Enqueued } => new Observation(command).Ended,
             { Status: MTLCommandBufferStatus.Completed or MTLCommandBufferStatus.Error } => Task.FromResult(Outcome(command)),
-            _ => WaitAsync(Optional(Runtime.GetINativeObject<IMTLCommandBuffer>(command.Handle, owns: false)).IfNone(command)),
+            MPSCommandBuffer wrapped => WaitAsync(wrapped.RootCommandBuffer),
+            _ => WaitAsync(Runtime.GetINativeObject<IMTLCommandBuffer>(command.Handle, owns: false) ?? throw new ObjectDisposedException(nameof(command))),
         };
 
         static Task<Fin<Unit>> WaitAsync(IMTLCommandBuffer running) => Task.Run(() => {
             using NSAutoreleasePool pool = new();
+            using BaseWrapper? wrapper = running as BaseWrapper;
             running.WaitUntilCompleted();
             return Outcome(running);
         }, CancellationToken.None);
-    }
-
-    private static (IMTLCommandBuffer Buffer, Task<Fin<Unit>> Ended) Observed(IMTLCommandBuffer command) {
-        TaskCompletionSource<Fin<Unit>> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        ignore(WorkEnd.Follow(command, done => _ = completion.TrySetResult(Try.lift(() => done.ToFin(Errors.Closed).Bind(Outcome)).Run())));
-        return (command, completion.Task);
     }
 
     private static Fin<Unit> Outcome(IMTLCommandBuffer buffer)
@@ -346,9 +360,11 @@ internal sealed class CommandStream : MPSCommandBuffer {
     public override void CommitAndContinue() {
         using NSAutoreleasePool pool = new();
         ignore(Fault.Unless(Purpose is CommandPurpose.Own, MetalReason.Unsupported, Purpose).ThrowIfFail());
-        (IMTLCommandBuffer Buffer, Task<Fin<Unit>> Ended) segment = Observed(Settled().RootCommandBuffer);
-        ignore(_queue.Commit(segment.Buffer, _work, _added, Pace, Following(base.CommitAndContinue), _cancellation));
-        _segments.Add(segment);
+        ignore(Settled());
+        ignore(IO.liftVAsync(() => _queue.CommitAsync(Root, _work, _added, Pace, Following(base.CommitAndContinue), _cancellation)).Run());
+        _segments.Add(_current);
+        using BaseWrapper? submitted = Interlocked.Exchange(ref _root, RootCommandBuffer) as BaseWrapper;
+        _current = new Observation(Root);
         (_work, _seconds, _added) = ([], 0d, 0d);
     }
 
@@ -401,51 +417,38 @@ internal sealed class CommandStream : MPSCommandBuffer {
                 .Bind(results => IO.lift(() => Joined(toSeq(results))));
 
     private Fin<Unit> Joined(Seq<Fin<Unit>> results) {
-        using NSAutoreleasePool pool = new();
-        Fin<Unit> timing = Try.lift(() => ignore(_started = _started || (_segments is [var first, ..] ? Some((Gpu: first.Buffer.GpuStartTime, Schedule: first.Buffer.KernelStartTime)) : None))).Run();
-        Seq<Fin<Unit>> released = toSeq(_segments).Map(static segment => Try.lift(segment.Buffer.Dispose).Run()).Strict();
+        _started = _started || (_segments is [var first, ..] ? Some((Gpu: first.Timing.GpuStart, Schedule: first.Timing.ScheduleStart)) : None);
         _segments.Clear();
-        return (results.Add(timing) + released).Traverse(identity).As().Map(static _ => unit);
+        return results.Traverse(identity).As().Map(static _ => unit);
     }
 
     // --- [CLEANUP]
 
     internal void OnDrop(Action action) => _onDrop = action;
 
-    private IO<Unit> Closing() {
-        IO<Unit> release = IO.lift(Released);
-        if (Interlocked.CompareExchange(ref _submission, Submission.Abandoned, Submission.Open) is Submission.Submitted)
-            return Purpose is CommandPurpose.Lent ? unitIO : IO.liftAsync(environment => _completion.Task.WaitAsync(environment.Token)).Map(unit).Ensuring(release);
-
-        _ = Interlocked.Exchange(ref _copyOutput, value: null);
-        Fin<Option<IMTLCommandBuffer>> root = Try.lift(() => Handle == NativeHandle.Zero ? None : Some(Settled().RootCommandBuffer)).Run();
-        return IO.lift(root.Map(static _ => unit)).Ensuring(_ => Joined()).Ensuring(release)
-            .Ensuring(IO.lift(() => {
-                GC.KeepAlive(root);
-                return ignore(_completion.TrySetResult(Errors.Closed));
-            }));
-    }
-
-    private static async Task CloseAsync(IO<Unit> closing) => _ = await closing.RunSafeAsync().ConfigureAwait(false);
-
-    private void Released() {
+    private async Task ReleaseReadingsAsync() {
+        _ = await _completion.Task.ConfigureAwait(false);
         using NSAutoreleasePool pool = new();
-        try {
-            _ = Interlocked.Exchange(ref _onComplete, value: null);
-            ignore(CommandResources.Released(toSeq(_readings).Map<IDisposable>(static reading => reading.Shared),
-                [_readings.Clear, () => Interlocked.Exchange(ref _onDrop, value: null)?.Invoke()]));
-        } finally {
-            ignore(Purpose is CommandPurpose.Lent ? unit : Cache?.Release(published: false));
-        }
+        ignore(CommandResources.Released(toSeq(_readings).Map<IDisposable>(static reading => reading.Shared), [_readings.Clear]));
     }
 
     protected override void Dispose(bool disposing) {
-        if (Interlocked.Exchange(ref _closed, 1) is not 0)
+        Submission state = Interlocked.Exchange(ref _submission, Submission.Closed);
+        if (state is Submission.Closed or Submission.Handing)
             return;
 
         using NSAutoreleasePool pool = new();
         try {
-            _ = CloseAsync(Closing());
+            using BaseWrapper? wrapper = Interlocked.Exchange(ref _root, value: null) as BaseWrapper;
+            if (state is not Submission.Submitted && _current is not null) {
+                _ = Interlocked.Exchange(ref _copyOutput, value: null);
+                _ = Interlocked.Exchange(ref _onComplete, value: null);
+                Fin<Unit> failure = (_failure, Try.lift(() => ignore(Settled())).Run(),
+                    Try.lift(() => Interlocked.Exchange(ref _onDrop, value: null)?.Invoke()).Run()).Apply(static (_, _, _) => unit).As();
+                _ = PublishAsync(_current, failure);
+            }
+            if (_readings.Count is not 0)
+                _ = ReleaseReadingsAsync();
         } finally {
             base.Dispose(disposing);
         }

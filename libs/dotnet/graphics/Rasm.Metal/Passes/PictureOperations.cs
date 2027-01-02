@@ -91,7 +91,7 @@ internal static class PictureOperations {
             ImageFilter.Scale scale => Resized(input, size, scale.Extent, new imaging_resizing {
                 region = scale.Region.Map(Statistics.Region).IfNone(default(shading_sample_region)), origin = scale.Window.Corner, whole = scale.Window.Size,
                 shrinking = scale.Shrinking.Parameters(), growing = scale.Growing.Parameters(), across = scale.Border.Across, down = scale.Border.Down,
-                pixels = new shading_color_pixel { encoding = input.Content.Encoding.Map(static held => held.Stored).IfNone(default(shading_color_encoding)), alpha = input.Content.Code() },
+                pixels = input.Content.Parameters(),
                 numbers = (scale.Apart || input.Content is PixelContent.Values).Flag,
             }),
             ImageFilter.Transpose => Resized(input, size, size.Transposed, new imaging_resizing {

@@ -55,14 +55,25 @@ public sealed class MaskTests {
 
     [Fact]
     public void PatchesThatCoverNothingLeaveAnEmptyField()
-        => Assert.All(Patched(PixelExtent.Validated(17, 9).ThrowIfFail(), 0f), static pixel => Assert.Equal(Vector4.Zero, pixel));
+        => Assert.All(Patched(new Patches(Reach: 0.05f, Share: 0f), PixelExtent.Validated(17, 9).ThrowIfFail()), static pixel => Assert.Equal(Vector4.Zero, pixel));
 
     [Theory]
     [InlineData(0.25f)]
     [InlineData(0.75f)]
-    public void PatchesCoverTheShareOfTheAreaTheyState(float share) {
-        Vector4[] pixels = Patched(PixelExtent.Validated(256, 256).ThrowIfFail(), share);
+    public void ResolvedPatchesRiseAboveTheShareOfTheAreaTheyState(float share) {
+        const float Reach = 0.05f;
+        Vector4[] pixels = Patched(new Patches(Reach, share) { Finest = Reach }, PixelExtent.Validated(1024, 1024).ThrowIfFail());
         Assert.Equal(share, (float)pixels.Count(static pixel => pixel.X > 0f) / pixels.Length, 0.05f);
+    }
+
+    [Theory]
+    [InlineData(0.25f)]
+    [InlineData(0.75f)]
+    public void FlatPatchesPreserveTheirAreaAcrossPixelScales(float share) {
+        Patches patches = new(Reach: 0.05f, share) { Rise = 0f };
+        PixelExtent extent = PixelExtent.Validated(256, 256).ThrowIfFail();
+        Assert.Equal(share, Patched(patches, extent).Average(static pixel => pixel.X), 0.05f);
+        Assert.Equal(share, Patched(patches with { Reach = patches.Finest }, extent).Average(static pixel => pixel.X), 0.05f);
     }
 
     private static Vector4[] Drawn(Picture picture) => [.. TestHost.Renderer.Rendered(picture).Run().View.Span];
@@ -70,6 +81,6 @@ public sealed class MaskTests {
     private static Picture Gray(params float[] levels)
         => TextureSamples.Pass(System.Array.ConvertAll(levels, static level => new Vector4(new Vector3(level), 1f)));
 
-    private static Vector4[] Patched(PixelExtent extent, float share)
-        => [.. TestHost.Renderer.Rendered(new Patches(Reach: 0.05f, Share: share).Drawn(new HashSeed(7, 0, 0)).Measured(extent), extent).Run().View.Span];
+    private static Vector4[] Patched(Patches patches, PixelExtent extent)
+        => [.. TestHost.Renderer.Rendered(patches.Drawn(new HashSeed(7, 0, 0)).Measured(extent), extent).Run().View.Span];
 }

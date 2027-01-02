@@ -10,10 +10,8 @@ namespace Rasm.Metal.Simulation;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class VolumeSceneSimulation {
-    private static readonly ColorEncoding s_light = ColorEncoding.Linear(Gamut.StandardRgb);
-
     extension(VolumeScene scene) {
-        public Fin<Picture> With(Volume fire, Func<NodaTime.Duration, Camera, Option<SurroundingVolumes>, SpriteScene> embers, Seq<VolumeGrid> grids, Picture over, EffectContext context) {
+        public Fin<Picture> With(Volume fire, Func<NodaTime.Duration, ParticleView, SpriteScene> embers, Seq<VolumeGrid> grids, Picture over, EffectContext context) {
             (NodaTime.Duration time, NodaTime.Duration held, uint _) = scene.Clock.At(context);
             Option<Picture> depth = context.Guide(PlaneRole.Depth);
             VolumeScene around = scene with {
@@ -21,11 +19,13 @@ public static class VolumeSceneSimulation {
                     ? volume with { Floor = fire.Floor, Turn = fire.Turn, SizeX = fire.SizeX, SizeY = fire.SizeY, SizeZ = fire.SizeZ } : volume).Strict(),
             };
             return from camera in context.Camera.ToFin(Fault.Of(MetalReason.Missing, nameof(EffectContext.Camera)))
-                   from pictures in scene.Masks.Choose(static mask => mask.Picture).Distinct().Traverse(file => context.Image(file).Map(frame => (file, Picture.Of(frame, s_light)))).As()
-                   from lit in around.Around(camera, time, depth, Some(over), pictures: toHashMap(pictures), sights: context.Sights, embers: Some(Seen(camera, None)), grids: grids)
+                   from pictures in scene.Masks.Choose(static mask => mask.Picture).Distinct().Traverse(file => context.Image(file).Map(frame => (file, Picture.Of(frame, ColorEncoding.LinearSrgb)))).As()
+                   from lit in around.Around(camera, time, depth, Some(over), pictures: toHashMap(pictures), sights: context.Sights, embers: Some(Seen(camera, None)), stream: context.Stream, grids: grids)
                    select (Seen(camera, Some(lit)) with { Scene = lit.Behind, Depth = depth }).Picture;
 
-            SpriteScene Seen(Camera camera, Option<SurroundingVolumes> lit) => embers(held, camera with { ViewToWorld = camera.ViewToWorld * fire.Inside }, lit) with { Camera = camera };
+            Camera Inside(Camera camera) => camera with { ViewToWorld = camera.ViewToWorld * fire.Inside };
+            SpriteScene Seen(Camera camera, Option<SurroundingVolumes> lit)
+                => embers(held, new ParticleView(Inside(camera)) { Opened = context.PreviousCamera.Map(Inside), Volumes = lit }) with { Camera = camera };
         }
     }
 }

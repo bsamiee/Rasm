@@ -19,7 +19,9 @@ internal sealed record DrawnSlices(reconstruction_froxel_grid Grid, double Time,
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class LitVolumes {
-    private static readonly Quaternion s_upright = Quaternion.CreateFromAxisAngle(Vector3.UnitX, -float.Pi / 2f);
+    internal static field_picture Upright(VolumeGrid grid) => grid.Reading.extent == Vector3.Zero ? grid.Reading : grid.Reading with {
+        place = grid.Reading.place with { origin = Atmospheres.Upright(grid.Reading.place.origin), turn = Turned(Atmospheres.SkyTurn * grid.Attitude) },
+    };
 
     internal static PlannedOperation Stated(VolumePicture volumes, Option<(Accumulation Settings, Option<DrawnSlices> Before)> stream = default)
         => PlannedOperation.Of(nameof(NativeMethods.effect_volume_plan), pins => Stated(volumes, pins, stream), effect_volume_role.picture, [
@@ -32,10 +34,11 @@ internal static class LitVolumes {
 
     internal static Fin<PlannedOperation> Stated(PaintedFlame painted) {
         effect_volume placed = Placed(painted.Burning, painted.Time, painted.Stream, []);
-        return Fault.Unless(placed.medium.code is shading_medium_form.smoke && painted.Burning.Turn.IsIdentity, MetalReason.Unsupported, (painted.Burning.Medium, painted.Burning.Turn))
-            .Map(_ => PlannedOperation.Of(nameof(Planners.effect_flame_picture_plan), new effect_flame_picture {
-                frame = painted.Frame, extinction = placed.medium.smoke.extinction, slices = uint.Clamp((uint)painted.Slices, 1u, InternalMetalTypes.effect_flame_most_slices), flame = placed.flame,
-            }, effect_flame_picture_role.picture, [(effect_flame_picture_role.glow, painted.Encoding.Table(painted.Colors.Samples.AsSpan()).ThrowIfFail())]));
+        return from supported in Fault.Unless(placed.medium.code is shading_medium_form.smoke, MetalReason.Unsupported, painted.Burning.Medium)
+               from glow in painted.Encoding.Table(painted.Colors.Samples.AsSpan())
+               select PlannedOperation.Of(nameof(Planners.effect_flame_picture_plan), new effect_flame_picture {
+                   frame = painted.Frame, turn = placed.place.turn, extinction = placed.medium.smoke.extinction, slices = uint.Clamp((uint)painted.Slices, 1u, InternalMetalTypes.effect_flame_most_slices), flame = placed.flame,
+               }, effect_flame_picture_role.picture, [(effect_flame_picture_role.glow, glow)]);
     }
 
     internal static unsafe effect_volume_scene Stated(VolumePicture held, PinnedMemory pins, Option<(Accumulation Settings, Option<DrawnSlices> Before)> stream = default) {
@@ -53,7 +56,7 @@ internal static class LitVolumes {
                 .Offsets(1UL, static (next, row) => next + row.Picture.IsSome.Flag, static (row, next) => Atmospheres.Upright(row.Mask) with {
                     picture = new shading_texture_picture { handle = row.Picture.Map(_ => next).IfNone(0UL) },
                 }).ToArray()), mask_count = (uint)scene.Masks.Count,
-            shades = pins.Of<effect_volume_shade>(held.Shades.Map(static shade => new effect_volume_shade { view = Atmospheres.Upright(shade.Camera), lamp = (uint)shade.Lamp, bias = 0.02f }).ToArray()),
+            shades = pins.Of<effect_volume_shade>(held.Shades.Map(shade => new effect_volume_shade { view = Atmospheres.Upright(shade.Camera), lamp = (uint)shade.Lamp, bias = (float)scene.ShadowBias.Meters }).ToArray()),
             shade_count = (uint)held.Shades.Count,
             accumulation = stream.Map(frames => AccumulatedPicture.Averaged(frames.Settings, before.Map(drawn => double.Abs(held.Time - drawn.Time)).IfNone(0d))).IfNone(new reconstruction_accumulation { exposure = 1f }),
             previous = before.Map(static drawn => drawn.Grid).IfNone(default(reconstruction_froxel_grid)),
@@ -66,7 +69,7 @@ internal static class LitVolumes {
         Quaternion turn = new(Atmospheres.Upright(new Vector3(volume.Turn.X, volume.Turn.Y, volume.Turn.Z)), volume.Turn.W);
         Vector3 corner = volume.Form is VolumeForm.Flame ? Vector3.Zero : Vector3.Transform(new Vector3(size.X / 2f, 0f, size.Z / 2f), turn);
         field_placement place = new() { origin = Atmospheres.Upright(volume.Floor) - corner, turn = Turned(turn) };
-        Quaternion axes = size == Vector3.Zero ? volume.Density.Bind(number => grids.At(number - 1)).Map(static grid => s_upright * grid.Attitude).IfNone(turn) : turn;
+        Quaternion axes = size == Vector3.Zero ? volume.Density.Bind(number => grids.At(number - 1)).Map(static grid => Atmospheres.SkyTurn * grid.Attitude).IfNone(turn) : turn;
         effect_volume placed = volume.Parameters(
             density: Read(volume.Density), temperature: Read(volume.Temperature), burning: Read(volume.Burning), color: Read(volume.Color), origin: Read(volume.Origin),
             alternate: Read(volume.Alternate), place: place, drift: time * Vector3.Transform(Atmospheres.Upright(volume.Wind), Quaternion.Conjugate(axes)), turnover: time,
@@ -76,12 +79,12 @@ internal static class LitVolumes {
         field_picture Read(Option<int> number)
             => (from at in number
                 from grid in grids.At(at - 1)
-                let own = grid.Reading.place
+                let reading = Upright(grid)
                 let whole = grid.Reading.extent == Vector3.Zero
-                select grid.Reading with {
-                    picture = grid.Reading.picture with { form = field_picture_form.volume, slot = (uint)at },
-                    extent = whole ? size : grid.Reading.extent,
-                    place = whole ? place : own with { origin = Atmospheres.Upright(own.origin), turn = Turned(s_upright * grid.Attitude) },
+                select reading with {
+                    picture = reading.picture with { form = field_picture_form.volume, slot = (uint)at },
+                    extent = whole ? size : reading.extent,
+                    place = whole ? place : reading.place,
                 }).IfNone(default(field_picture));
     }
 

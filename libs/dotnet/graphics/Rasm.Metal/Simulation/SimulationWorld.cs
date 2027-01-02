@@ -3,6 +3,7 @@ using Metal;
 using ObjCRuntime;
 using Rasm.ClangSharp;
 using Rasm.Imaging;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using Rasm.Imaging.Skies;
@@ -316,9 +317,9 @@ public sealed unsafe class SimulationFrame : IDisposable {
     public IO<(KernelRows Particles, KernelRows Homes, KernelRows Order, KernelRows Count)> Particles(Solver<ParticleDesign> particles)
         => Living(particles).Map(static held => (held.Particles, held.Homes, held.Order, held.Count));
 
-    public IO<SpriteScene> Sprites(Solver<ParticleDesign> particles, ParticleView view)
+    public IO<SpriteScene> Sprites(Solver<ParticleDesign> particles, ParticleView view, Option<Gamut> working = default, params Seq<ParticleLook> looks)
         => from living in Living(particles)
-           from seen in ParticleView.Bound(particles.Renderer, view.Looks, view.Working, particles.Domain, _interval)
+           from seen in ParticleView.Bound(particles.Renderer, looks.IsEmpty ? [ParticleLook.Dust] : looks, working.IfNone(Gamut.StandardRgb), particles.Domain, _interval)
            select seen(view, living);
 
     internal IO<LivingParticles> Living(Solver<ParticleDesign> particles) {
@@ -342,10 +343,10 @@ public sealed unsafe class SimulationFrame : IDisposable {
     private Fin<KernelVolume> Lent(void* texture, object subject) => Texture((nint)texture, subject).Map(static KernelVolume (held) => new KernelVolume.Held(held));
 
     private Fin<TextureLease> Texture(nint texture, object subject)
-        => Held<IMTLTexture>(texture, subject).Map(held => _resources.Hold(TextureLease.Lent(held, owner: _lifetime.CreateLifetime())));
+        => Held<IMTLTexture>(texture, subject).Map(held => _resources.Hold(TextureLease.Lent(held, owner: new CommandResources(_lifetime.CreateLifetime(), held))));
 
     private Fin<BufferLease> Buffer(void* buffer, object subject)
-        => Held<IMTLBuffer>((nint)buffer, subject).Map(held => _resources.Hold(BufferLease.Lent(held, owner: _lifetime.CreateLifetime())));
+        => Held<IMTLBuffer>((nint)buffer, subject).Map(held => _resources.Hold(BufferLease.Lent(held, owner: new CommandResources(_lifetime.CreateLifetime(), held))));
 
     private static Fin<T> Held<T>(nint address, object subject) where T : class, INativeObject
         => Optional(Runtime.GetINativeObject<T>(address, owns: false)).ToFin(Fault.Of(MetalReason.Missing, subject));

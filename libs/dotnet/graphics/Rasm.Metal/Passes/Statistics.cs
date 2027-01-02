@@ -221,7 +221,7 @@ internal static class Statistics {
         int width = int.Max(1, int.CreateSaturating(double.Round(difference.Window.Pixels(analysis), MidpointRounding.ToEven)));
         imaging_measured error = sample.Read(imaging_reading.difference);
         return from area in IO.lift(Window(difference.Interior, analysis))
-               from bounded in IO.lift(Fault.Unless(width <= TexturePool.MaximumExtent, MetalReason.Oversize, width))
+               from bounded in IO.lift(Fault.Unless(width <= scope.Renderer.Textures.LargestSide, MetalReason.Oversize, width))
                let taps = width is 1 ? ImmutableArray<float>.Empty : [.. Enumerable.Repeat(1f / width, width)]
                let box = taps.IsEmpty ? Seq<ImageFilter.Correlation>() : Seq<ImageFilter.Correlation>(new(width, 1, taps, WrapMode.Clamp), new(1, width, taps, WrapMode.Clamp))
                from rows in IO.lift(PixelExtent.Validated(InternalMetalTypes.imaging_measured_columns, 2))

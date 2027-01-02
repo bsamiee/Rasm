@@ -37,7 +37,8 @@ public sealed record GpuSupport {
 
     public static Fin<GpuSupport> Of(IMTLDevice device)
         => from runs in Fault.Unless(device.SupportsFamily(MTLGpuFamily.Metal4), MetalReason.Unsupported, device.Name)
-           from largest in PixelExtent.Validated(TexturePool.MaximumExtent, TexturePool.MaximumExtent)
+           let side = TexturePool.Limit(device)
+           from largest in PixelExtent.Validated(side, side)
            let read = Read(device)
            select new GpuSupport {
                Largest = largest, SpatialScaling = Within(read.enlargement), TemporalScaling = Within(read.temporal_enlargement), DenoisedScaling = Within(read.denoised_enlargement),
@@ -227,7 +228,7 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
                 from unqueued in IO.lift(() => Fault.Unless(order.Queue.IsNone, MetalReason.Unsupported, nameof(order.Queue)))
                 from recorded in (from stream in Streamed(order.Pace, CommandPurpose.Lent, Some(commands))
                                   from encoded in Encoded(stream, root, Some(order))
-                                  from handed in IO.lift(stream.Handed)
+                                  from handed in IO.liftVAsync(stream.HandedAsync)
                                   select unit).Bracket()
                 select unit).BracketFail().RunSafe();
     }
@@ -341,9 +342,9 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
 
     // --- [CONTENT]
 
-    internal static Fin<UInt128> Contents(PixelSource source)
+    internal Fin<UInt128> Contents(PixelSource source)
         => source switch {
-            PixelSource.Frame held => TexturePool.Bounded(held.Data.Extent).Map(_ => held.Data.Digest),
+            PixelSource.Frame held => Textures.Bounded(held.Data.Extent).Map(_ => held.Data.Digest),
             PixelSource.Held held => held.Resource.Identity,
             PixelSource.Deferred deferred => deferred.Key,
         };

@@ -21,13 +21,13 @@ internal sealed unsafe class GraphicsSession : IDisposable {
         internal Option<Error> Stopped { get; private set; }
 
         internal nint Next(double seconds)
-            => Try.lift(() => (nint)stream.Continued(seconds).RootCommandBuffer.Handle).Run().IfFail(error => {
+            => Try.lift(() => (nint)stream.Continued(seconds).Root.Handle).Run().IfFail(error => {
                 Stopped = Some(error);
                 return 0;
             });
     }
 
-    private static readonly SchedulingInterface s_interface = new(typeof(NativeMethods), static () => NativeMethods.graphics_interface_verify(NativeMethods.InterfaceDigest));
+    internal static SchedulingInterface Interface { get; } = new(typeof(NativeMethods), static () => NativeMethods.graphics_interface_verify(NativeMethods.InterfaceDigest));
 
     internal NativeResource Native { get; }
 
@@ -38,10 +38,10 @@ internal sealed unsafe class GraphicsSession : IDisposable {
 
     // --- [OPENING]
 
-    internal static Fin<nint> Export(string symbol) => s_interface.Run<nint>(() => NativeMethods.Export(symbol));
+    internal static Fin<nint> Export(string symbol) => Interface.Run<nint>(() => NativeMethods.Export(symbol));
 
     internal static Fin<GraphicsSession> Of(MetalRenderer renderer)
-        => renderer.Opened(renderer.Pipelines, queue => s_interface.Run(() => Opened(queue, renderer.Textures, renderer.Pipelines)));
+        => renderer.Opened(renderer.Pipelines, queue => Interface.Run(() => Opened(queue, renderer.Textures, renderer.Pipelines)));
 
     private static Fin<GraphicsSession> Opened(IMTL4CommandQueue queue, TexturePool textures, PipelineFiles pipelines) {
         using PinnedMemory pins = new();
@@ -109,7 +109,7 @@ internal sealed unsafe class GraphicsSession : IDisposable {
         bool splits = stream.Purpose is CommandPurpose.Own;
         delegate* unmanaged[Cdecl]<void*, double, void*> next = &Next;
         scheduling_commands commands = new() {
-            current = (void*)(nint)stream.Settled().RootCommandBuffer.Handle, longest = splits ? stream.Pace.Slice.TotalSeconds : 0d,
+            current = (void*)(nint)stream.Settled().Root.Handle, longest = splits ? stream.Pace.Slice.TotalSeconds : 0d,
             next = splits ? next : null, context = (void*)GCHandle<Continuation>.ToIntPtr(context),
         };
         scheduling_commands* written = &commands;

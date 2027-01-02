@@ -93,11 +93,11 @@ internal sealed class ModelRows : IDisposable {
         return from valid in s_valid.GetOrAdd(body, static held => new(held.Validated().Map(static _ => unit))).Value
                from positions in Address(mesh.Positions)
                from triangles in Address(mesh.Triangles)
-               from slots in Address(mesh.Slots)
+               from slots in body.Materials.IsEmpty ? Address(mesh.Slots) : Address((mesh.Slots, body.Materials.Count), mesh.Slots.IsEmpty, () => Slotted(mesh.Slots, body.Materials.Count))
                from parts in Address(mesh.Parts)
                from normals in shaded ? Address(mesh.Normals.Values) : Address(mesh.Normals, mesh.Normals.Values.IsEmpty, () => mesh.Normals.Corners)
                from colors in Address((body.Colors, tinted), body.Colors.Values.IsEmpty, () => Halves(tinted ? body.Colors.Values : body.Colors.Corners))
-               from materials in Address((mesh.Slots, body.Materials), mesh.Slots.IsEmpty || body.Materials.IsEmpty, () => Slotted(mesh.Slots, body.Materials))
+               from materials in Address<uint>(body.Materials, mesh.Slots.IsEmpty || body.Materials.IsEmpty, () => body.Materials.ToArray())
                select new viewport_body {
                    positions = positions, triangles = triangles, normals = normals, slots = slots, materials = materials, parts = parts, colors = colors,
                    x = frame.x, y = frame.y, z = frame.z, origin = frame.origin, @object = first, material = material, cut_material = body.CutMaterial.IfNone(material),
@@ -116,8 +116,13 @@ internal sealed class ModelRows : IDisposable {
         return stored;
     }
 
-    private static ReadOnlyMemory<uint> Slotted(ReadOnlyMemory<uint> slots, Seq<uint> materials)
-        => toSeq(Range(0, (int)TensorPrimitives.Max(slots.Span) + 1)).Map(slot => materials[int.Min(slot, materials.Count - 1)]).ToArray();
+    private static ReadOnlyMemory<uint> Slotted(ReadOnlyMemory<uint> slots, int count) {
+        if (TensorPrimitives.Max(slots.Span) < count)
+            return slots;
+        uint[] rows = new uint[slots.Length];
+        TensorPrimitives.Clamp(slots.Span, 0u, (uint)count - 1u, rows);
+        return rows;
+    }
 
     // --- [ADDRESSES]
 

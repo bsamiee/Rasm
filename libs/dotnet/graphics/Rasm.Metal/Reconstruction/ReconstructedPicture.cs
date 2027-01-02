@@ -1,8 +1,10 @@
 using System.Drawing;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using BitFaster.Caching;
 using Metal;
 using MetalPerformanceShaders;
+using ObjCRuntime;
 using Rasm.ClangSharp;
 using Rasm.Imaging.Shading;
 using Rasm.Imaging;
@@ -21,10 +23,10 @@ namespace Rasm.Metal.Reconstruction;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed class TemporalHistory : IDisposable {
+public sealed partial class TemporalHistory : IDisposable {
     private readonly Lock _gate = new();
     private Option<ImmutableList<(object Key, IDisposable State)>> _steps = Some(ImmutableList<(object Key, IDisposable State)>.Empty);
-    private Option<(nint Handle, MPSCommandBuffer Commands)> _lent;
+    private Option<(NativeResource Slot, CommandStream.Observation End)> _lent;
     private int _taken;
     private uint _frames;
     private uint _first;
@@ -37,23 +39,49 @@ public sealed class TemporalHistory : IDisposable {
         }
     }
 
-    internal Fin<TemporalFrame> Begin(int steps, bool reset, Option<IMTLCommandBuffer> lent) {
-        Option<(nint Handle, MPSCommandBuffer Commands)> last;
-        Fin<TemporalFrame> begun;
-        lock (_gate) {
-            last = _lent;
-            begun = _steps.ToFin(Error.New(new ObjectDisposedException(nameof(TemporalHistory)))).Map(_ => {
-                bool dropped = last.Exists(held => held.Commands.Status is MTLCommandBufferStatus.NotEnqueued && lent.Map(static next => (nint)next.Handle) != Some(held.Handle));
-                bool continues = _whole && !dropped && !reset && steps == _taken;
+    internal Fin<TemporalFrame> Begin(int steps, bool reset, Option<(IMTLCommandBuffer Buffer, CommandStream.Observation End)> lent) {
+        lock (_gate)
+            return _steps.ToFin(Error.New(new ObjectDisposedException(nameof(TemporalHistory)))).Map(_ => {
+                bool continues = _whole && !reset && steps == _taken
+                    && !_lent.Exists(held => Dropped(held.Slot, lent.Map(static next => next.Buffer)) && !held.End.Succeeded);
+                ignore(Watch(lent));
                 (_taken, _whole, _frames) = (steps, true, _frames + 1u);
                 _first = continues ? _first : _frames;
                 return new TemporalFrame(this, _frames, continues);
             });
-            _lent = begun.IsSucc ? lent.Map(static next => ((nint)next.Handle, new MPSCommandBuffer(next))) : None;
-        }
-
-        return last.Iter(static held => held.Commands.Dispose()).Return(begun);
     }
+
+    private Unit Watch(Option<(IMTLCommandBuffer Buffer, CommandStream.Observation End)> lent) {
+        Option<(NativeResource Slot, CommandStream.Observation End)> last = _lent;
+        _lent = lent.Map(static next => (Watched(next.Buffer), next.End));
+        return last.Iter(static held => held.Slot.Dispose());
+    }
+
+    private static unsafe NativeResource Watched(IMTLCommandBuffer commands) {
+        nint slot = (nint)NativeMemory.Alloc((nuint)IntPtr.Size);
+        _ = objc_initWeak(slot, commands.Handle);
+        GC.KeepAlive(commands);
+        return new NativeResource(slot, static address => {
+            objc_destroyWeak(address);
+            NativeMemory.Free((void*)address);
+        });
+    }
+
+    private static bool Dropped(NativeResource previous, Option<IMTLCommandBuffer> next) {
+        IMTLCommandBuffer? held = previous.Retained(static slot => Runtime.GetINativeObject<IMTLCommandBuffer>(objc_loadWeakRetained(slot), owns: true));
+        using BaseWrapper? wrapper = held as BaseWrapper;
+        return held is null or { Status: MTLCommandBufferStatus.Error }
+            || (held.Status is MTLCommandBufferStatus.NotEnqueued && !next.Exists(command => command.Handle == held.Handle));
+    }
+
+    [LibraryImport(Constants.ObjectiveCLibrary)]
+    private static partial nint objc_initWeak(nint slot, nint value);
+
+    [LibraryImport(Constants.ObjectiveCLibrary)]
+    private static partial nint objc_loadWeakRetained(nint slot);
+
+    [LibraryImport(Constants.ObjectiveCLibrary)]
+    private static partial void objc_destroyWeak(nint slot);
 
     internal Fin<(Lifetime<T> State, bool Kept)> Step<TKey, T>(int index, TKey key, Func<Fin<T>> create) where TKey : notnull where T : IDisposable {
         lock (_gate)
@@ -69,23 +97,19 @@ public sealed class TemporalHistory : IDisposable {
     }
 
     internal Unit Ended(uint frame, bool completed) {
-        Option<(nint Handle, MPSCommandBuffer Commands)> held;
         lock (_gate) {
             _whole &= completed || frame < _first;
-            held = _lent.Filter(_ => frame == _frames);
-            _lent = held.IsSome ? None : _lent;
+            return frame == _frames ? Watch(None) : unit;
         }
-
-        return held.Iter(static last => last.Commands.Dispose());
     }
 
     public void Dispose() {
         Option<ImmutableList<(object Key, IDisposable State)>> steps;
-        Option<(nint Handle, MPSCommandBuffer Commands)> held;
-        lock (_gate)
-            (steps, held, _steps, _lent) = (_steps, _lent, None, None);
+        lock (_gate) {
+            (steps, _steps) = (_steps, None);
+            ignore(Watch(None));
+        }
         steps.Iter(static made => toSeq(made).Iter(static step => step.State.Dispose()));
-        held.Iter(static last => last.Commands.Dispose());
     }
 }
 
@@ -158,8 +182,11 @@ internal static unsafe class ReconstructedPicture {
                        interval = between.IsSome ? &interval : null,
                    };
                    void* error = null;
-                   return NativeMethods.reconstruction_scaler_encode((reconstruction_scaler*)scaler, &frame, (void*)(nint)stream.RootCommandBuffer.Handle, resources: null, &error)
-                       .Answered(error, pass.Method.GetType().Name);
+                   scheduling_status status = NativeMethods.reconstruction_scaler_encode((reconstruction_scaler*)scaler, &frame, (void*)(nint)stream.Root.Handle, resources: null, &error);
+                   GC.KeepAlive(stream);
+                   GC.KeepAlive(textures);
+                   GC.KeepAlive(output);
+                   return status.Answered(error, pass.Method.GetType().Name);
                });
 
                nint At(Option<Picture> picture) => picture.Map(chosen => (nint)textures[chosen].Handle).IfNone(0);

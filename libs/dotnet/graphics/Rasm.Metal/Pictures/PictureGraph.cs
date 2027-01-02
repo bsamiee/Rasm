@@ -373,12 +373,12 @@ internal sealed class PictureGraph {
                 guide, _supplied.Bind(held => held.Guides.Find(guide.Role)).Map<Work>(static pixels => new Work.Data(new PixelSource.Frame(pixels))).IfNone(() =>
                     new Work.Supplied(Some(guide.Role)))),
             Picture.Image image => Lower(image, new Work.Data(image.Source)),
-            Picture.Transformed point => ColorKernels.Encode(point.Transform, point.Input) switch {
-                var steps when point.Transform is ColorTransform.Sequence sequence && (!sequence.Statistics.IsEmpty || !steps.Joins())
+            Picture.Transformed point => ColorKernels.Encode(point.Transform, point.Input).Bind(steps => steps switch {
+                _ when point.Transform is ColorTransform.Sequence sequence && (!sequence.Statistics.IsEmpty || !steps.Joins())
                     => Walked(sequence.Steps.Fold(point.Input, static (pass, step) => new Picture.Transformed(pass, step))),
                 [] => Walked(point.Input),
-                var steps => Lower(point, Chained(point.Input, steps, point.Content)),
-            },
+                _ => Lower(point, Chained(point.Input, steps, point.Content)),
+            }),
             Picture.Positional positional => positional.Operation switch {
                 EdgeSource { Channel: var channel } when channel == EdgeChannel.Color => Walked(positional.Input),
                 var operation => PixelKernels.Positional(operation, positional.Input).Bind(step => Lower(positional, Chained(positional.Input, [step], positional.Content, positional.Window))),
@@ -404,6 +404,8 @@ internal sealed class PictureGraph {
                 select drawn,
             Picture.Generated { Generator: SurfacePlane plane } generated => Models.Encode(plane, generated.Extent).Bind(work => Lower(generated, work))
                 .Bind(drawn => Lower(generated, new Work.Output(drawn, (int)plane.Role, Textured: true))),
+            Picture.Generated { Generator: VectorView { Readings.Count: > 1 } view } generated => VectorPicture.Lowered(view).Bind(work => Lower(generated, work))
+                .Bind(drawn => Lower(generated, new Work.Output(drawn, view.Output, Textured: true))),
             Picture.Generated generated => Generated(generated).Bind(work => Lower(generated, work)),
             Picture.Pattern pattern => Patterns.Plan(pattern).Bind(work => Lower(pattern, work)),
             Picture.Convolved convolved => Lower(convolved, PictureOperations.Plan(convolved)),
@@ -413,7 +415,7 @@ internal sealed class PictureGraph {
             Picture.Quantized owner => owner.Scheme switch {
                 QuantizationScheme.Uniform { Pattern: DitherPattern.Diffusion, Amount: not 0f } or QuantizationScheme.Palettized
                     => Lower(owner, Work.Transform(owner.Input, owner.Scheme, QuantizationKernels.Rounded)),
-                QuantizationScheme.Uniform uniform => Lower(owner, Chained(owner.Input, [QuantizationKernels.Uniform(uniform)], owner.Input.Content)),
+                QuantizationScheme.Uniform uniform => QuantizationKernels.Uniform(uniform).Bind(step => Lower(owner, Chained(owner.Input, [step], owner.Input.Content))),
                 QuantizationScheme.Jpeg { Saves.IsEmpty: true } => Walked(owner.Input),
                 QuantizationScheme.Jpeg history => Lower(owner, Work.Operation((owner.Input, History: history), owner.Input, static (held, _, _) => Videos.Saved(held.History, held.Input))),
             },
@@ -430,6 +432,7 @@ internal sealed class PictureGraph {
             UnitNormals normals => Chained(normals.Sums, [ColorStep.Of(imaging_color_step_code.normals)], generated.Content),
             CameraVelocity moved => Work.Operation(moved, moved.Depth, static (held, _, _) => AccumulatedPicture.Moved(held)),
             SurfacePicture { Work: ModelLayers layers } drawn => Models.Layered(drawn, layers, generated.Extent),
+            SurfacePicture { Work: DepthRelight relight } drawn => PictureOperations.Plan(Surfaces.Combined(drawn, relight.Search), generated.Extent),
             SkyView sky => Atmospheres.Encode(sky, generated.Extent),
             Sunlight light => Atmospheres.Encode(light, generated.Extent),
             FogLayer fog => Atmospheres.Encode(fog, generated.Extent),

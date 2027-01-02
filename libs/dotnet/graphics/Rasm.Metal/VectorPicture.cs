@@ -41,7 +41,7 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
 
     private delegate scheduling_status PictureCall(vector_picture* picture, void** error);
 
-    private static readonly ConditionalWeakTable<MetalRenderer, ConditionalWeakTable<VectorView, VectorPicture>> s_drawn = [];
+    private static readonly ConditionalWeakTable<MetalRenderer, ConditionalWeakTable<VectorView, Lazy<VectorPicture>>> s_drawn = [];
     private static readonly vector_change s_unchanged = new() { bounds = new Vector4(float.PositiveInfinity, float.PositiveInfinity, float.NegativeInfinity, float.NegativeInfinity) };
 
     private readonly Lock _using = new();
@@ -57,21 +57,44 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
             Seq<(Picture Paint, Picture Stored)> paints = rows.Paints;
             UInt128 digest = rows.Stated(pins: null, []).Digest;
             return (Work)new Work.Render(
-                hash => hash.Appended((new XxHash128(), []), (nameof(VectorDrawing), digest, view.Reading, paints.Map(static row => row.Stored).Strict())),
+                hash => hash.Appended((new XxHash128(), []), (nameof(VectorDrawing), digest, view.Readings, paints.Map(static row => row.Stored).Strict())),
                 (scope, node) => {
-                    return view.Reading is VectorReading.Shape
-                        ? scope.Numbered(node, view.Extent, Drawn).Map(static texture => new Made(texture))
-                        : scope.Produced(node, view.Extent, destination => Drawn(destination.Texture)).Map(static image => new Made(image));
+                    return view.Readings switch {
+                        [VectorReading.Shape] => scope.Numbered(node, view.Extent, target => Drawn([target])).Map(static texture => new Made(texture)),
+                        [_] => scope.Produced(node, view.Extent, target => Drawn([target.Texture])).Map(static image => new Made(image)),
+                        var readings => from planes in readings.MapM(reading => IO.lift(() => scope.Renderer.Textures.Leased(new TextureShape(view.Extent,
+                                reading is VectorReading.Shape ? MTLPixelFormat.R32Uint : MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite)).Map(scope.Stream.Resources.Hold)))
+                                        from drawn in Drawn(planes.Map(static plane => plane.Texture).Strict())
+                                        select new Made(planes.Map(static plane => new RunOutput(plane)).Strict()),
+                    };
 
-                    IO<Unit> Drawn(IMTLTexture target)
-                        => paints.MapM(row => scope.Texture(row.Stored).Map(texture => (row.Paint, Texture: texture))).Bind(textures => IO.lift(() => s_drawn.GetOrCreateValue(scope.Renderer).GetValue(view, _ => new VectorPicture(scope.Renderer)).Written(scope.Stream, rows, textures, target)));
-                });
+                    IO<Unit> Drawn(Seq<IMTLTexture> targets)
+                        => paints.MapM(row => scope.Texture(row.Stored).Map(texture => (row.Paint, Texture: texture))).Bind(textures => IO.lift(() =>
+                            s_drawn.GetOrCreateValue(scope.Renderer).GetOrAdd(view, static (_, renderer) => new(() => new VectorPicture(renderer)), scope.Renderer)
+                                .Value.Written(scope.Stream, rows, textures, targets)));
+                }, CacheOutput: view.Readings.Count is 1);
         });
 
     private static vector_picture_role Primary(VectorView view) => view.InkCount is 0 ? vector_picture_role.color : vector_picture_role.inks;
 
-    private Fin<Unit> Written(CommandStream stream, VectorRows rows, Seq<(Picture Paint, IMTLTexture Texture)> textures, IMTLTexture target) {
-        vector_picture_role role = rows.Source.Reading switch {
+    private static uint Wanted(vector_picture_role role) => 1u << (int)role;
+
+    private Fin<Unit> Written(CommandStream stream, VectorRows rows, Seq<(Picture Paint, IMTLTexture Texture)> textures, Seq<IMTLTexture> targets) {
+        vector_results results = default;
+        vector_results* written = &results;
+        uint wanted = rows.Source.Readings.Zip(targets).Fold(0u, (mask, pair) => {
+            vector_picture_role role = Role(pair.First);
+            ((void**)written)[(uint)role] = (void*)(nint)pair.Second.Handle;
+            return mask | Wanted(role);
+        });
+        lock (_using) {
+            Fin<Unit> drawn = Traced(rows, textures, wanted, waits: stream.Purpose is not CommandPurpose.Lent).Bind(trace => trace.Picture.Retained(address =>
+                GraphicsSession.Written(stream, nameof(VectorDrawing), (commands, retained, error) => NativeMethods.vector_picture_draw((vector_picture*)address, written, commands, retained, error))));
+            GC.KeepAlive(targets);
+            return drawn;
+        }
+
+        vector_picture_role Role(VectorReading reading) => reading switch {
             VectorReading.Ink => Primary(rows.Source),
             VectorReading.LaterInks => vector_picture_role.later_inks,
             VectorReading.Coverage => vector_picture_role.coverage,
@@ -80,15 +103,6 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
             VectorReading.Stroke => vector_picture_role.stroke,
             VectorReading.Shape => vector_picture_role.identity,
         };
-        vector_results results = default;
-        vector_results* written = &results;
-        ((void**)written)[(uint)role] = (void*)(nint)target.Handle;
-        lock (_using) {
-            Fin<Unit> drawn = Traced(rows, textures, role, waits: stream.Purpose is not CommandPurpose.Lent).Bind(trace => trace.Picture.Retained(address =>
-                GraphicsSession.Written(stream, nameof(VectorDrawing), (commands, retained, error) => NativeMethods.vector_picture_draw((vector_picture*)address, written, commands, retained, error))));
-            GC.KeepAlive(target);
-            return drawn;
-        }
     }
 
     // --- [TRACING]
@@ -101,7 +115,7 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
             let textures = paints.Map(static row => (row.Paint, Texture: row.Lease.Detached())).Strict()
             from shown in IO.lift(() => {
                 lock (_using)
-                    return Traced(rows, textures, Primary(rows.Source), waits: true, partly, paints).Map(static trace => Place(trace.Shown));
+                    return Traced(rows, textures, Wanted(Primary(rows.Source)), waits: true, partly, paints).Map(static trace => Place(trace.Shown));
             })
             select shown).BracketFail();
 
@@ -111,18 +125,18 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
                 return _traced.Bind(trace => trace.Paints.Find(held => ReferenceEquals(held.Paint, row.Paint) && held.Page == page)).Bind(static held => held.Lease.Retain());
         }).Bind(found => found.Match(Some: IO.pure, None: () => renderer.Rendered(row.Stored).Bind(frame => IO.lift(() => renderer.Textures.Leased(frame)))));
 
-    private Fin<Trace> Traced(VectorRows rows, Seq<(Picture Paint, IMTLTexture Texture)> textures, vector_picture_role role, bool waits, bool partly = false,
+    private Fin<Trace> Traced(VectorRows rows, Seq<(Picture Paint, IMTLTexture Texture)> textures, uint wanted, bool waits, bool partly = false,
         Seq<(Picture Paint, Option<ColorEncoding> Page, TextureLease Lease)> paints = default) {
         using PinnedMemory pins = new();
         (vector_drawing drawing, vector_view whole, UInt128 digest) = rows.Stated(pins, textures);
         Fin<Trace> result = _traced.Filter(held => !partly && held.Digest == digest).Map(held =>
-            (Place(held.Shown) == Place(held.Whole) ? unit : Prepared(held.Picture, held.Whole, role))
+            (Place(held.Shown) == Place(held.Whole) ? unit : Prepared(held.Picture, held.Whole, wanted))
                 .Map(_ => Current(held.Picture, whole, None))).IfNone(() =>
             from allowed in Fault.Unless(waits, MetalReason.Unsupported, nameof(VectorDrawing))
             from exchanged in Exchanged(drawing)
             let pending = _traced.Filter(held => partly && held.Source with { Drawing = rows.Source.Drawing } == rows.Source).Bind(Unwritten).Map(before => Joined(before, exchanged.Change))
             let shown = pending.Map(change => NativeMethods.vector_view_changed(whole, change)).IfNone(whole)
-            from prepared in Place(shown).Traverse(_ => Prepared(exchanged.Picture, shown, role)).As().MapFail(error => {
+            from prepared in Place(shown).Traverse(_ => Prepared(exchanged.Picture, shown, wanted)).As().MapFail(error => {
                 exchanged.Picture.Dispose();
                 return Published(None).Return(error);
             })
@@ -155,10 +169,10 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
 
     private Fin<Trace> Held() => _traced.ToFin(Fault.Of(MetalReason.Missing, nameof(Prepare)));
 
-    private Fin<Unit> Prepared(NativeResource picture, vector_view view, vector_picture_role role) {
+    private Fin<Unit> Prepared(NativeResource picture, vector_view view, uint wanted) {
         vector_view* shown = &view;
         return Called(picture, nameof(VectorView), (address, error) => {
-            vector_preparation preparation = new() { picture = address, views = shown, view_count = 1, capacity = ViewCapacity, wanted = 1u << (int)role };
+            vector_preparation preparation = new() { picture = address, views = shown, view_count = 1, capacity = ViewCapacity, wanted = wanted };
             return NativeMethods.vector_picture_prepare(&preparation, 1, error);
         });
     }
@@ -199,7 +213,7 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
                             from nearby in IO.lift(Fault.Unless(reach is >= 0f and <= NativeMethods.vector_reach_limit, MetalReason.Invalid, reach))
                             from points in use(IO.lift(() => renderer.Textures.Leased(places.AsSpan())))
                             from found in use(IO.lift(() => renderer.Textures.Leased((nuint)places.Count * (nuint)rows * (nuint)sizeof(vector_hit), MTLResourceOptions.HazardTrackingModeTracked)))
-                            from prepared in IO.lift(() => Prepared(held.Picture, held.Whole, Primary(held.Source)))
+                            from prepared in IO.lift(() => Prepared(held.Picture, held.Whole, Wanted(Primary(held.Source))))
                             from asked in IO.lift(() => Asked(held.Picture, new vector_query { point_count = (uint)places.Count, hit_count = (uint)rows, reach = reach }, points.Buffer, found.Buffer))
                             select Named(held, found.Buffer, places.Count, (int)rows, most)).Bracket().RunSafe(environment);
             });
@@ -230,7 +244,7 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
             return from held in Held()
                    from drawn in Place(held.Shown).Traverse(_ =>
                        from idle in Fault.Unless(_writing.Ended.IsCompleted, MetalReason.Interrupted, nameof(Blend))
-                       from prepared in Prepared(held.Picture, held.Shown, vector_picture_role.color)
+                       from prepared in Prepared(held.Picture, held.Shown, Wanted(vector_picture_role.color))
                        from written in Called(held.Picture, nameof(PassAttachments), Drawn).Map(_ => {
                            _traced = Some(held with { Pending = None });
                            _writing = (_traced, commands.EndAsync());
@@ -270,6 +284,7 @@ internal sealed class VectorRows {
     private static readonly VectorPaint s_solid = Css.Black;
 
     private readonly ColorEncoding _page;
+    private readonly bool _numbered;
     private readonly Func<Vector4, Vector4> _encode;
     private readonly Dictionary<VectorPath, uint> _outlined = [with(ReferenceEqualityComparer.Instance)];
     private readonly Dictionary<Picture, List<int>> _images = [with(ReferenceEqualityComparer.Instance)];
@@ -296,6 +311,7 @@ internal sealed class VectorRows {
 
     private VectorRows(VectorView source) {
         (Source, _page, _encode) = (source, source.Page, ColorEncoding.Linear(source.Page.Gamut).Transform(source.Page));
+        _numbered = source.Readings.Exists(static reading => reading is VectorReading.Shape) && !source.Readings.Exists(static reading => reading is VectorReading.Ink or VectorReading.LaterInks);
         _outlines = new(() => VectorDrawing.Outlines(toSeq(_paths)));
     }
 
@@ -308,6 +324,7 @@ internal sealed class VectorRows {
     internal static Fin<VectorRows> Of(VectorView source) {
         VectorRows rows = new(source);
         return from placed in Fault.Unless(source.Corner is { X: >= 0, Y: >= 0 }, ImagingReason.Range, source.Corner)
+               from divided in Fault.Unless(source.Regions >= 2u, ImagingReason.Range, source.Regions)
                from drawn in rows.Drawn(source.Drawing, new Space(VectorDrawing.UserUnit, 1d))
                select rows;
     }
@@ -319,8 +336,9 @@ internal sealed class VectorRows {
                 c0 = new Vector3(placement.M11, placement.M12, placement.M14), c1 = new Vector3(placement.M21, placement.M22, placement.M24),
                 c2 = new Vector3(placement.M41, placement.M42, placement.M44),
             },
-            viewport = Viewport, flatness = Source.Flatness, dither = Source.Dither, strokes = (Source.Reading is VectorReading.Stroke).Flag,
-            spread = Source.Reading is VectorReading.Distance or VectorReading.MultichannelDistance or VectorReading.Stroke ? Source.Reach : 0f,
+            viewport = Viewport, flatness = Source.Flatness, dither = Source.Dither, strokes = Source.Readings.Exists(static reading => reading is VectorReading.Stroke).Flag,
+            regions = Source.Regions, background = Source.Background.Map(Straight).IfNone(Vector4.Zero),
+            spread = Source.Readings.Exists(static reading => reading is VectorReading.Distance or VectorReading.MultichannelDistance or VectorReading.Stroke) ? Source.Reach : 0f,
         };
         (view.origin[0], view.origin[1]) = ((uint)Source.Corner.X, (uint)Source.Corner.Y);
         (view.extent[0], view.extent[1]) = ((uint)Source.Extent.Width, (uint)Source.Extent.Height);
@@ -370,20 +388,25 @@ internal sealed class VectorRows {
     private Fin<Unit> Drawn(VectorDrawing drawing, Space around, bool within = false) {
         (Matrix3x2 placement, UnitsNet.Length one) = drawing.Placed(around.Unit);
         Space inside = around.Within(placement, one);
-        vector_node node = new() { transform = placement, opacity = drawing.Opacity, blend_mode = drawing.Blend.Mode };
+        vector_node node = new() { transform = placement, opacity = drawing.Opacity, blend_mode = drawing.Blend.Mode, id = (uint)_nodes.Count + 1u };
         return drawing switch {
             VectorDrawing.Shape shape => Inks(shape),
-            VectorDrawing.Group group => Grouped(node, s_open with { isolated = (ushort)group.Isolated.Flag }, group.Mask, inside, () => Each(group.Drawings, inner => Drawn(inner, inside, within))),
+            VectorDrawing.Group group => Grouped(node, s_open with {
+                isolated = (ushort)group.Isolated.Flag,
+                knockout = group.Knockout,
+                opacity_is_shape = (ushort)group.OpacityIsShape.Flag,
+            }, group.Mask, inside, () => Each(group.Drawings, inner => Drawn(inner, inside, within))),
         };
 
         Fin<Unit> Inks(VectorDrawing.Shape shape) {
             Shapes.AddRange(within ? [] : [shape]);
+            node.id = shape.Number.IfNone(within ? node.id : (uint)Shapes.Count);
             bool alone = shape.Inks.Count is 1 || (shape.Opacity == Fraction.MaxValue && shape.Blend == BlendingMode.Normal);
-            return shape.Mask.IsNone && alone ? Laid(node) : Grouped(node, s_open with { isolated = 1 }, shape.Mask, inside, () => Laid(s_plain));
+            return shape.Mask.IsNone && alone ? Laid(node) : Grouped(node, s_open with { isolated = 1 }, shape.Mask, inside, () => Laid(s_plain with { id = node.id }));
 
             Fin<Unit> Laid(vector_node bare)
-                => Each(shape.Inks, ink => within || Source.Reading is not VectorReading.Shape ? Inked(bare, shape, ink, inside) : ink switch {
-                    VectorPaint => Inked(bare with { id = shape.Number.IfNone((uint)Shapes.Count) }, shape, s_solid, inside),
+                => Each(shape.Inks, ink => within || !_numbered ? Inked(bare, shape, ink, inside) : ink switch {
+                    VectorPaint => Inked(bare, shape, s_solid, inside),
                     VectorStroke stroke => Inked(bare with { id = shape.Number.IfNone(0u) }, shape, stroke with { Paint = s_solid }, inside),
                 });
         }
@@ -392,9 +415,11 @@ internal sealed class VectorRows {
     private Fin<Unit> Grouped(vector_node node, vector_group unmasked, Option<VectorMask> mask, Space inside, Func<Fin<Unit>> content) {
         int row = (int)Added(_groups, unmasked);
         return Enclosed(node with { kind = vector_node_kind.group, item = (uint)row }, first =>
-            from masked in mask.Traverse(held => from keyed in Keyed(unmasked, held)
-                                                 from drawn in Drawn(held.Drawing, inside, within: true)
-                                                 select keyed with { mask_count = (uint)(_nodes.Count - first) }).As()
+            from masked in mask.Traverse(held => held.Drawing is VectorDrawing.Shape clip && held == VectorMask.Clip(clip.Path, clip.Rule)
+                ? unmasked with { clip = Outlined(clip.Path), clip_rule = clip.Rule }
+                : from keyed in Keyed(unmasked, held)
+                  from drawn in Drawn(held.Drawing, inside, within: true)
+                  select keyed with { mask_count = (uint)(_nodes.Count - first) }).As()
             let settled = _groups[row] = masked.IfNone(unmasked)
             from drawn in content()
             select drawn);
@@ -422,7 +447,8 @@ internal sealed class VectorRows {
         uint first = (uint)_levels.Count;
         _levels.AddRange(mask.Key.Levels.ToSeq().Bind(levels => toSeq(Range(0, LevelSteps + 1)).Map(step => Share(mask.Key, levels, (float)step / LevelSteps))));
         return read.ToFin(Fault.Of(ImagingReason.Unsupported, mask.Key)).Map(held => group with {
-            mask_source = held.Source,
+            mask_source = mask.Luminosity ? vector_mask_source.luminosity : held.Source,
+            mask_backdrop = Straight(mask.Backdrop),
             mask_weights = held.Weights,
             mask_inverted = (ushort)mask.Inverted.Flag,
             first_level = first,
@@ -446,10 +472,10 @@ internal sealed class VectorRows {
     private Fin<Unit> Inked(vector_node node, VectorDrawing.Shape shape, VectorInk ink, Space inside)
         => ink switch {
             VectorPaint.Pattern pattern => Repeated(node, s_open with { clip = Outlined(shape.Path), clip_rule = shape.Rule }, None, pattern, inside),
-            VectorPaint paint => Shaped(node, new vector_shape { stroke = NativeMethods.vector_none, fill_rule = shape.Rule }, shape.Path, paint),
+            VectorPaint paint => Shaped(node, new vector_shape { stroke = NativeMethods.vector_none, fill_rule = shape.Rule, paint_space = shape.PaintSpace }, shape.Path, paint),
             VectorStroke { Paint: VectorPaint.Pattern pattern } stroke => Repeated(node, s_open with { clip = Outlined(Around(shape.Path, Reach(stroke, inside))) },
                 new VectorMask(new VectorDrawing.Shape(shape.Path, stroke with { Paint = Css.White })), pattern, inside),
-            VectorStroke stroke => Shaped(node, new vector_shape { stroke = Stroked(stroke, inside) }, shape.Path, stroke.Paint),
+            VectorStroke stroke => Shaped(node, new vector_shape { stroke = Stroked(stroke, inside), paint_space = shape.PaintSpace }, shape.Path, stroke.Paint),
         };
 
     private Fin<Unit> Shaped(vector_node node, vector_shape shape, VectorPath path, VectorPaint paint)
@@ -461,9 +487,13 @@ internal sealed class VectorRows {
 
     private Fin<Unit> Repeated(vector_node node, vector_group group, Option<VectorMask> mask, VectorPaint.Pattern pattern, Space inside)
         => Grouped(node, group with { isolated = 1 }, mask, inside, () => {
-            uint placed = Added(_placements, new vector_placement { transform = Matrix3x2.Identity, tint = Straight(pattern.Tint) });
+            uint placed = (uint)_placements.Count;
+            Vector4 tint = Straight(pattern.Tint);
+            _placements.AddRange(pattern.Placements.IsEmpty ? [new vector_placement { transform = Matrix3x2.Identity, tint = tint }]
+                : pattern.Placements.Map(copy => new vector_placement { transform = copy.Transform, tint = tint * Straight(copy.Tint) }));
             uint item = Added(_instances, new vector_instances {
-                first_placement = placed, placement_count = 1, step = Matrix3x2.Identity, column = Point(pattern.Across), row = Point(pattern.Down),
+                first_placement = placed, placement_count = (uint)_placements.Count - placed, step = pattern.Step, step_count = pattern.Copies,
+                column = Point(pattern.Across), row = Point(pattern.Down), row_shift = pattern.RowShift,
             });
             return Enclosed(s_plain with { transform = pattern.Transform, kind = vector_node_kind.instances, item = item }, _ => Drawn(pattern.Cell, inside.Within(pattern.Transform, inside.Unit), within: true));
         });
@@ -485,31 +515,39 @@ internal sealed class VectorRows {
         return (float)((length / Source.Pixel).ToDouble() * double.Sqrt(double.Abs((double)shown.M11 * shown.M22 - (double)shown.M12 * shown.M21)));
     }
 
-    private unsafe double Reach(VectorStroke stroke, Space inside) {
-        (vector_stroke pen, _, vector_station[] stations) = Measured(stroke, inside);
+    internal static float Margin(VectorStroke stroke, PixelExtent extent, UnitsNet.Length unit, UnitsNet.Length pixel)
+        => Margin(stroke, unit, length => (float)(length / pixel).ToDouble(), extent.Point(Vector2.One))
+           * (stroke.Unit is VectorUnit.Drawing ? (float)(VectorDrawing.UserUnit / unit).ToDouble() : 1f);
+
+    private static unsafe float Margin(VectorStroke stroke, UnitsNet.Length unit, Func<UnitsNet.Length, float> pixels, Vector2 viewport) {
+        (vector_stroke pen, _, vector_station[] stations) = Measured(stroke, unit, pixels);
+        fixed (vector_station* rows = stations)
+            pen.excursion = NativeMethods.vector_stroke_excursion(pen.width, rows, (nuint)stations.Length);
+        return NativeMethods.vector_stroke_margin(pen, viewport);
+    }
+
+    private double Reach(VectorStroke stroke, Space inside) {
         double scale = stroke.Unit switch {
             VectorUnit.User => 1d,
             VectorUnit.Drawing => inside.Scale,
             _ => inside.Scale * Source.Scale * Pixels(VectorDrawing.UserUnit),
         };
-        fixed (vector_station* rows = stations)
-            pen.excursion = NativeMethods.vector_stroke_excursion(pen.width, rows, (nuint)stations.Length);
-        return NativeMethods.vector_stroke_margin(pen, Viewport) / scale;
+        return Margin(stroke, inside.Unit, Pixels, Viewport) / scale;
     }
 
     private uint Stroked(VectorStroke stroke, Space inside) {
-        (vector_stroke pen, float[] dashes, vector_station[] stations) = Measured(stroke, inside);
+        (vector_stroke pen, float[] dashes, vector_station[] stations) = Measured(stroke, inside.Unit, Pixels);
         (pen.first_dash, pen.first_station) = ((uint)_dashes.Count, (uint)_stations.Count);
         _dashes.AddRange(dashes);
         _stations.AddRange(stations);
         return Added(_strokes, pen);
     }
 
-    private (vector_stroke Pen, float[] Dashes, vector_station[] Stations) Measured(VectorStroke stroke, Space inside) {
+    private static (vector_stroke Pen, float[] Dashes, vector_station[] Stations) Measured(VectorStroke stroke, UnitsNet.Length unit, Func<UnitsNet.Length, float> pixels) {
         Func<UnitsNet.Length, float> length = stroke.Unit switch {
-            VectorUnit.User => drawn => (float)(drawn / inside.Unit).ToDouble(),
+            VectorUnit.User => drawn => (float)(drawn / unit).ToDouble(),
             VectorUnit.Drawing => static drawn => (float)(drawn / VectorDrawing.UserUnit).ToDouble(),
-            VectorUnit.Pixels => Pixels,
+            VectorUnit.Pixels => pixels,
             _ => drawn => (float)(drawn / stroke.ViewportSpan).ToDouble(),
         };
         (Seq<double> dashes, double phase) = stroke.Dashed(run => length(run));

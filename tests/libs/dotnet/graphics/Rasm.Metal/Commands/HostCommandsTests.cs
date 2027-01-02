@@ -1,10 +1,13 @@
 using System.Numerics;
 using Metal;
+using ObjCRuntime;
 using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Frames;
+using Rasm.Metal.Pipelines;
 using Rasm.Metal.Reconstruction;
+using Rasm.Metal.Textures;
 using Rasm.Testing;
 using Xunit;
 
@@ -50,6 +53,49 @@ public sealed class HostCommandsTests(TestHost host) {
 
     private static IO<Unit> Ended(IMTLCommandBuffer commands) => use(Submission.Of(commands)).Bind(static submission => submission.Completed).Bracket();
 
+    [Theory(Timeout = 15000)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnAbandonedStreamKeepsItsTextureUntilMetalDropsTheLastBuffer(bool lent) {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        PixelFrame upload = PixelFrame.Row([Vector4.One], new PixelContent.Values()).ThrowIfFail();
+        using TexturePool textures = new(host.Device);
+        using PipelineCache pipelines = new(host.Device);
+        using TemporalHistory history = new();
+        using IMTLTexture output = host.Texture(upload.Extent, Vector4.UnitW);
+        TaskCompletionSource released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        (NativeHandle original, Task<Fin<Unit>> ended) = Dropped();
+
+        Assert.True((await ended.WaitAsync(token)).IsFail);
+        Assert.True(released.Task.IsCompletedSuccessfully);
+        using TextureLease returned = textures.Leased(upload).ThrowIfFail();
+        Assert.Equal(original, returned.Texture.Handle);
+        Assert.Equal(Vector4.UnitW, Assert.Single(TextureSamples.Read(output)));
+
+        (NativeHandle, Task<Fin<Unit>>) Dropped() {
+            using NSAutoreleasePool scope = new();
+            using IMTLCommandBuffer first = TestHost.CommandBuffer();
+            using CommandStream stream = new(first, textures, released.SetResult, pipelines, new PacedQueue(), WorkPace.Frame, lent ? CommandPurpose.Lent : CommandPurpose.Own, token);
+            Task<Fin<Unit>> completion = CommandStream.EndAsync(stream);
+            using TextureLease input = textures.Leased(upload).ThrowIfFail();
+            NativeHandle used = input.Texture.Handle;
+            _ = stream.Blit(blit => blit.Copy(input.UsedBy(new GpuCommands(stream)), output)).Run();
+            if (lent) {
+                TemporalFrame frame = history.Begin(1, reset: false, Some(stream.Current)).ThrowIfFail();
+                _ = stream.Output(TestHost.Renderer, None, None, None, outcome => frame.Ended(outcome.IsSucc)).ThrowIfFail();
+                stream.Commit();
+            }
+            input.Dispose();
+            stream.Dispose();
+
+            using TextureLease meanwhile = textures.Leased(upload).ThrowIfFail();
+            Assert.NotEqual(used, meanwhile.Texture.Handle);
+            Assert.Equal(MTLCommandBufferStatus.NotEnqueued, first.Status);
+            Assert.False(released.Task.IsCompleted);
+            return (used, completion);
+        }
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -64,7 +110,7 @@ public sealed class HostCommandsTests(TestHost host) {
         Assert.Equal(committed, Continues(second));
 
         bool Continues(IMTLCommandBuffer commands) {
-            TemporalFrame frame = history.Begin(1, reset: false, Some(commands)).ThrowIfFail();
+            TemporalFrame frame = history.Begin(1, reset: false, Some((commands, new CommandStream.Observation(commands)))).ThrowIfFail();
             (IDisposable state, bool continues) = frame.Step(history, static () => Fin.Succ(new StepClock())).ThrowIfFail();
             using (state)
                 return continues;

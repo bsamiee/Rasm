@@ -33,12 +33,12 @@ public sealed class Submission : IDisposable {
     public IO<Unit> Completed => IO.liftAsync(environment => _ended.WaitAsync(environment.Token)).Bind(static outcome => IO.lift(outcome));
 
     public IO<NodaTime.Duration> Took
-        => Completed.Map(_ => NodaTime.Duration.FromSeconds(_command is CommandStream stream ? stream.Took.Gpu : double.Max(_command.GpuEndTime - _command.GpuStartTime, 0d)));
+        => Completed.Map(_ => NodaTime.Duration.FromSeconds(_command is CommandStream stream ? stream.Took.Gpu : PacedQueue.Seconds(_command.GpuStartTime, _command.GpuEndTime)));
 
     public static IO<Submission> Of(IMTLCommandBuffer command)
-        => IO.lift(() => {
+        => command is CommandStream stream ? IO.liftVAsync(stream.HandedAsync).Map(_ => new Submission(stream)) : IO.lift(() => {
             Submission submission = new(command);
-            ignore(command is CommandStream or { Status: MTLCommandBufferStatus.NotEnqueued or MTLCommandBufferStatus.Enqueued } ? fun(command.Commit)() : unit);
+            ignore(command.Status is MTLCommandBufferStatus.NotEnqueued or MTLCommandBufferStatus.Enqueued ? fun(command.Commit)() : unit);
             return submission;
         });
 

@@ -74,7 +74,7 @@ internal sealed class CommandScope(
 
     private IO<MPSTemporaryImage> Temporary(PixelExtent extent, int readers, int channels,
         MPSImageFeatureChannelFormat format = MPSImageFeatureChannelFormat.Float32)
-        => IO.lift(TexturePool.Bounded(extent)).Map(bounded => {
+        => IO.lift(Renderer.Textures.Bounded(extent)).Map(bounded => {
             using NSAutoreleasePool pool = new();
             using MPSImageDescriptor descriptor = MPSImageDescriptor.GetImageDescriptor(format, (nuint)bounded.Width, (nuint)bounded.Height, (nuint)channels, 1,
                 TexturePool.Scratch | MTLTextureUsage.ShaderWrite);
@@ -86,7 +86,7 @@ internal sealed class CommandScope(
     internal IO<MPSImage> Wrap(IMTLTexture texture)
         => IO.lift(() =>
             from supported in Fault.Unless(texture.PixelFormat is not MTLPixelFormat.R32Uint, ImagingReason.Unsupported, texture.PixelFormat)
-            from extent in texture.Dimensions.Bind(TexturePool.Bounded)
+            from extent in texture.Dimensions.Bind(Renderer.Textures.Bounded)
             let layout = NativeMethods.imaging_pixel_format_layout((ulong)texture.PixelFormat, (ulong)MTLBlitOption.None)
             select Owned(new MPSImage(texture, (layout.channels is 0 ? 4u : layout.channels) * texture.ArrayLength)));
 
@@ -159,11 +159,12 @@ internal sealed class CommandScope(
                     .Map(textures => (digest, textures.Write.Texture))))
             .Bind(_ => nodes.Index().IterM(entry => Encoded(entry.Item, entry.Index)));
 
-    private Fin<Unit> Begun(int steps)
-        => (order.Bind(static held => held.History).Map(history => (History: history, Lent: Stream.Purpose is CommandPurpose.Lent ? Some(Stream.RootCommandBuffer) : None))
-                || (steps > 0 ? Some((History: Stream.Resources.Hold<TemporalHistory>(), Lent: Option<IMTLCommandBuffer>.None)) : None))
-            .Traverse(row => row.History.Begin(steps, order.Exists(static held => held.Reset), row.Lent)).As()
+    private Fin<Unit> Begun(int steps) {
+        Option<TemporalHistory> history = order.Bind(static held => held.History);
+        return (history || (steps > 0 ? Some(Stream.Resources.Hold<TemporalHistory>()) : None))
+            .Traverse(held => held.Begin(steps, order.Exists(static frame => frame.Reset), history.IsSome && Stream.Purpose is CommandPurpose.Lent ? Some(Stream.Current) : None)).As()
             .Map(begun => begun.Iter(frame => _temporal = frame));
+    }
 
     internal IO<(T State, bool Continues)> Step<TKey, T>(TKey key, Func<Fin<T>> create) where TKey : notnull where T : IDisposable
         => IO.lift(() => Optional(_temporal).ToFin(Fault.Of(MetalReason.Missing, nameof(TemporalHistory)))
@@ -425,7 +426,7 @@ internal sealed class CommandScope(
         };
 
     internal IO<Unit> Drawn(Picture picture, MPSImage destination)
-        => from graph in IO.lift(() => PictureGraph.Lowered(picture, [], MetalRenderer.Contents, Stream.Pipelines.Stitchable, Renderer.Support))
+        => from graph in IO.lift(() => PictureGraph.Lowered(picture, [], Renderer.Contents, Stream.Pipelines.Stitchable, Renderer.Support))
            from root in IO.lift(() => graph.Digest(picture))
            from scope in IO.lift(() => new CommandScope(Renderer, Stream, None, graph, name, stages: 0, span: null, None) { _given = Some((root, destination)) })
            from drawn in (from encoded in scope.Encoded(graph.Compiled([], Stream.Cache.Found), picture)

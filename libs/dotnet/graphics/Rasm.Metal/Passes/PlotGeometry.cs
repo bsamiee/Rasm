@@ -10,6 +10,11 @@ namespace Rasm.Metal.Passes;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+[Flags]
+public enum FlowOutput { None = 0, Streaks = 1 << 0, Arrows = 1 << 1, Trails = 1 << 2, All = Streaks | Arrows | Trails }
+
+public sealed record FlowTrails(KernelRows Joints, KernelRows Distances, KernelRows Paths, KernelRows Trails, KernelRows Paints);
+
 public sealed class ReducedLines {
     private readonly PlotDrawing _drawing;
     private readonly chart_buckets _buckets;
@@ -81,30 +86,41 @@ public static class PlotGeometry {
                    select new ReducedLines(drawing, settings.buckets, run, offsets);
         }
 
-        public Fin<(Picture Streaks, KernelRows Arrows, KernelRows Joints, KernelRows Distances, KernelRows Paths, KernelRows Trails, KernelRows Paints)> Flow(
+        public Fin<(Option<Picture> Streaks, Option<KernelRows> Arrows, Option<FlowTrails> Trails)> Flow(
             Picture vectors, PixelExtent texels, Vector2 corner, Vector2 step, Vector2 axes, float reference, float length, float grain, float spacing, int steps,
             PlotResponse color, Vector2 life, float tail, float pace, float time, int stations, uint seed = 0, bool unoriented = false, float phase = 0f, float ripple = 0f, float contrast = 1f,
             float density = 1f, float thickness = 1f, float strength = 1f, float fading = 0f, Option<Picture> coverage = default, Option<Picture> width = default, Option<Picture> light = default,
-            Option<Picture> noise = default)
+            Option<Picture> noise = default, FlowOutput output = FlowOutput.All)
             => from admitted in Fault.Unless(steps >= 1 && steps <= InternalMetalTypes.chart_flow_most_steps
-                   && stations >= 0 && stations <= InternalMetalTypes.chart_trail_most_stations, ImagingReason.Range, (steps, stations))
-               from table in PlotTable.Of(drawing, [], [color])
+                   && (!output.HasFlag(FlowOutput.Trails) || (stations >= 0 && stations <= InternalMetalTypes.chart_trail_most_stations)), ImagingReason.Range, (steps, stations))
+               let written = s_flow.Filter(row => output.HasFlag(row.Role switch {
+                   chart_flow_role.streaks => FlowOutput.Streaks,
+                   chart_flow_role.arrows => FlowOutput.Arrows,
+                   _ => FlowOutput.Trails,
+               })).Strict()
+               from requested in Fault.Unless(!written.IsEmpty, ImagingReason.Missing, output)
+               let traced = output.HasFlag(FlowOutput.Trails)
+               from table in PlotTable.Of(drawing, [], traced ? [color] : [])
                let settings = new chart_flow_drawing {
                    width = (uint)texels.Width, height = (uint)texels.Height,
                    flow = new chart_flow {
                        corner = corner, step = step, axes = axes, reference = reference, length = length, grain = grain, contrast = contrast, phase = phase, ripple = ripple, spacing = spacing,
                        steps = (uint)steps, direction = unoriented ? chart_direction.axis : chart_direction.vector, seed = seed,
                    },
-                   trails = new chart_trails {
+                   trails = traced ? new chart_trails {
                        life = life, tail = tail, pace = pace, time = time, stations = (uint)stations, density = density, thickness = thickness, strength = strength, fading = fading,
                        color = table[color], encoding = drawing.Page.encoding,
-                   },
+                   } : default,
                }
-               from run in table.Run(drawing.Size, nameof(Planners.chart_flow_plan), settings, s_flow, role => ChartGeometry.chart_flow_size(settings, drawing.Size.Width, drawing.Size.Height, role), [
-                   (chart_flow_role.vectors, vectors), (chart_flow_role.noise, noise), (chart_flow_role.density, coverage), (chart_flow_role.thickness, width),
-                   (chart_flow_role.strength, light), (chart_flow_role.knots, table.Knots),
+               from run in table.Run(drawing.Size, nameof(Planners.chart_flow_plan), settings, written, role => ChartGeometry.chart_flow_size(settings, drawing.Size.Width, drawing.Size.Height, role), [
+                   (chart_flow_role.vectors, vectors), (chart_flow_role.noise, output.HasFlag(FlowOutput.Streaks) ? noise : Option<Picture>.None),
+                   .. traced ? Seq((chart_flow_role.density, coverage), (chart_flow_role.thickness, width),
+                       (chart_flow_role.strength, light), (chart_flow_role.knots, table.Knots)) : [],
                ])
-               select (run.Values(), run.Rows(1), run.Rows(2), run.Rows(3), run.Rows(4), run.Rows(5), run.Rows(6));
+               let places = toHashMap(written.Map(static (row, index) => (row.Role, index)))
+               select (places.Find(chart_flow_role.streaks).Map(index => run.Values(index)), places.Find(chart_flow_role.arrows).Map(run.Rows),
+                   places.Find(chart_flow_role.trails).Map(index => new FlowTrails(run.Rows(places[chart_flow_role.joints]), run.Rows(places[chart_flow_role.distances]),
+                       run.Rows(places[chart_flow_role.paths]), run.Rows(index), run.Rows(places[chart_flow_role.paints]))));
     }
 
     private static bool Ordered(chart_frame frame, chart_rows row) {

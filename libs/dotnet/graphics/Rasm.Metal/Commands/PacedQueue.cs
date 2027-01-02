@@ -1,6 +1,8 @@
 using System.Collections.Generic;
 using System.Threading.Channels;
+using CoreAnimation;
 using CoreFoundation;
+using Foundation;
 using Metal;
 using Rasm.Imaging;
 
@@ -20,8 +22,12 @@ internal sealed class PacedQueue {
     private readonly Channel<Unit> _turn = Channel.CreateBounded<Unit>(1);
     private readonly Lock _gate = new();
     private readonly Dictionary<Either<string, Type>, Seq<(UInt128 Settings, double Seconds)>> _functions = [];
+    private readonly Func<double> _hostTime;
 
-    internal PacedQueue() => _ = _turn.Writer.TryWrite(unit);
+    internal PacedQueue(Func<double>? hostTime = null) {
+        _hostTime = hostTime ?? CAAnimation.CurrentMediaTime;
+        _ = _turn.Writer.TryWrite(unit);
+    }
 
     // --- [TIMINGS]
 
@@ -57,11 +63,18 @@ internal sealed class PacedQueue {
 
     // --- [SUBMISSION]
 
-    internal Unit Commit(IMTLCommandBuffer command, HashMap<WorkKey, double> work, double added, WorkPace pace, Action commit, CancellationToken cancellation) {
+    internal static double Seconds(double start, double end)
+        => start > 0d && end > start && double.IsFinite(end) ? end - start : 0d;
+
+    internal async ValueTask<Unit> CommitAsync(IMTLCommandBuffer command, HashMap<WorkKey, double> work, double added, WorkPace pace, Action commit, CancellationToken cancellation) {
         bool rests = pace.Share < 1d;
-        ignore(rests ? IO.liftVAsync(() => _turn.Reader.ReadAsync(cancellation)).Run() : unit);
+        if (rests)
+            _ = await _turn.Reader.ReadAsync(cancellation).ConfigureAwait(false);
         try {
-            command.AddCompletedHandler(done => ignore(Try.lift(() => Completed(done)).Run().IfFail(_ => fun(Rested)())));
+            using NSAutoreleasePool pool = new();
+            cancellation.ThrowIfCancellationRequested();
+            double committed = _hostTime();
+            command.AddCompletedHandler(done => ignore(Try.lift(() => Completed(done, committed)).Run().IfFail(_ => fun(Rested)())));
             commit();
             return unit;
         } catch {
@@ -69,11 +82,14 @@ internal sealed class PacedQueue {
             throw;
         }
 
-        void Completed(IMTLCommandBuffer done) {
-            double seconds = done.Status is MTLCommandBufferStatus.Completed && done.GpuEndTime - done.GpuStartTime is > 0d and < double.PositiveInfinity and var ran ? ran : 0d;
+        void Completed(IMTLCommandBuffer done, double committed) {
+            double elapsed = double.Max(0d, _hostTime() - committed);
+            double measured = done.Status is MTLCommandBufferStatus.Completed ? Seconds(done.GpuStartTime, done.GpuEndTime) : 0d;
+            double seconds = measured <= elapsed ? measured : 0d;
             ignore(Measured(work, added, seconds, pace));
+            double counted = double.Min(seconds > 0d ? seconds : elapsed, WorkPace.Maximum.Slice.TotalSeconds);
             if (rests)
-                s_rests.DispatchAfter(new DispatchTime(DispatchTime.Now, TimeSpan.FromSeconds(seconds * (1d / pace.Share - 1d))), Rested);
+                s_rests.DispatchAfter(new DispatchTime(DispatchTime.Now, TimeSpan.FromSeconds(counted * (1d / pace.Share - 1d))), Rested);
         }
 
         void Rested() => _ = rests && _turn.Writer.TryWrite(unit);
