@@ -135,8 +135,8 @@ fn requested<T, E>(demand: Result<bool, StateError>, call: impl FnOnce() -> Resu
 fn create(pool: &Pool<'_>, member: &Member) -> Result<Option<(Sandbox, bool, Option<BaseRecord>)>, PoolError> {
     let builder = member.role == Role::Builder;
     let project = &pool.project;
-    let saved_base = || wait::retry(|| pool.provider.saved_snapshot(project.base.as_str()));
-    let base = (!builder && (project.config.uses_base() || project.config.project.is_some())).then(saved_base).transpose()?.flatten().filter(|saved| saved.artifact.is_some());
+    let base =
+        (!builder && (project.config.uses_base() || project.config.project.is_some())).then(|| wait::retry(|| pool.saved_base())).transpose()?.flatten().filter(|saved| saved.artifact.is_some());
     let record = match &base {
         Some(saved) => BaseRecord::of(pool.store.load()?.base, &pool.provider, saved)?,
         None => None,

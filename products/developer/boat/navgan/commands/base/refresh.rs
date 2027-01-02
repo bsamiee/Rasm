@@ -88,7 +88,7 @@ fn due_at_head(pool: &Pool<'_>, head: ObjectId) -> Result<Option<Recipe>, AppErr
     let worktree = &pool.workspace.worktree;
     let name = pool.project.base.as_str();
     let wanted = Recipe { digest: pool.project.base_digest(worktree, head)?, head };
-    let saved = pool.provider.saved_snapshot(name)?;
+    let saved = pool.saved_base()?;
     let ProjectState { base: built, refresh, .. } = pool.store.load()?;
     let current_base = saved.as_ref().map(|saved| BaseRecord::of(built.clone(), &pool.provider, saved)).transpose()?.flatten();
     (current_base != built).then(|| pool.store.update(|project| project.base.clone_from(&current_base))).transpose()?;

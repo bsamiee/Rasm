@@ -23,6 +23,8 @@ pub struct SavedSnapshot {
     pub error: Option<String>,
     #[serde(rename = "sourceSandboxId")]
     pub source_id: Option<String>,
+    #[serde(rename = "noEnv")]
+    pub omit_credentials: Option<bool>,
     pub saved_at: Option<Timestamp>,
     #[serde(rename = "snapshotId")]
     pub artifact: Option<String>,

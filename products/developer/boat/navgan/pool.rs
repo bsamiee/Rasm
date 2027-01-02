@@ -2,6 +2,7 @@ use core::num::NonZero;
 use core::time::Duration;
 
 use rasm_boat::lifecycle::{Deletion, DeletionStatus};
+use rasm_boat::snapshots::SavedSnapshot;
 use rasm_boat::{Client, ErrorKind, Sandbox};
 use rasm_ssh::Target;
 
@@ -62,6 +63,11 @@ impl<'host> Pool<'host> {
     }
 
     pub(crate) fn placement(&self) -> Want<'_> { self.workspace.commit.map_or(Want::Own, |_| Want::Spare) }
+
+    pub(crate) fn saved_base(&self) -> Result<Option<SavedSnapshot>, rasm_boat::ProviderError> {
+        let saved = self.provider.saved_snapshot(self.project.base.as_str())?;
+        Ok(saved.filter(|base| base.omit_credentials != Some(true) || self.project.config.sandbox.environment.is_none()))
+    }
 
     pub(crate) fn host<'run>(&'run self, target: &'run Target, member: &'run Member, spec: Option<&'run Spec>) -> Host<'run> {
         Host { target, sandbox: self.provider.sandbox(&target.alias), spec, checkout: &self.project.checkout, member: &member.name }
