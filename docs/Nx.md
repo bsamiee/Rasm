@@ -39,7 +39,8 @@ Workspace configuration and operations for Nx plugins.
 - `NxWorkspace.system` reads any spelling of a platform (`darwin-arm64`, `macos-arm64`, a wheel tag) as its Nix system
 - Runs fail only where every row a command names is one no system of that run takes, and each run lists rows it did not run
 - `unchecked:` lists requested rows awaiting results from other systems. A final `unchecked:` identifies rows that still have no result
-- Rows whose effect belongs to the machine that called them state `local`, as `context.install` rows do
+- `local: true` lets the executor return a command to a caller on the same platform, as `context.install` rows do
+- `local: 'target'` hands the whole target back, including when both systems run Linux. Pulumi uses it for local stacks
 - Sandbox runs read their caller's system from `CALLER_PLATFORM` and hand rows only that system can run back to it as their original call
 - `REMOTE_PLATFORMS` names systems the caller reaches with `run-on`, which takes rows of such a system that a call names by project and target
 - Named projects with one target set and configuration on a remote system run as one `run-on <system> nx run-many -t <targets> -p <projects>`
