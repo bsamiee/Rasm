@@ -307,10 +307,9 @@ internal sealed class CommandStream : MPSCommandBuffer {
         };
 
     private async Task PublishAsync(Observation root, Fin<Unit> handed) {
-        Fin<Unit> final = await root.Ended.ConfigureAwait(false);
-        Fin<Unit> joined = await Joined().RunSafeAsync().ConfigureAwait(false);
+        Fin<Unit>[] ended = await Task.WhenAll(_segments.Select(static segment => segment.Ended).Append(root.Ended)).ConfigureAwait(false);
         using NSAutoreleasePool pool = new();
-        Fin<Unit> outcome = (joined, handed.Bind(_ => final)).Apply(static (_, _) => unit).As();
+        Fin<Unit> outcome = (Joined(toSeq(ended).Init), handed.Bind(_ => ended[^1])).Apply(static (_, _) => unit).As();
         (double GpuStart, double ScheduleStart, double GpuEnd, double ScheduleEnd) timing = root.Timing;
         (double gpu, double schedule) = _started.IfNone((timing.GpuStart, timing.ScheduleStart));
         Took = (PacedQueue.Seconds(gpu, timing.GpuEnd), PacedQueue.Seconds(schedule, timing.ScheduleEnd));
@@ -426,12 +425,6 @@ internal sealed class CommandStream : MPSCommandBuffer {
 
     internal void OnDrop(Action action) => _onDrop = action;
 
-    private async Task ReleaseReadingsAsync() {
-        _ = await _completion.Task.ConfigureAwait(false);
-        using NSAutoreleasePool pool = new();
-        ignore(CommandResources.Released(toSeq(_readings).Map<IDisposable>(static reading => reading.Shared), [_readings.Clear]));
-    }
-
     protected override void Dispose(bool disposing) {
         Submission state = Interlocked.Exchange(ref _submission, Submission.Closed);
         if (state is Submission.Closed or Submission.Handing)
@@ -447,8 +440,8 @@ internal sealed class CommandStream : MPSCommandBuffer {
                     Try.lift(() => Interlocked.Exchange(ref _onDrop, value: null)?.Invoke()).Run()).Apply(static (_, _, _) => unit).As();
                 _ = PublishAsync(_current, failure);
             }
-            if (_readings.Count is not 0)
-                _ = ReleaseReadingsAsync();
+            ignore(toSeq(_readings).Iter(reading => ignore(Try.lift(() => Resources.Keep(reading.Shared)).Run())));
+            _readings.Clear();
         } finally {
             base.Dispose(disposing);
         }

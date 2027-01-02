@@ -303,7 +303,14 @@ public sealed class SharedInstanceReleaseRule() : CompilationStartAnalyzer(Descr
                    : [row]
                select member,
         ];
-        return shared.IsEmpty ? [] : [
+        ImmutableArray<(ISymbol Member, INamedTypeSymbol Owner)> conditional = [
+            .. from row in host.Rows("MemberRoles")
+               where row is [_, nameof(MemberRole.SharedInstance), _]
+               from member in host.Members(row[0])
+               from owner in host.Members(row[2]).OfType<INamedTypeSymbol>()
+               select (member, owner),
+        ];
+        return shared.IsEmpty && conditional.IsEmpty ? [] : [
             new AnalyzerAction.MemberReference([.. runtime.DisposeMethods], (operation, analysis)
                 => CallGraph.Instance(operation) is { } receiver ? Releases(operation, [receiver], isWrapped: false, analysis) : []),
             new AnalyzerAction.MemberReference(
@@ -328,7 +335,10 @@ public sealed class SharedInstanceReleaseRule() : CompilationStartAnalyzer(Descr
                 _ => [],
             };
 
-        bool IsShared(ISymbol? member) => IsOneOf(member, shared);
+        bool MayShare(ISymbol member, ITypeSymbol? type)
+            => IsOneOf(member, shared) || conditional.Any(row => IsSame(row.Member, member)
+                && (type is not INamedTypeSymbol { TypeKind: TypeKind.Class } resource || row.Owner.TypeKind is not TypeKind.Class
+                    || InheritsFrom(resource, row.Owner) || InheritsFrom(row.Owner, resource)));
 
         IEnumerable<Diagnostic> Releases(IOperation release, IEnumerable<IOperation> resources, bool isWrapped, OperationAnalysisContext analysis)
             => release.SemanticModel is not { } model || IsQuoted(release, host) ? [] :
@@ -341,9 +351,9 @@ public sealed class SharedInstanceReleaseRule() : CompilationStartAnalyzer(Descr
                            .Select(value => (Value: value, Wrapped: row.Wrapped && row.Value is IInvocationOperation call && !IsOneOf(call.TargetMethod, package.Pures), Terminal: false))
                            .DefaultIfEmpty((row.Value, row.Wrapped, Terminal: true)))
                    .Where(static row => row.Terminal).Select(static row => TargetSymbol(row.Value)).ToImmutableArray()
-               from owner in origins.OfType<ISymbol>().Where(IsShared).Take(1)
+               from owner in origins.OfType<ISymbol>().Where(member => MayShare(member, isWrapped ? null : resource.Type)).Take(1)
                let edits = release switch {
-                   _ when !origins.All(IsShared) => ImmutableArray<Edit>.Empty,
+                   _ when !origins.All(member => IsOneOf(member, shared)) => ImmutableArray<Edit>.Empty,
                    IUsingDeclarationOperation { Syntax: LocalDeclarationStatementSyntax { AwaitKeyword.RawKind: 0, Declaration: { Variables.Count: 1 } declaration } statement }
                        when statement.UsingKeyword.TrailingTrivia.All(static trivia => trivia.IsKind(SyntaxKind.WhitespaceTrivia))
                        => [Edits.Replace(statement, $"{declaration}{statement.SemicolonToken}")],

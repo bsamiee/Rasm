@@ -95,6 +95,29 @@ public sealed class SharedInstanceReleaseTests : CSharpRuleTest<SharedInstanceRe
     }
 
     [Fact]
+    public Task OnlyTheNarrowedWrapperIsOwnedByTheReader()
+        => VerifyUnfixedAsync("""
+            using System;
+            using System.Reflection;
+
+            [assembly: AssemblyMetadata("Taraz.MemberRole", "P:Buffer.Root;SharedInstance;T:Cached")]
+
+            abstract class Cached : IDisposable { public abstract void Dispose(); }
+            abstract class Wrapper : IDisposable { public abstract void Dispose(); }
+
+            abstract class Buffer {
+                public abstract IDisposable Root { get; }
+
+                void Release(bool borrow) {
+                    IDisposable value = Root;
+                    using Wrapper owned = borrow ? null : value as Wrapper;
+                    {|#0:value|}.Dispose();
+                }
+            }
+            """,
+            Diagnostic().WithLocation(0).WithArguments("value", "Buffer.Root"));
+
+    [Fact]
     public Task DeletingAMixedReleaseWouldLeakTheOwnedFont()
         => VerifyUnfixedAsync("""
             using Eto.Drawing;

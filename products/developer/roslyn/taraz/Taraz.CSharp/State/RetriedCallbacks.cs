@@ -312,8 +312,8 @@ public sealed class RetriedEffectRule() : CompilationStartAnalyzer(Descriptors.R
     }
 
     private sealed class Repetitions(CallGraph graph, ILookup<ISymbol, RetryFact.Effect> effects, Mutations mutations, CancellationToken token) {
-        private readonly Dictionary<ISymbol, Location?> _sites = new(SymbolEqualityComparer.Default);
-        private readonly Dictionary<ISymbol, bool> _contracts = new(SymbolEqualityComparer.Default);
+        private readonly Dictionary<ISymbol, Location?> _sites = [with(SymbolEqualityComparer.Default)];
+        private readonly Dictionary<ISymbol, bool> _contracts = [with(SymbolEqualityComparer.Default)];
 
         internal Location? Site(ISymbol root)
             => _sites.TryGetValue(root, out Location? site) ? site : _sites[root] = Find(root, dispatch: true);

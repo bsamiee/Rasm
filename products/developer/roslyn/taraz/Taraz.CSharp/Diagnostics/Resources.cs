@@ -60,8 +60,8 @@ internal static partial class Descriptors {
     public static readonly DiagnosticDescriptor SharedInstanceRelease = Create(
         "TNET0409", ResourcesCategory,
         "Release of an instance its owner shares",
-        "`{0}` holds the shared instance from `{1}`, leave its release to its owner",
-        "Members with a `SharedInstance` row in MemberRoles.txt or MemberRoles.<name>.txt hand every caller the same instance, " +
+        "`{0}` can hold a shared instance from `{1}`, leave its release to its owner",
+        "A SharedInstance entry can name the shared implementation in its third column. Callers can receive the same instance, " +
             "so one reader's `using`, `use` or `Dispose` ends it for all others. " +
             "Remove a release automatically only when every reaching resource is shared and the edit preserves acquisition.",
         [Fixable]);
