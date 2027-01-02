@@ -12,18 +12,18 @@ Tests that call native Rhino through RhinoCommon need an installed, licensed Rhi
 - [02]-[CI](references/ci.md): Runner choice, licensing, Rhino installation, step order, and failures of Rhino test jobs
 
 [TEMPLATES]:
-- [01]-[TESTS_CSPROJ](templates/Tests.csproj.template): Test project saved as `Tests/Tests.csproj`, with references, install gate, and checkers
+- [01]-[TESTS_CSPROJ](templates/Rhino.Examples.Tests.csproj): Standalone Rhino and Grasshopper host project, including the SDK references and runtime settings
 - [02]-[RHINOTESTHOST](templates/RhinoTestHost.cs): Entry point, Rhino's lifetime, main-thread dispatch, and per-test Rhino checks
 - [03]-[DARWIN](templates/Darwin.cs): Scratch profile, license, run loop, and viewed documents on macOS
 - [04]-[WINDOWS](templates/Windows.cs): Assembly resolution, message loop, and viewed documents on Windows
-- [05]-[RHINOTESTS](templates/RhinoTests.cs): Grid property with its pinned fact, document round trip, and a test of mode `Interface` alone
-- [06]-[GRASSHOPPERTESTS](templates/GrasshopperTests.cs): Grasshopper 2 component solved headless with outputs and messages asserted
+- [05]-[RHINOTESTS](templates/RhinoTests.cs): Capped and open extrusions, grouped undo, a 3DM round trip, and an `Interface` viewport capture
+- [06]-[GRASSHOPPERTESTS](templates/GrasshopperTests.cs): Headless Grasshopper 2 solutions for a prism volume component with a closed or open profile
 - [07]-[BACKGROUND](templates/background.m): Injected library keeping Rhino unfocused, refusing modal prompts, and redirecting preferences
 - [08]-[MODAL_WINDOW_ORDERING](templates/modal_window_ordering.h): Private `NSApplication` category for ordering modal windows
 - [09]-[COMPILE_FLAGS](templates/compile_flags.txt): Compiler flags of `background.m`, which the project, clangd and clang-tidy read
-- [10]-[TESTCONFIG](templates/testconfig.json): Run policy saved as `Tests/testconfig.json`, with TRX, dumps, and failing skips and warnings
+- [10]-[TESTCONFIG](templates/testconfig.json): Run policy beside the project, with TRX, dumps, and failing skips and warnings
 
-Templates test a placeholder project `Library` (`Slabs.Extrude`, `Slabs.Place`, `SlabVolumeComponent`), rename them to the code under test.
+The examples run against RhinoCommon and Grasshopper 2 directly. `ExtrusionTests` checks a grid of dimensions and its smallest solid. `PrismVolumeTests` supplies curve and height trees to the included component, then reads its output and error messages.
 
 ## [01]-[RUNNING]
 
@@ -54,11 +54,11 @@ Logic whose calls reach no native Rhino code belongs in a Rhino-free project tes
 ```
 
 ```bash
-dotnet test --project Tests/Tests.csproj
-dotnet test --project Tests/Tests.csproj -- --filter-class 'Tests.SlabTests' --filter-method '*Undo*'
-dotnet test --project Tests/Tests.csproj --configuration Headless --no-build --results-directory <absolute-dir> --results-directory-layout per-module
-dotnet test --project Tests/Tests.csproj --config-file <discovery.json> --list-tests
-dotnet test --project Tests/Tests.csproj --configuration Headless --config-file <discovery.json> --list-tests
+dotnet test --project Tests/Rhino.Examples.Tests.csproj
+dotnet test --project Tests/Rhino.Examples.Tests.csproj -- --filter-class 'Tests.ExtrusionTests' --filter-method '*Undo*'
+dotnet test --project Tests/Rhino.Examples.Tests.csproj --configuration Headless --no-build --results-directory <absolute-dir> --results-directory-layout per-module
+dotnet test --project Tests/Rhino.Examples.Tests.csproj --config-file <discovery.json> --list-tests
+dotnet test --project Tests/Rhino.Examples.Tests.csproj --configuration Headless --config-file <discovery.json> --list-tests
 ```
 
 - `Microsoft.Testing.Platform.MSBuild` copies `testconfig.json` beside the assembly as `$(AssemblyName).testconfig.json`
@@ -138,7 +138,7 @@ tail -n +2 ~/Library/Logs/DiagnosticReports/dotnet-<time>.ips | jq -r --argjson 
 - Rhino licenses on macOS and Windows desktops through the Rhino account signed in to the app once by hand
 - `RhinoApplication` names `Rhino <major>.app` on macOS and `CoreDllPath` under `HKLM\SOFTWARE\McNeel\Rhinoceros\<major>.0\Install` on Windows
 - Tests on macOS run on the .NET host inside Rhino, at `Contents/Frameworks/RhCore.framework/Resources/dotnet/<arch>/dotnet`
-- Tests on Windows run on the system .NET host at `InstallLocation` under `HKLM\SOFTWARE\dotnet\Setup\InstalledVersions\<arch>` (32-bit view)
+- Tests on Windows use Rhino's installed `System/runtimes/win-<arch>` to select the matching .NET host from `InstallLocation` under `HKLM\SOFTWARE\dotnet\Setup\InstalledVersions\<arch>` (32-bit view). An x64 Rhino installation on Windows Arm64 needs the x64 runtime
 
 ### [02.2]-[BOOT]
 
@@ -154,7 +154,7 @@ Thread rules of the host:
 - `RhinoApp.InvokeOnUiThread` runs work at once on Rhino's main thread and posts it from any other thread without waiting, so a worker awaits a task
 - Callbacks `InvokeOnUiThread` posted run as one batch, and an exception in one drops every callback behind it in that batch
 - Tests reach the main thread through the host's one entry, which completes each work item once in posting order with its exception in its task
-- Host entries survive a foreign callback's exception by reposting their own queue on each `OnExceptionReport` event (`RhinoTestHost.OnMainThread`)
+- Host entries survive a foreign callback's exception by reposting their own queue on each `OnExceptionReport` event (`RhinoTestHost.OnMainThreadAsync`)
 - `InvokeAndWait` shares one static completion flag and exception across callers, so concurrent callers read each other's results
 - Startup waits are unlimited under a debugger, and the hang dump ends a process blocked in a native call
 
@@ -172,7 +172,7 @@ Boot on Windows:
 - `Resolver.Initialize` takes the parent folder of `CoreDllPath`
 - Rhino.Inside resolves the Windows system assemblies. The host adds the managed plug-in directories, including the installed Grasshopper 2 folder
 - Main thread pushes one `DispatcherFrame` on the WPF dispatcher Eto installs, and the run's completion clears its `Continue` from any thread
-- `ComponentDispatcher.ThreadIdle` calls `RhinoCore.DoIdle()`, and `Dispatcher.Yield` at `ApplicationIdle` repeats it while idle work remains
+- `ComponentDispatcher.ThreadIdle` calls `RhinoCore.DoIdle()`. A `DispatcherTimer` at `ApplicationIdle` requests another turn while idle work remains
 - Exceptions from `DoIdle` join the faults `OnExceptionReport` collects, failing the running test
 - `DoEvents` dispatches only while a Rhino window is active, and Eto `RunIteration` returns with a wake message still posted
 - Loops around `DoEvents` and `RunIteration` therefore never wait, skip `DoIdle`, and leave operations below `Background` unrun
@@ -205,7 +205,7 @@ Rhino on Linux behaves in ways tests meet:
 
 Rhino writes settings, logs, templates, and plug-in registration under its profile, so macOS runs use a scratch home:
 - Scratch homes hold `RegInfo.json`, `License Manager`, and `keypairs` of the licensed profile, with `Library/Application Support` created first
-- Launchers owning `HOME` name the licensed profile's Application Support folder in `HOST_APPLICATION_SUPPORT`
+- Before changing `HOME`, pass the original home in `HOST_USER_HOME` and the licensed profile’s Application Support folder in `HOST_APPLICATION_SUPPORT`
 - Set `HOME` and `CFFIXED_USER_HOME` for both managed and native code before creating `RhinoCore`
 - Keep the scratch profile through the runner's completion, then dispose it before terminating the host process
 - `cfprefsd` reads the account's real home, so `background.m` redirects Rhino's preference domains to the scratch profile
@@ -222,8 +222,6 @@ Rhino SDK packages compile without an installed Rhino. In `Directory.Build.props
 ```xml
 <PropertyGroup Label="Rhino SDK">
     <RhinoSdkLine>[$(MinimumRhinoSdk), $(NextRhinoSdk))</RhinoSdkLine>
-    <RhinoSdkBuild>$(MinimumRhinoSdk.Split(`-`)[0])</RhinoSdkBuild>
-    <RhinoSdkMajor>$(RhinoSdkBuild.Split(`.`)[0])</RhinoSdkMajor>
 </PropertyGroup>
 ```
 
@@ -234,22 +232,13 @@ Rhino SDK packages compile without an installed Rhino. In `Directory.Build.props
 <PackageVersion Include="RhinoCommon"  Version="$(RhinoSdkLine)" />
 ```
 
-Test project folders hold a `Directory.Build.props` that imports its parent, then sets the default, as the SDK reads `Configuration` before the body:
-
-```xml
-<Project>
-    <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
-    <PropertyGroup>
-        <Configuration>Interface</Configuration>
-    </PropertyGroup>
-</Project>
-```
+Copy the [template folder](templates/) to `Tests/`, including [Directory.Build.props](templates/Directory.Build.props) to select `Interface` before SDK evaluation. The project derives the required host build and major version from the lower bound of `RhinoSdkLine`.
 
 Template project and its `testconfig.json` hold every other setting:
 
 | [INDEX] | [SETTING]                                       | [VALUE]                          | [EFFECT]                                            |
 | :-----: | :---------------------------------------------- | :------------------------------- | :-------------------------------------------------- |
-|  [01]   | `RhinoCommon`, `Grasshopper2`                   | `ExcludeAssets="runtime"`        | Installed copies load, as a second one splits types |
+|  [01]   | `RhinoCommon`, `Grasshopper2`, `System.Drawing.Common` | Compile references only          | Rhino supplies the assemblies at run time          |
 |  [02]   | `RhinoSdkLine` lower bound                      | `RhinoSdkBuild`, `RhinoSdkMajor` | Oldest Rhino accepted, app it resolves              |
 |  [03]   | `TargetFrameworks`, `EnableWindowsTargeting`    | `net10.0;net10.0-windows`        | Rhino 9's runtime, both built on every OS           |
 |  [04]   | `IsTestProject`, `IsTestingPlatformApplication` | `false` off framework's OS       | `net10.0` tests on macOS, `-windows` on Windows     |
@@ -261,11 +250,12 @@ Template project and its `testconfig.json` hold every other setting:
 |  [10]   | `commandLineOptions` of `testconfig.json`       | TRX, hang dump, crash dump       | Skips, warnings, and empty modules fail the run     |
 |  [11]   | `RunCommand`, `RunArguments`                    | `exec <dll>`                     | Tests run on the runtime Rhino uses                 |
 
+- `Microsoft.VisualStudio.Threading.Only` provides the joinable task context for xUnit and the main thread. Match `Microsoft.Testing.Extensions.TrxReport` to the crash and hang dump extensions in the package catalog
 - Target `FilterRhinoRuntimeAssets` drops copy-local assemblies an installed Rhino includes, and SDK-only builds succeed without Rhino
 - Names the shared framework also holds keep their copy, as the host loads the framework assembly unless the app carries a higher version
 - Target `MirrorRhinoRuntimeOptions` copies `configProperties` of Rhino's `dotnetstart.<major>.runtimeconfig.json` into the test runtime configuration
 - Target `ResolveRhinoApplication` runs before `ComputeRunArguments` and fails on a missing Rhino or a stale copy of its assemblies
-- Copy `background.m`, `modal_window_ordering.h` and `compile_flags.txt` beside `Tests.csproj`. On macOS, `BuildBackground` rebuilds the library when any of them changes
+- Copy `background.m`, `modal_window_ordering.h` and `compile_flags.txt` beside `Rhino.Examples.Tests.csproj`. On macOS, `BuildBackground` rebuilds the library when any of them changes
 - With NuGet lock files enabled, both target frameworks share the project lock file
 
 ### [02.5]-[SHARED_HARNESS]
@@ -289,7 +279,7 @@ In workspaces with a `RhinoHost` harness, run suites locally through Nx.
 - On the matching framework, `ResolveRhinoSuppliedFiles` lists assemblies Rhino supplies and both filters drop their copies
 - `MirrorRhinoRuntimeOptions` imports Rhino's runtime settings from the installed application
 - Give each inserted library, including the background library, a `NativeLibrary` item with `Inserted="true"`. Its native project builds it
-- Reference the plug-in under test as any other project. The harness sets `OutputItemType="RhinoPlugIn"` on it, compiles the suite against its body and passes the built path as the `RhinoPlugIn` runtime option
+- Set `OutputItemType="RhinoPlugIn"` on the plug-in project reference. The suite compiles against its body DLL and receives the shell path through the `RhinoPlugIn` runtime option
 - Reference the package `Grasshopper2` in suites of components, and the harness loads Grasshopper 2 before their first case
 - Set `RhinoInProcess=false` for installed-app drivers. They share app discovery and profile seeding and start desktop Rhino themselves
 - Name a suite `<Assembly>.Pure.Tests`, or set `RhinoRuntimeAssetsOnly=true`, to read Rhino assemblies without starting Rhino
@@ -322,8 +312,8 @@ Tests prove the code under test decides correctly, RhinoCommon's own behavior is
 ### [03.3]-[DOCUMENTS]
 
 - Tests without a view open `RhinoDoc.CreateHeadless(null)` or `RhinoDoc.OpenHeadless(<file>)` inside `using`, named by reference
-- Tests needing a view or the active document run in `Interface` mode on a viewed document the host opens and closes (`RhinoTestHost.Viewed`)
-- Document, plug-in, and command work runs on Rhino's main thread, and a tuple of observations returns to the test thread for its assertions
+- Tests needing a view or the active document run in `Interface` mode on a viewed document the host opens and closes (`RhinoProcess.Viewed`)
+- Document, plug-in and command work runs on Rhino’s main thread. Assert live state in the posted callback or return immutable observations to the test thread
 - Worker threads use thread-safe geometry operations on private inputs, and a call needs the main thread where its SDK documentation or source says so
 - Reading `RhinoDoc.ActiveDoc` needs no main thread, and a non-straight loft takes the active document's tolerance, or 0.01 with none
 - `BeginUndoRecord` and `EndUndoRecord` group a change, `GetUndoRecords` proves grouping, and `Undo` proves reversal
@@ -335,7 +325,7 @@ Tests prove the code under test decides correctly, RhinoCommon's own behavior is
 ### [03.4]-[ISOLATION]
 
 - Tests run serially: command window, active document, plug-in registry, and exception reports are process-wide
-- Class or collection fixtures load what a group of tests needs (Grasshopper 2, a plug-in)
+- Load a plug-in once for the tests that use it. The Grasshopper 2 example awaits a shared `AsyncLazyInitializer`
 - Test data (`.3dm`, `.ghz`) sits beside the tests with `CopyToOutputDirectory` and loads from `AppContext.BaseDirectory`
 - Properties sample on one thread (`CsCheck_Threads` `1` as a `RuntimeEnvironmentVariable`)
 - Property failures rerun from the printed seed, and the shrunk input names the owner: a code defect gets a pinned `[Fact]` and its fix
@@ -348,5 +338,5 @@ Tests prove the code under test decides correctly, RhinoCommon's own behavior is
 ### [03.5]-[GROUPING]
 
 - One test class per unit under test, sections per contract (geometry, document, outputs) under `// --- [GROUP]` dividers
-- Test names state the contract (`PlacedSlabsShareOneUndoRecordAndSurviveSave`)
+- Test names state the contract (`ExtrusionsShareOneUndoRecordAndSurviveSave`)
 - Rhino-bound and Rhino-free tests sit in separate projects, the Rhino-bound project behind the install gate

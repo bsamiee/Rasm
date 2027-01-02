@@ -1,10 +1,10 @@
+using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using AppKit;
 using CoreFoundation;
 using Foundation;
-using Microsoft.VisualBasic.FileIO;
 using Rhino;
 using Rhino.Runtime.InProcess;
 using RhinoInside;
@@ -16,8 +16,9 @@ namespace Tests;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static partial class RhinoProcess {
-    private static string? s_alertLog;
+internal static partial class RhinoProcess {
+    private static readonly string[] s_registration = ["License Manager", "keypairs"];
+    private static string AlertLog => Path.Join(s_home.Value.FullName, "alerts.log");
 
     // --- [LIFECYCLE]
 
@@ -31,9 +32,9 @@ public static partial class RhinoProcess {
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void Pump(RhinoCore core, Task tests) {
+    private static partial void Pump(RhinoCore core, Task tests) {
         CFRunLoop loop = CFRunLoop.Main;
-        tests.GetAwaiter().UnsafeOnCompleted(() => DispatchQueue.MainQueue.DispatchAsync(loop.Stop));
+        tests.ConfigureAwait(false).GetAwaiter().UnsafeOnCompleted(() => DispatchQueue.MainQueue.DispatchAsync(loop.Stop));
         while (!tests.IsCompleted)
             Assert.True(
                 loop.RunInMode(CFRunLoop.ModeDefault, double.PositiveInfinity, returnAfterSourceHandled: false) is not CFRunLoopExitReason.Finished || tests.IsCompleted,
@@ -44,66 +45,67 @@ public static partial class RhinoProcess {
 
     // --- [PROFILE]
 
-    private static int Run(string application, string[] args) {
-        Resolver.Initialize(application);
-        string launchDirectory = Environment.CurrentDirectory;
-        DirectoryInfo? profile = null;
-        try {
-            return RunTests(args, () => Seed(profile = Directory.CreateTempSubdirectory()));
-        } finally {
-            try {
-                Environment.CurrentDirectory = launchDirectory;
-            } finally {
-                profile?.Delete(recursive: true);
-            }
+    private static void Prepare(string application) => Resolver.Initialize(Path.TrimEndingDirectorySeparator(application));
+
+    private static string[] Seed(DirectoryInfo profile) {
+        string owner = Environment.GetEnvironmentVariable("HOST_APPLICATION_SUPPORT") ?? Path.Join(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library", "Application Support");
+        DirectoryInfo vendor = new(Path.Join(owner, "McNeel"));
+        DirectoryInfo release = new(Path.Join(vendor.FullName, "Rhinoceros", new Version(SdkBuild.Major, 0).ToString()));
+        DirectoryInfo library = profile.CreateSubdirectory("Library");
+        string support = library.CreateSubdirectory("Application Support").FullName;
+        EnumerationOptions folder = new() { AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = false };
+        EnumerationOptions tree = new() { AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = false, RecurseSubdirectories = true };
+        IEnumerable<FileInfo> registration = vendor.Exists ? vendor.EnumerateFiles("RegInfo.json", folder) : [];
+        IEnumerable<FileInfo> licenses = release.Exists ? s_registration.SelectMany(name => release.EnumerateDirectories(name, folder))
+            .SelectMany(source => source.EnumerateFiles("*", tree)) : [];
+        foreach (FileInfo source in registration.Concat(licenses)) {
+            FileInfo copy = new(Path.Join(support, Path.GetRelativePath(owner, source.FullName)));
+            copy.Directory?.Create();
+            source.CopyTo(copy.FullName);
+        }
+
+        Redirect("HOME", profile.FullName);
+        Redirect("CFFIXED_USER_HOME", profile.FullName);
+        Redirect("TMPDIR", profile.CreateSubdirectory("tmp").FullName);
+        Install(Path.Combine(library.CreateSubdirectory("Preferences").FullName, AppDomain.CurrentDomain.FriendlyName), AlertLog);
+        return [];
+
+        static void Redirect(string name, string path) {
+            Assert.Equal(0, SetNative(name, path, overwrite: 1));
+            Environment.SetEnvironmentVariable(name, path);
         }
     }
 
-    private static void Seed(DirectoryInfo profile) {
-        string home = profile.FullName;
-        string owner = Environment.GetEnvironmentVariable("HOST_APPLICATION_SUPPORT")
-            ?? Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData, Environment.SpecialFolderOption.DoNotVerify);
-        string vendor = Path.Combine(owner, "McNeel");
-        string release = Path.Combine(vendor, "Rhinoceros", new Version(SdkBuild.Major, 0).ToString());
-        DirectoryInfo library = profile.CreateSubdirectory("Library");
-        string support = library.CreateSubdirectory("Application Support").FullName;
-        string Destination(string path) => Path.Combine(support, Path.GetRelativePath(owner, path));
-        string registration = Path.Combine(vendor, "RegInfo.json");
-        if (File.Exists(registration))
-            FileSystem.CopyFile(registration, Destination(registration));
-        Array.ForEach(["License Manager", "keypairs"], name => {
-            string source = Path.Combine(release, name);
-            if (Directory.Exists(source))
-                FileSystem.CopyDirectory(source, Destination(source));
-        });
-        Array.ForEach(["HOME", "CFFIXED_USER_HOME"], name => {
-            Assert.Equal(0, SetNative(name, home, overwrite: 1));
-            Environment.SetEnvironmentVariable(name, home);
-        });
-        Environment.CurrentDirectory = home;
-        string alerts = Path.Combine(home, "alerts.log");
-        Install(Path.Combine(library.CreateSubdirectory("Preferences").FullName, AppDomain.CurrentDomain.FriendlyName), alerts);
-        Volatile.Write(ref s_alertLog, alerts);
-    }
-
     internal static string[] TakeRefusals() {
-        if (Volatile.Read(ref s_alertLog) is not { } alerts || !File.Exists(alerts))
+        if (!s_home.IsValueCreated || !File.Exists(AlertLog))
             return [];
-        string taken = Path.ChangeExtension(alerts, "taken");
-        File.Move(alerts, taken, overwrite: true);
+        string taken = Path.ChangeExtension(AlertLog, "taken");
+        File.Move(AlertLog, taken, overwrite: true);
         return File.ReadAllLines(taken);
     }
 
     // --- [DOCUMENTS]
 
-    private static RhinoDoc Untitled()
-        => NSDocumentController.SharedDocumentController.OpenUntitledDocument(displayDocument: false, out NSError error) is NSDocument window
-        && RhinoDoc.FromRuntimeSerialNumber(Serial(window)) is { } doc
-            ? doc
-            : throw new InvalidOperationException($"AppKit could not open an untitled Rhino document: {error}.");
+    private static RhinoDoc Untitled() {
+        NSDocument window = NSDocumentController.SharedDocumentController.OpenUntitledDocument(displayDocument: false, out NSError? error) as NSDocument
+            ?? throw new InvalidOperationException($"AppKit could not open an untitled Rhino document: {error?.LocalizedDescription}.");
+        try {
+            return RhinoDoc.FromRuntimeSerialNumber(Serial(window)) is { IsHeadless: false } doc
+                ? doc
+                : throw new InvalidOperationException("The untitled AppKit document has no live viewed Rhino document.");
+        } catch {
+            window.Close();
+            throw;
+        }
+    }
 
-    private static void Close(RhinoDoc doc)
-        => NSDocumentController.SharedDocumentController.Documents.OfType<NSDocument>().Single(window => Serial(window) == doc.RuntimeSerialNumber).Close();
+    private static void Close(RhinoDoc doc) {
+        uint serial = doc.RuntimeSerialNumber;
+        NSDocument window = NSDocumentController.SharedDocumentController.Documents.OfType<NSDocument>().Single(held => Serial(held) == serial);
+        doc.Modified = false;
+        window.Close();
+        Assert.Null(RhinoDoc.FromRuntimeSerialNumber(serial));
+    }
 
     private static uint Serial(NSDocument window) {
         using NSString key = new("runtimeSerialNumber");

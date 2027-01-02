@@ -22,21 +22,23 @@ NuGet package `Grasshopper2` supplies references for `Grasshopper2.dll` and `Gra
 
 ### [01.2]-[COMPONENTS]
 
-- Construct the plug-in's own component type (`new SlabVolumeComponent()`) and `document.Objects.Add(component)`
+- Construct a component and add it with `document.Objects.Add(component)`. The [prism example](../templates/GrasshopperTests.cs) defines its own `PrismVolume` and adds it to an inert document.
 - Components of other plug-ins come from `ObjectProxies.FindById(<ioId>).Emit()` after `PluginServer.LoadAllScopedPlugins()`
 - `document.Objects.FindComponent(<instanceId>)`, `FindParameter`, and `ActiveObjects` locate objects of an opened fixture
 - `Connections.Connect(<source>, <target>)` connects an output parameter to an input parameter
-- `PlugIn.LoadPlugIn(PlugIn.IdFromName(nameof(Grasshopper2)))` loads Grasshopper 2 before its first document
+- `PlugIn.LoadPlugIn(Grasshopper2.Folders.GrasshopperPluginId)` loads Grasshopper 2 before its first document
 - `LoadAllScopedPlugins()` returns `(int loaded, int failed)`, and fixtures assert `failed` is zero
 
 ### [01.3]-[INPUTS]
 
-`IParameter.PersistentDataWeak` takes a tree for every parameter class, generic (`NumberParameter : Parameter<double>`) or not (`CurveParameter : Parameter`):
+`CurveParameter` accepts several kinds of curves and stores them in a `Tree<object>`. `NumberParameter` stores a `Tree<double>`. Supply each input in its own tree.
 
 ```csharp
-component.Parameters.Input(0).PersistentDataWeak = Garden.TreeFromList([outline]);
+component.Parameters.Input(0).PersistentDataWeak = Garden.TreeFromList<object>([outline]);
+component.Parameters.Input(1).PersistentDataWeak = Garden.TreeFromList([height]);
 ```
 
+- `IDataAccess.GetCurve` pairs an input with its curve assistant. `ToRhinoCurve()` can return the input itself. Dispose only a conversion that owns a new curve.
 - `Garden.TreeFromArrays` builds one branch per array, `TreeFromPears` adds metadata to items, `TreeFromList(<path>, <items>)` fills one path
 - `Requirement.MustExist` inputs stop `Process` from running when empty, and the component's messages prove that case
 

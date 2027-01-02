@@ -66,17 +66,19 @@ internal sealed class Body(string path, AssemblyLoadContext host, Dictionary<str
     }
 
     protected override nint LoadUnmanagedDll(string unmanagedDllName) {
+        if (Path.IsPathRooted(unmanagedDllName)) return 0;
         if (_resolver.ResolveUnmanagedDllToPath(unmanagedDllName) is { } resolved) return LoadUnmanagedDllFromPath(resolved);
-        if (Path.IsPathRooted(unmanagedDllName)) return File.Exists(unmanagedDllName) ? LoadUnmanagedDllFromPath(unmanagedDllName) : 0;
         if (!unmanagedDllName.Equals(Path.GetFileName(unmanagedDllName), StringComparison.Ordinal)) return 0;
-        string system = RuntimeInformation.RuntimeIdentifier;
-        string platform = system.Split('-')[0];
-        (string prefix, string extension) = platform switch { "osx" => ("lib", ".dylib"), "win" => ("", ".dll"), _ => ("lib", ".so") };
+        (string platform, string prefix, string extension) = OperatingSystem.IsMacOS() ? ("osx", "lib", ".dylib")
+            : OperatingSystem.IsWindows() ? ("win", "", ".dll") : ("linux", "lib", ".so");
+        string runtime = RuntimeInformation.RuntimeIdentifier;
+        string portable = runtime.LastIndexOf('-') is >= 0 and var separator ? platform + runtime[separator..] : platform;
         string[] stems = unmanagedDllName.StartsWith(prefix, StringComparison.Ordinal) ? [unmanagedDllName] : [unmanagedDllName, prefix + unmanagedDllName];
-        var directories = new[] { system, platform }.Select(held => Path.Join(_directory, "runtimes", held, "native")).Append(_directory);
+        var directories = new[] { runtime, portable, platform }.Distinct(StringComparer.Ordinal)
+            .Select(rid => Path.Join(_directory, "runtimes", rid, "native")).Append(_directory);
         var files = from directory in directories
                     from stem in stems
-                    from name in new[] { stem, stem + extension }
+                    from name in stem.EndsWith(extension, StringComparison.OrdinalIgnoreCase) ? new[] { stem } : new[] { stem, stem + extension }
                     select Path.Join(directory, name);
         return files.FirstOrDefault(File.Exists) is { } file ? LoadUnmanagedDllFromPath(file) : 0;
     }
@@ -87,7 +89,12 @@ internal sealed class Body(string path, AssemblyLoadContext host, Dictionary<str
         foreach (string file in Directory.EnumerateFiles(_directory, "*.dll")) {
             if (graph.Comparer.Equals(Path.GetFileNameWithoutExtension(file), Name)) continue;
             using PEReader image = new(File.OpenRead(file));
-            if (!image.HasMetadata || image.GetMetadataReader() is not { IsAssembly: true } metadata) continue;
+            MetadataReader metadata;
+            try {
+                if (!image.HasMetadata || !(metadata = image.GetMetadataReader()).IsAssembly) continue;
+            } catch (BadImageFormatException) {
+                continue;
+            }
             string name = metadata.GetString(metadata.GetAssemblyDefinition().Name);
             if (shared.ContainsKey(name)) continue;
             graph[name] = (metadata.GetGuid(metadata.GetModuleDefinition().Mvid),

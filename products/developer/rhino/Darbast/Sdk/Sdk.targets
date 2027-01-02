@@ -18,6 +18,9 @@
     </PropertyGroup>
 
     <PropertyGroup Label="Rhino Plug-Ins" Condition="'$(PlugInId)' != ''">
+        <RhinoPlugInRole>Entry</RhinoPlugInRole>
+        <RhinoPlugInRole Condition="'$(PublishExtension)' == '.gha'">Grasshopper</RhinoPlugInRole>
+        <_PlugInName>$(TargetName)$(PublishExtension)</_PlugInName>
         <GenerateDependencyFile>true</GenerateDependencyFile>
         <PublishDocumentationFile>false</PublishDocumentationFile>
         <PublishReferencesDocumentationFiles>false</PublishReferencesDocumentationFiles>
@@ -26,6 +29,7 @@
     </PropertyGroup>
 
     <PropertyGroup Label="Isolated Entry" Condition="'$(PlugInId)' != '' and '$(PlugInDefinition)$(GrasshopperDefinition)' != ''">
+        <RhinoPlugInRole Condition="'$(RhinoShellProject)' != '$(MSBuildProjectFullPath)'">Body</RhinoPlugInRole>
         <GrasshopperDefinition Condition="'$(PublishExtension)' == '.gha' and '$(GrasshopperDefinition)' == ''">$(PlugInDefinition)</GrasshopperDefinition>
         <DefineConstants Condition="'$(PublishExtension)' == '.gha'">$(DefineConstants);RHINO_COMPONENTS</DefineConstants>
         <DefineConstants Condition="'$(PlugInKind)' != ''">$(DefineConstants);RHINO_$(PlugInKind.ToUpperInvariant())</DefineConstants>
@@ -42,8 +46,8 @@
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemDefinitionGroup>
-        <TargetPathWithTargetPlatformMoniker PlugInPath="$(TargetDir)$(TargetName)$(PublishExtension)" />
+    <ItemDefinitionGroup Condition="'$(_PlugInName)' != ''">
+        <TargetPathWithTargetPlatformMoniker PlugInPath="$(TargetDir)$(_PlugInName)" />
     </ItemDefinitionGroup>
 
     <ItemGroup Label="Isolated Entry" Condition="'$(_Shell)' != ''">
@@ -54,12 +58,14 @@
         <_EntryPoint Include="$(MSBuildThisFileDirectory)Grasshopper.cs" Condition="'$(GrasshopperDefinition)' != ''" />
         <Compile Include="@(_EntryPoint)" Link="%(Filename)%(Extension)" />
         <_ShellSource Include="@(_EntryPoint);$(MSBuildThisFileDirectory)Body.cs;$(MSBuildThisFileDirectory)AssemblyMetadata.cs;$(GeneratedAssemblyInfoFile);$(TargetFrameworkMonikerAssemblyAttributesPath)" />
-        <_PlugInFile Include="$(_Shell)" TargetPath="$(TargetName)$(PublishExtension)" />
+        <_PlugInFile Include="$(_Shell)" TargetPath="$(_PlugInName)" />
         <AssemblyMetadata Include="RhinoPlugInDefinition" Value="$(PlugInDefinition)" Condition="'$(PublishExtension)' != '.gha'" />
     </ItemGroup>
 
     <ItemGroup Label="Rhino Plug-Ins" Condition="'$(PlugInId)' != ''">
+        <CompilerVisibleProperty Include="RhinoPlugInRole;PlugInId" />
         <YakPlatform Include="@(SupportedPlatform->WithMetadataValue('Identity', 'macOS'));@(SupportedPlatform->WithMetadataValue('Identity', 'Windows'))" />
+        <YakPlatform Include="any" Condition="'@(SupportedPlatform)' == '' and '@(YakPlatform)' == ''" />
         <YakKeyword Include="grasshopper2" Condition="'$(GrasshopperDefinition)' != '' or @(PackageReference->AnyHaveMetadataValue('Identity', 'Grasshopper2'))" />
         <YakKeyword Include="@(GrasshopperIoId->'ioid:%(Identity)')" />
         <PackageReference Update="Grasshopper;Grasshopper2;RhinoCommon;System.Drawing.Common" ExcludeAssets="runtime;build;buildTransitive" PrivateAssets="analyzers;build;buildTransitive;contentfiles" />
@@ -190,8 +196,11 @@
             <Code Type="Fragment" Language="cs"><![CDATA[
                 void Write(string path, object data) {
                     var settings = new DataContractJsonSerializerSettings { UseSimpleDictionaryFormat = true, KnownTypes = new[] { typeof(string[]) } };
-                    using var output = JsonReaderWriterFactory.CreateJsonWriter(File.Create(path), System.Text.Encoding.UTF8, true, true);
-                    new DataContractJsonSerializer(data.GetType(), settings).WriteObject(output, data);
+                    using var buffer = new MemoryStream();
+                    using (var output = JsonReaderWriterFactory.CreateJsonWriter(buffer, System.Text.Encoding.UTF8, false, true))
+                        new DataContractJsonSerializer(data.GetType(), settings).WriteObject(output, data);
+                    byte[] bytes = buffer.ToArray();
+                    if (!File.Exists(path) || !File.ReadAllBytes(path).SequenceEqual(bytes)) File.WriteAllBytes(path, bytes);
                 }
                 var manifest = new Dictionary<string, object> {
                     ["name"] = Package.ItemSpec, ["version"] = Package.GetMetadata("Version"),
@@ -202,27 +211,37 @@
                 Write(Manifest, manifest);
                 if (Platforms is not { Length: > 0 }) return true;
                 var names = StringComparer.OrdinalIgnoreCase;
-                var assemblies = (Projects ?? Array.Empty<ITaskItem>()).ToLookup(item => item.GetMetadata("Filename"), item => item.GetMetadata("SupportedPlatforms"), names);
-                var files = Files.ToLookup(item => item.GetMetadata("RelativePath").Replace('\\', '/'), item => item.GetMetadata("SupportedPlatforms"), StringComparer.Ordinal);
-                var paths = files.Select(group => group.Key).OrderBy(path => path, StringComparer.Ordinal).ToArray();
-                bool Included(string path, string platform) {
-                    var runtime = path.Split('/').SkipWhile(part => !names.Equals(part, "runtimes")).Skip(1).FirstOrDefault()?.Split('-')[0];
-                    var assembly = Path.GetFileNameWithoutExtension(path);
-                    var owner = assembly.EndsWith(".resources", StringComparison.OrdinalIgnoreCase) ? Path.GetFileNameWithoutExtension(assembly) : assembly;
-                    return runtime switch {
-                        "osx" or "unix" => names.Equals(platform, "macOS"),
-                        "win" => names.Equals(platform, "Windows"),
-                        null or "any" => files[path].Concat(assemblies[owner]).All(systems => systems.Length == 0 || systems.Split(';').Contains(platform, names)),
-                        _ => false,
-                    };
+                var outputs = (Projects ?? Array.Empty<ITaskItem>()).ToLookup(item => item.GetMetadata("FullPath"), names);
+                string Owner(ITaskItem file) {
+                    string source = file.GetMetadata("FullPath");
+                    if (source.EndsWith(".resources.dll", StringComparison.OrdinalIgnoreCase) && Path.GetDirectoryName(Path.GetDirectoryName(source)) is string folder)
+                        return Path.Combine(folder, Path.GetFileNameWithoutExtension(file.GetMetadata("Filename")) + ".dll");
+                    return names.Equals(file.GetMetadata("Extension"), ".pdb") ? Path.ChangeExtension(source, ".dll") : source;
                 }
-                Write(Destination, Platforms.Distinct(names)
-                    .ToDictionary(system => names.Equals(system, "macOS") ? "mac" : "win", system => paths.Where(path => Included(path, system)).ToArray()));
+                bool Included(ITaskItem file, string path, string system) {
+                    bool Supports(ITaskItem item) => item.GetMetadata("SupportedPlatforms") is not { Length: > 0 } mask || mask.Split(';').Contains(system, names);
+                    string rid = file.GetMetadata("RuntimeIdentifier");
+                    string[] parts = path.Split('/');
+                    if (rid.Length == 0 && parts.Length > 2 && names.Equals(parts[0], "runtimes")) rid = parts[1];
+                    return Supports(file) && outputs[Owner(file)].All(Supports) && (rid.Split('-')[0].ToLowerInvariant() switch {
+                        "osx" or "unix" => names.Equals(system, "macOS"),
+                        "win" => names.Equals(system, "Windows"),
+                        "" or "any" => true,
+                        _ => false,
+                    });
+                }
+                var files = Files.ToLookup(item => item.GetMetadata("RelativePath").Replace('\\', '/'), StringComparer.Ordinal);
+                var targets = new Dictionary<string, string>(names) { ["macOS"] = "mac", ["Windows"] = "win", ["any"] = "any" };
+                Write(Destination, targets.Keys.Intersect(Platforms, names).ToDictionary(system => targets[system], system => files
+                    .Where(group => group.All(item => names.Equals(system, "any")
+                        ? Included(item, group.Key, "macOS") || Included(item, group.Key, "Windows")
+                        : Included(item, group.Key, system)))
+                    .Select(group => group.Key).OrderBy(path => path, StringComparer.Ordinal).ToArray()));
             ]]></Code>
         </Task>
     </UsingTask>
 
-    <Target Name="WriteYakManifest" AfterTargets="ComputeFilesToPublish" BeforeTargets="CopyFilesToPublishDirectory" Condition="'$(PlugInId)' != ''">
+    <Target Name="WriteYakManifest" AfterTargets="ComputeFilesToPublish" BeforeTargets="_HandleFileConflictsForPublish;CopyFilesToPublishDirectory" Condition="'$(PlugInId)' != ''">
         <PropertyGroup>
             <_YakManifest>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'manifest.yml'))</_YakManifest>
             <_YakFiles>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'yak-files.json'))</_YakFiles>

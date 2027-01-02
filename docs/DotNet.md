@@ -455,7 +455,8 @@ Rhino host harness:
 - Hosts require the same major as `RhinoSdkLine` and a build of its lower bound's day or later, as revisions count per platform
 - Hosted projects compile against SDK packages. The in-process Rhino harness supplies direct project references to Diagnostics, RhinoCommon, Storage and Traversals. Grasshopper suites add `Grasshopper2` to select its entry point
 - In-process `net10.0` builds take `System.Drawing.Common` from `RhinoMacAssemblies`, as NuGet's assembly supports Windows alone
-- Launchers on macOS pass the account's Application Support folder in `HOST_APPLICATION_SUPPORT` before moving `HOME`
+- Before moving `HOME`, launchers on macOS pass the account’s home in `HOST_USER_HOME` and its Application Support folder in `HOST_APPLICATION_SUPPORT`
+- [Rhino.Examples.Tests](../plugins/shared/rhino/skills/testing/templates/Rhino.Examples.Tests.csproj) runs the standalone skill examples directly against the SDK. It declares `TestHost` so Nx supplies the same profile and display channels as other Rhino hosts
 - Each Rhino worker seeds its own profile from that folder and runs beside an open interactive Rhino
 - Rhino waits up to 2 minutes for license readiness unless a debugger is attached
 
@@ -509,10 +510,10 @@ Rhino plug-ins:
 - `LibraryScope="System"` leaves resolution to the runtime
 - Rhino bindings use `LibraryScope="Process"` because plug-ins register classes and commands in the same host. On macOS the resolver tries the library’s install name before the adjacent file, and each binding checks its headers against the loaded image
 - A managed library that registers Objective-C classes declares `<AssemblyMetadata Include="ObjectiveCClasses" Value="true" />`. Mac shells share the library and its packaged dependencies only when their module identities match. Install matching builds of plug-ins that share the library. Each shell still loads its own product body
-- `Darbast` writes `manifest.yml` from the project’s assembly and package properties. It lists the SDK publish files in `yak-files.json` by `SupportedPlatform` (consuming `PlugInNativeLibrary` and `PlugInExcludedPublishFile` supplied by the consumer's MSBuild targets), omitting assemblies and runtime folders for other systems
+- `Darbast` writes `manifest.yml` from the project’s assembly and package properties. It adds `PlugInNativeLibrary` and removes `PlugInExcludedPublishFile` before the SDK resolves publish conflicts. The files in `yak-files.json` must satisfy both the owner’s platform limits and the runtime of the asset
 - On a local publish, `SelectPlugInLibraries` in `products/apps/rhino/Directory.Build.targets` selects native libraries and `YakPlatform` items for the running host. Under `-c release` (`PackAllNativeRuntimes=true`), it selects every target runtime's native libraries, checks their interface digests, and stops when any file is missing
-- `nx pack` builds one Yak archive per key (`mac`, `win`, or both) from a single publish. Each list gives sorted paths from the publish folder with `/`, including `manifest.yml` and excluding `yak-files.json`
-- Release packages for macOS include Metal archives from the publish list. A freshly built archive takes precedence beside its matching dylib
+- `nx pack` builds one Yak archive per key (`mac`, `win`, or `any` for a project without declared platforms) from a single publish. Each list gives sorted paths from the publish folder with `/`, including `manifest.yml` and excluding `yak-files.json`. The development loader uses the host list or the universal list
+- Release packages for macOS include Metal archives from the publish list. The pack target’s `archives` option maps each native library to its pipeline archive. A freshly built archive takes precedence beside its matching dylib
 - Without `yak-files.json`, the Nx plugin packs the publish folder apart from earlier archives, targeting `mac`, `win`, or `any` from the plug-in's `SupportedPlatform` items
 - `nx install` takes the archive for the running system or a universal archive, replaces the entire Yak package directory and removes case-insensitive duplicates
 - A release on the Mac pushes each archive through `yak push` with `YAK_TOKEN`
