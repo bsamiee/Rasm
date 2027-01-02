@@ -296,18 +296,13 @@ public sealed class SharedInstanceReleaseRule() : CompilationStartAnalyzer(Descr
         LanguageExtSymbols package = LanguageExtSymbols.For(host);
         TaskFacts tasks = host.Table(static start => new TaskFacts(start));
         ImmutableArray<ISymbol> completed = host.Members("O:System.Threading.Tasks.Task.FromResult", "O:System.Threading.Tasks.ValueTask.FromResult");
-        ImmutableArray<ISymbol> shared = [
-            .. from row in host.Members(MemberRole.SharedInstance)
-               from member in row is INamedTypeSymbol owner
-                   ? owner.GetMembers().Where(member => member is IMethodSymbol { MethodKind: MethodKind.Ordinary } or IPropertySymbol && runtime.IsDisposable(MemberType(member)))
-                   : [row]
-               select member,
-        ];
+        ImmutableArray<ISymbol> shared = [.. host.Members(MemberRole.SharedInstance).SelectMany(Expand)];
         ImmutableArray<(ISymbol Member, INamedTypeSymbol Owner)> conditional = [
             .. from row in host.Rows("MemberRoles")
                where row is [_, nameof(MemberRole.SharedInstance), _]
-               from member in host.Members(row[0])
                from owner in host.Members(row[2]).OfType<INamedTypeSymbol>()
+               from member in host.Members(row[0]).SelectMany(Expand)
+               where MayOverlap(MemberType(member), owner)
                select (member, owner),
         ];
         return shared.IsEmpty && conditional.IsEmpty ? [] : [
@@ -319,6 +314,21 @@ public sealed class SharedInstanceReleaseRule() : CompilationStartAnalyzer(Descr
             new AnalyzerAction.Operation([OperationKind.Using, OperationKind.UsingDeclaration], (operation, analysis)
                 => Releases(operation, DeclaredOperations.UsingResources(operation).Select(static item => item.Resource), isWrapped: false, analysis)),
         ];
+
+        IEnumerable<ISymbol> Expand(ISymbol symbol)
+            => symbol is INamedTypeSymbol container
+                ? container.GetMembers().Where(member => member is IMethodSymbol { MethodKind: MethodKind.Ordinary } or IPropertySymbol && runtime.IsDisposable(MemberType(member)))
+                : [symbol];
+
+        static ITypeSymbol? OperationType(IOperation operation)
+            => operation is IPatternOperation pattern ? TypePatterns.MatchedType(pattern) : operation.Type;
+
+        static bool MayOverlap(ITypeSymbol? candidate, INamedTypeSymbol owner)
+            => owner.TypeKind is not TypeKind.Class || candidate switch {
+                INamedTypeSymbol { TypeKind: TypeKind.Class or TypeKind.Struct } concrete => InheritsFrom(concrete, owner) || InheritsFrom(owner, concrete),
+                ITypeParameterSymbol parameter => parameter.ConstraintTypes.All(constraint => MayOverlap(constraint, owner)),
+                _ => true,
+            };
 
         IEnumerable<IOperation> Sources(IOperation origin, bool wrapped, DataFlow flow, CancellationToken cancellation)
             => origin switch {
@@ -335,25 +345,47 @@ public sealed class SharedInstanceReleaseRule() : CompilationStartAnalyzer(Descr
                 _ => [],
             };
 
-        bool MayShare(ISymbol member, ITypeSymbol? type)
-            => IsOneOf(member, shared) || conditional.Any(row => IsSame(row.Member, member)
-                && (type is not INamedTypeSymbol { TypeKind: TypeKind.Class } resource || row.Owner.TypeKind is not TypeKind.Class
-                    || InheritsFrom(resource, row.Owner) || InheritsFrom(row.Owner, resource)));
+        IEnumerable<IOperation> Origins(IOperation resource, bool isWrapped, DataFlow flow, CancellationToken cancellation, INamedTypeSymbol? owner = null) {
+            IEnumerable<IOperation> Definitions(IOperation source, bool wrapped)
+                => owner is null || wrapped
+                    ? flow.ReachingDefinitions(source)
+                    : flow.ReachingDefinitions(source, stop: value => !MayOverlap(OperationType(value), owner))
+                        .Where(value => MayOverlap(OperationType(value), owner));
+
+            IEnumerable<(IOperation Value, bool Wrapped, bool Terminal)> Next((IOperation Value, bool Wrapped, bool Terminal) row) {
+                bool wrapped = row.Wrapped && row.Value is IInvocationOperation call && !IsOneOf(call.TargetMethod, package.Pures);
+                return row.Terminal ? [] : Sources(row.Value, row.Wrapped, flow, cancellation)
+                    .SelectMany(source => owner is null || wrapped ? Definitions(source, wrapped).DefaultIfEmpty(source) : Definitions(source, wrapped))
+                    .Select(value => (value, wrapped, false))
+                    .DefaultIfEmpty((row.Value, row.Wrapped, true));
+            }
+
+            return TraverseBreadthFirst(Definitions(resource, isWrapped).Select(value => (Value: value, Wrapped: isWrapped, Terminal: false)), Next)
+                .Where(static row => row.Terminal).Select(static row => row.Value);
+        }
+
+        IEnumerable<ISymbol> SharedOwners(IOperation resource, bool isWrapped, ImmutableArray<IOperation> origins, DataFlow flow, CancellationToken cancellation)
+            => origins.Select(TargetSymbol).OfType<ISymbol>().Where(member => IsOneOf(member, shared))
+                .Concat(
+                    from target in (
+                        from reached in origins
+                        let symbol = TargetSymbol(reached)
+                        from entry in conditional
+                        where IsSame(entry.Member, symbol)
+                        select entry.Owner).Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default)
+                    from member in Origins(resource, isWrapped, flow, cancellation, target).Where(item => origins.Contains(item)).Select(TargetSymbol).OfType<ISymbol>()
+                    where MayOverlap(MemberType(member), target)
+                        && conditional.Any(entry => IsSame(entry.Member, member) && IsSame(entry.Owner, target))
+                    select member);
 
         IEnumerable<Diagnostic> Releases(IOperation release, IEnumerable<IOperation> resources, bool isWrapped, OperationAnalysisContext analysis)
             => release.SemanticModel is not { } model || IsQuoted(release, host) ? [] :
                from resource in resources
                let flow = host.Flow(analysis, resource)
-               let origins = TraverseBreadthFirst(
-                       flow.ReachingDefinitions(resource).Select(value => (Value: value, Wrapped: isWrapped, Terminal: false)),
-                       row => row.Terminal ? [] : Sources(row.Value, row.Wrapped, flow, analysis.CancellationToken)
-                           .SelectMany(source => flow.ReachingDefinitions(source).DefaultIfEmpty(source))
-                           .Select(value => (Value: value, Wrapped: row.Wrapped && row.Value is IInvocationOperation call && !IsOneOf(call.TargetMethod, package.Pures), Terminal: false))
-                           .DefaultIfEmpty((row.Value, row.Wrapped, Terminal: true)))
-                   .Where(static row => row.Terminal).Select(static row => TargetSymbol(row.Value)).ToImmutableArray()
-               from owner in origins.OfType<ISymbol>().Where(member => MayShare(member, isWrapped ? null : resource.Type)).Take(1)
+               let origins = Origins(resource, isWrapped, flow, analysis.CancellationToken).ToImmutableArray()
+               from owner in SharedOwners(resource, isWrapped, origins, flow, analysis.CancellationToken).Take(1)
                let edits = release switch {
-                   _ when !origins.All(member => IsOneOf(member, shared)) => ImmutableArray<Edit>.Empty,
+                   _ when !origins.All(origin => IsOneOf(TargetSymbol(origin), shared)) => ImmutableArray<Edit>.Empty,
                    IUsingDeclarationOperation { Syntax: LocalDeclarationStatementSyntax { AwaitKeyword.RawKind: 0, Declaration: { Variables.Count: 1 } declaration } statement }
                        when statement.UsingKeyword.TrailingTrivia.All(static trivia => trivia.IsKind(SyntaxKind.WhitespaceTrivia))
                        => [Edits.Replace(statement, $"{declaration}{statement.SemicolonToken}")],

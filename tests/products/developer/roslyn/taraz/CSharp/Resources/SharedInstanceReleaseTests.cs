@@ -99,23 +99,106 @@ public sealed class SharedInstanceReleaseTests : CSharpRuleTest<SharedInstanceRe
         => VerifyUnfixedAsync("""
             using System;
             using System.Reflection;
+            using LanguageExt;
+            using static LanguageExt.Prelude;
 
             [assembly: AssemblyMetadata("Taraz.MemberRole", "P:Buffer.Root;SharedInstance;T:Cached")]
+            [assembly: AssemblyMetadata("Taraz.MemberRole", "P:Buffer.Shared;SharedInstance")]
 
             abstract class Cached : IDisposable { public abstract void Dispose(); }
             abstract class Wrapper : IDisposable { public abstract void Dispose(); }
 
             abstract class Buffer {
                 public abstract IDisposable Root { get; }
+                public abstract IDisposable Shared { get; }
 
                 void Release(bool borrow) {
                     IDisposable value = Root;
-                    using Wrapper owned = borrow ? null : value as Wrapper;
+                    using Wrapper? owned = borrow ? null : value as Wrapper;
+                    using IDisposable direct = (Wrapper)Root;
+                    using IDisposable? cast = borrow ? null : value as Wrapper;
+                    ((IDisposable)(Wrapper)Root).Dispose();
+                    Wrapper? narrowed = value as Wrapper;
+                    IDisposable? widened = narrowed;
+                    widened?.Dispose();
+                    if (value is Wrapper matched) {
+                        IDisposable asInterface = matched;
+                        asInterface.Dispose();
+                    }
+
                     {|#0:value|}.Dispose();
+                    using IDisposable mixed = {|#1:borrow ? (Wrapper)Root : Root|};
+                    using IDisposable cached = {|#2:(Cached)Root|};
+                    IDisposable mixedShared = borrow ? (Wrapper)Root : Shared;
+                    {|#3:mixedShared|}.Dispose();
                 }
+
+                IO<Wrapper> Acquired() => use(() => (Wrapper)Root);
+                IO<Wrapper> Lifted() => use(IO.lift(() => (Wrapper)Root));
+                IO<Wrapper> Pure() => use(IO.pure((Wrapper)Root));
+                IO<IDisposable> WidenedInEffect() => use(() => (IDisposable)(Wrapper)Root);
+                IO<Wrapper> Maybe() => useMaybe(IO.pure((Wrapper)Root)).As();
+                IO<IDisposable> Unnarrowed() => use({|#4:() => Root|});
+                IO<Cached> SharedNarrowing() => use({|#5:() => (Cached)Root|});
+                IO<IDisposable> UnnarrowedLift() => use({|#6:IO.lift(() => Root)|});
+                IO<IDisposable> UnnarrowedPure() => use({|#7:IO.pure(Root)|});
+                IO<IDisposable> MixedEffect(bool borrow) => use({|#8:() => borrow ? (Wrapper)Root : Root|});
             }
             """,
-            Diagnostic().WithLocation(0).WithArguments("value", "Buffer.Root"));
+            Diagnostic().WithLocation(0).WithArguments("value", "Buffer.Root"),
+            Diagnostic().WithLocation(1).WithArguments("borrow ? (Wrapper)Root : Root", "Buffer.Root"),
+            Diagnostic().WithLocation(2).WithArguments("(Cached)Root", "Buffer.Root"),
+            Diagnostic().WithLocation(3).WithArguments("mixedShared", "Buffer.Shared"),
+            Diagnostic().WithLocation(4).WithArguments("() => Root", "Buffer.Root"),
+            Diagnostic().WithLocation(5).WithArguments("() => (Cached)Root", "Buffer.Root"),
+            Diagnostic().WithLocation(6).WithArguments("IO.lift(() => Root)", "Buffer.Root"),
+            Diagnostic().WithLocation(7).WithArguments("IO.pure(Root)", "Buffer.Root"),
+            Diagnostic().WithLocation(8).WithArguments("() => borrow ? (Wrapper)Root : Root", "Buffer.Root"));
+
+    [Fact]
+    public Task QualifiedSharedTypeRowExpandsDisposableMembers()
+        => VerifyUnfixedAsync("""
+            using System;
+            using System.Reflection;
+            using LanguageExt;
+            using static LanguageExt.Prelude;
+
+            [assembly: AssemblyMetadata("Taraz.MemberRole", "T:Factory;SharedInstance;T:Cached")]
+
+            abstract class Cached : IDisposable { public abstract void Dispose(); }
+            abstract class Wrapper : IDisposable { public abstract void Dispose(); }
+
+            abstract class Factory {
+                public abstract IDisposable Root { get; }
+                public abstract IDisposable Open();
+                public abstract Wrapper Owned();
+                public abstract T Create<T>() where T : IDisposable;
+
+                void Release() {
+                    using IDisposable root = {|#0:Root|};
+                    using IDisposable opened = {|#1:Open()|};
+                    using IDisposable created = {|#2:Create<IDisposable>()|};
+                    using Wrapper narrowed = (Wrapper)Open();
+                    using IDisposable widened = (Wrapper)Open();
+                    using Wrapper owned = Owned();
+                    using IDisposable widenedOwned = Owned();
+                    using IDisposable genericWrapper = Create<Wrapper>();
+                }
+
+                IO<IDisposable> Acquired() => use({|#3:() => Open()|});
+                IO<IDisposable> Delegate() => use({|#4:Open|});
+                IO<IDisposable> GenericDelegate() => use({|#5:Create<IDisposable>|});
+                IO<Wrapper> Narrowed() => use(() => (Wrapper)Open());
+                IO<Wrapper> OwnedDelegate() => use(Owned);
+                IO<Wrapper> GenericWrapperDelegate() => use(Create<Wrapper>);
+            }
+            """,
+            Diagnostic().WithLocation(0).WithArguments("Root", "Factory.Root"),
+            Diagnostic().WithLocation(1).WithArguments("Open()", "Factory.Open"),
+            Diagnostic().WithLocation(2).WithArguments("Create<IDisposable>()", "Factory.Create"),
+            Diagnostic().WithLocation(3).WithArguments("() => Open()", "Factory.Open"),
+            Diagnostic().WithLocation(4).WithArguments("Open", "Factory.Open"),
+            Diagnostic().WithLocation(5).WithArguments("Create<IDisposable>", "Factory.Create"));
 
     [Fact]
     public Task DeletingAMixedReleaseWouldLeakTheOwnedFont()
