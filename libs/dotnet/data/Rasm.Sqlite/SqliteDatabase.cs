@@ -59,7 +59,7 @@ internal sealed class SqliteDatabase(SqliteAddress address, SqlDialect dialect, 
         => Optional(connection.Handle).Filter(static held => !held.IsClosed && !held.IsInvalid)
             .ToFin(Fault.Of(StorageReason.Unavailable, typeof(SqliteConnection)));
 
-    internal static IO<SqliteConnection> Connect(string source, Option<string> vector, int busyTimeout)
+    internal static IO<SqliteConnection> Connect(SqliteAddress address, string source, Option<string> vector, int busyTimeout)
         => IO.lift(() => new SqliteConnection(source) {
             DefaultTimeout = int.Max(1, (int)TimeSpan.FromMilliseconds(busyTimeout).TotalSeconds),
         }).Transferring(connection =>
@@ -67,6 +67,7 @@ internal sealed class SqliteDatabase(SqliteAddress address, SqlDialect dialect, 
             from handle in IO.lift(Handle(connection))
             from configured in IO.lift(() => {
                 SqliteException.ThrowExceptionForRC(raw.sqlite3_busy_timeout(handle, busyTimeout), handle);
+                _ = address.ConfigureConnection.Iter(configure => configure(connection));
                 vector.Iter(module => ignore(s_extensions.GetValue(handle, _ => {
                     SqliteNative.LoadVector(connection, module);
                     return module;
@@ -82,10 +83,12 @@ internal sealed class SqliteDatabase(SqliteAddress address, SqlDialect dialect, 
             : Fault.Unless(raw.sqlite3_get_autocommit(handle) is 0, StorageReason.Conflict, typeof(SqliteTransaction));
 
     internal IO<T> Session<T>(SqlAccess access, Option<IsolationLevel> isolation, Func<DataConnection, IO<T>> work, bool suspendForeignKeys = false)
-        => IO.lift(Admit)
+        => address.ReadOnly && access is SqlAccess.Write
+            ? IO.fail<T>(Fault.Of(StorageReason.AccessDenied, access))
+            : IO.lift(Admit)
             .Using(_ => IO.liftAsync(env => (access is SqlAccess.Read ? _readers : _writer).EnterAsync(env.Token))
                 .Using(_ => access is SqlAccess.Read
-                    ? Connect(reader, schema.Vec0, busyTimeoutMs).Using(connection => Transact(connection, access, isolation, work))
+                    ? Connect(address, reader, schema.Vec0, busyTimeoutMs).Using(connection => Transact(connection, access, isolation, work))
                     : Transact(writer, access, isolation, work, suspendForeignKeys), static permit => IO.lift(permit.Dispose)),
                 _ => IO.lift(Depart)).OffUi;
 
@@ -237,7 +240,8 @@ internal sealed class SqliteDatabase(SqliteAddress address, SqlDialect dialect, 
                 command.CommandText = "PRAGMA optimize;";
                 _ = command.ExecuteNonQuery();
             })).MapFail(dialect.MapFault) | @catch(StorageReason.Contended.IsCauseOf, static _ => unitIO);
-            await optimize.Ensuring(IO.liftVAsync(() => writer.DisposeAsync().ToUnit()))
+            await when(!address.ReadOnly, optimize).As()
+                .Ensuring(IO.liftVAsync(() => writer.DisposeAsync().ToUnit()))
                 .Ensuring(when(address.Path.IsNone && address.PoolReaders, IO.lift(() => new SqliteConnection(reader))
                     .Using(static connection => IO.lift(() => SqliteConnection.ClearPool(connection)))).As())
                 .Ensuring(IO.lift(_writer.Dispose)).Ensuring(IO.lift(_readers.Dispose)).RunAsync(CancellationToken.None).ConfigureAwait(false);

@@ -24,6 +24,8 @@ public closed record ColorRamp {
     }
 
     private const ColourSpace TableSpace = ColourSpace.Rgb;
+    private const double DefaultDifference = 0.02d;
+    private const double DefaultAlphaTolerance = 0.01d;
 
     private static readonly ConditionalWeakTable<Colourmap, Lazy<Seq<RampStop>>> s_sampled = [];
 
@@ -60,12 +62,13 @@ public closed record ColorRamp {
     private static Unicolour Matched(Unicolour low, Unicolour high)
         => low.Configuration == high.Configuration ? high : high.ConvertToConfiguration(low.Configuration);
 
-    private static bool PerceptualFit(Unicolour low, Unicolour high, Unicolour actual, double amount, ColourSpace target, bool premultiplyAlpha) {
+    private static bool PerceptualFit(Unicolour low, Unicolour high, Unicolour actual, double amount, ColourSpace target, bool premultiplyAlpha,
+        double difference = DefaultDifference, double alphaTolerance = DefaultAlphaTolerance) {
         double expectedAlpha = double.Lerp(low.Alpha.Clipped.A, high.Alpha.Clipped.A, amount);
         double actualAlpha = actual.Alpha.Clipped.A;
         double visible = double.Max(expectedAlpha, actualAlpha);
-        return double.Abs(expectedAlpha - actualAlpha) <= 0.01d
-            && (visible <= 0d || visible * low.Mix(high, target, amount, premultiplyAlpha: premultiplyAlpha).Difference(actual, DeltaE.Ok) <= 0.02d);
+        return double.Abs(expectedAlpha - actualAlpha) <= alphaTolerance
+            && (visible <= 0d || visible * low.Mix(high, target, amount, premultiplyAlpha: premultiplyAlpha).Difference(actual, DeltaE.Ok) <= difference);
     }
 
     // --- [EDITS]
@@ -121,8 +124,9 @@ public closed record ColorRamp {
 
     // --- [DENSITY]
 
-    public Option<Seq<(Fraction At, Unicolour Color)>> Dense(ColourSpace target = TableSpace, int maximumDepth = Fraction.SubdivisionDepth)
-        => Dense(static color => color, (low, high, actual, at) => PerceptualFit(low, high, actual, at, target, premultiplyAlpha: false),
+    public Option<Seq<(Fraction At, Unicolour Color)>> Dense(ColourSpace target = TableSpace, int maximumDepth = Fraction.SubdivisionDepth,
+        double difference = DefaultDifference, double alphaTolerance = DefaultAlphaTolerance)
+        => Dense(static color => color, (low, high, actual, at) => PerceptualFit(low, high, actual, at, target, premultiplyAlpha: false, difference, alphaTolerance),
             linear: (_, space) => space == target, maximumDepth: maximumDepth);
 
     public Option<Seq<(Fraction At, TColor Color)>> Dense<TColor>(Func<Unicolour, TColor> encode, Func<TColor, TColor, TColor, double, bool> fits,
@@ -183,11 +187,13 @@ public closed record ColorRamp {
         }
     }
 
-    public Option<Smooth> Flattened(int maximumDepth = Fraction.SubdivisionDepth)
-        => this is Smooth { Space: TableSpace, Opacity.IsNone: true, Easing.IsLinear: true } smooth
+    public Option<Smooth> Flattened(int maximumDepth = Fraction.SubdivisionDepth, ColourSpace target = TableSpace,
+        double difference = DefaultDifference, double alphaTolerance = DefaultAlphaTolerance)
+        => this is Smooth { Opacity.IsNone: true, Easing.IsLinear: true } smooth && smooth.Space == target
             ? Some(smooth)
-            : Dense(static color => color, static (low, high, actual, at) => PerceptualFit(low, high, actual, at, TableSpace, premultiplyAlpha: true), maximumDepth: maximumDepth)
-                .Map(stops => new Smooth(stops.Map(static stop => new RampStop(stop.Color, stop.At))) { Space = TableSpace, Under = Under, Over = Over });
+            : Dense(static color => color, (low, high, actual, at) => PerceptualFit(low, high, actual, at, target, premultiplyAlpha: true, difference, alphaTolerance),
+                    maximumDepth: maximumDepth)
+                .Map(stops => new Smooth(stops.Map(static stop => new RampStop(stop.Color, stop.At))) { Space = target, Under = Under, Over = Over });
 }
 
 public sealed record RampStop(Unicolour Color, Fraction At);
@@ -223,6 +229,6 @@ internal sealed class ColourmapJson : JsonConverter<Colourmap> {
 
 public static class Unicolours {
     extension(Unicolour color) {
-        public Unicolour WithAlpha(double alpha) => color.Alpha.A.Equals(alpha) ? color : new(color.Configuration, ColourSpace.Rgb, color.Rgb.Tuple, alpha);
+        public Unicolour WithAlpha(double alpha) => color.Alpha.A.Equals(alpha) ? color : new(color.Configuration, ColourSpace.RgbLinear, color.RgbLinear.Tuple, alpha);
     }
 }

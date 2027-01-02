@@ -55,13 +55,8 @@ public sealed record TieredCacheAddress(
                 .Map<StoreInterpreter>(built => new TieredCacheInterpreter(now, built, Some(built.DisposeAsync)))
                 .MapFail(ValkeyConnection.Faulted));
 
-    public TieredCacheAddress WithCodec<TValue>(string region, StoreCodec<TValue> codec, Option<string> identity = default)
-        => this with {
-            Codecs = Codecs.Add(new RegisteredCodec<TValue>(
-                region,
-                identity.IfNone(() => $"{Uri.EscapeDataString(region)}:{typeof(TValue).FullName ?? typeof(TValue).Name}:{codec.Kind.Key}"),
-                codec)),
-        };
+    public TieredCacheAddress WithCodec<TValue>(string region, string identity, StoreCodec<TValue> codec)
+        => this with { Codecs = Codecs.Add(new RegisteredCodec<TValue>(region, identity, codec)) };
 
     internal Fin<TieredCacheAddress> Validated() {
         Fin<Unit> basics = (

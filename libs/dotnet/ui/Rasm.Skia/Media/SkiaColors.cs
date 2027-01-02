@@ -73,6 +73,7 @@ internal static class SkiaColors {
     private static readonly ConditionalWeakTable<RgbConfiguration, SKColorSpace> s_fitted = [];
 
     internal static SKColorSpace Srgb { get; } = SKColorSpace.CreateSrgb();
+    internal static SKColorFilter ToLinear { get; } = SKColorFilter.CreateSrgbToLinearGamma();
 
     private static readonly Seq<(Configuration Gamut, SKColorSpace Space)> s_profiles = [
         (Configuration.Default, Srgb),

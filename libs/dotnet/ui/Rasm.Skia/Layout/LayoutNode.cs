@@ -95,7 +95,7 @@ internal closed record LayoutNode(Cascade Inner) {
                 ? plot.Map(frame => {
                     using SKPath path = Outline.Built(builder => label.Along.Edges(builder, frame,
                         new Pen(Style[LengthProperty.Stroke], Style[LengthProperty.Spacing]) { Icon = Style[LengthProperty.Icon] }));
-                    float outset = Typeset.PathOutset + Overhang;
+                    float outset = Typeset.PathOutset + float.Abs(label.Normal) + Overhang;
                     return path.IsEmpty ? box : Joined(box, SKRect.Inflate(path.Bounds, outset, outset));
                 }).IfNone(box)
                 : Joined(box, StraightInk());

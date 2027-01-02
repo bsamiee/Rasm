@@ -24,30 +24,35 @@ internal static class AppKitPixels {
 
     internal static Fin<T> Read<T>(SKSurface surface, Func<CGImage, T> publish) {
         using SKPixmap? pixels = surface.PeekPixels();
-        bool extended = pixels?.Info.ColorType is SKColorType.RgbaF16;
-        using CGColorSpace? colors = CGColorSpace.CreateWithName(Format(extended).Space);
-        return (pixels, colors) is ( { } data, { } gamut) ? Try.lift(() => {
-            CGBitmapFlags flags = extended
-                ? CGBitmapFlags.PremultipliedLast | CGBitmapFlags.FloatComponents | CGBitmapFlags.ByteOrder16Little
-                : CGBitmapFlags.PremultipliedFirst | CGBitmapFlags.ByteOrder32Little;
+        return pixels?.Info.ColorType switch {
+            SKColorType.RgbaF16 => ReadPixels(pixels, CGBitmapFlags.PremultipliedLast | CGBitmapFlags.FloatComponents | CGBitmapFlags.ByteOrder16Little),
+            SKColorType.Bgra8888 => ReadPixels(pixels, CGBitmapFlags.PremultipliedFirst | CGBitmapFlags.ByteOrder32Little),
+            SKColorType.Rgba8888 => ReadPixels(pixels, CGBitmapFlags.PremultipliedLast | CGBitmapFlags.ByteOrder32Big),
+            null => Fault.Of(SkiaReason.Refused, surface.Canvas.DeviceClipBounds),
+            var format => Fault.Of(SkiaReason.Unfit, format),
+        };
+
+        Fin<T> ReadPixels(SKPixmap data, CGBitmapFlags flags) => Try.lift(Fin<T> () => {
+            using CGColorSpace? gamut = CGColorSpace.CreateWithName(Format(data.Info.ColorType is SKColorType.RgbaF16).Space);
+            if (gamut is null) return Fault.Of(SkiaReason.Refused, data.Info);
             int bits = data.Info.BitsPerPixel;
             using NSData bytes = NSData.FromBytes(data.GetPixels(), (nuint)data.BytesSize64);
             using CGDataProvider provider = new(bytes);
             using CGImage image = new(data.Width, data.Height, bits / ((int)gamut.Components + 1), bits, data.RowBytes,
                 gamut, flags, provider, decode: null, shouldInterpolate: false, CGColorRenderingIntent.Default);
             return publish(image);
-        }).Run() : Fault.Of(SkiaReason.Refused, surface.Canvas.DeviceClipBounds);
+        }).Run();
     }
 }
 
 public static class MetalImages {
     private readonly record struct MappedPixels(nint Address, int Stride, IMTLBuffer? Copy = null);
 
-    public static Fin<ImageSource> Backed(IMTLTexture texture, IDisposable owner, SKColorSpace? colorSpace = null)
-        => Transferred(owner, release => Described(texture, colorSpace).Map(info => Backed(texture, info, release)));
+    public static Fin<ImageSource> Backed(IMTLTexture texture, IDisposable owner, SKColorSpace? colorSpace = null, SKAlphaType alpha = SKAlphaType.Premul)
+        => Transferred(owner, release => Described(texture, colorSpace, alpha).Map(info => Backed(texture, info, release)));
 
-    public static Fin<SKImage> Sampled(IMTLTexture texture, IDisposable owner, GraphiteDevice device, SKColorSpace? colorSpace = null)
-        => Transferred(owner, release => Described(texture, colorSpace).Bind(info => Sampled(texture, release, info, device)));
+    public static Fin<SKImage> Sampled(IMTLTexture texture, IDisposable owner, GraphiteDevice device, SKColorSpace? colorSpace = null, SKAlphaType alpha = SKAlphaType.Premul)
+        => Transferred(owner, release => Described(texture, colorSpace, alpha).Bind(info => Sampled(texture, release, info, device)));
 
     private static Fin<T> Transferred<T>(IDisposable owner, Func<Action, Fin<T>> open)
         => Try.lift(() => Disposable.Create(owner.Dispose)).Run().Transferring(held => open(held.Dispose));
@@ -65,11 +70,11 @@ public static class MetalImages {
 
     // --- [DESCRIBING]
 
-    private static Fin<SKImageInfo> Described(IMTLTexture texture, SKColorSpace? space)
+    private static Fin<SKImageInfo> Described(IMTLTexture texture, SKColorSpace? space, SKAlphaType alpha)
         => from color in Encoded(texture.PixelFormat).ToFin(Fault.Of(SkiaReason.Unfit, texture.PixelFormat))
            from _ in Fault.Unless(texture is { TextureType: MTLTextureType.k2D, FramebufferOnly: false, StorageMode: MTLStorageMode.Shared or MTLStorageMode.Managed or MTLStorageMode.Private },
                SkiaReason.Unfit, (texture.TextureType, texture.StorageMode, texture.FramebufferOnly))
-           select new SKImageInfo((int)texture.Width, (int)texture.Height, color, color.GetAlphaType(SKAlphaType.Premul), space);
+           select new SKImageInfo((int)texture.Width, (int)texture.Height, color, color.GetAlphaType(alpha), space);
 
     private static Option<SKColorType> Encoded(MTLPixelFormat format)
         => format switch {
@@ -136,8 +141,7 @@ public static class MetalImages {
         nuint stride = (nuint)info.RowBytes;
         return Optional(texture.Device.CreateBuffer(stride * texture.Height, MTLResourceOptions.StorageModeShared))
             .ToFin(Fault.Of(SkiaReason.Refused, info)).Transferring(Fin<MappedPixels> (copy) => {
-                using IMTLCommandQueue? queue = texture.Device.CreateCommandQueue();
-                using IMTLCommandBuffer? commands = queue?.CommandBuffer();
+                using IMTLCommandBuffer? commands = GraphiteDevice.Commands(texture.Device);
                 using IMTLBlitCommandEncoder? blit = commands?.BlitCommandEncoder;
                 if (commands is null || blit is null) return Fault.Of(SkiaReason.Refused, info);
                 try {

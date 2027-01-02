@@ -3,8 +3,6 @@ using System.Data;
 using System.Data.Common;
 using System.Globalization;
 using System.Runtime.CompilerServices;
-using System.Text.Json;
-using System.Text.Json.Serialization.Metadata;
 using LinqToDB;
 using LinqToDB.Async;
 using LinqToDB.Data;
@@ -15,7 +13,6 @@ using NodaTime;
 using Rasm.Sqlite.Schema;
 using Rasm.Storage.Files;
 using Rasm.Storage.Records;
-using Rasm.Storage.Serialization;
 using Rasm.Traversals;
 using SQLitePCL;
 
@@ -23,7 +20,7 @@ namespace Rasm.Sqlite;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database, JsonSerializerOptions json, Option<(DataConnection Db, Scope Scope)> ambient)
+internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database, HashMap<Type, SqliteAddress.EventCodec> codecs, Option<(DataConnection Db, Scope Scope)> ambient)
     : SqlInterpreter(now, s_dialect, database, ambient) {
     private static readonly ConditionalWeakTable<StoreSchema, ConcurrentDictionary<Option<string>, Lazy<Fin<SqliteSchema>>>> s_schemas = [];
 
@@ -40,7 +37,10 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
     private static readonly SqlDialect s_dialect = new(SQLiteTools.GetDataProvider(SQLiteProvider.Microsoft), FaultedSqlite) { TablePrefix = "_" };
 
     protected override MappingSchema Mapping => database.Schema.Mapping;
-    protected override StoreCapabilities Capabilities => base.Capabilities | StoreCapabilities.Maintain | StoreCapabilities.Events | StoreCapabilities.Search;
+    protected override StoreCapabilities Capabilities
+        => (database.Address.ReadOnly
+            ? base.Capabilities & ~(StoreCapabilities.WriteTransaction | StoreCapabilities.DeleteDocument | StoreCapabilities.MutateRows | StoreCapabilities.StreamInserts)
+            : base.Capabilities | StoreCapabilities.Maintain) | StoreCapabilities.Events | StoreCapabilities.Search;
 
     private IO<Seq<SchemaStep>> ApplySchema(SchemaMode mode)
         => database.Session(SqlAccess.Write, None, db => database.Schema.Apply(db, mode), suspendForeignKeys: true);
@@ -57,12 +57,11 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
                 None: () => int.CreateSaturating(TimeSpan.FromSeconds(baseBuilder.DefaultTimeout).TotalMilliseconds))
             let source = baseBuilder.ConnectionString
             let reader = new SqliteConnectionStringBuilder(source) { Mode = SqliteOpenMode.ReadOnly, Pooling = address.PoolReaders }.ConnectionString
-            let writerSource = new SqliteConnectionStringBuilder(source) { Pooling = false }.ConnectionString
-            let json = address.JsonOptions.IfNone(static () => StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver()))
-            from opened in SqliteDatabase.Connect(writerSource, None, busyMs)
+            let writerSource = new SqliteConnectionStringBuilder(address.ReadOnly ? reader : source) { Pooling = false }.ConnectionString
+            from opened in SqliteDatabase.Connect(address, writerSource, None, busyMs)
                 .MapFail(s_dialect.MapFault)
                 .Transferring(writer => OpenDatabase(address, writer, reader, busyMs))
-                .Transferring(database => new SqliteInterpreter(now, database, json, None).Ready())
+                .Transferring(database => new SqliteInterpreter(now, database, address.EventTypes, None).Ready())
             select opened).OffUi;
 
     private static IO<SqliteDatabase> OpenDatabase(SqliteAddress address, SqliteConnection writer, string reader, int busyMs)
@@ -77,16 +76,17 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
     private IO<StoreInterpreter> Ready() {
         IO<Unit> schema = ApplySchema(SchemaMode.ApplySafe).Map(unit)
             | @catch(StorageReason.SchemaBlocked.IsCauseOf, static _ => unitIO);
-        return (database.Session(SqlAccess.Direct, None, Prepared) >> schema).Map<StoreInterpreter>(_ => this).MapFail(Faulted);
+        return when(!database.Address.ReadOnly, database.Session(SqlAccess.Direct, None, Prepared) >> schema).As()
+            .Map<StoreInterpreter>(_ => this).MapFail(Faulted);
     }
 
     private IO<Unit> Prepared(DataConnection db)
-        => from vacuum in db.Executed("PRAGMA auto_vacuum = INCREMENTAL;")
+        => from vacuum in db.Executed($"PRAGMA auto_vacuum = {database.Address.Vacuum};")
            from journal in when(database.Address.Path.IsSome,
-               IO.lift(() => db.Execute<string>("PRAGMA main.journal_mode = WAL;"))
-                   .Bind(mode => IO.lift(Fault.Unless(string.Equals(mode, "wal", StringComparison.OrdinalIgnoreCase),
-                       StorageReason.Unavailable, (Expected: "wal", Actual: mode))))).As()
-           from synchronous in (database.Address.Synchronous || Some(SqliteSynchronous.Normal).Filter(_ => database.Address.Path.IsSome))
+               IO.lift(() => db.Execute<string>($"PRAGMA main.journal_mode = {database.Address.Journal};"))
+                   .Bind(mode => IO.lift(Fault.Unless(string.Equals(mode, database.Address.Journal.ToString(), StringComparison.OrdinalIgnoreCase),
+                       StorageReason.Unavailable, (Expected: database.Address.Journal, Actual: mode))))).As()
+           from synchronous in (database.Address.Synchronous || Some(SqliteSynchronous.Normal).Filter(_ => database.Address.Path.IsSome && database.Address.Journal is SqliteJournal.Wal))
                .Traverse(level => db.Executed($"PRAGMA synchronous = {level};")).As()
            from checkpoint in database.Address.WalAutoCheckpointPages
                .Traverse(pages => db.Executed(string.Create(CultureInfo.InvariantCulture, $"PRAGMA wal_autocheckpoint = {pages};"))).As()
@@ -96,7 +96,7 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
 
     // --- [SESSIONS]
 
-    protected override StoreInterpreter Joined(IO<Instant> now, DataConnection db, Scope scope) => new SqliteInterpreter(now, database, json, Some((db, scope)));
+    protected override StoreInterpreter Joined(IO<Instant> now, DataConnection db, Scope scope) => new SqliteInterpreter(now, database, codecs, Some((db, scope)));
 
     protected override IO<T> Opened<T>(SqlAccess access, Option<IsolationLevel> isolation, Func<DataConnection, IO<T>> body)
         => database.Session(access, isolation, body);
@@ -123,7 +123,7 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
 
     internal Fin<Execution<(int LogPages, int CheckpointedPages)>> Checkpoint(SqliteCheckpoint mode, Option<Scope> scope)
         => from valid in Fault.Unless(Enum.IsDefined(mode), StorageReason.Invalid, (typeof(SqliteAddress), mode))
-           from onDisk in Fault.Unless(database.Address.Path.IsSome, StorageReason.Unsupported, (typeof(SqliteAddress), mode))
+           from onDisk in Fault.Unless(database.Address.Path.IsSome && database.Address.Journal is SqliteJournal.Wal && !database.Address.ReadOnly, StorageReason.Unsupported, (typeof(SqliteAddress), mode))
            from plan in Session(SqlAccess.Direct, db => Checkpointed(db, mode), scope: scope)
            select plan;
 
@@ -198,15 +198,13 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
 
     protected override Fin<Execution<StreamReceipt>> AppendEvents<TEvent>(StreamKey stream, Seq<TEvent> events, Option<Precondition> when,
         Seq<(string Kind, string Value)> tags)
-        => from codec in Codec<TEvent>()
-           from encoded in events.Traverse(codec.Encode).As()
-           from plan in Session(
-               SqlAccess.Write,
-               (db, at) => Append(db, at, stream, typeof(TEvent).ToString(), encoded, when, tags),
-               Some(IsolationLevel.Serializable))
-           select plan;
+        => events.Traverse(value =>
+               from codec in codecs.Find(value.GetType()).ToFin(Fault.Of(StorageReason.Unsupported, value.GetType()))
+               from bytes in codec.Encode(value)
+               select (codec.Name, bytes.Bytes)).As()
+            .Bind(encoded => Session(SqlAccess.Write, (db, at) => Append(db, at, stream, encoded, when, tags), Some(IsolationLevel.Serializable)));
 
-    private static IO<StreamReceipt> Append(DataConnection db, Instant at, StreamKey stream, string type, Seq<EncodedBytes> encoded, Option<Precondition> condition,
+    private static IO<StreamReceipt> Append(DataConnection db, Instant at, StreamKey stream, Seq<(string Name, ReadOnlyMemory<byte> Bytes)> encoded, Option<Precondition> condition,
         Seq<(string Kind, string Value)> tags)
         => from held in IO
                .liftAsync(env => db.GetTable<EventRow>().Where(row => row.Stream == stream).MaxAsync(static row => (long?)row.Version, env.Token))
@@ -215,7 +213,7 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
            let start = held.IfNone(0L)
            let next = start + encoded.Count
            from inserted in IO.liftAsync(env => db.BulkCopyAsync(
-               encoded.Map((data, offset) => new EventRow(0, stream, start + offset + 1L, type, data.Bytes, at)), env.Token))
+               encoded.Map((data, offset) => new EventRow(0, stream, start + offset + 1L, data.Name, data.Bytes, at)), env.Token))
            from sequences in IO.liftAsync(env => db.GetTable<EventRow>()
                .Where(row => row.Stream == stream && row.Version > start && row.Version <= next)
                .Select(static row => row.Sequence).ToArrayAsync(env.Token)).Map(toSeq)
@@ -226,13 +224,18 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
            select new StreamReceipt(stream, next, sequences.Max(0L));
 
     protected override Fin<Execution<Seq<RecordedEvent<TEvent>>>> ReadEvents<TEvent>(Option<StreamKey> stream, Seq<(string Kind, string Value)> tags, long fromSequence,
-        Option<int> limit) => Codec<TEvent>().Bind(codec => Session(SqlAccess.Read, (db, _) => Read(db, codec, stream, tags, fromSequence, limit), Some(IsolationLevel.Serializable)));
+        Option<int> limit) {
+        HashMap<string, SqliteAddress.EventCodec> matching = toHashMap(codecs.Filter(static (type, _) => typeof(TEvent).IsAssignableFrom(type))
+            .Values.Map(static codec => (codec.Name, codec)));
+        return Fault.Unless(matching.Count > 0, StorageReason.Unsupported, typeof(TEvent))
+            .Bind(_ => Session(SqlAccess.Read, (db, _) => Read<TEvent>(db, matching, stream, tags, fromSequence, limit), Some(IsolationLevel.Serializable)));
+    }
 
-    private static IO<Seq<RecordedEvent<TEvent>>> Read<TEvent>(DataConnection db, StoreCodec<TEvent> codec, Option<StreamKey> stream, Seq<(string Kind, string Value)> tags,
-        long fromSequence, Option<int> limit) where TEvent : class {
-        string type = typeof(TEvent).ToString();
+    private static IO<Seq<RecordedEvent<TEvent>>> Read<TEvent>(DataConnection db, HashMap<string, SqliteAddress.EventCodec> matchingCodecs, Option<StreamKey> stream,
+        Seq<(string Kind, string Value)> tags, long fromSequence, Option<int> limit) where TEvent : class {
+        string[] names = [.. matchingCodecs.Keys];
         IQueryable<EventRow> matching = stream.Fold(
-            db.GetTable<EventRow>().Where(row => row.Sequence > fromSequence && row.Type == type),
+            db.GetTable<EventRow>().Where(row => row.Sequence > fromSequence && names.Contains(row.Type)),
             static (rows, key) => rows.Where(row => row.Stream == key));
         ITable<EventTagRow> tagRows = db.GetTable<EventTagRow>();
         IQueryable<EventRow> ordered = tags.Fold(matching, (rows, tag) => rows.Where(row => tagRows
@@ -249,11 +252,10 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
                select decoded;
 
         Fin<RecordedEvent<TEvent>> Decode(EventRow row, Seq<(string Kind, string Value)> labels)
-            => codec.Decode(new EncodedBytes(CodecKind.Json, row.Data))
-                .Map(data => new RecordedEvent<TEvent>(row.Stream, row.Version, row.Sequence, row.At, data, labels));
+            => matchingCodecs.Find(row.Type).ToFin(Fault.Of(StorageReason.Unsupported, row.Type))
+                .Bind(codec => codec.Decode(row.Data))
+                .Map(data => new RecordedEvent<TEvent>(row.Stream, row.Version, row.Sequence, row.At, (TEvent)data, labels));
     }
-
-    private Fin<StoreCodec<TEvent>> Codec<TEvent>() => Try.lift(() => StoreCodec.Json<TEvent>(json)).Run().MapFail(static error => Fault.Of(StorageReason.Invalid, typeof(TEvent), inner: error));
 
     // --- [SEARCH]
 

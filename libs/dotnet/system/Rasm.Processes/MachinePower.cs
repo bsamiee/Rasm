@@ -37,7 +37,7 @@ public sealed record PowerReason : DomainType<PowerReason, string> {
 }
 
 public closed partial record MachinePower {
-    public sealed record Sleep : MachinePower;
+    public sealed record Sleep(bool Hibernate = false, bool DisableWakeEvents = false) : MachinePower;
     public sealed record ShutDown(NodaTime.Duration Delay) : MachinePower;
 
     [SupportedOSPlatform("macos")]
@@ -68,10 +68,12 @@ public closed partial record MachinePower {
 
     public IO<Unit> RunWith(TimeProvider time)
         => this switch {
-            Sleep => OperatingSystem.IsMacOS() ? SuspendedDarwin()
-                : OperatingSystem.IsWindows() ? SuspendedWindows()
-                : OperatingSystem.IsLinux() ? RunCommand("systemctl", "suspend")
-                : IO.fail<Unit>(new ProcessReason.Unsupported("System sleep")),
+            Sleep sleep when OperatingSystem.IsWindows() => SuspendedWindows(sleep),
+            Sleep { DisableWakeEvents: true } => IO.fail<Unit>(new ProcessReason.Unsupported(nameof(Sleep.DisableWakeEvents))),
+            Sleep sleep when OperatingSystem.IsLinux() => RunCommand("systemctl", sleep.Hibernate ? "hibernate" : "suspend"),
+            Sleep { Hibernate: true } => IO.fail<Unit>(new ProcessReason.Unsupported(nameof(Sleep.Hibernate))),
+            Sleep when OperatingSystem.IsMacOS() => SuspendedDarwin(),
+            Sleep => IO.fail<Unit>(new ProcessReason.Unsupported(nameof(Sleep))),
             ShutDown { Delay: var delay } => PowerOffAfter(time, delay),
         };
 
@@ -271,8 +273,8 @@ public closed partial record MachinePower {
     // --- [WINDOWS]
 
     [SupportedOSPlatform("windows")]
-    private static IO<Unit> SuspendedWindows()
-        => IO.lift(static Fin<Unit> () => SetSuspendState(hibernate: false, force: false, disableWakeEvent: false)
+    private static IO<Unit> SuspendedWindows(Sleep sleep)
+        => IO.lift(Fin<Unit> () => SetSuspendState(sleep.Hibernate, force: false, disableWakeEvent: sleep.DisableWakeEvents)
             ? unit
             : ProcessReason.Refusal(nameof(SetSuspendState)));
 

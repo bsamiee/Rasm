@@ -140,9 +140,11 @@ internal sealed class Comparison {
         (Original, Modified, _breaks) = (original, modified, breaks);
         (string[] Before, string[] After) lines = hunks.IsSome && moves.IsSome ? ([], []) : (Lines(original, normal), Lines(modified, normal));
         _changes = hunks.Map(Ordered).IfNone(() => Changes(lines.Before, lines.After));
-        Seq<(int Original, int Modified)> pairs = moves.Map(stated => stated.Bind(block => Spanned(original.Bounded(block.Original)).Zip(Spanned(modified.Bounded(block.Modified)))).Strict())
+        _moves = moves.Map(stated => stated.Bind(block => Spanned(original.Bounded(block.Original)).Zip(Spanned(modified.Bounded(block.Modified))))
+            .Fold((ToModified: HashMap<int, int>(), ToOriginal: HashMap<int, int>()), static (held, pair) =>
+                held.ToModified.ContainsKey(pair.First) || held.ToOriginal.ContainsKey(pair.Second) ? held
+                    : (held.ToModified.Add(pair.First, pair.Second), held.ToOriginal.Add(pair.Second, pair.First))))
             .IfNone(() => Relocated(lines.Before, lines.After, _changes, minimumMoveLength));
-        _moves = (toHashMap(pairs), toHashMap(pairs.Map(static pair => (pair.Modified, pair.Original))));
         Rows = toSeq(_changes.AsEnumerable().Append((Original: original.Count..original.Count, Modified: modified.Count..modified.Count))
             .Lag(1, (next, last) => Paired(last.Original.End..next.Original.Start, last.Modified.End..next.Modified.Start).Map(static pair => (pair.Original, pair.Modified, Changed: false))
                 + (unified ? Paired(next.Original, 0..0) + Paired(0..0, next.Modified) : Paired(next.Original, next.Modified)).Map(static pair => (pair.Original, pair.Modified, Changed: true))))
@@ -200,27 +202,30 @@ internal sealed class Comparison {
                 new CustomFunctionChunker(side => string.Equals(side, nameof(original), StringComparison.Ordinal) ? original : modified)).DiffBlocks)
             .Map(static block => (block.DeleteStartA..(block.DeleteStartA + block.DeleteCountA), block.InsertStartB..(block.InsertStartB + block.InsertCountB))).Strict();
 
-    private static Seq<(int Original, int Modified)> Relocated(string[] original, string[] modified, Seq<(System.Range Original, System.Range Modified)> changes, int minimumLength) {
+    private static (HashMap<int, int> ToModified, HashMap<int, int> ToOriginal) Relocated(string[] original, string[] modified, Seq<(System.Range Original, System.Range Modified)> changes, int minimumLength) {
         (HashSet<int> removed, HashSet<int> added) = (toHashSet(changes.Bind(static change => Spanned(change.Original))), toHashSet(changes.Bind(static change => Spanned(change.Modified))));
-        return toSeq(Single(original, removed).Join(Single(modified, added), static row => row.Text, static row => row.Text,
+        (int _, HashMap<int, int> forward, HashMap<int, int> backward) = toSeq(Single(original, removed).Join(Single(modified, added), static row => row.Text, static row => row.Text,
             static (before, after) => (before.Line, Shift: after.Line - before.Line), StringComparer.Ordinal).OrderBy(static seed => seed.Line))
-            .Fold((End: 0, Blocks: Seq<(int Start, int End, int Shift)>()), (held, seed) => seed.Line < held.End ? held : Include(held.Blocks, seed.Line, seed.Shift))
-            .Blocks.Bind(static block => toSeq(Range(block.Start, block.End - block.Start)).Map(line => (Original: line, Modified: line + block.Shift))).Strict();
+            .Fold((End: 0, ToModified: HashMap<int, int>(), ToOriginal: HashMap<int, int>()), (held, seed) =>
+                seed.Line < held.End || held.ToOriginal.ContainsKey(seed.Line + seed.Shift) ? held : Include(held, seed.Line, seed.Shift));
+        return (forward, backward);
 
         static System.Collections.Generic.IEnumerable<(string Text, int Line)> Single(string[] lines, HashSet<int> among)
             => among.GroupBy(line => lines[line], StringComparer.Ordinal).Where(static group => !string.IsNullOrWhiteSpace(group.Key) && group.Count() is 1)
                 .Select(static group => (Text: group.Key, Line: group.First()));
 
-        (int End, Seq<(int Start, int End, int Shift)> Blocks) Include(Seq<(int Start, int End, int Shift)> blocks, int line, int shift) {
-            int start = line - Reach(line, shift, -1, blocks.Last.Map(static block => block.End).IfNone(0));
-            int end = line + Reach(line, shift, 1, line) + 1;
-            return (end, Enumerable.Range(start, end - start).SelectMany(at => original[at].EnumerateRunes()).Where(Rune.IsLetterOrDigit).Take(minimumLength).Count() >= minimumLength
-                ? blocks.Add((start, end, shift)) : blocks);
-        }
+        (int, HashMap<int, int>, HashMap<int, int>) Include((int End, HashMap<int, int> ToModified, HashMap<int, int> ToOriginal) held, int line, int shift) {
+            int start = line - Reach(-1);
+            int end = line + Reach(1) + 1;
+            Seq<int> block = Spanned(start..end);
+            return block.AsEnumerable().SelectMany(at => original[at].EnumerateRunes()).Where(Rune.IsLetterOrDigit).Take(minimumLength).Count() >= minimumLength
+                ? (end, held.ToModified.AddRange(block.Map(at => (at, at + shift))), held.ToOriginal.AddRange(block.Map(at => (at + shift, at))))
+                : (end, held.ToModified, held.ToOriginal);
 
-        int Reach(int line, int shift, int way, int least)
-            => Enumerable.InfiniteSequence(1, 1).TakeWhile(step => line + way * step is var at && at >= least
-                && removed.Contains(at) && added.Contains(at + shift) && string.Equals(original[at], modified[at + shift], StringComparison.Ordinal)).Count();
+            int Reach(int way)
+                => Enumerable.InfiniteSequence(1, 1).TakeWhile(step => line + way * step is var at && removed.Contains(at) && added.Contains(at + shift)
+                    && !held.ToModified.ContainsKey(at) && !held.ToOriginal.ContainsKey(at + shift) && string.Equals(original[at], modified[at + shift], StringComparison.Ordinal)).Count();
+        }
     }
 
     // --- [WORDS]

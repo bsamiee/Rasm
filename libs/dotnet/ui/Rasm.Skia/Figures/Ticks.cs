@@ -287,7 +287,7 @@ internal sealed class CalendarTicks(Axis.Time axis) {
             PeriodUnits.Milliseconds => _start.WithOffset(least).LocalDateTime.With(TimeAdjusters.TruncateToSecond),
             PeriodUnits.Seconds or PeriodUnits.Minutes or PeriodUnits.Hours => _start.WithOffset(least).Date.AtMidnight(),
             PeriodUnits.Days => s_epoch,
-            PeriodUnits.Weeks => s_epoch.With(DateAdjusters.PreviousOrSame(axis.WeekStart)),
+            PeriodUnits.Weeks => s_epoch.With(DateAdjusters.PreviousOrSame(axis.WeekStart.IfNone(IsoDayOfWeek.Monday))),
             _ => new LocalDate(int.Max(_calendar.MinYear, year - (step.Unit is PeriodUnits.Years ? Euclid.Modulus(year, step.Count) : 0)), 1, 1, _calendar).AtMidnight(),
         };
         return ScaleTicks.Ranks(Math.Ceiling(Elapsed(_start, least) / step.Count), Math.Floor(Elapsed(end, most) / step.Count))

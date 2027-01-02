@@ -15,9 +15,9 @@ namespace Rasm.Sqlite.Tests;
 
 public sealed class RemoteSearchTests(Fixtures fixtures) : SearchTests("unicode61", VectorIndexKind.DiskAnn, VectorQuantization.Int8, async schema =>
     await Wire.ServeAsync(fixtures, new SqliteAddress(Schema: schema), StoreTests.FixedTime,
-        RemoteCatalog.Empty.WithType(new StoreCodec<Sheet>.MsgPack())
-            .Bind(static catalog => catalog.WithType(new StoreCodec<Point>.MsgPack()))
-            .Bind(static catalog => catalog.WithType(new StoreCodec<Passage>.MsgPack())).ThrowIfFail()));
+        RemoteCatalog.Empty.WithType("sheet", new StoreCodec<Sheet>.MsgPack())
+            .Bind(static catalog => catalog.WithType("point", new StoreCodec<Point>.MsgPack()))
+            .Bind(static catalog => catalog.WithType("passage", new StoreCodec<Passage>.MsgPack())).ThrowIfFail()));
 
 public sealed class SqliteSearchTests(Fixtures fixtures) : SearchTests("unicode61", VectorIndexKind.DiskAnn, VectorQuantization.Int8,
     static schema => ValueTask.FromResult<StoreAddress>(new SqliteAddress(Schema: schema))) {

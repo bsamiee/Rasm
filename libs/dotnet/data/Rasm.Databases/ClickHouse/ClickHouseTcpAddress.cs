@@ -58,6 +58,7 @@ public sealed record ClickHouseTcpAddress(ClickHouseTcpSource Source) : StoreAdd
                 ClickHouseTcpClientOptions options => OpenOwned(IO.pure(options)),
                 ClickHouseTcpClient client => ClickHouseAccess.Borrow<IClickHouseTcpClient>(client, ProbeReadOnly, IsReadOnlyError),
                 ClickHouseTcpDataSource dataSource => ClickHouseAccess.Borrow(dataSource.GetClient(), ProbeReadOnly, IsReadOnlyError),
+                null => IO.fail<(IClickHouseTcpClient, bool, bool)>(Fault.Of(StorageReason.Invalid, typeof(ClickHouseTcpAddress))),
             };
 
         return from valid in IO.lift(Fault.Unless(InsertBatchSize > 0, StorageReason.Invalid, (Address: typeof(ClickHouseTcpAddress), InsertBatchSize)))

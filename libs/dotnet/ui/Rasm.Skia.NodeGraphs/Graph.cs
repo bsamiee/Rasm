@@ -126,7 +126,6 @@ public sealed record Graph(Seq<GraphNode> Nodes, Seq<Wire> Wires) {
 
     public IBidirectionalGraph<Key, SEquatableEdge<Key>> Topology => Held.Topology.Value;
     public bool IsAcyclic => Held.Acyclic.Value;
-    public Seq<Seq<Key>> Islands => new UndirectedBidirectionalGraph<Key, SEquatableEdge<Key>>(Topology).Components;
 
     private Lookup Held => s_lookups.GetValue(this, static graph => new Lookup(graph, graph.Nodes.Bind(static node => node.Slots).Strict()));
 
@@ -135,6 +134,9 @@ public sealed record Graph(Seq<GraphNode> Nodes, Seq<Wire> Wires) {
             .Filter(static frame => !frame.Nodes.IsEmpty || frame.Bounds.IsSome);
 
     // --- [READS]
+
+    public Seq<Seq<Key>> Islands(CancellationToken cancellationToken = default)
+        => new UndirectedBidirectionalGraph<Key, SEquatableEdge<Key>>(Topology).Components(cancellationToken);
 
     public Option<GraphNode> FindNode(Key key) => Held.Nodes.Find(key);
     public Option<Port> FindPort(PortKey key) => FindSlot(key).Map(static slot => slot.Port);

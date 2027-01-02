@@ -37,6 +37,7 @@ public sealed record ArcPolygon(Seq<ArcVertex> Shell, Seq<Seq<ArcVertex>> Holes 
         }
     }
 
+    private const int MaxDepth = 16;
     private const double Roundoff = 1e-9;
     private const double Smooth = 1e-7;
 
@@ -64,10 +65,14 @@ public sealed record ArcPolygon(Seq<ArcVertex> Shell, Seq<Seq<ArcVertex>> Holes 
     public static ArcPolygon Rectangle(double left, double bottom, double right, double top)
         => new([new(new(left, bottom)), new(new(right, bottom)), new(new(right, top)), new(new(left, top))]);
 
-    public static Seq<ArcVertex> Traced(Func<double, Complex> curve, Seq<double> stations, double tolerance, int maxDepth = 16) {
-        Seq<(double At, Complex Point)> points = stations.Map(at => (at, curve(at))).Strict();
-        Seq<Side> sides = Smoothed(points.Zip(points.Tail).Bind(span => Fitted(span.First, span.Second, maxDepth)));
+    public static Seq<ArcVertex> Traced(Func<double, Complex> curve, Seq<double> stations, double tolerance, int maxDepth = MaxDepth) {
+        Seq<Side> sides = Followed(curve, stations, tolerance, maxDepth);
         return (Vertices(sides) + sides.Last.Map(static side => new ArcVertex(side.Arc.End)).ToSeq()).Strict();
+    }
+
+    private static Seq<Side> Followed(Func<double, Complex> curve, Seq<double> stations, double tolerance, int maxDepth) {
+        Seq<(double At, Complex Point)> points = stations.Map(at => (at, curve(at))).Strict();
+        return Smoothed(points.Zip(points.Tail).Bind(span => Fitted(span.First, span.Second, maxDepth)));
 
         Seq<Side> Fitted((double At, Complex Point) from, (double At, Complex Point) to, int depth) {
             double middle = double.Lerp(from.At, to.At, 0.5d);
@@ -107,10 +112,20 @@ public sealed record ArcPolygon(Seq<ArcVertex> Shell, Seq<Seq<ArcVertex>> Holes 
 
     // --- [PLACEMENT]
 
-    public ArcPolygon Placed(Complex origin, Complex scaleRotation) {
-        return new(Moved(Shell), Holes.Map(Moved));
+    public ArcPolygon Placed(Complex origin, Complex x, Option<Complex> y = default, double tolerance = Roundoff) {
+        Func<CircularArc, Seq<CircularArc>> place = Placement(origin, x, y.IfNone(Complex.ImaginaryOne * x), tolerance);
+        return new(Moved(_rings[0].Sides), _rings.Tail.Map(hole => Moved(hole.Sides)));
 
-        Seq<ArcVertex> Moved(Seq<ArcVertex> ring) => ring.Map(vertex => vertex with { Position = origin + scaleRotation * vertex.Position }).Strict();
+        Seq<ArcVertex> Moved(Seq<Side> ring) => ring.Bind(side => place(side.Arc).Map(arc => new ArcVertex(arc.Start, arc.Bulge) { IsCut = side.IsCut })).Strict();
+    }
+
+    internal static Func<CircularArc, Seq<CircularArc>> Placement(Complex origin, Complex x, Complex y, double tolerance) {
+        bool mirrored = x.Cross(y) < 0d;
+        bool circular = Complex.Abs(y - (mirrored ? -x : x) * Complex.ImaginaryOne) <= Roundoff * Complex.Abs(x);
+        return arc => circular || arc.IsLine ? Seq(arc.Placed(At, mirrored))
+            : Followed(t => At(arc.At(t)), [0d, 0.5d, 1d], tolerance, MaxDepth).Map(static side => side.Arc);
+
+        Complex At(Complex point) => origin + point.Real * x + point.Imaginary * y;
     }
 
     public ArcPolygon Inflated(double distance) {

@@ -65,8 +65,6 @@ public sealed class RemoteCatalog {
 
     // --- [REGISTRATION]
 
-    public Fin<RemoteCatalog> WithType<T>(StoreCodec<T> codec) where T : class => WithType(typeof(T).FullName ?? typeof(T).Name, codec);
-
     public Fin<RemoteCatalog> WithType<T>(string name, StoreCodec<T> codec) where T : class
         => Fault.Unless(!string.IsNullOrWhiteSpace(name), StorageReason.Invalid, name)
             .Bind(_ => Fault.Unless(_entries.Find(name).ForAll(static entry => entry is Entry<T>), StorageReason.Taken, name))

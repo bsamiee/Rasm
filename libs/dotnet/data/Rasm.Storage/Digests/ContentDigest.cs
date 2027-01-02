@@ -119,25 +119,27 @@ public static class ContentKeys {
         }
     }
 
-    extension(XxHash128 hash) {
-        public XxHash128 Integer<TInt>(TInt value) where TInt : unmanaged, IBinaryInteger<TInt> {
+    extension<THash>(THash hash) where THash : NonCryptographicHashAlgorithm {
+        public THash Integer<TInt>(TInt value) where TInt : unmanaged, IBinaryInteger<TInt> {
             Span<byte> field = stackalloc byte[value.GetByteCount()];
             value.WriteLittleEndian(field);
             hash.Append(field);
             return hash;
         }
 
-        public XxHash128 Bytes(ReadOnlySpan<byte> value) {
+        public THash Bytes(ReadOnlySpan<byte> value) {
             hash.Integer(value.Length).Append(value);
             return hash;
         }
 
-        public XxHash128 Text(string value) {
+        public THash Text(string value) {
             using SpanOwner<byte> field = SpanOwner<byte>.Allocate(Encoding.UTF8.GetByteCount(value));
             Encoding.UTF8.GetBytes(value, field.Span);
             return hash.Bytes(field.Span);
         }
+    }
 
+    extension(XxHash128 hash) {
         public XxHash128 Id(Guid value) {
             Span<byte> field = stackalloc byte[Unsafe.SizeOf<Guid>()];
             value.TryWriteBytes(field, bigEndian: true, out _);

@@ -6,6 +6,7 @@ using ObjCRuntime;
 using Rasm.Editing;
 using Rasm.Editing.Quantities;
 using Rasm.Skia.Accessibility;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
@@ -133,7 +134,8 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement, IAXChart {
     }
 
     public AXChartDescriptor? AccessibilityChartDescriptor {
-        get => Current.Bind(static held => held.Node.Properties.Chart.Map(chart => Described(chart, held.Tree.Tree.Format))).ValueUnsafe();
+        get => Current.Bind(static held => held.Node.Properties.Chart.Map(chart =>
+            Described(chart, held.Tree.Tree.Format, held.Tree.Pane.Screened(held.Node.Frame).IfNone(CGRect.Empty)))).ValueUnsafe();
         set => ignore(value);
     }
 
@@ -147,18 +149,36 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement, IAXChart {
 
     private NSNumber? Ranged(Func<AccessibilityRange, double> read) => Node.Bind(static node => node.Properties.Range).Map(range => NSNumber.FromDouble(read(range))).ValueUnsafe();
 
-    private static AXChartDescriptor Described(ChartDescription chart, QuantityFormat format) {
-        return new(chart.Title, chart.Summary.ValueUnsafe(),
-            Axis(PhysicalAxis.Horizontal).IfNone(() => new AXNumericDataAxisDescriptor(chart.Title, 0d, 1d, [], static _ => new NSString())), Axis(PhysicalAxis.Vertical).ValueUnsafe(),
+    private static AXChartDescriptor Described(ChartDescription chart, QuantityFormat format, CGRect frame) {
+        (PhysicalAxis along, Axis x, Option<string> name) = chart.Axes.Find(static held => held.Along == PhysicalAxis.Horizontal)
+            .IfNone(() => (PhysicalAxis.Horizontal, new Axis.Continuous(AxisRange.Unit), Some(chart.Title)));
+        IAXDataAxisDescriptor horizontal = x is Axis.Band band
+            ? new AXCategoricalDataAxisDescriptor(Title(x, name), [.. band.Labels])
+            : Numeric(x, name, chart.Gridlines.Find(along).IfNone([]));
+        Option<AXNumericDataAxisDescriptor> vertical = chart.Axes.Find(static held => held.Along == PhysicalAxis.Vertical)
+            .Map(held => Numeric(held.Axis, held.Title, chart.Gridlines.Find(held.Along).IfNone([])));
+        Seq<(Samples Values, Option<Axis> Scale)> colors = chart.Series.Choose(static series => series.Figure.Colors).Strict();
+        Option<Axis> intensity = colors.Choose(static row => row.Scale).Head
+            || colors.Fold(DataExtent.Empty, static (range, row) => range.Joined(row.Values.Extent)).Range.Map<Axis>(static range => new Axis.Continuous(range));
+        return new(chart.Title, chart.Summary.ValueUnsafe(), horizontal, vertical.ValueUnsafe(),
+            [.. intensity.Map(axis => Numeric(axis, None, [])).ToSeq()],
             [.. chart.Series.Map(series => new AXDataSeriesDescriptor(series.Label, series.Figure.Continuous,
-                [.. series.Figure.Tabular(series.Plane, format).Map(static row => new AXDataPoint(AXDataPointValue.CreateValueWithNumber(row.Datum.Value.X),
-                    AXDataPointValue.CreateValueWithNumber(row.Datum.Value.Y), additionalValues: null, row.Formatted))]))]);
+                [.. series.Figure.Tabular(series.Plane, format).Map(row => new AXDataPoint(
+                    x is Axis.Band ? AXDataPointValue.CreateValueWithCategory(x.Spoken(row.Datum.Value.X, format)) : AXDataPointValue.CreateValueWithNumber(row.Datum.Value.X),
+                    AXDataPointValue.CreateValueWithNumber(row.Datum.Value.Y), [.. row.Datum.Intensity.Map(static value => AXDataPointValue.CreateValueWithNumber(value)).ToSeq()], row.Formatted))]))]) {
+            ContentFrame = frame,
+            ContentDirection = (chart.Series.Head.Exists(static series => series.Plane is PlotPlane.Polar), x.Domain.Span < 0f) switch {
+                (true, false) => AXChartDescriptorContentDirection.RadialCounterClockwise,
+                (true, true) => AXChartDescriptorContentDirection.RadialClockwise,
+                (false, false) => AXChartDescriptorContentDirection.LeftToRight,
+                (false, true) => AXChartDescriptorContentDirection.RightToLeft,
+            },
+        };
 
-        Option<AXNumericDataAxisDescriptor> Axis(PhysicalAxis along)
-            => chart.Axes.Find(held => held.Along == along).Map(held => new AXNumericDataAxisDescriptor(
-                (held.Title || held.Axis.Name || held.Axis.Unit).IfNone(() => $"{held.Axis.Spoken(held.Axis.Domain.Low, format)} – {held.Axis.Spoken(held.Axis.Domain.High, format)}"),
-                held.Axis.Domain.Low, held.Axis.Domain.High, [.. chart.Gridlines.Find(along).IfNone([]).Map(static at => NSNumber.FromFloat(at))],
-                value => new NSString(held.Axis.Spoken((float)value, format))));
+        string Title(Axis axis, Option<string> title)
+            => (title || axis.Name || axis.Unit).IfNone(() => $"{axis.Spoken(axis.Domain.Low, format)} – {axis.Spoken(axis.Domain.High, format)}");
+        AXNumericDataAxisDescriptor Numeric(Axis axis, Option<string> title, Seq<float> grid)
+            => new(Title(axis, title), axis.Domain.Low, axis.Domain.High, [.. grid.Map(static at => NSNumber.FromFloat(at))], value => new NSString(axis.Spoken((float)value, format)));
     }
 
     // --- [TEXT]
@@ -213,8 +233,8 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement, IAXChart {
             ? Text.Bind(text => text.Geometry.Filter(static geometry => !geometry.VisualLines.IsEmpty)
                 .Match(Some: geometry => geometry.VisualLines.At((int)line).Map(static row => AppKitInput.CocoaRange((row.Start, row.End))),
                     None: () => text.Content.Filter(_ => line == 0).Map(static content => new NSRange(0, content.Length))))
-                .IfNone(default(NSRange))
-            : default;
+                .IfNone(new NSRange(NSRange.NotFound, 0))
+            : new NSRange(NSRange.NotFound, 0);
 
     public override NSRange GetAccessibilityRange(CGPoint point)
         => (from held in Readable

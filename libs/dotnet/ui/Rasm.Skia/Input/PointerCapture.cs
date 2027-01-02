@@ -227,7 +227,7 @@ internal closed record PointerCapture(Seq<Key> Owner, Seq<Key> Hit) {
                 from lifted in live.Lifted
                 where Pointers.Aimed(map, pane, press.At).IsNone
                 let preview = Pointers.Previewed(map, live).Map(view => next.Laid.Painted(pane, view, now))
-                select (next with { Pointers = next.Pointers with { Capture = None } }).WithEffects(live.Released + live.Track.Released(press with { Tree = tracking.Owner.Head.Bind(map.Presented) }))
+                select (next with { Pointers = next.Pointers with { Capture = None } }).WithEffects(live.Released + live.Track.Cancelled())
                     .Lifting(lifted.Source.Payload(lifted.Keys).Map(HostRequest (transfer) => new HostRequest.Drag(pane, transfer, press.At) {
                         Preview = preview, Outside = lifted.Source.Outside.Map(follow => follow(lifted.Keys)),
                     }))).IfNone(next);

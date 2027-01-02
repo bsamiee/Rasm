@@ -250,7 +250,7 @@ internal sealed class AccessibilityProjection(PaneTree tree, HashSet<Seq<Key>> o
         });
         (AccessibilityProperties description, Seq<InputAction> acts) = view switch {
             View.Opening opening when new OpenedView(layout, opening).IsSubmenu => (new() { Expanded = expanded }, opening.Trigger.Acts
-                + (expanded ? Seq(InputAction.Left, InputAction.Right) : Seq(tree.Layout.Cascade.Theme.Host.Format.Culture.TextInfo.IsRightToLeft ? InputAction.Left : InputAction.Right))),
+                + (expanded ? Seq(InputAction.Left, InputAction.Right) : Seq(layout.Mirrors ? InputAction.Left : InputAction.Right))),
             View.Opening { Trigger: var trigger } when listed.IsSome => (AccessibilityProperties.Empty, trigger.Acts),
             View.Opening { Trigger: var trigger }
                 => (trigger.AnchorRole.Map(role => new AccessibilityProperties { Role = role, Expanded = expanded }).IfNone(AccessibilityProperties.Empty), trigger.Acts),

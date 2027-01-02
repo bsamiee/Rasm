@@ -181,7 +181,10 @@ internal static partial class NativeFiles {
     internal static bool CaseSensitive(FolderPath folder)
         => !OperatingSystem.IsWindows() && (!OperatingSystem.IsMacOS() || PathConf(Mounted(folder), DarwinCaseSensitive) > 0);
 
-    internal static bool Shared(FolderPath folder) => !OperatingSystem.IsWindows() && new DriveInfo(Mounted(folder)).DriveType is DriveType.Network;
+    internal static bool Shared(FolderPath folder)
+        => (OperatingSystem.IsWindows()
+            ? GetDriveType($"{Path.GetPathRoot(folder.To().AsSpan()).TrimEnd(Path.DirectorySeparatorChar)}{Path.DirectorySeparatorChar}")
+            : new DriveInfo(Mounted(folder)).DriveType) is DriveType.Network;
 
     private static string Mounted(string folder)
         => (Directory.Exists(folder), Path.GetDirectoryName(folder)) switch {
@@ -190,9 +193,6 @@ internal static partial class NativeFiles {
         };
 
     // --- [IDENTITY]
-
-    internal static bool Same(Option<(ulong VolumeId, ulong FileId)> left, Option<(ulong VolumeId, ulong FileId)> right)
-        => left.Exists(held => right.Exists(other => other.FileId == held.FileId));
 
     internal static Fin<Option<(ulong VolumeId, ulong FileId)>> Identity(FilePath path, bool follow)
         => (OperatingSystem.IsWindows(), OperatingSystem.IsMacOS(), follow) switch {
@@ -353,6 +353,9 @@ internal static partial class NativeFiles {
 
     [LibraryImport("libc", EntryPoint = "statx", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
     private static partial int StatxHandle(SafeFileHandle dirfd, string path, int flags, uint mask, out LinuxStatx stat);
+
+    [LibraryImport("kernel32", EntryPoint = "GetDriveTypeW", StringMarshalling = StringMarshalling.Utf16)]
+    private static partial DriveType GetDriveType(string root);
 
     [LibraryImport("kernel32", EntryPoint = "CreateFileW", StringMarshalling = StringMarshalling.Utf16, SetLastError = true)]
     private static partial SafeFileHandle CreateFile(string path, uint access, FileShare share, nint security, FileMode disposition, uint flags, nint template);

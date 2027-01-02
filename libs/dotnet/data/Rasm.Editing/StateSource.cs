@@ -186,7 +186,7 @@ public sealed class Broadcast<T>(bool replay = false) where T : notnull {
 
 internal sealed class SerialGate {
     private readonly Channel<Unit> _slot = Channel.CreateBounded<Unit>(1);
-    private readonly AsyncLocal<StrongBox<bool>?> _turn = new();
+    private readonly AsyncLocal<StrongBox<IO<Unit>?>?> _turn = new();
     private readonly Type _state;
 
     internal SerialGate(Type state) {
@@ -194,20 +194,24 @@ internal sealed class SerialGate {
         _ = _slot.Writer.TryWrite(unit);
     }
 
-    internal bool IsEntered => _turn.Value is { } turn && Volatile.Read(ref turn.Value);
+    internal bool IsEntered => _turn.Value is { } turn && Volatile.Read(ref turn.Value) is not null;
 
     internal IO<T> Run<T>(IO<T> body)
         => IO.lift(() => Fault.Unless(!IsEntered, EditingReason.Order, _state)).Bind(_ => Queued(body));
 
-    internal IO<T> Queued<T>(IO<T> body)
+    internal IO<Unit> Finish(IO<Unit> release)
+        => IO.lift(() => _turn.Value is { } turn && Interlocked.CompareExchange(ref turn.Value, release, unitIO) is not null)
+            .Bind(deferred => deferred ? unitIO : Queued(release));
+
+    private IO<T> Queued<T>(IO<T> body)
         => IO.liftVAsync(async env => {
-            Unit slot = await _slot.Reader.ReadAsync(env.Token).ConfigureAwait(true);
-            StrongBox<bool> turn = new(value: true);
+            Unit slot = await _slot.Reader.ReadAsync(env.Token).ConfigureAwait(false);
+            StrongBox<IO<Unit>?> turn = new(unitIO);
             _turn.Value = turn;
             try {
-                return await body.Bracket().RunAsync(env).ConfigureAwait(true);
+                return await body.Bracket().Ensuring(_ => Interlocked.CompareExchange(ref turn.Value, value: null, unitIO) ?? unitIO).RunAsync(env).ConfigureAwait(false);
             } finally {
-                Volatile.Write(ref turn.Value, value: false);
+                Volatile.Write(ref turn.Value, null);
                 _ = _slot.Writer.TryWrite(slot);
             }
         });

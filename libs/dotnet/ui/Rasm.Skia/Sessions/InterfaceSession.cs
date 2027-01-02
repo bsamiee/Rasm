@@ -22,7 +22,7 @@ namespace Rasm.Skia.Sessions;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed class InterfaceSession<TState> : IDisposable where TState : notnull {
+public sealed class InterfaceSession<TState> : IAsyncDisposable where TState : notnull {
     private sealed record Held(Mount Mount, SessionState State, Snapshot<TState> Snapshot, long Revision) {
         internal Seq<(Key Key, Toast Toast)> Toasts { get; init; }
         internal Seq<(object Asked, PaneContent Pane, IO<Unit> Dismissed, Option<(Key Pane, Key Node)> Returns)> Questions { get; init; }
@@ -78,11 +78,13 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
     private readonly ITimer _timer;
     private readonly Broadcast<SessionState> _changes = new(replay: true);
     private readonly Atom<Seq<IO<Unit>>> _subscriptions = Atom(Seq<IO<Unit>>());
+    private readonly AsyncLocal<bool> _insideTurn = new();
+    private readonly TaskCompletionSource<Fin<Unit>> _ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly ConcurrentQueue<Turn> _turns = new();
     private HashSet<ResourceCache<HitShape, Outline>> _outlines;
     private Presentation _shown = Presentation.Empty;
     private Option<NodaTime.Duration> _deadline;
-    private Option<Store<TState>> _store;
+    private IO<Unit> _close = unitIO;
     private Held _applied;
     private bool _turning;
     private bool _closed;
@@ -127,11 +129,10 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
 
     internal static IO<InterfaceSession<TState>> Opened(IPaneHost host, StateSource<TState> state, StateSource<SessionLayout> layout, Interface<TState> declared, TimeProvider clock)
         => host.Invoke(host.Appearance).Bind(appearance => state.Open(appearance.Format)).Transferring(
-            store => Opened(host, store, layout, declared, clock).Bind(session => IO.lift(() => {
-                session._store = store;
+            store => Opened(host, store, layout, declared, clock).Map(session => {
+                session._close = store.Close();
                 return session;
-            })),
-            static store => IO.lift(store.Dispose));
+            }));
 
     internal static IO<InterfaceSession<TState>> Opened(IPaneHost host, Store<TState> store, StateSource<SessionLayout> layout, Interface<TState> declared, TimeProvider clock)
         => host.Invoke((from stage in host.Stage
@@ -150,8 +151,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
                                session.Posted(layout.Read.Bind(read => session.Stepped(held =>
                                    session.Reshown(held, held.State with { Layout = read.Head.IfNone(held.State.Layout) }))))
                                    .Map(static _ => Reduced.Continue(unit))).Fork(), static fork => fork.Cancel)
-                           select session,
-                static session => IO.lift(session.Dispose)));
+                           select session));
 
     private IO<Unit> Subscribe<T>(IO<T> acquire, Func<T, IO<Unit>> release)
         => acquire.Transferring(held => {
@@ -186,21 +186,23 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
         => Stepped(held => Unchanged(held with { SceneHover = key })).Map(static _ => unit);
 
     public IO<Option<TAnswer>> Ask<TAnswer>(Question<TAnswer> question) where TAnswer : notnull
-        => (from shown in Observed
-            from store in use(StateSource.Held(question.Initial).Open(shown.Theme.Host.Format)).Uninterrupted
+        => Observed.Bind(shown => StateSource.Held(question.Initial).Open(shown.Theme.Host.Format)).Using(store =>
             from first in store.Now
             let answered = new TaskCompletionSource<Option<TAnswer>>(TaskCreationOptions.RunContinuationsAsynchronously)
             from dialog in use(Stepped(held => Reshown(held with {
                 Questions = held.Questions.Add(_panes.Questioned(question, first, answered, held.Mount)),
-            }, held.State, question.Focus.Map(static focus => (Pane: Slots.Question, Node: focus)))).Map(_ => answered), asked => Posted(Stepped(held => Reshown(held with {
-                Questions = held.Questions.Filter(open => !ReferenceEquals(open.Asked, asked)),
-            }, held.State, held.Questions.Last.Filter(open => ReferenceEquals(open.Asked, asked)).Bind(static open => open.Returns))))).Uninterrupted
+            }, held.State, question.Focus.Map(static focus => (Pane: Slots.Question, Node: focus)))).Map(_ => answered), Dismissed).Uninterrupted
             from following in use(store.Changed.ReduceIO(unit, (_, next) => Posted(Stepped(held => Reshown(held with {
                 Questions = held.Questions.Map(open => ReferenceEquals(open.Asked, dialog)
                     ? open with { Pane = _panes.Questioned(question, next, dialog, held.Mount).Pane } : open),
             }, held.State))).Map(static _ => Reduced.Continue(unit))).Fork(), static fork => fork.Cancel).Uninterrupted
             from answer in IO.liftAsync(env => Closed ? Task.FromResult(Option<TAnswer>.None) : dialog.Task.WaitAsync(env.Token))
-            select answer).Bracket();
+            select answer);
+
+    private IO<Unit> Dismissed(object asked)
+        => Posted(Stepped(held => Reshown(held with {
+            Questions = held.Questions.Filter(open => !ReferenceEquals(open.Asked, asked)),
+        }, held.State, held.Questions.Last.Filter(open => ReferenceEquals(open.Asked, asked)).Bind(static open => open.Returns))));
 
     public IO<T> Lending<T>(IO<T> work)
         => IO.lift(() => Volatile.Read(ref _applied).Mount).Bind(mount => mount.Keys.Pane.Bind(_ => mount.Returns).Match(
@@ -384,7 +386,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
 
     private IO<Seq<TurnResult>> Drained
         => IO.lift(() => !Interlocked.Exchange(ref _turning, value: true)).Bind(owned => owned
-            ? Monad.recur(Seq<TurnResult>(), Advanced).As().Ensuring(IO.lift(Rested))
+            ? Monad.recur(Seq<TurnResult>(), Advanced).As().Ensuring(_ => Rested()).Holding(_insideTurn, value: true)
             : IO.pure(Seq<TurnResult>())).Uninterrupted;
 
     private K<IO, Next<Seq<TurnResult>, Seq<TurnResult>>> Advanced(Seq<TurnResult> ran)
@@ -392,9 +394,9 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
             ? Taken(turn).Map(result => Next.Loop<Seq<TurnResult>, Seq<TurnResult>>(ran.Add(result)))
             : IO.pure(Next.Done<Seq<TurnResult>, Seq<TurnResult>>(ran));
 
-    private Unit Rested() {
+    private IO<Unit> Rested() {
         _turning = false;
-        return Closed ? Released() : unit;
+        return Closed ? Released() : unitIO;
     }
 
     private IO<TurnResult> Taken(Turn turn)
@@ -518,27 +520,27 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
 
     // --- [CLEANUP]
 
-    public void Dispose() {
-        if (!Interlocked.Exchange(ref _closed, value: true))
-            _ = _host.Invoke(Drained).RunSafe().Map(static _ => unit).IfFail(_ => Released());
-    }
+    private IO<Unit> Closing
+        => IO.lift(() => Interlocked.Exchange(ref _closed, value: true)).Bind(closed => closed ? unitIO
+            : _host.Invoke(Drained).Map(unit).Ensuring(outcome => outcome.IsFail ? Released() : unitIO));
 
-    private Unit Released() {
-        if (Interlocked.Exchange(ref _released, value: true)) return unit;
+    public IO<Unit> Close()
+        => (Closing >> IO.liftAsync(env => _ended.Task.WaitAsync(env.Token)).Bind(static ended => IO.lift(ended))).Uninterrupted;
+
+    public async ValueTask DisposeAsync()
+        => _ = await (_insideTurn.Value ? Closing : Close()).RunAsync().ConfigureAwait(false);
+
+    private IO<Unit> Released() {
+        if (Interlocked.Exchange(ref _released, value: true)) return unitIO;
         Held held = _applied;
-        Seq<IO<Unit>> effects = _subscriptions.Value.Rev()
+        return (Seq(IO.lift(_timer.Dispose), IO.lift(Dropped))
+            + _subscriptions.Value.Rev()
             + held.Questions.Map(static question => question.Dismissed)
             + held.Mount.Released
             + toSeq(held.Holding.Values)
-            + Seq(_host.Present(Presentation.Empty));
-        Disposables.DisposeAll([
-            _timer.Dispose, Dropped,
-            .. effects.Map<Action>(static effect => () => ignore(effect.RunSafe())),
-            .. toSeq(_outlines).Map<Action>(static cache => cache.Dispose),
-            () => _pictures.Close(held.Pictures),
-            _changes.Complete,
-            .. _store.Map<Action>(static store => store.Dispose).ToSeq(),
-        ]);
-        return unit;
+            + Seq(_host.Present(Presentation.Empty))
+            + toSeq(_outlines).Map(static cache => IO.lift(cache.Dispose))
+            + Seq(IO.lift(() => _pictures.Close(held.Pictures)), IO.lift(_changes.Complete), _close)).RunEvery()
+            .Ensuring(outcome => IO.lift(() => _ended.TrySetResult(outcome)));
     }
 }

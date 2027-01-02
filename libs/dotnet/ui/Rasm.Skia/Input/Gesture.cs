@@ -51,14 +51,14 @@ internal closed record Gesture(KeyModifiers Modifiers = KeyModifiers.None) {
             => plane.Dimension(along).Bind(_ => AxisRange.Validated(along.Of(start), along.Of(end)).ToOption());
     }
 
-    internal sealed record Scroll(SKPoint At, Vector2 Delta) : Gesture {
-        public Vector2 Delta { get; init => field = InputCoordinates.Finite(value); } = InputCoordinates.Finite(Delta);
-        internal bool Coasting { get; init; }
-        internal bool Precise { get; init; }
-        internal bool IsDirectionInvertedFromDevice { get; init; }
+    internal sealed record Scroll(InputEvent.Scroll Input) : Gesture(Input.Modifiers) {
+        internal SKPoint At => Input.At;
+        internal Vector2 Delta { get; init; } = Input.Delta;
+        internal bool Coasting { get; init; } = Input.Coasting;
+        internal bool Precise { get; init; } = Input.Precise;
         internal Option<Vector2> AccumulatedDevice { get; init; }
 
-        internal Vector2 DeviceDelta => AccumulatedDevice.IfNone(IsDirectionInvertedFromDevice ? -Delta : Delta);
+        internal Vector2 DeviceDelta => AccumulatedDevice.IfNone(Input.IsDirectionInvertedFromDevice ? -Delta : Delta);
 
         internal PhysicalAxis Along {
             get {

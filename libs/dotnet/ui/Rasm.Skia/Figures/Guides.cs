@@ -74,22 +74,25 @@ public sealed record Legend(params Seq<LegendEntry> Entries) : View.Component {
     private static readonly Figure s_line = new Figure.Path([new Vector2(0f, 0.5f), new Vector2(1f, 0.5f)]);
     private static readonly Figure s_area = new Figure.Region();
 
-    private static readonly Grips<AxisRange> s_filter = Grips.Fixed(AxisRange.Ends.Map(static end =>
-        Lens<AxisRange, Vector2>.New(range => new Vector2(end.Get(range), 0.5f), to => range => end.Set(to.X, range))).Strict());
+    private static readonly Func<PhysicalAxis, Grips<AxisRange>> s_filter = memo(static (PhysicalAxis along) => Grips.Fixed(AxisRange.Ends.Map(end =>
+        Lens<AxisRange, Vector2>.New(range => along.With(new Vector2(0.5f), end.Get(range)), to => range => end.Set(along.Of(to), range))).Strict()));
 
     private static readonly Mark s_strip = new(s_area) { Style = StyleRole.Well };
 
     public Option<Bound<Selection>> Shown { get; init; }
     public Option<ColorAxis> Color { get; init; }
     public PhysicalAxis Along { get; init; } = PhysicalAxis.Vertical;
+    public Option<PhysicalAxis> RampAxis { get; init; }
 
     public Selection Visible => Shown.Bind(static shown => shown.Value).IfNone(() => new Selection.Many(Entries.Map(static entry => entry.Key).Distinct().Strict()));
 
-    public override View Build(BuildContext context)
-        => (Color.Map(Ramp).ToSeq() + Entries.Head.Map(_ => Swatches(Visible)).ToSeq()) switch {
+    public override View Build(BuildContext context) {
+        PhysicalAxis axis = RampAxis.IfNone(Along);
+        return (Color.Map(color => Ramp(color, axis)).ToSeq() + Entries.Head.Map(_ => Swatches(Visible)).ToSeq()) switch {
             [var only] => only,
-            var parts => new Flex(PhysicalAxis.Vertical, parts),
+            var parts => new Flex(axis.Cross, parts),
         };
+    }
 
     private View Swatches(Selection visible) {
         HashSet<Key> selected = toHashSet(visible.Ordered);
@@ -117,16 +120,17 @@ public sealed record Legend(params Seq<LegendEntry> Entries) : View.Component {
         }.Stretched(Along);
     }
 
-    private static View Ramp(ColorAxis color) {
-        PlotPlane.Track plane = new(PhysicalAxis.Horizontal, color.Axis);
+    private static View Ramp(ColorAxis color, PhysicalAxis along) {
+        PlotPlane.Track plane = new(along, color.Axis);
+        GradientShape.Linear direction = new(along.Map(horizontal: 0f, vertical: -90f));
         return new Plotted(plane, color.Filter.Match(
-            Some: filter => new Interaction.Drag<AxisRange>(filter, s_filter).Drawn(plane, s_strip),
+            Some: filter => new Interaction.Drag<AxisRange>(filter, s_filter(along)).Drawn(plane, s_strip),
             None: static () => s_strip)) {
-            Guides = [new AxisGuide(plane.Along)],
+            Guides = [new AxisGuide(along)],
             Style = new(StyleRole.Legend) {
-                Rules = new(HashMap((StyleRole.Well, ViewStyle.Unpainted with { Fills = Seq<Paint>(new Paint.Gradient(color.Ramp, new GradientShape.Linear(0f))) }))),
+                Rules = new(HashMap((StyleRole.Well, ViewStyle.Unpainted with { Fills = Seq<Paint>(new Paint.Gradient(color.Ramp, direction)) }))),
             },
-        }.Stretched(plane.Along);
+        }.Stretched(along);
     }
 }
 

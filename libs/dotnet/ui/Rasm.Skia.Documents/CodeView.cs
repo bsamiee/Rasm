@@ -1,4 +1,3 @@
-using Meziantou.Framework;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
@@ -119,13 +118,11 @@ internal sealed class CodeLines(CodeView view, BuildContext context, Reader read
             : Choosing(Source.Lines).Drawn(mark => new View.Layers(mark(row, TextView.LineKey(at))) { Behavior = Behavior.None with { Lift = Lift } }.Stretched(PhysicalAxis.Horizontal));
 
     private Seq<Span> Isolated(Seq<Span> spans)
-        => view.Direction is not TextDirection.LeftToRight ? spans : spans.Bind(static span => {
-            if (UnicodeBidi.GetParagraphLevel(span.Text) is 0) return Seq(span);
-            int first = span.Text.EnumerateRunes().TakeWhile(static rune => UnicodeProperties.GetBidiClass(rune.Value)
-                is not (UnicodeBidirectionalCategory.RightToLeft or UnicodeBidirectionalCategory.RightToLeftArabic)).Sum(static rune => rune.Utf16SequenceLength);
-            Span isolated = span with { Text = span.Text[first..], Role = span.Role.Map(s_rightToLeft.Over).IfNone(s_rightToLeft) };
-            return first is 0 ? Seq(isolated) : Seq(span with { Text = span.Text[..first] }, isolated);
-        });
+        => view.Direction is not TextDirection.LeftToRight ? spans : spans.Bind(span =>
+            new Bidi(span.Text, reader.Culture, view.Direction).Runs(0, span.Text.Length).Map(run => span with {
+                Text = span.Text[run.Start..run.End],
+                Role = Bidi.Direction(run.Level) is TextDirection.RightToLeft ? span.Role.Map(s_rightToLeft.Over).IfNone(s_rightToLeft) : span.Role,
+            }));
 
     // --- [SCROLLING]
 

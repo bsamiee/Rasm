@@ -18,15 +18,31 @@ namespace Rasm.Skia.Charts.Metal;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 [SupportedOSPlatform("macos27.0")]
+public sealed class ChartFrame : IDisposable {
+    private readonly ChartBuffers _buffers;
+    public Picture Picture { get; }
+
+    internal ChartFrame(Picture picture, ChartBuffers buffers) => (Picture, _buffers) = (picture, buffers);
+    public void Dispose() => _buffers.Dispose();
+}
+
+[SupportedOSPlatform("macos27.0")]
 public sealed class ChartBuffers(TexturePool pool) : IDisposable {
     private readonly Lock _gate = new();
-    private Dictionary<object, BufferLease>? _held = [];
+    private readonly Dictionary<object, BufferLease> _held = [];
+    private Dictionary<object, BufferLease>? _recent = [];
+    private ChartBuffers? Source { get; init; }
 
-    public Fin<Picture> Drawn(Chart chart, QuantityFormat format, PixelExtent size, Picture target,
-        Func<Series, uint, (Vector4 Color, float Stroke, float Icon)> ink, Func<Picture, Series, Vector4, ReducedLines, Picture> stroke, Func<Picture, Series, PlotFrame, Picture> other) {
-        return chart.Plots(format, new SKSize(size.Width, size.Height)).Bind(layers => layers.FoldM(target, Painted).As());
+    public Fin<ChartFrame> Drawn(Chart chart, QuantityFormat format, PixelExtent size, Picture target,
+        Func<Series, uint, (Vector4 Color, float Stroke, float Icon)> ink, Func<Picture, Series, Vector4, ReducedLines, Picture> stroke, Func<Picture, Series, PlotFrame, Picture> other,
+        Option<Gamut> working = default) {
+        Gamut gamut = (working || target.Content.Encoding.Map(static encoding => encoding.Gamut)).IfNone(Gamut.StandardRgb);
+        return Try.lift(() => new ChartBuffers(pool) { Source = this }).Run().Transferring(buffers =>
+            chart.Plots(format, new SKSize(size.Width, size.Height))
+                .Bind(layers => layers.FoldM(target, (picture, layer) => Painted(buffers, picture, layer)).As())
+                .Map(picture => Published(picture, buffers)));
 
-        Fin<Picture> Painted(Picture picture, (Series Series, PlotFrame Frame, uint Ordinal, Option<ColorAxis> Color) layer) {
+        Fin<Picture> Painted(ChartBuffers buffers, Picture picture, (Series Series, PlotFrame Frame, uint Ordinal, Option<ColorAxis> Color) layer) {
             (Series series, PlotFrame frame, uint ordinal, Option<ColorAxis> color) = layer;
             (Vector4 light, float width, float icon) = ink(series, ordinal);
             Vector4 tint = light with { W = light.W * (float)series.Opacity };
@@ -34,12 +50,12 @@ public sealed class ChartBuffers(TexturePool pool) : IDisposable {
                 (PlotDrawing drawing, Figure.Points { At.IsEmpty: false, Marker.IsNone: true } points)
                     when (points.Values.IsNone || color.Bind(axis => ScaleOf(points.Intensity.IfNone(axis.Axis))).IsSome)
                         && (points.Sizes.IsNone || icon > 0f) && Seq(points.Values, points.Sizes, points.Opacity).Somes().ForAll(samples => Covers(samples, points.At.Count)) =>
-                    Points(points, color, tint, width, icon).Bind(rows => drawing.Marked(picture, rows)),
+                    buffers.Points(points, color, tint, width, icon, gamut).Bind(rows => drawing.Marked(picture, rows)),
                 (PlotDrawing drawing, Figure.Bars { Values.Items.IsEmpty: false } bars) when Covers(bars.Floor, bars.Values.Items.Length) =>
-                    Bars(bars, frame.Plane.Ruler(PhysicalAxis.Horizontal).Bandwidth, tint).Bind(rows => drawing.Barred(picture, rows, least: new Vector2((float)bars.MinimumPixels, 0f))),
+                    buffers.Bars(bars, frame.Plane.Ruler(PhysicalAxis.Horizontal).Bandwidth, tint).Bind(rows => drawing.Barred(picture, rows, least: new Vector2((float)bars.MinimumPixels, 0f))),
                 (PlotDrawing drawing, Figure.Curve { Samples.Items.IsEmpty: false, Step.IsNone: true } line)
                     when line.Interpolation == Interpolation.Linear && line.Domain.Span > 0f && line.Fill.ForAll(floor => Covers(floor, line.Samples.Items.Length)) =>
-                    from lines in Lines(line, drawing, series)
+                    from lines in buffers.Lines(line, drawing, series)
                     from filled in line.Fill.Traverse(floor => lines.Band(picture, 0, PlotResponse.Color(tint), floor.Items.Length > 1 ? Some(1) : None, floor.Items[0])).As()
                     select stroke(filled.IfNone(picture), series, tint, lines),
                 _ => other(picture, series, frame),
@@ -61,7 +77,7 @@ public sealed class ChartBuffers(TexturePool pool) : IDisposable {
                     : page with { Origin = new Vector2(matrix.TransX, matrix.TransY), Extent = new Vector2(matrix.ScaleX, matrix.ScaleY) };
     }
 
-    public Fin<PlotColumns> Points(Figure.Points points, Option<ColorAxis> color, Vector4 tint, float width, float icon)
+    public Fin<PlotColumns> Points(Figure.Points points, Option<ColorAxis> color, Vector4 tint, float width, float icon, Option<Gamut> working = default)
         => from positions in Held(points.At, () => pool.Leased<Vector2>(points.At.AsSpan()), buffer =>
                from across in PlotColumn.Of<float>(buffer, points.At.Count, stride: 2 * sizeof(float))
                from up in PlotColumn.Of<float>(buffer, points.At.Count, offset: sizeof(float), stride: 2 * sizeof(float))
@@ -69,7 +85,7 @@ public sealed class ChartBuffers(TexturePool pool) : IDisposable {
            from sizes in points.Sizes.Traverse(Column).As()
            from opacity in points.Opacity.Traverse(Column).As()
            from colors in (from values in points.Values from axis in color select (values, axis)).Match(
-               Some: pair => Colored(pair.values, pair.axis with { Axis = points.Intensity.IfNone(pair.axis.Axis) }, tint.W), None: () => PlotResponse.Color(tint))
+               Some: pair => Colored(pair.values, pair.axis with { Axis = points.Intensity.IfNone(pair.axis.Axis) }, tint.W, working.IfNone(Gamut.StandardRgb)), None: () => PlotResponse.Color(tint))
            select new PlotColumns(points.At.Count, positions.Across, positions.Up) {
                Radius = sizes.Map(values => new PlotResponse(values) { Scale = new PlotScale(0f, 2f / icon) }).IfNone(() => PlotResponse.Number(width / 2f)),
                Opacity = opacity.Map(static values => new PlotResponse(values)).IfNone(() => PlotResponse.Number(1f)), Color = colors,
@@ -88,7 +104,7 @@ public sealed class ChartBuffers(TexturePool pool) : IDisposable {
         => line.Samples.Cons(line.Fill.Filter(static floor => floor.Items.Length > 1).ToSeq()).TraverseM(samples =>
             from across in Positions(samples, line.Domain)
             from up in Column(samples)
-            select new PlotColumns(samples.Items.Length, across, up)).As().Bind(rows => drawing.Reduced(rows, stream: Some<object>((this, series.Key))));
+            select new PlotColumns(samples.Items.Length, across, up)).As().Bind(rows => drawing.Reduced(rows, stream: Some<object>((Source ?? this, series.Key))));
 
     public Fin<PlotColumn> Column(Samples samples)
         => samples.Items.Length is 1 ? PlotColumn.Constant(samples.Items[0])
@@ -100,10 +116,10 @@ public sealed class ChartBuffers(TexturePool pool) : IDisposable {
             Axis.Band or Axis.Time => new PlotScale(axis.Domain.From, axis.Domain.To),
         };
 
-    private Fin<PlotResponse> Colored(Samples values, ColorAxis axis, float opacity)
+    private Fin<PlotResponse> Colored(Samples values, ColorAxis axis, float opacity, Gamut working)
         => from column in Column(values)
            from scale in ScaleOf(axis.Axis).ToFin(Fault.Of(ChartReason.Range, axis.Axis))
-           from ramp in RampTable.Of(axis.Ramp, Gamut.StandardRgb)
+           from ramp in RampTable.Of(axis.Ramp, working)
            select new PlotResponse(column) {
                Scale = scale, Response = new Response<Vector4>([.. ramp.Samples.Select((color, index) =>
                    new Knot<Vector4>(index / (ramp.Samples.Length - 1d), color with { W = color.W * opacity }))]) { Blend = ResponseBlend.Linear },
@@ -119,15 +135,31 @@ public sealed class ChartBuffers(TexturePool pool) : IDisposable {
 
     private Fin<T> Held<T>(object key, Func<Fin<BufferLease>> fill, Func<BufferLease, Fin<T>> columns) {
         lock (_gate) {
-            Dictionary<object, BufferLease>? held = _held;
-            ObjectDisposedException.ThrowIf(held is null, this);
-            return held.TryGetValue(key, out BufferLease? found) ? columns(found) : fill().Map(lease => held[key] = lease).Bind(columns);
+            ObjectDisposedException.ThrowIf(_recent is null, this);
+            return _held.TryGetValue(key, out BufferLease? found) ? columns(found)
+                : (Source?.Reused(key) ?? None).Match(Some: Fin.Succ, None: fill).Map(lease => _held[key] = lease).Bind(columns);
         }
+    }
+
+    private Option<BufferLease> Reused(object key) {
+        lock (_gate) return _recent?.GetValueOrDefault(key)?.Retain() ?? None;
+    }
+
+    private ChartFrame Published(Picture picture, ChartBuffers frame) {
+        lock (_gate) {
+            ObjectDisposedException.ThrowIf(_recent is null, this);
+            foreach (object key in _recent.Keys.Except(frame._held.Keys).ToArray())
+                if (_recent.Remove(key, out BufferLease? unused)) unused.Dispose();
+            foreach (object key in frame._held.Keys.Except(_recent.Keys))
+                frame._held[key].Retain().Iter(lease => _recent.Add(key, lease));
+        }
+
+        return new ChartFrame(picture, frame);
     }
 
     public void Dispose() {
         Dictionary<object, BufferLease>? held;
-        lock (_gate) (held, _held) = (_held, null);
-        _ = Optional(held).ToSeq().Bind(static buffers => toSeq(buffers.Values)).Map(static lease => IO.lift(lease.Dispose)).RunEvery().Run();
+        lock (_gate) (held, _recent) = (_recent, null);
+        _ = Optional(held).ToSeq().Bind(buffers => toSeq(buffers.Values.Concat(_held.Values))).Map(static lease => IO.lift(lease.Dispose)).RunEvery().Run();
     }
 }

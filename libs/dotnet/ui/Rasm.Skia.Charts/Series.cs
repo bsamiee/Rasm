@@ -221,9 +221,9 @@ public sealed record Series {
     public static Series Tree(string name, Hierarchy root, Option<PhysicalAxis> along = default)
         => Of(name, (root, along: along.IfNone(PhysicalAxis.Vertical)), static (held, frame) => (Marks)held.root.Tree(frame, held.along));
 
-    public static Series Sankey(string name, Seq<Flow> flows, Option<Fraction> width = default, Option<Fraction> gap = default)
-        => Of(name, (flows, width: width.IfNone(Fraction.Clamped(0.1f)), gap: gap.IfNone(Fraction.Clamped(0.1f))),
-            static (held, frame) => Flows.Sankey(frame, held.flows, (float)held.width, (float)held.gap));
+    public static Series Sankey(string name, Seq<Flow> flows, Option<Fraction> width = default, Option<Fraction> gap = default, Option<PhysicalAxis> along = default)
+        => Of(name, (flows, width: width.IfNone(Fraction.Clamped(0.1f)), gap: gap.IfNone(Fraction.Clamped(0.1f)), along: along.IfNone(PhysicalAxis.Horizontal)),
+            static (held, frame) => Flows.Sankey(frame, held.flows, (float)held.width, (float)held.gap, held.along));
 
     public static Series Chord(string name, Seq<Flow> flows, Option<Seq<Key>> groups = default, Option<Fraction> gap = default, Option<Fraction> inner = default)
         => Of(name, (flows, groups, gap, inner: inner.IfNone(Fraction.Clamped(0.9f))),

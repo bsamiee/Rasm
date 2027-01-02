@@ -13,10 +13,28 @@ namespace Rasm.Sqlite.Tests;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class TransactionTests(Fixtures fixtures) : StoreTests(static _ => ValueTask.FromResult<StoreAddress>(new SqliteAddress())) {
+public sealed class TransactionTests(Fixtures fixtures) : StoreTests(static _ => ValueTask.FromResult<StoreAddress>(new SqliteAddress().WithEvent<Movement>("movement"))) {
+    private sealed record Adjustment(int Delta);
     private static readonly DocumentSet<int> s_orders = new("orders", Number);
 
     // --- [EXECUTION]
+
+    [Fact]
+    public async Task ReopeningReadOnlyCanDecodeEachEventByItsRecordedNameAfterATypeChange() {
+        FilePath path = await fixtures.DatabaseAsync("history.db");
+        SqliteAddress address = new(path);
+        StreamKey stream = new(Guid.NewGuid());
+        await using (Store writer = await address.WithEvent<Movement>("debit").WithEvent<Adjustment>("credit").Open(Now).RunTestAsync())
+            _ = await writer.Run(Events.Append<object>(stream, [new Movement(-2), new Adjustment(3)])).RunTestAsync();
+
+        SqliteAddress renamed = (address with { ReadOnly = true }).WithEvent<Adjustment>("debit").WithEvent<Movement>("credit");
+        await using Store reader = await renamed.Open(Now).RunTestAsync();
+        Seq<RecordedEvent<object>> history = await reader.Run(Events.Read<object>(stream)).RunTestAsync();
+        Assert.Equal(new Adjustment(-2), Assert.IsType<Adjustment>(history[0].Data));
+        Assert.Equal(new Movement(3), Assert.IsType<Movement>(history[1].Data));
+        Assert.Equal(2L, Assert.Single(await reader.Run(Events.Read<Movement>(stream)).RunTestAsync()).Version);
+        _ = await Expect.FailReasonAsync(reader.Run(Events.Append<Movement>(stream, [new(5)])), StorageReason.AccessDenied);
+    }
 
     [Fact]
     public async Task ContentionRetriesTheEntireTransactionWithoutReplayingItsInnerWriteInPlace() {
@@ -196,7 +214,7 @@ public sealed class TransactionTests(Fixtures fixtures) : StoreTests(static _ =>
     public async Task AnExternalWriterRefusesTheWholeAppendAndReleasesTheSameStreamVersionForRetry() {
         CancellationToken token = TestContext.Current.CancellationToken;
         FilePath path = await fixtures.DatabaseAsync("contended.db");
-        SqliteAddress address = new(path, BusyTimeout: NodaTime.Duration.FromMilliseconds(20));
+        SqliteAddress address = new SqliteAddress(path, BusyTimeout: NodaTime.Duration.FromMilliseconds(20)).WithEvent<Movement>("movement");
         StreamKey stream = new(Guid.NewGuid());
         await using Store writer = await address.Open(Now).RunAsync(token);
         _ = await writer.Run(Events.Append<Movement>(stream, [new(1)])).RunAsync(token);
@@ -216,7 +234,7 @@ public sealed class TransactionTests(Fixtures fixtures) : StoreTests(static _ =>
     public async Task AFailureOnTheSecondTagCannotLeaveAnEventOrSpendItsVersion() {
         CancellationToken token = TestContext.Current.CancellationToken;
         FilePath path = await fixtures.DatabaseAsync("tags.db");
-        SqliteAddress address = new(path);
+        SqliteAddress address = new SqliteAddress(path).WithEvent<Movement>("movement");
         StreamKey stream = new(Guid.NewGuid());
         Seq<(string Kind, string Value)> tags = [("book", "west"), ("currency", "USD")];
         await using (Store writer = await address.Open(Now).RunAsync(token)) {
@@ -245,7 +263,7 @@ public sealed class TransactionTests(Fixtures fixtures) : StoreTests(static _ =>
 
     [Fact]
     public async Task AParameterChunkBoundaryCannotCollapseIdentityRowsOrMisattachTheirTags() {
-        SqliteAddress address = new(await fixtures.DatabaseAsync("events.db"));
+        SqliteAddress address = new SqliteAddress(await fixtures.DatabaseAsync("events.db")).WithEvent<Movement>("movement");
         StreamKey stream = new(Guid.NewGuid());
         Seq<Movement> batch = toSeq(Enumerable.Range(1, 8193).Select(static n => new Movement(n)));
         StreamReceipt receipt;

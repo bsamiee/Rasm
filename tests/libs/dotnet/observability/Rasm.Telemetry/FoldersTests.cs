@@ -27,7 +27,8 @@ public sealed class FoldersTests(Fixtures fixtures) {
     [Fact]
     public async Task ResolvedExposesTheSettingNameAndReturnsRejectionsOnlyForRelativeOverrides() {
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
-        using ConfigurationManager valid = new() { ["OUTPUT_DIR"] = folder.FullName };
+        string state = OperatingSystem.IsWindows() ? "LOCALAPPDATA" : "XDG_STATE_HOME";
+        using ConfigurationManager valid = new() { ["OUTPUT_DIR"] = folder.FullName, [state] = folder.FullName };
         using ConfigurationManager relative = new() { ["CACHE_DIR"] = "relative-cache" };
 
         Assert.Equal("OUTPUT_DIR", UserFolder.Image.Setting);
@@ -35,10 +36,13 @@ public sealed class FoldersTests(Fixtures fixtures) {
 
         (Func<UserFolder, string> resolve, Seq<SettingRejection> rejected) = UserFolder.Read(valid, "plot");
         valid["OUTPUT_DIR"] = Path.Join(folder.FullName, "next");
+        valid[state] = valid["OUTPUT_DIR"];
         (string imagePath, Option<SettingRejection> imageRejection) = UserFolder.Image.Resolved(valid, "plot");
         (string cachePath, Option<SettingRejection> cacheRejection) = UserFolder.Cache.Resolved(relative, "plot");
 
         Assert.Empty(rejected);
+        if (OperatingSystem.IsLinux() || OperatingSystem.IsWindows())
+            Assert.Equal(Path.Join(folder.FullName, "plot"), resolve(UserFolder.State));
         Assert.Equal(Path.Join(folder.FullName, "image"), resolve(UserFolder.Image));
         Assert.Equal(Path.Join(folder.FullName, "next", "image"), imagePath);
         Assert.Equal(None, imageRejection);

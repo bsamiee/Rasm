@@ -43,7 +43,7 @@ public closed record Icon {
 
         public Option<SKData> Dark { get; init; }
         public bool Tinted { get; init; }
-        public HashMap<string, ColorValue> Classes { get; init; }
+        public HashMap<(string Name, SKPaintStyle Style), ColorValue> Classes { get; init; }
 
         internal bool AnimatedIn(SKColorF background) => MayAnimate(Shown(Shaded(background)));
 

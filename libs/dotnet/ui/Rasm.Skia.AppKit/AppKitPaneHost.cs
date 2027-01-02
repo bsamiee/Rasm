@@ -117,7 +117,7 @@ public sealed partial class AppKitPaneHost : OverlayHost {
     // --- [STAGE]
 
     public override IO<HostAppearance> Appearance => IO.lift(() => Main.Run(() => Staging)).Bind(seat => AppKitAppearance.Read(seat, Fonts));
-    protected override float Scale => (float)(Optional(Staging.Window).Map(static window => window.BackingScaleFactor) || Optional(NSScreen.MainScreen).Map(static screen => screen.BackingScaleFactor)).IfNone(1);
+    internal float ScaleOf(NSView view) => (float)((view.Window ?? Staging.Window)?.BackingScaleFactor ?? NSScreen.MainScreen?.BackingScaleFactor ?? 1);
 
     protected override T Changing<T>(Func<T> change)
         => base.Changing(() => {
@@ -142,7 +142,7 @@ public sealed partial class AppKitPaneHost : OverlayHost {
         AppKitHostView staging = Staging;
         SKRect area = staging.Bounds.Skia;
         bool floats = _docked.Window is { } own && !own.Equals(staging.Window);
-        return new Stage(SKRect.Create(area.Size), Scale) {
+        return new Stage(SKRect.Create(area.Size), ScaleOf(staging)) {
             Panel = (_docked.Window, _docked.IsHiddenOrHasHiddenAncestor, _docked.Bounds.IsEmpty) switch {
                 (null, _, _) or (_, true, _) or (_, _, true) => None,
                 (_, false, false) when ReferenceEquals(_docked, staging) => Some((UnitPoint.Center, area)),
@@ -345,7 +345,7 @@ public sealed partial class AppKitPaneHost : OverlayHost {
 
     protected override Fin<Unit> Requested(HostRequest request)
         => request switch {
-            HostRequest.Drag drag => Viewed(drag.Pane).Match(Some: view => view.Drag(drag, () => drag.Preview.Traverse(Previewed).As()), None: () => Dragged(drag)),
+            HostRequest.Drag drag => Viewed(drag.Pane).Match(Some: view => view.Drag(drag, () => drag.Preview.Traverse(preview => Previewed(preview, view.Scale)).As()), None: () => Dragged(drag)),
             HostRequest.Copy copy => AppKitPasteboard.Copy(copy.Transfer),
             HostRequest.Paste paste => AppKitPasteboard.Read(NSPasteboard.GeneralPasteboard).Map(paste.Answer).IfNone(unitIO).RunSafe(),
             HostRequest.Browse browse => Browsed(Viewed(browse.Pane).Bind(static view => Optional(view.Window)) || Optional(Staging.Window), browse),
@@ -359,7 +359,7 @@ public sealed partial class AppKitPaneHost : OverlayHost {
                .Filter(static current => current.Type is NSEventType.LeftMouseDown or NSEventType.LeftMouseDragged).ToFin(Fault.Of(SkiaReason.Missing, asked.Pane))
            let seat = Seats.Find(held => dragged.Window is { } window && window.Equals(held.Window)).IfNone(() => Staging)
            from at in Across(Staging, new CGRect(asked.At.X, asked.At.Y, 1, 1), seat).ToFin(Fault.Of(SkiaReason.Missing, asked.Pane))
-           from picture in asked.Preview.Traverse(Previewed).As()
+           from picture in asked.Preview.Traverse(preview => Previewed(preview, ScaleOf(seat))).As()
            from begun in Dragging.Begun(seat, dragged, asked with { At = at.Skia.Location }, picture)
            select begun;
 
@@ -537,7 +537,8 @@ public sealed partial class AppKitPaneHost : OverlayHost {
 
     private PaneBackdrop Backdrop(AppKitPaneView view, Option<GraphiteDevice> device = default) {
         bool native = !view.Glass.IsEmpty;
-        return new() { Native = native, Behind = native ? None : Behind(view.Pane), Drawn = (shape, behind) => device.Bind(held => Glass((shape, behind, Scale, held))) };
+        float scale = view.Scale;
+        return new() { Native = native, Behind = native ? None : Behind(view.Pane), Drawn = (shape, behind) => device.Bind(held => Glass((shape, behind, scale, held))) };
     }
 
     private void Fallback(AppKitPaneView view, Error error) {
@@ -549,8 +550,7 @@ public sealed partial class AppKitPaneHost : OverlayHost {
     private void Rastered(AppKitPaneView view)
         => ignore(Observed(Try.lift(() => view.Drawn.PresentRaster(extended => Renderer(None, extended), Backdrop(view))).Run()));
 
-    private Fin<NSImage> Previewed(Painting preview) {
-        float scale = float.Max(1f, Scale);
+    private Fin<NSImage> Previewed(Painting preview, float scale) {
         SKSizeI pixels = SKRectI.Ceiling(SKRect.Create(float.Max(1f, preview.Bounds.Width * scale), float.Max(1f, preview.Bounds.Height * scale))).Size;
         using ResourceLease held = preview.Retain();
         bool extended = preview.Extended;

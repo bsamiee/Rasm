@@ -56,6 +56,14 @@ public sealed class StateShapeTests {
     // --- [MEMBERS]
 
     [Fact]
+    public void AQuantityUsesItsSpatialPowerAndOnlyDurationsCarryASecondsUnit() {
+        Assert.Equal(new Notation.Spatial(4), Assert.Single(Assert.IsType<StateShape.Value>(StateShape.Of<UnitsNet.AreaMomentOfInertia>()).Notation.ToSeq()));
+        Assert.Equal(new Notation.Spatial(-2), Assert.Single(Assert.IsType<StateShape.Value>(StateShape.Of<UnitsNet.ReciprocalArea>()).Notation.ToSeq()));
+        Assert.True(Assert.IsType<StateShape.Value>(StateShape.Of<NodaTime.Instant>()).Notation.IsNone);
+        Assert.Equal(new Notation.Time(NodaTime.Duration.FromSeconds(1)), Assert.Single(Assert.IsType<StateShape.Value>(StateShape.Of<NodaTime.Duration>()).Notation.ToSeq()));
+    }
+
+    [Fact]
     public void AWalkStopsAtAColourWithoutReadingItsDerivedGetters() => Assert.Equal<Key>([new Key.Named(nameof(Tinted.Tint))], Property.Derived<Tinted>().Map(static property => property.Key));
 
     [Fact]

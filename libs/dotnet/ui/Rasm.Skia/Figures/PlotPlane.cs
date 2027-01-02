@@ -129,7 +129,8 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
 
         [MethodShape(Name = "Geographic")]
         public static Fin<Mapped> Validated(Axis longitude, Axis latitude, MathTransform projection, Func<AxisRange, AxisRange, SKRect> bounds)
-            => Bounded(longitude, latitude, Transformed(projection), Transformed(projection.Inverse()), bounds);
+            => Try.lift(projection.Inverse).Run().MapFail(error => Fault.Of(SkiaReason.Unfit, projection, inner: error))
+                .Bind(inverse => Bounded(longitude, latitude, Transformed(projection), Transformed(inverse), bounds));
 
         internal Option<Mapped> Rebounded(Axis x, Axis y) => Bounded(x, y, _forward, _inverse, _bounds).ToOption();
 

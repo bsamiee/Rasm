@@ -62,12 +62,12 @@ public sealed class PublicationTests(RustFs server, Fixtures fixtures) {
     [Fact]
     public async Task RecoveryKeepsAnActiveStageAndDiscardsItWhenAbandonedAndOldEnough() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        S3Address address = (await server.BucketAsync(token)) with { StageLeaseDuration = TimeSpan.FromSeconds(6) };
+        S3Address address = (await server.BucketAsync(token)) with { StageLeaseDuration = NodaTime.Duration.FromSeconds(6) };
         await using (Store writer = await address.Open(Buckets.Now).RunAsync(token)) {
             StagedSet stage = await writer.Run(StagedSet.Prepare(Guid.NewGuid(), "work", [("a", "page")])).RunAsync(token);
             _ = await server.PutAsync(address, Assert.Single(stage.Entries).StagedKey, "pending", token);
             await using Store concurrent = await address.Open(Buckets.Now).RunAsync(token);
-            await Task.Delay(address.StageLeaseDuration, TimeProvider.System, token);
+            await Task.Delay(address.StageLeaseDuration.ToTimeSpan(), TimeProvider.System, token);
             Assert.Empty(await concurrent.Run(StagedSet.Recover("work", NodaTime.Duration.Zero)).RunAsync(token));
             _ = await server.Client.GetObjectMetadataAsync(address.Bucket, stage.Entries[0].StagedKey, token);
         }

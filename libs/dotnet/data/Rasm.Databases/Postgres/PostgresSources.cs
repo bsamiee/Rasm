@@ -111,6 +111,7 @@ internal sealed class PostgresSources(PostgresAddress address, StoreSchema schem
                 => source switch {
                     NpgsqlDataSource borrowed => IO.pure(borrowed),
                     string connection => Own(() => address.DataSource(connection, access)),
+                    null => IO.fail<NpgsqlDataSource>(Fault.Of(StorageReason.Invalid, access)),
                 };
 
             return from direct in Connect(address.Connections.Direct, SqlAccess.Direct)
