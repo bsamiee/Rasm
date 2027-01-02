@@ -743,7 +743,7 @@ auto surroundings_of(const material_shape& shape, std::optional<const material_e
         const auto& passes = held.passes;
         const auto supplies = borrowed(held.supplies, held.supply_count);
         Value_key key{};
-        key.add(passes.finest, borrowed(passes.cycles), borrowed(passes.exposure), borrowed(passes.weathering), borrowed(passes.wash), borrowed(passes.grouping), supplies.size());
+        key.add(passes.finest, passes.reach, borrowed(passes.cycles), borrowed(passes.exposure), borrowed(passes.weathering), borrowed(passes.wash), borrowed(passes.grouping), supplies.size());
         std::ranges::for_each(supplies, [&](const material_supply& supply) { key.add(id<MTLTexture>{supply.texture}, graphics::materials::lanes_of(supply), supply.radius, supply.basis); });
         std::ranges::for_each(borrowed(passes.outline), [&](const material_outline& outline) {
             key.add(id<MTLTexture>{outline.mask}, outline.channel, outline.level, outline.diagonal, outline.capacity, outline.stock);

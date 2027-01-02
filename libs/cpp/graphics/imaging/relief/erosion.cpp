@@ -70,7 +70,8 @@ auto eroded(const imaging_erosion& asked, const scheduling_request& request) -> 
     const auto finest = halvings(bed.scale / pitch);
     const auto levels = std::views::iota(finest, std::max(finest, halvings(bed.travel / (fewest_steps * pitch))) + 1U);
     const auto run = [&](std::uint32_t level) { return static_cast<float>(steps(level)) * length(level); };
-    const std::array dose{storm.storms / std::ranges::fold_left(levels | std::views::transform(run), 0.0F, std::plus{}), storm.storms / run(finest)};
+    const auto distance = std::ranges::fold_left(levels | std::views::transform(run), 0.0F, std::plus{});
+    const std::array dose{storm.storms / distance, storm.storms > 0.0F ? 1.0F / run(finest) : 0.0F, asked.reach.x, asked.reach.y};
 
     // --- [INPUTS]
 

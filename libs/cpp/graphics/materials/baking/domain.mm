@@ -283,6 +283,7 @@ Environment::Environment(const material_environment& stated)
     : supplies{std::from_range, data::outcomes::borrowed(stated.supplies, stated.supply_count)},
       outline{data::outcomes::borrowed(stated.passes.outline)},
       finest{stated.passes.finest},
+      reach{stated.passes.reach},
       cycles{data::outcomes::borrowed(stated.passes.cycles)},
       exposure{data::outcomes::borrowed(stated.passes.exposure)},
       grouping{data::outcomes::borrowed(stated.passes.grouping)},

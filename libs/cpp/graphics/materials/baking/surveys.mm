@@ -61,8 +61,6 @@ namespace {
 
 auto usual_finest(float width) -> float { return width / 1024.0F; }
 
-auto carries(const imaging_relief_erosion& weather) -> bool { return weather.ground.dissolving.x > 0.0F; }
-
 auto reads_heights(const Relief_requests& requests, const Relief_survey& survey) -> bool {
     return requests.opens || requests.finest > 0.0F || requests.weathering || requests.wash || !std::ranges::all_of(survey.fields, &Relief_field::pieces);
 }
@@ -96,9 +94,10 @@ auto planes_of(const Relief_requests& requests, const Relief_survey& survey) -> 
                | std::ranges::to<std::map<Formed_map, Formed_plane>>();
     };
     auto made = requests.weathering ? weathered() : std::map<Formed_map, Formed_plane>{};
+    const bool carries = requests.weathering && requests.weathering->reach.x > 0.0F;
     made.insert_range(
         std::array{
-            requests.weathering && carries(*requests.weathering) ? std::optional{plane(Formed_map::sources, MTLPixelFormatR32Float, lanes(material_property_deposit, 1U))} : std::nullopt,
+            carries ? std::optional{plane(Formed_map::sources, MTLPixelFormatR32Float, lanes(material_property_deposit, 1U))} : std::nullopt,
             reads_heights(requests, survey) ? std::optional{plane(Formed_map::relief, MTLPixelFormatR32Float, lanes(material_property_coat_height, 1U))} : std::nullopt,
             std::ranges::any_of(survey.fields, &Relief_field::pieces) ? std::optional{plane(Formed_map::pieces, MTLPixelFormatR32Uint, lanes(material_property_element, 1U))} : std::nullopt,
             requests.wash.transform([&](const material_wash& wash) { return stated(Formed_map::taken, wash.lane == 0U ? MTLPixelFormatR32Float : MTLPixelFormatRGBA32Float, wash.property); }),
@@ -108,8 +107,6 @@ auto planes_of(const Relief_requests& requests, const Relief_survey& survey) -> 
         | std::views::as_rvalue);
     return made;
 }
-
-auto storm_of(const Domain& domain, const imaging_relief_erosion& process) -> imaging_erosion { return {.domain = domain.relief, .process = process, .continuations = domain.continued()}; }
 
 auto carrying(const imaging_relief_domain& over, const material_wash& wash) -> imaging_relief {
     imaging_relief asked{.domain = over, .downslope = wash.slope, .transport = wash.path};
@@ -244,16 +241,14 @@ auto Surveys::search_of(const Relief_requests& requests, const Relief_field& fie
 }
 
 auto Surveys::requests_of(const Relief_survey& survey) const -> Relief_requests {
-    const auto process = [this](const material_weathering& exposure) {
-        auto weather = exposure.weather;
-        const bool washes = exposure.reach > 0.0F && weather.storm.storms > 0.0F;
-        weather.ground.dissolving.x = washes ? 1.0F / weather.storm.storms : 0.0F;
-        weather.ground.fixing.x = washes ? 1.0F / exposure.reach : 0.0F;
+    const auto erosion = [this](const imaging_relief_erosion& process, float reach) -> std::optional<imaging_erosion> {
+        return storms == nullptr && process.storm.storms > 0.0F
+                   ? std::optional{imaging_erosion{.domain = domain.relief, .process = process, .continuations = domain.continued(), .reach = {reach, 0.0F}}}
+                   : std::nullopt;
+    };
+    const auto process = [&](const material_weathering& exposure) {
         return Relief_requests{
-            .search = exposure.sky,
-            .opens = !environment.finishes(material_property_visibility),
-            .weathering = storms == nullptr && weather.storm.storms > 0.0F ? std::optional{weather} : std::nullopt,
-            .finest = exposure.finest
+            .search = exposure.sky, .opens = !environment.finishes(material_property_visibility), .weathering = erosion(exposure.weather, exposure.reach), .finest = exposure.finest
         };
     };
     const auto stated = [&] {
@@ -261,7 +256,7 @@ auto Surveys::requests_of(const Relief_survey& survey) const -> Relief_requests 
         return Relief_requests{
             .search = environment.exposure.value_or(imaging_relief_sky_view{}),
             .opens = !environment.finishes(material_property_visibility) && (environment.exposure || (wanted.sky && !exposed)),
-            .weathering = storms == nullptr ? environment.weathering : std::nullopt,
+            .weathering = environment.weathering.and_then([&](const auto& weather) { return erosion(weather, environment.reach); }),
             .wash = environment.wash,
             .grouping = environment.finishes(material_property_region) ? std::nullopt : environment.grouping,
             .finest = !shapes                     ? 0.0F
@@ -282,7 +277,10 @@ auto Surveys::finest() const -> float { return environment.finest > 0.0F ? envir
 auto Surveys::pitch() const -> float {
     const auto finest = held | std::views::transform([this](const Relief_survey& survey) {
         const auto requests = requests_of(survey);
-        return requests.weathering.transform([&](const imaging_relief_erosion& weather) { return std::min(weather.ground.scale, requests.finest > 0.0F ? requests.finest : weather.ground.scale); });
+        return requests.weathering.transform([&](const imaging_erosion& weather) {
+            const auto scale = weather.process.ground.scale;
+            return requests.finest > 0.0F ? std::min(scale, requests.finest) : scale;
+        });
     });
     const auto least = std::ranges::fold_left(finest | std::views::join, std::numeric_limits<float>::infinity(), std::ranges::min);
     return std::isfinite(least) ? least : 0.0F;
@@ -366,12 +364,12 @@ auto Surveys::bytes_over(const Relief_survey& survey, const Window& over) const 
     const auto measured = std::ranges::fold_left(survey.fields, open, [&](Held_bytes sum, const Relief_field& field) {
         return sum.beside(field.pieces ? counted() : relief(plain, {imaging_relief_role_levels}, field.shelters ? imaging_relief_role_sky : imaging_relief_role_curvature));
     });
-    const auto weathered = [&](const imaging_relief_erosion& weather) {
+    const auto weathered = [&](const imaging_erosion& weather) {
         const bool joins = requests.opens && environment.supplied(material_property_visibility) != nil;
-        auto worn = Recorder::footprint<imaging_erosion_plan>(storm_of(domain, weather),
+        auto worn = Recorder::footprint<imaging_erosion_plan>(weather,
             extent,
             domain.mesh(imaging_erosion_role_positions, imaging_erosion_role_charts, imaging_erosion_role_continuations),
-            {imaging_erosion_role_facing, carries(weather) ? imaging_erosion_role_sources : imaging_erosion_role_facing},
+            {imaging_erosion_role_levels, imaging_erosion_role_facing, planes.contains(Formed_map::sources) ? imaging_erosion_role_sources : imaging_erosion_role_facing},
             {imaging_erosion_role_ground, imaging_erosion_role_runoff, imaging_erosion_role_soil});
         worn.working += joins ? over.texels() * static_cast<double>(texel_bytes(MTLPixelFormatRGBA16Float)) : 0.0;
         return worn;
@@ -494,8 +492,7 @@ auto Surveys::finish(std::size_t index, const Window& over, const Window& need) 
                 {imaging_erosion_role_bed, bed},
                 {imaging_erosion_role_sources, made.texture(Formed_map::sources)},
                 {imaging_erosion_role_facing, made.texture(Formed_map::stance)}});
-        const auto worn =
-            recorder.run<imaging_erosion_plan>(storm_of(domain, *requests.weathering), extent, given, {imaging_erosion_role_ground, imaging_erosion_role_runoff, imaging_erosion_role_soil});
+        const auto worn = recorder.run<imaging_erosion_plan>(*requests.weathering, extent, given, {imaging_erosion_role_ground, imaging_erosion_role_runoff, imaging_erosion_role_soil});
         return Exposure_maps{.ground = worn.texture(imaging_erosion_role_ground), .runoff = worn.texture(imaging_erosion_role_runoff), .soil = worn.texture(imaging_erosion_role_soil)};
     };
     const auto carried = [&](id<MTLTexture> matter) {

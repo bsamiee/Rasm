@@ -81,6 +81,10 @@ typedef struct imaging_erosion {
     imaging_relief_domain domain;
     imaging_relief_erosion process;
     uint32_t continuations MEANING("Rows of continuations, 0 for none");
+    packed_float2 reach PARAMETER(parameter_unit_meter,
+        0.0F,
+        __FLT_MAX__,
+        "Distance until 1/e of a source remains in water. A positive reach carries that lane's coverage once over the exposure. Zero uses depth per storm and the ground's fixing rate");
 } imaging_erosion;
 
 typedef struct imaging_relief_crossing {
@@ -105,14 +109,14 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_erosion_role : 
     imaging_erosion_role_charts MEANING("Number of the chart each texel lies in or past, 0 where none lies. Water that runs off a chart where nothing goes on is gone"),
     imaging_erosion_role_continuations MEANING("Rows of imaging_continuation for texels past each chart. A texel of a coarser level takes the one nearest its middle, up to its own width away. What "
                                                "leaves a chart there lands in the next"),
-    imaging_erosion_role_ground MEANING("Height of the bed, then depths in meters of loose matter, water left and the first substance dried. What a request that names no role gets"),
+    imaging_erosion_role_ground MEANING("Height of the bed and depths of loose matter and water left, in meters, then the first lane of the crust. What a request that names no role gets"),
     imaging_erosion_role_runoff MEANING("Water that passes in one storm to the right and down, in cubic meters for each meter of width, and in blue what lets go there and falls"),
     imaging_erosion_role_soil MEANING("Color of the loose matter when dry, and the fill of the pores in alpha"),
-    imaging_erosion_role_crust MEANING("Depth in meters of each of the two substances where water dried or soaked in, in red and green")
+    imaging_erosion_role_crust MEANING("What remains where water dried or soaked in, in red and green. Each lane gives coverage for a positive reach, otherwise depth in meters")
 } imaging_erosion_role;
 
 static_assert(sizeof(imaging_relief_crossing) == 36U && alignof(imaging_relief_crossing) == 4U);
-static_assert(sizeof(imaging_erosion_storm) == 68U && sizeof(imaging_erosion_ground) == 84U && sizeof(imaging_erosion) == 172U && alignof(imaging_erosion) == 4U);
+static_assert(sizeof(imaging_erosion_storm) == 68U && sizeof(imaging_erosion_ground) == 84U && sizeof(imaging_erosion) == 180U && alignof(imaging_erosion) == 4U);
 static_assert(__builtin_offsetof(imaging_erosion_storm, scatter) == 28U && __builtin_offsetof(imaging_erosion_storm, dust) == 48U && __builtin_offsetof(imaging_erosion_ground, dissolving) == 56U);
 
 #ifndef __METAL_VERSION__

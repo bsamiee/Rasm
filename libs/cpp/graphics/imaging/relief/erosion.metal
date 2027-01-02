@@ -27,7 +27,7 @@ constant float brim_unmet = -2.0F;
 
 constant imaging_relief_erosion* constant process [[buffer(0)]];
 constant imaging_relief_domain* constant domain [[buffer(1)]];
-constant float2* constant doses [[buffer(2)]];
+constant float4* constant doses [[buffer(2)]];
 const device uint* constant pasts [[buffer(3), function_constant(crossings_stated)]];
 const device imaging_continuation* constant rows [[buffer(4), function_constant(crossings_stated)]];
 
@@ -523,14 +523,14 @@ inline auto Level::exchanged(const uint2 pixel, const Layers& center, const imag
     const float4 salts = read_or(held[plane_crust], pixel, float4(0.0F));
     const Exchange exchange = level.exchanged(pixel, center, arrivals_stated ? arrived[pixel.y * level.borders.extent.x + pixel.x] : imaging_relief_crossing{});
     const auto control = [&](const imaging_erosion_role role, const float4 absent) { return averaged(given[role], graphics::shading::sample_position(pixel), level.borders.extent, absent); };
-    const float2 dose = *doses / stance.w;
+    const float2 dose = doses->xy / stance.w;
     const float travel = step_length() * stance.w;
     const float limit = 0.5F * stable_share();
     const float struck = dose.x * travel;
     const float yielding = bed.yielding(control(imaging_erosion_role_hardness, float4(0.0F)).r);
     const bool stands = metal::all(float3(storm.up) == 0.0F) && !metal::is_null_texture(given[imaging_erosion_role_facing]);
     const float fallen = storm.rain * (stands ? landed(stance.z < 0.0F ? float3(0.0F, 1.0F, 0.0F) : stance.xyz).y : 1.0F);
-    const float2 arriving = arrival.xy * float2(storm.rain, storm.fall);
+    const float2 arriving = storm.storms > 0.0F ? arrival.xy * float2(storm.rain, storm.fall) : float2(0.0F);
     const float dusted = struck * arriving.y;
     const float3 brought = state.yzw + float3(exchange.gain.depths) + float3(dusted, arriving.x * travel, 0.0F);
 
@@ -574,12 +574,16 @@ inline auto Level::exchanged(const uint2 pixel, const Layers& center, const imag
         return float4(sum.a > FLT_MIN ? sum.rgb / sum.a : loose.rgb, loose.a + (1.0F - loose.a) * wet * absorbed);
     };
     const auto crusted = [&] {
-        const float storms = dose.y * travel;
-        const float2 taken = metal::min(float2(bed.dissolving) * wet, safe_div(salts.zw, float2(storms))) * float2(bed.redissolving);
-        const float2 dissolved = (float2(bed.dissolving) * control(imaging_erosion_role_sources, float4(0.0F)).xy * wet + taken) * travel;
+        const float2 reach = doses->zw;
+        const bool2 coverage = reach > 0.0F;
+        const float2 supply = metal::select(float2(bed.dissolving) * storm.storms, float2(1.0F), coverage) * wet;
+        const float share = dose.y * travel;
+        const float2 taken = metal::min(supply, safe_div(salts.zw, float2(share))) * float2(bed.redissolving);
+        const float2 dissolved = (supply * control(imaging_erosion_role_sources, float4(0.0F)).xy + taken) * travel;
         const float2 hung = (metal::max(salts.xy + float2(exchange.gain.dissolved), 0.0F) + dissolved) * staying;
-        const float2 carrying = left > 0.0F ? hung * (passing * (1.0F - absorbed)) * metal::exp(-float2(bed.fixing) * travel) : float2(0.0F);
-        return float4(carrying, metal::max(salts.zw - storms * taken, 0.0F) + dose.y * (hung - carrying));
+        const float2 decay = metal::select(float2(bed.fixing) * travel, travel / metal::select(float2(1.0F), reach, coverage), coverage);
+        const float2 carrying = left > 0.0F ? hung * (passing * (1.0F - absorbed)) * metal::exp(-decay) : float2(0.0F);
+        return float4(carrying, metal::max(salts.zw - share * taken, 0.0F) + dose.y * (hung - carrying));
     };
     const float4 salted = metal::is_null_texture(held[plane_crust]) ? float4(0.0F) : crusted();
     const float2 dried = salted.zw + dose.y * salted.xy;

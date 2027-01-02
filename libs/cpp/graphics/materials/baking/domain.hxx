@@ -159,6 +159,7 @@ struct Environment {
     std::vector<material_supply_row> channels{};
     std::optional<material_outline> outline;
     float finest;
+    float reach;
     std::optional<std::uint32_t> cycles;
     std::optional<imaging_relief_sky_view> exposure;
     std::optional<material_grouping> grouping;
