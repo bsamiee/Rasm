@@ -1,9 +1,0 @@
-{
-    "mcpServers": {
-        "awwwards": { "url": "http://127.0.0.1:7492/awwwards-mcp", "timeoutSeconds": 600 },
-        "claudeCodeDocs": { "url": "https://code.claude.com/docs/mcp" },
-        "googleDeveloperDocs": { "url": "http://127.0.0.1:7493/mcp/docs" },
-        "notebook": { "url": "http://127.0.0.1:7493/mcp/notebook" },
-        "openaiDeveloperDocs": { "url": "https://developers.openai.com/mcp" }
-    }
-}
