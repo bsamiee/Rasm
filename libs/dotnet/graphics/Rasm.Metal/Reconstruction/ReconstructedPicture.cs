@@ -109,6 +109,7 @@ public sealed partial class TemporalHistory : IDisposable {
             (steps, _steps) = (_steps, None);
             ignore(Watch(None));
         }
+
         steps.Iter(static made => toSeq(made).Iter(static step => step.State.Dispose()));
     }
 }

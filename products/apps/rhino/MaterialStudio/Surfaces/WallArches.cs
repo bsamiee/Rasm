@@ -283,11 +283,12 @@ internal static class WallArches {
 
     internal static LayoutWall Wall(MaterialFinish finish, Seq<LaidFace> faces) {
         double joint = Joint(finish);
-        var arches = (from face in faces
-                      from opening in face.Openings
-                      let lines = LaidLine.Of(opening.Value, joint).Filter(IsFront).Strict()
-                      where !lines.IsEmpty
-                      select (opening.Value.Outline, Lines: lines, Origin: Flat((Vector3d)opening.Origin), X: Flat(opening.X), Y: Flat(opening.Y), face.Slack)).Strict();
+        Seq<(ArcPolygon Outline, Seq<LaidLine> Lines, Complex Origin, Complex X, Complex Y, double Slack)> arches =
+            (from face in faces
+             from opening in face.Openings
+             let lines = LaidLine.Of(opening.Value, joint).Filter(IsFront).Strict()
+             where !lines.IsEmpty
+             select (opening.Value.Outline, lines, Flat((Vector3d)opening.Origin), Flat(opening.X), Flat(opening.Y), face.Slack)).Strict();
         return new LayoutWall {
             Outlines = (faces.Map(static face => face.Outline) + arches.Bind(static row => row.Lines.Filter(static line => line.Units.Exists(static unit => unit.Unit.IntradosSides > 0)).Take(1)
                 .Bind(line => line.Region(row.Outline)).Map(region => region.Placed(row.Origin, row.X, Some(row.Y), row.Slack)))).Strict(),

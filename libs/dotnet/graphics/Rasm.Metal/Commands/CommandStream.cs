@@ -310,9 +310,9 @@ internal sealed class CommandStream : MPSCommandBuffer {
         Fin<Unit>[] ended = await Task.WhenAll(_segments.Select(static segment => segment.Ended).Append(root.Ended)).ConfigureAwait(false);
         using NSAutoreleasePool pool = new();
         Fin<Unit> outcome = (Joined(toSeq(ended).Init), handed.Bind(_ => ended[^1])).Apply(static (_, _) => unit).As();
-        (double GpuStart, double ScheduleStart, double GpuEnd, double ScheduleEnd) timing = root.Timing;
-        (double gpu, double schedule) = _started.IfNone((timing.GpuStart, timing.ScheduleStart));
-        Took = (PacedQueue.Seconds(gpu, timing.GpuEnd), PacedQueue.Seconds(schedule, timing.ScheduleEnd));
+        (double gpuStart, double scheduleStart, double gpuEnd, double scheduleEnd) = root.Timing;
+        (double gpu, double schedule) = _started.IfNone((gpuStart, scheduleStart));
+        Took = (PacedQueue.Seconds(gpu, gpuEnd), PacedQueue.Seconds(schedule, scheduleEnd));
         _ = Interlocked.Exchange(ref _onDrop, value: null);
         _completion.TrySetResult((
             outcome,
@@ -440,6 +440,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
                     Try.lift(() => Interlocked.Exchange(ref _onDrop, value: null)?.Invoke()).Run()).Apply(static (_, _, _) => unit).As();
                 _ = PublishAsync(_current, failure);
             }
+
             ignore(toSeq(_readings).Iter(reading => ignore(Try.lift(() => Resources.Keep(reading.Shared)).Run())));
             _readings.Clear();
         } finally {
