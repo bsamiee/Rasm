@@ -86,7 +86,7 @@ mkdir -p ${directory} && echo $$ >${path}.pid && exec 2>${path}.log && ${command
     const reviewers = {
         claude: (by) => agent(brief, { label: `review:${by}`, phase: 'Review', model: 'fable', effort: 'high', schema: reportSchema }),
         codex: hosted(
-            (path) => `exec codex exec --ephemeral -s read-only -m gpt-6.1-sol --output-schema /dev/fd/3 -o ${path}.json - >/dev/null <<<${prompt} 3<<<${format}`,
+            (path) => `exec codex exec --ephemeral -s read-only -m gpt-6.2-sol --output-schema /dev/fd/3 -o ${path}.json - >/dev/null <<<${prompt} 3<<<${format}`,
             (path) => `the JSON in ${path}.json`,
         ),
         antigravity: hosted(

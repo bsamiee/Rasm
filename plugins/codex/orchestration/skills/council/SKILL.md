@@ -13,7 +13,7 @@ Your own provider's delegate is a fresh subagent. Reach the remaining delegates 
 
 ```bash
 claude -p "$(cat <brief>)" --model fable --effort high --permission-mode plan
-timeout 90m codex exec --sandbox read-only -m gpt-6.1-sol -c model_reasoning_effort='"xhigh"' -o <answer> "$(cat <brief>)" </dev/null
+timeout 90m codex exec --sandbox read-only -m gpt-6.2-sol -c model_reasoning_effort='"xhigh"' -o <answer> "$(cat <brief>)" </dev/null
 agy -p "$(cat <brief>)" --disable-slash-commands --model gemini-4-neon-xhigh --output-format json --print-timeout 90m \
     --settings '{"permissions":{"deny":["write_file(*)"]}}'
 ```

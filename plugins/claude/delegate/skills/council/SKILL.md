@@ -23,7 +23,7 @@ Members the owner names stand, else Claude Fable, GPT Sol, and Gemini Neon:
 Commands follow provider order OpenAI, Google:
 
 ```json
-{ "command": "codex exec --sandbox read-only -m gpt-6.1-sol -c model_reasoning_effort='\"xhigh\"' -o <answer> \"$(< <brief>)\" </dev/null", "description": "council <round> sol", "timeout": "90 minutes" }
+{ "command": "codex exec --sandbox read-only -m gpt-6.2-sol -c model_reasoning_effort='\"xhigh\"' -o <answer> \"$(< <brief>)\" </dev/null", "description": "council <round> sol", "timeout": "90 minutes" }
 { "command": "agy -p \"$(< <brief>)\" --disable-slash-commands --model gemini-4-neon-xhigh --output-format json --print-timeout 90m --settings '{\"permissions\":{\"deny\":[\"write_file(*)\"]}}' > <result.json>", "description": "council <round> neon", "timeout": "100 minutes" }
 ```
 
