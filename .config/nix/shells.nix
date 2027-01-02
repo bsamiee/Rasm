@@ -7,8 +7,15 @@
   perSystem =
     { config, pkgs, ... }:
     let
+      inherit (inputs.platform.lib.infrastructure.repositories.Rasm) doppler owner;
       inherit (pkgs.stdenv.hostPlatform) isDarwin isLinux isx86_64;
       inherit (config.devShells.default) versions;
+      assetPaths = [
+        "fonts/perso-arabic/corpus.toml"
+        "fonts/perso-arabic/naskh/Bawwab/Bawwab-Regular.ttf"
+        "fonts/perso-arabic/naskh/Mansub/Mansub-Regular.ttf"
+      ];
+      assetsPresent = lib.concatMapStringsSep " && " (path: ''-e "$target/${path}"'') assetPaths;
       sysroot = pkgs.local.llvm-sysroot;
       inherit (sysroot) llvmPackages;
       pythonBuild = {
@@ -58,9 +65,9 @@
             CALLER_PLATFORM = "\${CALLER_PLATFORM:-${pkgs.stdenv.hostPlatform.node.platform}}";
             CF_QUIET = "1";
             CLOUDFLARE_DEV_REGISTRY_PATH = "$CACHE_DIR/cloudflare/registry";
+            DOPPLER_CONFIG = doppler.config;
+            DOPPLER_PROJECT = doppler.project;
             DPRINT_CACHE_DIR = "$XDG_CACHE_HOME/dprint";
-            DOPPLER_CONFIG = "dev";
-            DOPPLER_PROJECT = "rasm";
             DPRINT_NODE_MODULES_CACHE = "0";
             HK_CACHE_DIR = "$CACHE_DIR/hk";
             LANG = "en_US.UTF-8";
@@ -71,7 +78,20 @@
             TOMBI_CACHE_HOME = "$XDG_CACHE_HOME/tombi";
             TZ = "America/Chicago";
           };
-          links.assets = ''$(git -C "$PRJ_ROOT" rev-parse --path-format=absolute --git-common-dir)/../../Rasm-Assets'';
+          links.assets = ''$(g=$(git -C "$PRJ_ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && d=$(cd -- "$g/../.." && pwd)/Rasm-Assets && [[ -d $d ]] && printf %s "$d")'';
+          setup.assets = ''
+            common=$(git -C "$PRJ_ROOT" rev-parse --path-format=absolute --git-common-dir)
+            target=$(cd -- "$common/../.." && pwd)/Rasm-Assets
+            [[ ${assetsPresent} ]] || {
+              [[ -d $target ]] || git clone --filter=blob:none --sparse https://github.com/${owner}/Rasm-Assets "$target"
+              sparse=$(git -C "$target" config --bool --get core.sparseCheckout || true)
+              [[ $sparse != true ]] || git -C "$target" sparse-checkout set --no-cone ${
+                lib.concatMapStringsSep " " (path: "/${path}") assetPaths
+              }
+              [[ ${assetsPresent} ]] || git -C "$target" pull --ff-only
+            }
+            [[ $PRJ_ROOT/assets -ef $target ]] || ${lib.getExe' pkgs.coreutils "ln"} -sfT -- "$target" "$PRJ_ROOT/assets"
+          '';
         };
 
         # --- [TEXT]
@@ -244,21 +264,6 @@
           }
           // lib.optionalAttrs isDarwin {
             NODE_SEA_EXECUTABLE = lib.getExe pkgs.local.nodejs-standalone;
-          }
-          // lib.optionalAttrs isLinux {
-            MACOS_RESOURCE_DIR = "${pkgs.linkFarm "macos-resource-dir" (
-              lib.genAttrs [ "apinotes" "clang" "module.modulemap" "shims" ] (
-                name: "${pkgs.local.swift-toolchain}/lib/swift/${name}"
-              )
-            )}";
-            MACOS_SDKROOT =
-              let
-                darwin = inputs.nixpkgs.legacyPackages.aarch64-darwin;
-                sdk = lib.findFirst (n: darwin ? "apple-sdk_${toString n}") (throw "no apple-sdk_* in nixpkgs") (
-                  lib.reverseList (lib.range 1 99)
-                );
-              in
-              "${darwin."apple-sdk_${toString sdk}".src}";
           };
         };
 
@@ -351,11 +356,16 @@
           python = pythonBuild // {
             project = "libs/python/blender";
           };
-          variables = {
-            MAHAK_SOURCE = "$PRJ_ROOT/libs/cpp";
-            MAHAK_WORKER = "navgan run -- flakenv exec --dev-shell blender -- sh -c";
-            MAHAK_WORKERS = "48";
-          };
+          variables =
+            let
+              account = "c=\${NAVGAN_HOME:+$NAVGAN_HOME/config}; a=\${c:-\${XDG_CONFIG_HOME:-$HOME/.config}/navgan}/account.toml";
+              yq = lib.getExe pkgs.yq-go;
+            in
+            {
+              MAHAK_SOURCE = "$PRJ_ROOT/libs/cpp";
+              MAHAK_WORKER = "\${MAHAK_WORKER:-$(${account}; [[ -z \${NAVGAN-} && -r $a ]] && type -P navgan >/dev/null && m=$(${yq} -r '.account.machine // \"\"' \"$a\") && [[ -n $m ]] && printf %s 'navgan run -- flakenv exec --dev-shell blender -- sh -c')}";
+              MAHAK_WORKERS = "\${MAHAK_WORKERS:-$(${account}; [[ \${MAHAK_WORKER-} == \"navgan \"* && -r $a ]] && ${yq} -r '.defaults.max_sandboxes // \"\"' \"$a\")}";
+            };
         };
 
         # --- [WEB]
@@ -537,18 +547,6 @@
             ];
             env.__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS = ".on.boat.dev";
           };
-          ensure = [
-            {
-              name = "assets";
-              check = "test -e ../Rasm-Assets/fonts/perso-arabic/corpus.toml";
-              run = ''
-                set -eu
-                test -d ../Rasm-Assets || git clone --filter=blob:none --sparse https://github.com/bsamiee/Rasm-Assets ../Rasm-Assets
-                git -C ../Rasm-Assets sparse-checkout set --no-cone /fonts/perso-arabic/corpus.toml /fonts/perso-arabic/naskh/Bawwab/Bawwab-Regular.ttf /fonts/perso-arabic/naskh/Mansub/Mansub-Regular.ttf
-                git -C ../Rasm-Assets pull --ff-only
-              '';
-            }
-          ];
         };
       };
 
