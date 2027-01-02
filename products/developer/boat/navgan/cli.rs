@@ -4,7 +4,7 @@ use std::net::TcpListener;
 use std::path::PathBuf;
 
 use clap::builder::NonEmptyStringValueParser;
-use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
+use clap::{ArgGroup, Args, Parser, Subcommand};
 use itertools::Itertools as _;
 use rasm_ssh::forward::{Direction, Forward, parse_port};
 use serde::Serialize;
@@ -20,7 +20,11 @@ pub(crate) const HELPER: &str = "__helper";
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Parser)]
-#[command(version, about, after_help = concat!("Exit status: 0 on success, 2 for usage errors, 125 for ", env!("CARGO_PKG_NAME"), " failures."))]
+#[command(
+    version = option_env!("PACKAGE_REVISION").map_or_else(|| env!("CARGO_PKG_VERSION").to_owned(), |rev| format!("{} ({rev})", env!("CARGO_PKG_VERSION"))),
+    about,
+    after_help = concat!("Exit status: 0 on success, 2 for usage errors, 125 for ", env!("CARGO_PKG_NAME"), " failures.")
+)]
 pub(crate) struct Cli {
     #[arg(long, global = true, help = "Write structured JSON to stdout, with one line per frame for run and serve")]
     pub json: bool,
@@ -43,19 +47,16 @@ pub(crate) enum Command {
     #[command(about = "Show this project's sandboxes with their leases and last use, active serves, forward URLs, environment drift, the base and the account's start windows")]
     Status,
     #[command(
-        about = "Let go of this workspace's sandbox so another workspace may use it",
-        after_help = "The sandbox keeps running until its idle time ends; only the record that ties it to this workspace is dropped. Refused while a command uses it. \
-                      The next command in this workspace takes a free sandbox, or the same one if it is still free."
+        about = "Release this checkout's sandbox assignments without stopping active commands",
+        after_help = "Active leases continue to hold their sandboxes. Idle workers can be reused, removed as surplus or stopped by Boat at their deadline."
     )]
     Release,
     #[command(about = "Delete a sandbox at the provider and forget it, or with --base the base")]
     Rm(RmArgs),
     #[command(name = HELPER, hide = true, about = "Internal: work a command leaves to a process of its own")]
     Helper {
-        #[arg(value_enum)]
+        #[command(subcommand)]
         task: Task,
-        project: String,
-        revision: Option<String>,
     },
 }
 
@@ -188,9 +189,10 @@ pub(crate) struct RmArgs {
     pub base: bool,
 }
 
-#[derive(Debug, Clone, Copy, ValueEnum, strum::IntoStaticStr)]
+#[derive(Debug, Subcommand, strum::IntoStaticStr)]
 #[strum(serialize_all = "kebab-case", const_into_str)]
 pub(crate) enum Task {
-    Base,
-    Supply,
+    Base { project: String },
+    Supply { project: String, revision: Option<String> },
+    Prune { project: String },
 }

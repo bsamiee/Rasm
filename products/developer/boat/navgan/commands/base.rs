@@ -59,7 +59,7 @@ pub(super) fn remove(ctx: &Context) -> Result<u8, AppError> {
     let deleted = wait::retry(|| pool.provider.delete_saved_snapshot(name))?.then_some(name);
     pool.store.update(|state| (state.base, state.base_chosen) = (None, None))?;
     let builder = held.builder();
-    builder.map(|builder| pool.discard(builder, Removal::Builder)).transpose()?;
+    builder.map(|builder| pool.fleet().discard(builder, Removal::Builder)).transpose()?;
     let removed = RemovalReport { project, snapshots: deleted.as_slice(), record_removed: held.base.is_some(), builder: builder.map(Named::from) };
     ctx.out.report(removed, || {
         output::text(deleted.map_or_else(|| format!("the provider held no base of {project}"), |gone| format!("deleted the saved snapshot {gone}")));

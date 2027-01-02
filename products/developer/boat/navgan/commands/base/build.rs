@@ -31,7 +31,7 @@ pub(super) fn build(pool: &Pool<'_>, interrupts: &Interrupts, recipe: Recipe) ->
     let polling = serve::monitor(pool, up.target.alias.as_str(), up.member.role, tokio::sync::watch::Sender::new(None));
     let built = prepare(pool, &up, recipe.head, interrupts).and_then(|sync| saved(pool, &up, sync, recipe, interrupts));
     drop(polling);
-    let cleaned = pool.release().and_then(|()| pool.discard(&up.member, Removal::Builder));
+    let cleaned = pool.release().and_then(|()| pool.fleet().discard(&up.member, Removal::Builder));
     built.and_then(|record| cleaned.map(|_| record).map_err(AppError::from))
 }
 

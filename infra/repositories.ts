@@ -16,7 +16,6 @@ const secretsByConfig = {
     release: ['APPLE_DEVELOPMENT_P12', 'APPLE_DEVELOPMENT_P12_PASSWORD', 'ASC_API_ISSUER_ID', 'ASC_API_KEY_ID', 'ASC_API_KEY_P8', 'BLENDER_EXTENSIONS_TOKEN', 'DEVELOPER_ID_P12', 'DEVELOPER_ID_P12_PASSWORD', 'SPARKLE_ED_PRIVATE_KEY', 'YAK_TOKEN'],
     deploy: ['CLOUDFLARE_API_TOKEN', 'DOPPLER_IAC_TOKEN', 'GITHUB_TOKEN', 'OP_SERVICE_ACCOUNT_TOKEN', 'PULUMI_ACCESS_TOKEN', 'TAILSCALE_OAUTH_CLIENT_ID', 'TAILSCALE_OAUTH_CLIENT_SECRET'],
 };
-const sandbox = { credentials: { BOAT_API_KEY: 'BOAT_API_KEY' }, shared: { DOCKER_AUTH_CONFIG: 'DOCKER_AUTH_CONFIG', SCCACHE_WEBDAV_PASSWORD: 'NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN' }, own: { NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: 'NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN', RHINO_TOKEN: 'RHINO_TOKEN' } };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -134,7 +133,7 @@ const createRepositories = Effect.fnUntraced(function* (inventory: Inventory, { 
         project,
         repositories,
         projects,
-        sandbox: { credentials: Record.map(sandbox.credentials, secretValue), environments: { [project]: Record.map({ ...sandbox.shared, ...sandbox.own }, secretValue), zirbana: Record.map(sandbox.shared, secretValue) } },
+        secretValue,
         releaseSync: new doppler.SecretsSyncGithubActions(`${project}-release`, {
             integration: integration.slug,
             syncTarget: 'repo',

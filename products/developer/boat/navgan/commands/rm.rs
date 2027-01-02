@@ -1,17 +1,15 @@
-use std::collections::BTreeMap;
-
 use itertools::Itertools as _;
 use rasm_boat::lifecycle::Deletion;
 use serde::Serialize;
 
-use crate::cli::RmArgs;
+use crate::cli::{RmArgs, Task};
 use crate::errors::AppError;
 use crate::output::{self, Named};
-use crate::pool::{Pool, release_workspace, supply};
+use crate::pool::{Fleet, Pool, lease};
 use crate::project::{Workspace, current_directory};
 use crate::runs::Removal;
-use crate::state::Store;
-use crate::{Context, account};
+use crate::state::{Member, StateError, Store};
+use crate::{Context, provider, system};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -43,20 +41,13 @@ pub(crate) fn release(ctx: &Context) -> Result<u8, AppError> {
     let cwd = current_directory()?;
     let workspace = Workspace::discover(&cwd)?;
     let key = workspace.as_ref().map_or_else(|| cwd.display().to_string(), Workspace::key);
-    let (released, failures): (BTreeMap<_, _>, Vec<_>) = Store::affiliated(&ctx.paths, &key)?
-        .into_iter()
-        .filter_map(|(name, store)| store.try_update(|pool| release_workspace(pool, &key)).map(|(changed, member)| changed.then_some((name, (store, member)))).transpose())
-        .partition_result();
-    let cleanup = |checkout: Workspace| {
-        let project = checkout.load_with(account::load(&ctx.paths)?)?;
-        released.get(&project.name).into_iter().for_each(|(store, _)| supply::request(store, &project));
-        Ok::<(), AppError>(())
+    let release = |(project, store): (String, Store)| {
+        let members = store.update(|pool| pool.release(&key))?;
+        members.iter().any(Member::prunable).then(|| lease::detach(Task::Prune { project }));
+        Ok::<_, StateError>(members)
     };
-    workspace.filter(|_| !released.is_empty()).map(cleanup).transpose().unwrap_or_else(|error| {
-        output::note(format_args!("could not reconcile the released sandboxes: {error}"));
-        None
-    });
-    let sandboxes = released.values().filter_map(|(_, member)| member.as_ref().map(Named::from)).collect_vec();
+    let (released, failures): (Vec<_>, Vec<_>) = Store::affiliated(&ctx.paths, &key)?.map(|entry| entry.and_then(release)).partition_result();
+    let sandboxes = released.iter().flatten().map(Named::from).collect_vec();
     match failures.into_iter().reduce(|first, failure| {
         output::note(failure);
         first
@@ -67,7 +58,7 @@ pub(crate) fn release(ctx: &Context) -> Result<u8, AppError> {
         }
         None => {
             ctx.out.report(ReleaseReport { workspace: &key, released: !sandboxes.is_empty(), sandboxes: &sandboxes }, || {
-                sandboxes.iter().for_each(|member| output::text(format_args!("released {member}; another workspace may use it now")));
+                sandboxes.iter().for_each(|member| output::text(format_args!("released this checkout’s assignment to {member}")));
                 sandboxes.is_empty().then(|| output::text("this workspace holds no sandbox"));
             });
             Ok(0)
@@ -75,10 +66,26 @@ pub(crate) fn release(ctx: &Context) -> Result<u8, AppError> {
     }
 }
 
+pub(super) fn prune(ctx: &Context, project: &str) -> Result<u8, AppError> {
+    let store = Store::new(&ctx.paths, project);
+    let provider = provider::connect()?;
+    let fleet = Fleet { paths: &ctx.paths, project, store: &store, provider: &provider };
+    let owned = fleet.list()?;
+    let candidates = store.update(|state| {
+        let now = system::now_ms();
+        let idle = state.can_prune(now);
+        let released = state.pool().filter(|member| idle && member.prunable()).filter_map(|member| member.id.as_ref());
+        let surplus = released.filter(|&id| owned.iter().any(|sandbox| &sandbox.id == id && sandbox.owned())).cloned().collect_vec();
+        state.retire(surplus, now).collect_vec()
+    })?;
+    fleet.retire(candidates);
+    Ok(0)
+}
+
 fn remove(ctx: &Context, selected: Option<&str>) -> Result<u8, AppError> {
     let pool = Pool::open(ctx)?;
     let held = pool.resolve(selected)?;
-    let deletion = pool.discard(&held, Removal::Rm)?;
+    let deletion = pool.fleet().discard(&held, Removal::Rm)?;
     let member = Named::from(&held);
     ctx.out.report(Removed { project: &pool.project.name, member, deleted: deletion.is_some(), deletion: deletion.as_ref() }, || match deletion {
         Some(_) => output::text(format_args!("deleted {member}")),

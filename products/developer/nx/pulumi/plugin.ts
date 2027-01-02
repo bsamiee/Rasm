@@ -93,8 +93,9 @@ const plugin = Plugin({
                             const builders = Array.dedupe((hosted ? [program, member] : inspections).flatMap(Struct.get('builders')));
                             const prerequisites = [...(hasPackages ? [hosted ? { projects: [projectName], target: codegen } : codegen] : []), ...(hosted ? [build] : []), ...(builders.length > 0 ? [{ projects: builders.map((owner) => readProjectName(owner)), target: build }] : [])];
                             const inputs = hosted ? [...member.inputs, ...programInputs, BUILT_INPUT] : [...programInputs, ...hostedInspections.flatMap(Struct.get('inputs')), ...(builders.length > 0 ? [BUILT_INPUT] : [])];
-                            const runs = Record.collect(RUNS, (verb, { options, describe, ...configured }) => ({
+                            const runs = Record.collect(RUNS, (verb, { options, describe, ...configured }): Plugin['TargetRow'] => ({
                                 verb,
+                                local: options.scope === 'local' ? 'target' : false,
                                 target: {
                                     executor: context.executor('stack'),
                                     options: { cwd: root, ...selection, ...options } satisfies (typeof stackExecutor)['options']['Encoded'],

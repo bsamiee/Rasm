@@ -143,7 +143,7 @@ impl Run<'_> {
             sync.into_iter().for_each(|sync| member.sync = sync);
             member.cpu_steal_percent = outcome.and_then(|end| end.cpu_steal_percent).or(member.cpu_steal_percent);
             member.out_of_memory |= kind == LeaseKind::Run
-                && member.affinity == self.record.execution.call.workspace
+                && member.owner() == self.record.execution.call.workspace.as_deref()
                 && !self.record.caller.beside
                 && matches!(ended, Ok(1..))
                 && outcome.is_some_and(|end| !end.cancelled && end.failed_step.is_none() && end.resources.oom_kills > Some(0));

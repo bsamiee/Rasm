@@ -11,7 +11,7 @@ use rasm_boat::{Sandbox, SandboxState};
 use tokio::runtime::Handle;
 use tokio::time::Instant;
 
-use super::{LABEL_PROJECT, LABEL_ROLE, Pool, PoolError, lease, millis, provision, stale_start, wait};
+use super::{LABEL_ROLE, Pool, PoolError, lease, millis, provision, stale_start, wait};
 use crate::cli::Task;
 use crate::errors::{AppError, Failure};
 use crate::project::Definition;
@@ -47,7 +47,7 @@ pub(crate) fn active<'state>(state: &'state ProjectState, project: &Definition, 
     state
         .pool()
         .filter(|member| !member.is_unowned() && !member.deleting() && member.broken.is_none() && (member.busy() || member.running(now) && recent(member.last_used_at)))
-        .filter_map(|member| member.affinity.as_deref())
+        .filter_map(Member::owner)
         .collect()
 }
 
@@ -58,24 +58,28 @@ pub(crate) fn is_due(state: &ProjectState, pool: &Pool<'_>, now: u64) -> bool {
     }
 }
 
+pub(crate) fn task(project: &Definition) -> Task { Task::Supply { project: project.name.clone(), revision: project.revision.clone() } }
+
 pub(crate) fn request(store: &Store, project: &Definition) {
-    let ask = |lock| {
-        drop(lock);
-        lease::detach(Task::Supply, project);
-    };
-    store.try_lock(Task::Supply.into_str()).map_or_else(|error| output::note(format_args!("warning: cannot look for a supply helper: {error}")), |available| available.into_iter().for_each(ask));
+    let task = task(project);
+    match store.try_lock(task.into_str()) {
+        Ok(Some(lock)) => {
+            drop(lock);
+            lease::detach(task);
+        }
+        Ok(None) => {}
+        Err(error) => output::note(format_args!("warning: cannot look for a supply helper: {error}")),
+    }
 }
 
 pub(crate) fn replenish(pool: &Pool<'_>, lock: File) -> Result<(), AppError> {
     let listed_at = system::now_ms();
-    let listed = wait::retry(|| pool.provider.sandboxes([(LABEL_PROJECT, pool.project.name.as_str())], None).collect::<Result<Vec<_>, _>>())
-        .inspect_err(|error| output::note(format_args!("cannot list the sandboxes, skipping ordinary cleanup: {error}")))
-        .ok();
+    let listed = pool.fleet().list().inspect_err(|error| output::note(format_args!("cannot list the sandboxes, skipping ordinary cleanup: {error}"))).ok();
     let by_id = listed.iter().flatten().map(|sandbox| (sandbox.id.as_str(), sandbox)).collect();
     let observed = listed.as_ref().map(|_| &by_id);
     let (launch, renew, discard, ttl) = pool.store.update(|state| {
         let now = system::now_ms();
-        let spent = swept(pool, state, observed, listed_at, now);
+        let mut spent = swept(pool, state, observed, listed_at, now);
         let Plan { launch, renew, discard, ttl } = plan(state, pool, Some(&by_id), now);
         let launch = state
             .vacancies(&pool.project.name, launch)
@@ -86,25 +90,14 @@ pub(crate) fn replenish(pool: &Pool<'_>, lock: File) -> Result<(), AppError> {
                 member.clone()
             })
             .collect_vec();
-        let discard = iter::chain(
-            spent,
-            discard.into_iter().filter_map(|id| {
-                let member = state.find_mut(&id)?;
-                member.begin_deletion(now);
-                Some((member.clone(), Removal::Unneeded))
-            }),
-        )
-        .collect_vec();
-        (launch, renew, discard, ttl)
+        spent.extend(state.retire(discard, now));
+        (launch, renew, spent, ttl)
     })?;
     drop(lock);
     let runtime = Handle::current();
     let launch_one = |member: &Member| {
         let _entered = runtime.enter();
         start(pool, member).unwrap_or_else(|error| output::note(format_args!("{}: {error}", member.name)));
-    };
-    let retire = |(member, reason): (Member, Removal)| {
-        pool.discard(&member, reason).map_or_else(|error| output::note(format_args!("could not delete {}: {error}", member.name)), drop);
     };
     let renew_one = |id: &str| {
         wait::retry(|| lease::set_ttl(&pool.provider, &pool.store, id, ttl, false)).map_or_else(|error| output::note(format_args!("could not update the stop time of {id}: {error}")), drop);
@@ -114,7 +107,7 @@ pub(crate) fn replenish(pool: &Pool<'_>, lock: File) -> Result<(), AppError> {
             scope.spawn(|| launch_one(member));
         });
         renew.iter().map(String::as_str).for_each(renew_one);
-        discard.into_iter().for_each(retire);
+        pool.fleet().retire(discard);
     });
     Ok(())
 }
@@ -176,7 +169,7 @@ fn plan(state: &ProjectState, pool: &Pool<'_>, listed: Option<&BTreeMap<&str, &S
     let headroom = (project.settings.max_sandboxes as usize).saturating_sub(live.len());
     let launch = missing.min(headroom);
     let owners = active(state, project, now);
-    let belongs_to_active_checkout = |member: &Member| member.commands > 0 && member.last_workspace.as_deref().is_some_and(|owner| owners.contains(owner));
+    let belongs_to_active_checkout = |member: &Member| member.commands > 0 && member.affinity.try_as_spare_ref().is_some_and(|owner| owners.contains(owner.as_str()));
     let elsewhere = |member: &Member| requests.iter().any(|request| &request.requirements != requirements && member.serves(&request.requirements));
     let (retained, candidates): (Vec<_>, Vec<_>) = live
         .into_iter()
@@ -193,7 +186,7 @@ fn plan(state: &ProjectState, pool: &Pool<'_>, listed: Option<&BTreeMap<&str, &S
     let surplus = surplus.iter().filter(|(member, ..)| can_discard(member)).filter_map(|(member, ..)| member.id.clone()).collect_vec();
     let replacements = missing.saturating_sub(headroom + surplus.len());
     let obsolete = |member: &Member| {
-        let mut owned = requests.iter().copied().filter(|request| request.workspace.as_deref() == member.affinity.as_deref());
+        let mut owned = requests.iter().copied().filter(|request| request.workspace.as_deref() == member.owner());
         can_discard(member) && owned.clone().filter(admitted).any(|request| &request.requirements == requirements) && !owned.any(|request| member.serves(&request.requirements))
     };
     let retiring: BTreeSet<_> = retained.iter().filter(|(member, free, fits)| !free && !fits && obsolete(member)).filter_map(|(member, ..)| member.id.as_deref()).take(replacements).collect();
@@ -306,7 +299,7 @@ fn start(pool: &Pool<'_>, member: &Member) -> Result<(), AppError> {
         telemetry::emit_supply(&supplied);
         written
     });
-    reason.map(|reason| pool.discard(&held, reason)).transpose()?;
+    reason.map(|reason| pool.fleet().discard(&held, reason)).transpose()?;
     appended.transpose()?;
     match brought {
         Err(failed) if !spent => Err(failed),

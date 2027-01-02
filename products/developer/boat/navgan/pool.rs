@@ -5,13 +5,14 @@ use rasm_boat::lifecycle::{Deletion, DeletionStatus};
 use rasm_boat::{Client, ErrorKind, Sandbox};
 use rasm_ssh::Target;
 
+use crate::cli::Task;
 use crate::config::NAME_PREFIX;
 use crate::errors::AppError;
 use crate::paths::Paths;
 use crate::project::{Definition, Workspace};
 use crate::runner::{Host, Spec};
 use crate::runs::{self, Removal, Removed};
-use crate::state::{BringingUp, Lease, Member, PendingDeletion, ProjectState, Requirements, Role, StateError, Step, Store};
+use crate::state::{BringingUp, Lease, Member, PendingDeletion, Requirements, Role, StateError, Step, Store};
 use crate::{Context, output, provider, system, telemetry, transport};
 
 // --- [MODULES] -------------------------------------------------------------------------
@@ -75,7 +76,7 @@ impl<'host> Pool<'host> {
             .builder()
             .map(|builder| {
                 (!builder.busy()).ok_or_else(|| occupied(builder))?;
-                self.discard(builder, Removal::Builder)
+                self.fleet().discard(builder, Removal::Builder)
             })
             .transpose()?;
         let member = self.store.try_update(|pool| {
@@ -87,7 +88,45 @@ impl<'host> Pool<'host> {
         })?;
         provision::provision(self, &member)
             .and_then(|up| up.ok_or(PoolError::NoLease))
-            .inspect_err(|_| self.discard(&member, Removal::StartFailed).map_or_else(|error| output::note(format_args!("could not discard failed builder: {error}")), drop))
+            .inspect_err(|_| self.fleet().discard(&member, Removal::StartFailed).map_or_else(|error| output::note(format_args!("could not discard failed builder: {error}")), drop))
+    }
+
+    pub(crate) fn resolve(&self, key: Option<&str>) -> Result<Member, PoolError> {
+        let workspace = self.workspace.key();
+        let pool = self.store.load()?;
+        let found = key.map_or_else(|| pool.working_member(&workspace), |key| pool.find(key));
+        found.cloned().ok_or_else(|| match key {
+            Some(key) => PoolError::NoMember { project: self.project.name.clone(), key: key.to_owned() },
+            None => PoolError::NoWorkspaceMember { project: self.project.name.clone(), workspace },
+        })
+    }
+
+    pub(crate) fn release(&self) -> Result<(), PoolError> {
+        let prune = self.store.update(|state| {
+            state.drop_own_leases();
+            state.can_prune(system::now_ms()) && state.pool().any(Member::prunable)
+        })?;
+        prune.then(|| lease::detach(Task::Prune { project: self.project.name.clone() }));
+        Ok(())
+    }
+
+    pub(crate) fn fleet(&self) -> Fleet<'_> { Fleet { paths: self.paths, project: &self.project.name, store: &self.store, provider: &self.provider } }
+}
+
+pub(crate) struct Fleet<'pool> {
+    pub(crate) paths: &'pool Paths,
+    pub(crate) project: &'pool str,
+    pub(crate) store: &'pool Store,
+    pub(crate) provider: &'pool Client,
+}
+
+impl Fleet<'_> {
+    pub(crate) fn list(&self) -> Result<Vec<Sandbox>, rasm_boat::ProviderError> { wait::retry(|| self.provider.sandboxes([(LABEL_PROJECT, self.project)], None).collect()) }
+
+    pub(crate) fn retire(&self, members: Vec<(Member, Removal)>) {
+        members.into_iter().for_each(|(member, reason)| {
+            self.discard(&member, reason).map_or_else(|error| output::note(format_args!("could not delete {}: {error}", member.name)), drop);
+        });
     }
 
     pub(crate) fn discard(&self, member: &Member, reason: Removal) -> Result<Option<Deletion>, PoolError> {
@@ -130,7 +169,7 @@ impl<'host> Pool<'host> {
                 }
                 Some(deletion) => {
                     output::note(format_args!("deleting {name} ({id})"));
-                    deletion.wait(&self.provider, policy)?.map(Some).ok_or_else(timeout)
+                    deletion.wait(self.provider, policy)?.map(Some).ok_or_else(timeout)
                 }
             }
         };
@@ -138,18 +177,6 @@ impl<'host> Pool<'host> {
             self.change_deletion(&selected, |claim| claim.pid = None).map_or_else(|error| output::note(format_args!("could not release the deletion claim for {name}: {error}")), drop);
         })
     }
-
-    pub(crate) fn resolve(&self, key: Option<&str>) -> Result<Member, PoolError> {
-        let workspace = self.workspace.key();
-        let pool = self.store.load()?;
-        let found = key.map_or_else(|| pool.working_member(&workspace), |key| pool.find(key));
-        found.cloned().ok_or_else(|| match key {
-            Some(key) => PoolError::NoMember { project: self.project.name.clone(), key: key.to_owned() },
-            None => PoolError::NoWorkspaceMember { project: self.project.name.clone(), workspace },
-        })
-    }
-
-    pub(crate) fn release(&self) -> Result<(), PoolError> { self.store.update(ProjectState::drop_own_leases).map_err(PoolError::from) }
 
     fn change_deletion<T>(&self, member: &Member, change: impl FnOnce(&mut BringingUp) -> T) -> Result<Option<T>, StateError> {
         self.store.update(|state| state.claim_mut(member)?.bringing_up.as_mut().filter(|claim| claim.step == Step::Deleting).map(change))
@@ -159,7 +186,7 @@ impl<'host> Pool<'host> {
         let at = system::now_ms();
         let removed = self.store.try_update(|state| {
             let removed = state.members.extract_if(.., |held| held.same_claim(member)).next();
-            let record = removed.filter(|current| current.id.is_some()).map(|current| Removed::of(&self.project.name, current, reason, at));
+            let record = removed.filter(|current| current.id.is_some()).map(|current| Removed::of(self.project, current, reason, at));
             record.iter().try_for_each(|record| runs::append(self.paths, record))?;
             Ok::<_, PoolError>(record)
         })?;
@@ -176,6 +203,6 @@ fn millis(duration: Duration) -> u64 { u64::try_from(duration.as_millis()).unwra
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-pub(crate) use acquire::{OVERLOADED_PERCENT, Taken, Want, check_idle, release_workspace};
+pub(crate) use acquire::{OVERLOADED_PERCENT, Taken, Want, check_idle};
 pub(crate) use errors::PoolError;
 pub(crate) use provision::Provisioned;

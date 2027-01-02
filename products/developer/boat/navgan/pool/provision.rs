@@ -135,8 +135,13 @@ fn requested<T, E>(demand: Result<bool, StateError>, call: impl FnOnce() -> Resu
 fn create(pool: &Pool<'_>, member: &Member) -> Result<Option<(Sandbox, bool, Option<BaseRecord>)>, PoolError> {
     let builder = member.role == Role::Builder;
     let project = &pool.project;
+    let environment = member.role.environment(&project.config);
     let saved_base = || wait::retry(|| pool.provider.saved_snapshot(project.base.as_str()));
-    let base = (!builder && (project.config.uses_base() || project.config.project.is_some())).then(saved_base).transpose()?.flatten().filter(|saved| saved.artifact.is_some());
+    let base = (!builder && (project.config.uses_base() || project.config.project.is_some()))
+        .then(saved_base)
+        .transpose()?
+        .flatten()
+        .filter(|saved| saved.artifact.is_some() && (environment.name.is_none() || saved.omit_credentials != Some(true)));
     let record = match &base {
         Some(saved) => BaseRecord::of(pool.store.load()?.base, &pool.provider, saved)?,
         None => None,
@@ -145,7 +150,6 @@ fn create(pool: &Pool<'_>, member: &Member) -> Result<Option<(Sandbox, bool, Opt
     let from = base.as_ref().map(|saved| saved.name.as_str());
     let size = project.settings.machine;
     output::note(format_args!("creating {} ({size} machine) from {}", member.name, from.unwrap_or("a blank disk")));
-    let environment = member.role.environment(&project.config);
     let labels = [
         Some((LABEL_PROJECT, project.name.as_str())),
         Some((LABEL_ROLE, member.role.into_str())),

@@ -139,7 +139,8 @@ From the checkout root, prepare workspace dependencies with `flakenv exec -- dev
 - Run `flakenv exec -- <command>` in the directory’s environment without changing your shell, `--dev-shell <name>` for another shell
 - Machines supply `flakenv` and `sccache`. CI runners enter shells through `nix develop`, which copies and evaluates the checkout on every call
 - `dev-setup` prepares the shell it runs in, `dev-setup <step>` one setup step, and `nix run .#setup` a checkout on machines without `flakenv`
-- `dev-setup browsers` downloads Playwright's browsers and on Linux sets nix-ld as their loader, so they load the shell's libraries on any machine
+- `dev-setup browsers` lets Playwright install missing browser revisions and remove revisions no installed client needs
+- Playwright uses its per-user store or `PLAYWRIGHT_BROWSERS_PATH`. Linux shells keep a separate store for binaries rewritten to load through nix-ld
 - `nix build .#rustc-source --no-link --print-out-paths` prints Rust tool sources beside the toolchain's compiler and library sources
 - Machines without Forge install Nix with its settings, which name the cache and the language features the flake needs (`curl` and `jq` at hand):
 

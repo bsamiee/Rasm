@@ -4,10 +4,13 @@
 
 Runner evidence comes before a debugger. Use `typescript:testing` for diagnostic configuration:
 - `vitest run <file> --detectAsyncLeaks` names timers, sockets, and handles a file that hangs at exit left open
-- `playwright trace` reads `trace.zip` from a scratch folder, where `trace open` writes `.playwright-cli/`:
+- Run `playwright trace` in a temporary directory. `trace open` writes `.playwright-cli/` under its working directory
 
 ```bash
-playwright trace open <trace.zip>
+scratch="$(mktemp -d)"
+trap 'rm -rf "$scratch"' EXIT
+cd "$scratch"
+playwright trace open <absolute-path-to-trace.zip>
 playwright trace actions --errors-only
 playwright trace action <number>
 playwright trace errors

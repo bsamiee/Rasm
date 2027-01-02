@@ -59,7 +59,7 @@ Extension code shares `@rasm/web-extension`, one operation per subpath:
 - `WebStoreDashboard` sets what that API cannot: a new item, its listing, privacy answers, and images
 
 Suites sit in `tests/products/apps/chrome/<name>/`, and `*.media.ts` files of a suite write store images:
-- `ChromeExtension.test(folder)` of `@rasm/testing/playwright/chrome-extension` runs one Chromium per worker and loads the built folder per test
+- `ChromeExtension.test(folder)` runs full Chromium headlessly per worker on the `chromium` channel so each test can load its unpacked extension
 - Tests fail on console warnings and errors, uncaught errors, failed requests, answers of 400 and above, and service worker errors
 - `problems.expect(/<pattern>/v)` states a problem its test causes, which fails when that problem never comes
 - `extension.triggerAction`, `dispatchCommand` and `openPopup` start the extension, and `readAction` reads its badge and title

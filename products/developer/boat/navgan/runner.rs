@@ -133,9 +133,16 @@ pub(crate) fn remote_invocation(checkout: &str, member: &str, args: &[String]) -
     format!("[ -f {path} ] || exit {EXIT_MISSING}; {MEMBER_ENV}={member} exec bash {path} {checkout} {arguments}", path = *SCRIPT_PATH)
 }
 
-pub(super) fn step_fingerprint(config: &Config) -> impl Fn(&Step) -> String + use<> {
-    let environment = content_hash(json!([config.run.env, config.run.github_token]).to_string().as_bytes());
-    move |step| content_hash(json!([environment, step]).to_string().as_bytes())
+pub(super) fn step_fingerprint(config: &Config) -> impl Fn(&Step) -> String {
+    let run = &config.run;
+    let environment = content_hash(json!([run.env, run.github_token]).to_string().as_bytes());
+    move |step| {
+        let selected = step.key_env.as_ref().map(|keys| {
+            let values = keys.iter().map(|key| run.env.get(key)).collect_vec();
+            content_hash(json!([values, run.github_token]).to_string().as_bytes())
+        });
+        content_hash(json!([selected.as_ref().unwrap_or(&environment), step]).to_string().as_bytes())
+    }
 }
 
 fn signed(bytes: u64) -> bool {

@@ -17,13 +17,14 @@ Councils give one change to one delegate per provider, each a strong model at hi
 
 Members the owner names stand, else Claude Fable, GPT Sol, and Gemini Neon:
 - Claude Fable is a fresh background subagent on `fable`
+- Use `delegate:codex` to resolve `<model>` for Sol unless the owner named a model ID
 - GPT Sol and Gemini Neon run through `mcp__delegate__run` (found through tool search), each with its brief in a file
 - Unreachable providers and unavailable named members are reported, never substituted
 
 Commands follow provider order OpenAI, Google:
 
 ```json
-{ "command": "codex exec --sandbox read-only -m gpt-6.1-sol -c model_reasoning_effort='\"xhigh\"' -o <answer> \"$(< <brief>)\" </dev/null", "description": "council <round> sol", "timeout": "90 minutes" }
+{ "command": "codex exec --sandbox read-only -m <model> -c model_reasoning_effort='\"xhigh\"' -o <answer> \"$(< <brief>)\" </dev/null", "description": "council <round> sol", "timeout": "90 minutes" }
 { "command": "agy -p \"$(< <brief>)\" --disable-slash-commands --model gemini-4-neon-xhigh --output-format json --print-timeout 90m --settings '{\"permissions\":{\"deny\":[\"write_file(*)\"]}}' > <result.json>", "description": "council <round> neon", "timeout": "100 minutes" }
 ```
 

@@ -53,7 +53,8 @@ const STORE_PATH = /^\/nix\/store\/[0-9a-df-np-sv-z]{32}-[^\/]+(?:\/|$)/v;
 const dependencyFields = Struct.Record(['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'] as const satisfies readonly PackageJsonDependencySection[], Schema.Record(Schema.String, Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))));
 const Platform = Schema.Literals(Struct.keys(PLATFORMS) satisfies readonly NodeJS.Platform[]);
 const Platforms = Schema.Array(Platform).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])));
-const Placement = Schema.Struct({ platforms: Platforms, local: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))), configurations: Schema.Record(Schema.String, Schema.Struct({ platforms: Platforms })).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) });
+const Local = Schema.Union([Schema.Boolean, Schema.Literal('target')]);
+const Placement = Schema.Struct({ platforms: Platforms, local: Local.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))), configurations: Schema.Record(Schema.String, Schema.Struct({ platforms: Platforms })).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) });
 const UNPLACED = Schema.decodeSync(Placement)({});
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -152,6 +153,7 @@ const NxWorkspace = {
     slug: (name: string): string => name.replace(/^@/v, '').replaceAll('/', '-'),
     Root: Schema.NonEmptyString.pipe(Schema.decodeTo(Schema.NonEmptyString, SchemaTransformation.transform({ decode: normalizeRoot, encode: Function.identity }))),
     Platform,
+    Local,
     platform: findName(PLATFORMS),
     architecture: findName({ arm64: /a(?:arch|rm)64/iv, x64: /(?:amd|x|x86[\-_])64/iv }),
     system: (text: string): Option.Option<string> => Option.zipWith(NxWorkspace.architecture(text), NxWorkspace.platform(text), (processor, host) => `${{ arm64: 'aarch64', x64: 'x86_64' }[processor]}-${{ darwin: 'darwin', linux: 'linux', win32: 'windows' }[host]}`),
@@ -199,9 +201,10 @@ const NxWorkspace = {
         const caller = called.map(Struct.get('system'));
         const selected = configuration === undefined ? platforms : (configurations[configuration]?.platforms ?? platforms);
         const supported = Array.match(selected, { onEmpty: () => Platform.literals, onNonEmpty: Function.identity });
-        const eligible = local && caller.length > 0 ? Array.intersection(supported, caller) : supported;
-        const runner = Record.findFirst({ own: [platform], caller, remote: called.flatMap(Struct.get('remote')) }, (systems) => systems.some((system) => eligible.some((candidate) => candidate === system)));
-        return { local, platforms: eligible, runsOn: Option.match(runner, { onNone: () => 'none' as const, onSome: ([machine]) => machine }) };
+        const returnToCaller = local !== false && caller.length > 0;
+        const eligible = returnToCaller ? Array.intersection(supported, caller) : supported;
+        const runner = Record.findFirst({ own: returnToCaller && local === 'target' ? [] : [platform], caller, remote: called.flatMap(Struct.get('remote')) }, (systems) => systems.some((system) => eligible.some((candidate) => candidate === system)));
+        return { local: local !== false, platforms: eligible, runsOn: Option.match(runner, { onNone: () => 'none' as const, onSome: ([machine]) => machine }) };
     },
     readOptional: (path: string) =>
         FileSystem.FileSystem.use((fs) => fs.readFileString(path)).pipe(

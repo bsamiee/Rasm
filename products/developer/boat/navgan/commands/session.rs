@@ -10,6 +10,7 @@ use tokio::sync::watch;
 use tokio_util::task::AbortOnDropHandle;
 
 use super::{CommandError, serve};
+use crate::cli::Task;
 use crate::errors::{AppError, Failure};
 use crate::pool::{Pool, PoolError, Taken, Want, lease, supply};
 use crate::runner::{Host, Spec};
@@ -110,13 +111,14 @@ impl<'context> Connection<'context> {
             change(member);
             let now = system::now_ms();
             member.last_used_at = now;
-            Ok::<_, PoolError>(supply::is_due(state, pool, now))
+            let prune = (member.prunable() && state.can_prune(now)).then(|| Task::Prune { project: pool.project.name.clone() });
+            Ok::<_, PoolError>(prune.or_else(|| supply::is_due(state, pool, now).then(|| supply::task(&pool.project))))
         });
-        let due = released.unwrap_or_else(|error| {
-            output::note(format_args!("warning: could not release the lease: {error}"));
-            false
-        });
-        due.then(|| supply::request(&pool.store, &pool.project));
+        match released {
+            Ok(Some(task)) => lease::detach(task),
+            Ok(None) => {}
+            Err(error) => output::note(format_args!("warning: could not release the lease: {error}")),
+        }
     }
 
     fn lease<'state>(&self, state: &'state mut ProjectState, ports: Option<&[u16]>) -> Result<&'state mut Lease, PoolError> {

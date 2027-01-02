@@ -73,14 +73,22 @@ pub(in crate::commands) fn start(pool: &Pool<'_>) -> Result<(), AppError> {
     let state = pool.store.load()?;
     let now = system::now_ms();
     let active = state.requesting(&pool.requirements, now) > 0 || supply::active(&state, &pool.project, now).contains(pool.workspace.key().as_str());
-    (active && due(pool, &state, now)?.is_some()).then(|| detach(Task::Base, &pool.project));
+    (active && due(pool, &state, now)?.is_some()).then(|| detach(Task::Base { project: pool.project.name.clone() }));
     Ok(())
 }
 
 fn due(pool: &Pool<'_>, state: &ProjectState, now: u64) -> Result<Option<Recipe>, AppError> {
     let worktree = &pool.workspace.worktree;
-    let candidate =
-        pool.project.remote.as_ref().filter(|_| pool.project.config.uses_base() && !state.has_no_start(now)).map(|remote| worktree.default_branch_tip(remote, DEFAULT_BRANCHES)).transpose()?.flatten();
+    let config = &pool.project.config;
+    let compatible = config.sandbox.environment.is_none() || config.base.environment.is_some();
+    let candidate = pool
+        .project
+        .remote
+        .as_ref()
+        .filter(|_| compatible && config.uses_base() && !state.has_no_start(now))
+        .map(|remote| worktree.default_branch_tip(remote, DEFAULT_BRANCHES))
+        .transpose()?
+        .flatten();
     candidate.map_or(Ok(None), |head| (head == pool.workspace.head()? && worktree.tracked_matches(head)?).then(|| due_at_head(pool, head)).transpose().map(Option::flatten))
 }
 

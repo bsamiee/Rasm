@@ -162,7 +162,9 @@ export default vitestConfig(import.meta.dirname, {
 - Such a package belongs to the nearest configuration above it and takes the projects that configuration gives its other packages
 - Projects with a `metadata.host` other than `browser` run their suite as `test-host`, uncached
 - Hybrid Vitest and Playwright projects run both under `test`, each in its own task
-- `playwrightConfig` of `@rasm/testing/playwright/config` runs every case in Chromium and those tagged `@engines` in each engine it names, and retries none
+- `playwrightConfig(import.meta.dirname, options)` runs every case in Chromium and those tagged `@engines` in each extra engine, with no retries
+- Direct runs write results, HTML reports and store media under `.artifacts/playwright/<package>/`. Nx supplies the project folder in `PLAYWRIGHT_OUTPUT_DIR`
+- For scripts, import `chromium` from `playwright-core` at the workspace root. Its default `launch()` uses the headless shell
 - `test` of `@rasm/testing/playwright/test` fails a case on a problem its pages report, unless `problems.expect(/<pattern>/v)` states it
 - `appTest(serve)` of `@rasm/testing/playwright/app-test` starts an app once per worker, and a line the app writes is a problem too
 
@@ -176,6 +178,7 @@ export default vitestConfig(import.meta.dirname, {
 - `provideScoped(key, start)` of `@rasm/testing/provide-scoped` is a `setup` holding one scoped effect for a run (a container, a compiler server)
 - Files read its value by `inject(key)`, typed `Effect.Success<typeof start>` in `ProvidedContext` of `vitest`, and open a database or bucket each
 - Direct Vitest runs write attachments under `.artifacts/vitest/<config owner>/`. Nx assigns attachments per project
+- Browser screenshots and optional Playwright traces go under `.artifacts/vitest/<package>/`
 
 [REGRESSIONS]: Each fault gets one case, red on that fault first, that catches the faults around it as well:
 - Operations that depend on their order run beside a plain model, over steps `it.effect.prop` draws and shrinks to the few that fail

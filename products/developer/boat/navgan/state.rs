@@ -45,7 +45,7 @@ pub(crate) struct ProjectState {
 }
 
 impl ProjectState {
-    pub(crate) fn working_member(&self, workspace: &str) -> Option<&Member> { self.pool().find(|member| member.affinity.as_deref() == Some(workspace)) }
+    pub(crate) fn working_member(&self, workspace: &str) -> Option<&Member> { self.pool().find(|member| member.owner() == Some(workspace)) }
 
     pub(crate) fn pool(&self) -> impl Iterator<Item = &Member> { self.members.iter().filter(|member| member.role == Role::Pool) }
 
@@ -87,6 +87,25 @@ impl ProjectState {
         let prefix = format!("{NAME_PREFIX}{project}-");
         let used: BTreeSet<_> = self.members.iter().map(|member| member.name.as_str()).collect();
         (1_usize..).map(|index| format!("{prefix}{index}")).filter(|name| !used.contains(name.as_str())).take(count).collect()
+    }
+
+    pub(crate) fn release(&mut self, workspace: &str) -> Vec<Member> {
+        let clear = |member: &mut Member| {
+            member.affinity = Affinity::Released;
+            member.drop_dead_leases();
+            member.clone()
+        };
+        self.members.iter_mut().filter(|member| member.role == Role::Pool && member.assigned(workspace)).map(clear).collect()
+    }
+
+    pub(crate) fn can_prune(&self, now: u64) -> bool { !self.has_no_start(now) && self.live_requests().next().is_none() }
+
+    pub(crate) fn retire(&mut self, ids: impl IntoIterator<Item = String>, now: u64) -> impl Iterator<Item = (Member, Removal)> {
+        ids.into_iter().filter_map(move |id| {
+            let member = self.find_mut(&id)?;
+            member.begin_deletion(now);
+            Some((member.clone(), Removal::Unneeded))
+        })
     }
 
     pub(crate) fn drop_own_leases(&mut self) {
@@ -151,6 +170,18 @@ pub(crate) enum Role {
     Builder,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, strum::EnumTryAs)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Affinity {
+    Spare(String),
+    Released,
+    #[serde(untagged)]
+    Primary(String),
+    #[default]
+    #[serde(untagged)]
+    Free,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Member {
@@ -161,7 +192,7 @@ pub(crate) struct Member {
     pub(crate) create_key: Creation,
     pub(crate) name: String,
     pub(crate) role: Role,
-    pub(crate) affinity: Option<String>,
+    pub(crate) affinity: Affinity,
     pub(crate) last_workspace: Option<String>,
     pub(crate) thread_mib_per_second: Option<u32>,
     pub(crate) cpu_steal_percent: Option<u8>,
@@ -192,7 +223,14 @@ impl Member {
         self.leases.iter().filter(move |lease| runs_since(lease.pid, lease.started_at))
     }
 
-    pub(crate) fn leased_to(&self, workspace: &str) -> bool { self.live_leases().any(|lease| lease.workspace.as_deref() == Some(workspace)) }
+    pub(crate) fn owner(&self) -> Option<&str> { self.affinity.try_as_primary_ref().map(String::as_str) }
+
+    fn assigned(&self, workspace: &str) -> bool {
+        match &self.affinity {
+            Affinity::Primary(key) | Affinity::Spare(key) => key == workspace,
+            Affinity::Free | Affinity::Released => false,
+        }
+    }
 
     pub(crate) fn same_claim(&self, original: &Self) -> bool {
         let generation = |member: &Self| member.bringing_up.as_ref().map(|claim| (claim.pid, claim.started_at));
@@ -207,7 +245,7 @@ impl Member {
     }
 
     pub(crate) fn is_unowned(&self) -> bool {
-        self.affinity.as_ref().is_none_or(|workspace| match fs_err::metadata(workspace) {
+        self.owner().is_none_or(|workspace| match fs_err::metadata(workspace) {
             Ok(info) => !info.is_dir(),
             Err(error) => error.kind() == io::ErrorKind::NotFound,
         })
@@ -221,7 +259,7 @@ impl Member {
 
     pub(crate) fn is_occupied(&self, workspace: &str, shared: bool) -> bool {
         let pid = std::process::id();
-        self.live_leases().any(|lease| lease.workspace.as_deref().or(self.affinity.as_deref()) != Some(workspace) || (!shared && !lease.shared && lease.pid != pid))
+        self.live_leases().any(|lease| lease.workspace.as_deref().or(self.owner()) != Some(workspace) || (!shared && !lease.shared && lease.pid != pid))
     }
 
     pub(crate) fn is_usable(&self, now: u64) -> bool {
@@ -231,6 +269,8 @@ impl Member {
     pub(crate) fn running(&self, now: u64) -> bool { self.id.is_some() && self.auto_stop.is_none_or(|stop| stop.at_ms > now) }
 
     pub(crate) fn is_overloaded(&self) -> bool { self.cpu_steal_percent.is_some_and(|percent| percent >= OVERLOADED_PERCENT) }
+
+    pub(crate) fn prunable(&self) -> bool { self.affinity == Affinity::Released && !self.busy() && !self.deleting() }
 
     pub(crate) fn is_idle(&self, now: u64) -> bool { self.running(now) && self.broken.is_none() && !self.deleting() && !self.busy() }
 

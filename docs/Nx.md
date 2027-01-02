@@ -39,7 +39,8 @@ Workspace configuration and operations for Nx plugins.
 - `NxWorkspace.system` reads any spelling of a platform (`darwin-arm64`, `macos-arm64`, a wheel tag) as its Nix system
 - Runs fail only where every row a command names is one no system of that run takes, and each run lists rows it did not run
 - `unchecked:` lists requested rows awaiting results from other systems. A final `unchecked:` identifies rows that still have no result
-- Rows whose effect belongs to the machine that called them state `local`, as `context.install` rows do
+- `local: true` lets the executor return a command to a caller on the same platform, as `context.install` rows do
+- `local: 'target'` hands the whole target back, including when both systems run Linux. Pulumi uses it for local stacks
 - Sandbox runs read their caller's system from `CALLER_PLATFORM` and hand rows only that system can run back to it as their original call
 - `REMOTE_PLATFORMS` names systems the caller reaches with `run-on`, which takes rows of such a system that a call names by project and target
 - Named projects with one target set and configuration on a remote system run as one `run-on <system> nx run-many -t <targets> -p <projects>`
@@ -182,7 +183,7 @@ Workspace configuration and operations for Nx plugins.
 - Batch executors return the text of a task in `terminalOutput`, which Nx prints and caches, and write to the console text belonging to no task alone
 - Vitest projects with a browser provider run in a task apart from their Node siblings under one `test`
 - Playwright targets set `parallelism: false` where Playwright starts the `webServer` itself, as its address belongs to the whole machine
-- Playwright targets take `-c headed` for browsers on the display, a channel their default run keeps closed
+- Playwright targets use Chromium’s headless shell for ordinary pages. `-c headed` opens a browser on the display
 - SwiftPM locks its scratch directory, and Swift executors lock the DerivedData of each `xcodebuild` run
 - Tasks waiting 5 seconds for a file lock another task holds print its path once
 - `--verbose` lists the fibers of a task once none of them moved for 5 seconds, each with its `Effect.fn` name and what it waits on

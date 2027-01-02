@@ -9,7 +9,6 @@ use rasm_boat::{Client, ProviderError, Sandbox};
 
 use super::{PoolError, wait};
 use crate::cli::{HELPER, Task};
-use crate::project::Definition;
 use crate::state::{AutoStop, Broken, Member, Store};
 use crate::{output, system};
 
@@ -42,7 +41,7 @@ pub(crate) fn check_ports(member: &Member, ports: &[u16]) -> Result<(), PoolErro
     conflict.map_or(Ok(()), Err)
 }
 
-pub(crate) fn detach(task: Task, project: &Definition) {
+pub(crate) fn detach(task: Task) {
     let spawned = system::own_executable().and_then(|program| {
         let manager =
             env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).map(|folder| fs_err::exists(folder.join("systemd/private"))).transpose()?.filter(|&available| available).and_then(
@@ -56,7 +55,12 @@ pub(crate) fn detach(task: Task, project: &Definition) {
             );
         let mut command = Command::new(manager.as_ref().unwrap_or(&program));
         command.args(manager.iter().flat_map(|_| ["--user", "--scope", "--quiet", "--collect", "--"])).args(manager.as_ref().map(|_| &program));
-        command.args([HELPER, task.into_str(), &project.name]).args(&project.revision).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        command.args([HELPER, task.into_str()]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        match task {
+            Task::Base { project } => command.arg(project),
+            Task::Supply { project, revision } => command.arg(project).args(revision),
+            Task::Prune { project } => command.current_dir("/").arg(project),
+        };
         tokio::process::Command::from(command).spawn()
     });
     spawned.map_or_else(|error| output::note(format_args!("warning: cannot start a detached helper: {error}")), drop);
