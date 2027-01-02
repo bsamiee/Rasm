@@ -225,7 +225,7 @@ private func fingers(_ x: Double...) -> [(Double, Double)] { x.map { x in (x, 0.
         let gestures = try await double.gestures {
             try recognizer.start()
             [fingers(0.3, 0.4), fingers(0.4, 0.5)].forEach { positions in double.touch(positions) }
-            recognizer.devicesChanged(.removed(HIDDiscovery.Attachment(reference: .reportCollection(.init(vendorID: 1)), key: HIDDiscovery.Key(deviceID: 1, object: 0))))
+            recognizer.devicesChanged(.removed(HIDDiscovery.Attachment(reference: .reportCollection(.init(vendorID: 1)), key: HIDDiscovery.Key(deviceID: 1, isCollection: true, object: 0))))
             [fingers(0.3, 0.4), fingers(0.4, 0.5)].forEach { positions in double.touch(positions) }
             try recognizer.start()
         }
