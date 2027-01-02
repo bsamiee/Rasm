@@ -4,6 +4,7 @@ using CoreAnimation;
 using CoreFoundation;
 using Foundation;
 using Metal;
+using ObjCRuntime;
 using Rasm.Imaging;
 
 namespace Rasm.Metal.Commands;
@@ -83,6 +84,7 @@ internal sealed class PacedQueue {
         }
 
         void Completed(IMTLCommandBuffer done, double committed) {
+            using BaseWrapper? wrapper = done as BaseWrapper;
             double elapsed = double.Max(0d, _hostTime() - committed);
             double measured = done.Status is MTLCommandBufferStatus.Completed ? Seconds(done.GpuStartTime, done.GpuEndTime) : 0d;
             double seconds = measured <= elapsed ? measured : 0d;
