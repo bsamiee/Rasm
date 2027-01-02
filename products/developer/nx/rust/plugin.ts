@@ -39,6 +39,7 @@ const NxTable = Schema.Struct({
     platforms: NxWorkspace.listOf(NxWorkspace.Platform),
     host: Schema.optionalKey(Schema.NonEmptyString),
     releaseProfile: Schema.optionalKey(Schema.NonEmptyString),
+    releaseTriples: Strings,
     targets: Schema.Record(
         Schema.String,
         Schema.declare((row: unknown): row is TargetConfiguration => Predicate.isObject(row)),
@@ -75,6 +76,12 @@ const Mutants = Schema.Struct({ output: Schema.optionalKey(Schema.String) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const builderOf = (triple: string) =>
+    NxWorkspace.system(triple).pipe(
+        Option.filter(Predicate.not(String.endsWith('-windows'))),
+        Option.getOrElse(() => 'x86_64-linux'),
+    );
+
 const isForeignProject = (entry: string) => !/^[\p{XID_Start}_][\p{XID_Continue}\-]*$/v.test(entry) && !/^!|[\(\)*:\[\{\|\}]/v.test(entry);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -92,6 +99,7 @@ const plugin = Plugin({
         const decodeProfile = Schema.decodeUnknownOption(benchExecutor.Profile);
         const tables = yield* Cache.make({ capacity: Infinity, lookup: (path: string) => NxWorkspace.decodeFile(CargoManifest, path, { root: workspaceRoot, parse: Toml.parse }) });
         const realRoot = realpathSync(workspaceRoot);
+        const running = Option.getOrUndefined(NxWorkspace.system(`${process.platform}-${process.arch}`));
         const relativize = (path: string) => Option.getOrElse(Option.liftPredicate(NxWorkspace.relativize(realRoot, path), NxWorkspace.isContained), () => context.relativize(path));
 
         const inferWorkspace = Effect.fnUntraced(function* (file: string, described: string) {
@@ -225,8 +233,8 @@ const plugin = Plugin({
                 const projectName = String.kebabToSnake(name);
                 const [registry] = publish?.length === 1 ? publish.filter((registryName) => registryName !== 'crates-io') : [];
                 const registryFlags = registry === undefined ? [] : ['--registry', registry];
-                const producedOutputs = (profileName: string) =>
-                    Array.cartesian(targetDirs, config.triples(packageTables[root])).flatMap(([artifact, triple]) => artifactTargets.flatMap((product) => [product.name, `${product.name}.!(d)`, `lib${product.name}.!(d)`].map((output) => NxWorkspace.fileset(artifact, triple, profileName, output))));
+                const producedOutputs = (profileName: string, triples: readonly string[] = config.triples(packageTables[root])) =>
+                    Array.cartesian(targetDirs, triples).flatMap(([artifact, triple]) => artifactTargets.flatMap((product) => [product.name, `${product.name}.!(d)`, `lib${product.name}.!(d)`].map((output) => NxWorkspace.fileset(artifact, triple, profileName, output))));
                 const flagsOf = (field: 'doc' | 'name') => [...(targetsOf('lib').some((target) => target[field]) ? ['--lib'] : []), ...(targetsOf('bin').some((target) => target[field]) ? ['--bins'] : [])];
                 const hasDoctests = targetsOf('lib').some(Struct.get('doctest'));
                 const testFlags = targetsOf('example').some(Struct.get('test')) ? targetsOf('test').flatMap((target) => (target.test ? ['--test', target.name] : [])) : Array.fromNullishOr(hasTests ? '--tests' : null);
@@ -237,7 +245,12 @@ const plugin = Plugin({
                 const benchmarks = targetsOf('bench').map((target) => ({ name: target.name, profile: Option.getOrElse(decodeProfile(target.name), () => 'timing' as const) }));
                 const usesHarness = benchmarks.some((benchmark) => benchmark.profile !== 'timing') || crate.dependencies.has('criterion');
                 const installable = versioned && targetsOf('bin').length > 0;
+                const programs = targetsOf('bin').map(Struct.get('name'));
                 const releaseProfile = nx.releaseProfile ?? (installable && 'dist' in profile ? 'dist' : 'release');
+                const releaseTriples = installable && targetDirs.length > 0 ? nx.releaseTriples : [];
+                const platformsByTriple = Record.fromIterableWith(releaseTriples, (triple) => [triple, Option.toArray(NxWorkspace.platform(builderOf(triple)))]);
+                const builtTriples = releaseTriples.filter((triple) => builderOf(triple) === running);
+                const programsDir = posix.join(targetDir, 'programs', projectName);
                 const reachableRoots = new Set(graph.reachable([root]));
                 const linkedCrates = crates.filter((other) => other !== crate && reachableRoots.has(other.root));
                 const bundle = Record.fromIterableWith([...linkedCrates, crate], (member) => [member.name, member.root]);
@@ -295,7 +308,9 @@ const plugin = Plugin({
                           ];
                 const baseDefault = getNamedInputs(join(workspaceRoot, root), context)['default'] ?? (crate.folders.includes(root) ? ['{projectRoot}/**/*', '!{projectRoot}/**/*.md'] : [NxWorkspace.fileset(crate.manifestPath), ...crate.folders.flatMap(NxWorkspace.filesIn)]);
                 const implicit = nx.implicitDependencies.filter(Predicate.not(isForeignProject));
-                const build = (profileName?: string) => ({ commands: Array.make({ args: Array.make('build', ...(profileName === undefined ? [...FEATURES, ...CARGO_FLAGS] : [...CARGO_FLAGS, '--profile', profileName])) }), outputs: producedOutputs(profileName ?? 'debug') });
+                const build = (profileName: string, flags: readonly string[], triples?: readonly string[]) => ({ commands: Array.make({ args: Array.make('build', ...flags) }), outputs: producedOutputs(profileName, triples) });
+                const releaseFlags = [...CARGO_FLAGS, '--profile', releaseProfile];
+                const standaloneFlags = (triple: string) => ['--target', triple, ...[`profile.${releaseProfile}.strip="symbols"`, 'resolver.feature-unification="selected"', `target.${triple}.rustflags=["-Ctarget-feature=+crt-static"]`].flatMap((setting) => ['--config', setting])];
                 const publishCommand = (packages: readonly string[], ...flags: readonly string[]) => Array.make('cargo', 'publish', ...packages.flatMap((pkg) => ['--package', pkg]), ...registryFlags, ...flags, '--locked');
                 const rows: readonly Plugin['TargetRow'][] = [
                     Array.match(benchmarks, {
@@ -311,7 +326,16 @@ const plugin = Plugin({
                                   })
                                 : { verb: 'bench', target: cargoTarget({ ...selected, commands: [{ args: Array.make('bench', '--locked', '--benches') }] }, { parallelism: false, inputs: benchInputs }) },
                     }),
-                    artifactTargets.length === 0 ? undefined : { verb: 'build', target: cargoTarget({ ...selected, ...build() }, { cache: targetDirs.length > 0, configurations: { release: build(releaseProfile) } }) },
+                    artifactTargets.length === 0
+                        ? undefined
+                        : {
+                              verb: 'build',
+                              configurations: platformsByTriple,
+                              target: cargoTarget(
+                                  { ...selected, ...build('debug', [...FEATURES, ...CARGO_FLAGS]) },
+                                  { cache: targetDirs.length > 0, configurations: { release: build(releaseProfile, releaseFlags), ...Record.fromIterableWith(releaseTriples, (triple) => [triple, build(releaseProfile, [...releaseFlags, ...standaloneFlags(triple)], [triple])]) } },
+                              ),
+                          },
                     ...suites.map(({ technology, command, inputs, ...batch }, index) => ({
                         verb: 'test',
                         technology,
@@ -321,20 +345,36 @@ const plugin = Plugin({
                     })),
                     ...lintRows,
                     installable
-                        ? context.install({
-                              dependsOn: [{ target: context.targetName('build'), configuration: 'release' }],
-                              options: { cwd, programs: targetsOf('bin').map(Struct.get('name')) } satisfies (typeof installExecutor)['options']['Encoded'],
-                              metadata: { description: 'Copies the programs of its release build into bin of the Cargo install root' },
-                          })
+                        ? context.install({ dependsOn: [{ target: context.targetName('build'), configuration: 'release' }], options: { cwd, programs } satisfies (typeof installExecutor)['options']['Encoded'], metadata: { description: 'Copies the programs of its release build into bin of the Cargo install root' } })
                         : undefined,
                     packable && targetDirs.length > 0
                         ? {
                               verb: 'pack',
+                              merge: releaseTriples.length > 0,
                               release: true,
                               target: cargoTarget(
                                   { cwd, packages: bundle, batchGroup: name, commands: [{ args: Array.make('package', '--no-verify', '--locked') }] },
                                   { weight: 1, cache: true, inputs: [...SOURCES, ...filesets(Array.dedupe([manifest, ...lockFiles, ...[crate, ...linkedCrates].flatMap(Struct.get('readmes'))]))], outputs: [NxWorkspace.fileset(posix.join(targetDir, 'package', `${name}-${version}.crate`))] },
                               ),
+                          }
+                        : undefined,
+                    releaseTriples.length > 0
+                        ? {
+                              verb: 'pack',
+                              variant: 'programs',
+                              merge: packable,
+                              release: true,
+                              systems: Array.dedupe(releaseTriples.map(builderOf)),
+                              platforms: Array.dedupe(Record.values(platformsByTriple).flat()),
+                              target: {
+                                  executor: executor('install'),
+                                  cache: true,
+                                  dependsOn: builtTriples.map((triple) => ({ target: context.targetName('build'), configuration: triple })),
+                                  inputs: [{ dependentTasksOutputFiles: '**/*' }],
+                                  outputs: Array.cartesianWith(programs, builtTriples, (program, triple) => NxWorkspace.fileset(programsDir, `${program}-${triple}*`)),
+                                  options: { cwd, programs, outputPath: programsDir } satisfies (typeof installExecutor)['options']['Encoded'],
+                                  metadata: { description: 'Copies the programs this system builds for other machines into one folder, each named by its target triple' },
+                              },
                           }
                         : undefined,
                     packable && publish?.length !== 0

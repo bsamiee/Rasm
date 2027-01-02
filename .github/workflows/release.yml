@@ -353,6 +353,9 @@ jobs:
             - name: Install native dependencies
               if: ${{ !matrix.packed && contains(steps.delivery.outputs.needs, 'cpp') }}
               run: dev-setup vcpkg
+            - name: Create the Cargo home
+              if: ${{ runner.os == 'Linux' && contains(steps.delivery.outputs.needs, 'rust') }}
+              run: dev-setup cargo-home
 
             # --- [ARCHIVES]
 

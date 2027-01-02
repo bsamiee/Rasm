@@ -423,17 +423,32 @@
           requires = [ "cpp" ];
           cpp.environmentIdentity = [ pkgs.local.llvm-mingw ];
           dotnet = { };
+          rust = {
+            components = [ ];
+            targets = [
+              "aarch64-pc-windows-gnullvm"
+              "x86_64-pc-windows-gnullvm"
+            ];
+          };
+          packages = [
+            (lib.lowPrio pkgs.local.llvm-mingw)
+            pkgs.nasm
+          ];
           variables.LLVM_MINGW = "${pkgs.local.llvm-mingw}";
         };
 
-        release.requires = [
-          "browser"
-          "python"
-          "dotnet"
-          "cpp"
-          "rust-build"
-        ]
-        ++ lib.optional isDarwin "apple";
+        release = {
+          requires = [
+            "browser"
+            "python"
+            "dotnet"
+            "cpp"
+            "rust-build"
+          ]
+          ++ lib.optional isDarwin "apple"
+          ++ lib.optional (isLinux && isx86_64) "windows";
+          variables = lib.optionalAttrs isLinux { LIBRARY_PATH = "${pkgs.glibc.static}/lib"; };
+        };
 
         # --- [DEBUGGING]
 

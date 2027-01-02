@@ -106,7 +106,8 @@ Environment variables the flake sets:
 - `SDKROOT` names the macOS SDK of the selected Xcode, which CMake reads and LLVM tools need for sources outside a compile database
 - `CMAKE_SYSTEM_ENVIRONMENT_ID` hashes C++ tools and sysroot, adding Rhino SDK, SDK build, and deployment target on macOS
 - `CMAKE_SYSTEM_ENVIRONMENT_ACTION=REFRESH` configures a tree from scratch once that identity changes, discarding cached compilers and `_INIT` flags
-- The `windows` shell on x86-64 Linux supplies the .NET SDK for Nx project evaluation and LLVM-MinGW with UCRT, Clang and libc++ for both Windows architectures
+- Shell `windows` on x86-64 Linux supplies LLVM-MinGW with UCRT, Clang and libc++, and Rust's standard library for both Windows architectures
+- Shell `windows` holds the .NET SDK for Nx project evaluation, and shell `release` includes shell `windows` on that system
 - Triplet `llvm` passes the caller's compiler launchers and `SCCACHE_*` variables through untracked
 - `VCPKG_ABI_ENVIRONMENT_ID` includes CMake alongside the compiler and sysroot, since forced system tools report version `0` to vcpkg
 - `CMAKE_<LANG>_COMPILER_LAUNCHER` routes C-family and vcpkg port compiles through sccache without changing `VCPKG_ENV_PASSTHROUGH` ABI hashes
