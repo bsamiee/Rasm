@@ -4,19 +4,9 @@ The stable toolchain is Swift 6.4.4 as of December 19, 2026. Swift 6.5 is a rele
 
 ## [01]-[EXPRESSIONS]
 
-Match a value once when its cases carry different data or permit different work. Use a set for independently selectable fields. Preserve the order and number of reads and the failure that stops them.
+Match a value once when its cases carry different data or permit different work. Use a set for independently selectable fields. Preserve the order and number of reads and the failure that stops them. Use [Functional Swift](../functional/Swift.md#03-branching) for the expression each result takes.
 
-| [INDEX] | [FOUND]                                    | [REBUILD]                                                                              |
-| :-----: | :----------------------------------------- | :------------------------------------------------------------------------------------- |
-|  [01]   | `if`/`else` or `switch` restating a `Bool` | Return the predicate, `contains(where:)` for any match or `allSatisfy` for every match |
-|  [02]   | `if let` or `guard let` for a projection   | Use `?.` for a member, `map` for a transform or `flatMap` for equivalent absences      |
-|  [03]   | `switch true` or ternaries per property    | Match the mode or range once and return the related values together                    |
-|  [04]   | One `switch` per requested field           | Select the requested fields before reading them                                        |
-|  [05]   | Loop or `forEach` filling a result         | Use `map` for one output per input, `compactMap` for omissions or `flatMap` for many   |
-|  [06]   | `reduce(into:)` rebuilding a dictionary    | Group with `Dictionary(grouping:by:)` or transform entries with `mapKeyedValues`       |
-|  [07]   | Empty branch or discarded `map` result     | Return the work to the caller. Invoke an optional operation with `try await run?()`    |
-
-For independent fields, `fields.filter { requested.contains($0.name) }.map(read)` runs only selected reads, in field order. For a dictionary of readers, `readers.mapKeyedValues { key, read in inputs[key].map(read) }` keeps every key and marks missing inputs with `nil`. Use `compactMapKeyedValues` with the same closure to omit them. [Keyed transforms](https://github.com/swiftlang/swift/blob/76453fdde1c598a1fa9dd2e3139e422eecb9a1ed/stdlib/public/core/Dictionary.swift#L976-L991), [Omitting keys](https://github.com/swiftlang/swift/blob/76453fdde1c598a1fa9dd2e3139e422eecb9a1ed/stdlib/public/core/Dictionary.swift#L1052-L1068)
+For a dictionary of readers, `readers.mapKeyedValues { key, read in inputs[key].map(read) }` keeps every key and marks missing inputs with `nil`. Use `compactMapKeyedValues` with the same closure to omit them. [Keyed transforms](https://github.com/swiftlang/swift/blob/76453fdde1c598a1fa9dd2e3139e422eecb9a1ed/stdlib/public/core/Dictionary.swift#L976-L991), [Omitting keys](https://github.com/swiftlang/swift/blob/76453fdde1c598a1fa9dd2e3139e422eecb9a1ed/stdlib/public/core/Dictionary.swift#L1052-L1068)
 
 A layered cache distinguishes an unanswered lookup from a known absence. Search layers in priority order and load only when every layer lacks the key.
 
@@ -35,7 +25,7 @@ func lookup<Key: Hashable, Value, Failure: Error>(
 }
 ```
 
-`firstNonNil` stops at the first present key, including `.some(nil)`. `let answer?` unwraps just the outer optional. Store a negative answer with `layer.updateValue(nil, forKey: key)`. `layer[key] = nil` removes the key. For an optional dictionary of nonoptional values, `index.map { $0[key] }` distinguishes an absent index from a missing key. `index?[key]` and `index.flatMap { $0[key] }` merge those outcomes. [Swift Algorithms search](https://github.com/apple/swift-algorithms/blob/87e50f483c54e6efd60e885f7f5aa946cee68023/Sources/Algorithms/FirstNonNil.swift#L34-L43), [Dictionary subscript](https://github.com/swiftlang/swift/blob/76453fdde1c598a1fa9dd2e3139e422eecb9a1ed/stdlib/public/core/Dictionary.swift#L817-L853), [Optional transforms](https://github.com/swiftlang/swift/blob/76453fdde1c598a1fa9dd2e3139e422eecb9a1ed/stdlib/public/core/Optional.swift#L198-L282)
+`firstNonNil` stops at the first present key, including `.some(nil)`. `let answer?` unwraps just the outer optional. Store a negative answer with `layer.updateValue(nil, forKey: key)`. `layer[key] = nil` removes the key. [Swift Algorithms search](https://github.com/apple/swift-algorithms/blob/87e50f483c54e6efd60e885f7f5aa946cee68023/Sources/Algorithms/FirstNonNil.swift#L34-L43), [Dictionary subscript](https://github.com/swiftlang/swift/blob/76453fdde1c598a1fa9dd2e3139e422eecb9a1ed/stdlib/public/core/Dictionary.swift#L817-L853)
 
 An event carries the identity of its producer. The transition owns both state and permission to start work. Its caller supplies a fresh Foundation `UUID` for each request. A vacant slot can grant one start, a matching completion can publish its value, and an absent result releases the slot.
 
@@ -56,7 +46,7 @@ enum Slot<Value> {
 }
 ```
 
-Swift evaluates the entire subject tuple before matching. Keep a conditional read and its `try` or `await` inside the arm that needs it. Each `where` applies to one pattern after its bindings. A stale completion reaches the last arm. Adding an event requires a new decision.
+Swift evaluates the entire subject tuple before matching. Keep a conditional read and its `try` or `await` inside the arm that needs it. Each `where` applies to one pattern after its bindings. A stale completion reaches the last arm. Adding an event requires a new decision. `applying` answers every pair of state and event, so its caller stores `next` without a test and receives the work as a value. A condition at the call repeats a decision the arm already made. Return a list when one event starts several operations, as [`Phase.next`](../functional/Swift.md#03-branching) does.
 
 A `switch` expression can initialize, assign or return a value and serve as the operand of `throw`. Bind its result before passing it as an argument. Each arm yields one expression or terminates by throwing or calling a `Never` function. A contextual result type gives cases like `.vacant` their type. Optional patterns such as `let revision?` bind a present value. Case patterns also lift over optional subjects. For imported resilient enums, `@unknown default` handles future cases and still diagnoses missing known cases. [SE-0380 switch expressions](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0380-if-switch-expressions.md), [Pattern grammar](https://docs.swift.org/swift-book/documentation/the-swift-programming-language/patterns/), [SE-0192 non-exhaustive enums](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0192-non-exhaustive-enums.md)
 
@@ -79,9 +69,26 @@ indirect enum Filter<Probe> {
 }
 ```
 
-`filter.fold({ read($0) >= $1 }, { $0() && $1() })` skips the right probe after a failed left comparison. `filter.fold({ [(probe: $0, minimum: $1)] }, { $0() + $1() })` calls both thunks to yield an ordered list of backend constraints. These calls interpret a constructed filter. Moving the probe into the enum constructor makes acquisition eager. A strict fold that computes both results first gives up short-circuiting. The combining function can be invoked recursively by a child thunk, so its parameter uses `@escaping` even though the thunk parameters are nonescaping. A backend can coalesce two bounds on the same probe into the larger bound when the probe is stable, bounds exclude NaN and both comparisons use the same ordering and missing-value semantics. Recording each read, observing a new measurement and moving a trap all invalidate that rewrite. A flat plan built by repeated array concatenation copies prefixes on a skewed tree. Use an explicit worklist for an unbounded tree, ordered emission or pause and resume. An index-linked arena also avoids recursive destruction of deeply nested `indirect` storage. [Foundation predicate expressions](https://github.com/swiftlang/swift-foundation/tree/main/Sources/FoundationEssentials/Predicate), [Swift array implementation](https://github.com/swiftlang/swift/blob/swift-6.4.4-RELEASE/stdlib/public/core/Array.swift)
+`filter.fold({ read($0) >= $1 }, { $0() && $1() })` skips the right probe after a failed left comparison. `filter.fold({ [(probe: $0, minimum: $1)] }, { $0() + $1() })` calls both thunks to yield an ordered list of backend constraints. These calls interpret a constructed filter. Depth, rewriting and printing supply closures of their own, which leaves one recursive `switch` for the type. Moving the probe into the enum constructor makes acquisition eager. A strict fold that computes both results first gives up short-circuiting. The combining function can be invoked recursively by a child thunk, so its parameter uses `@escaping` even though the thunk parameters are nonescaping. A backend can coalesce two bounds on the same probe into the larger bound when the probe is stable, bounds exclude NaN and both comparisons use the same ordering and missing-value semantics. Recording each read, observing a new measurement and moving a trap all invalidate that rewrite. A flat plan built by repeated array concatenation copies prefixes on a skewed tree. Use an explicit worklist for an unbounded tree, ordered emission or pause and resume. An index-linked arena also avoids recursive destruction of deeply nested `indirect` storage. [Foundation predicate expressions](https://github.com/swiftlang/swift-foundation/tree/main/Sources/FoundationEssentials/Predicate), [Swift array implementation](https://github.com/swiftlang/swift/blob/swift-6.4.4-RELEASE/stdlib/public/core/Array.swift)
 
 This initial encoding retains the constructors for serialization and rewriting. The same rule in tagless-final form accepts the operations directly. For `func admitted<A>(_ minimum: (Probe, Double) -> A, _ both: (() -> A, () -> A) -> A) -> A`, a body of `both({ minimum(.voltage, 3) }, { minimum(.current, 2) })` constructs neither an enum nor a recursive visitor. Substituting `Bool` or an ordered query plan for `A` changes the result at every node. A protocol can give numeric and logical terms separate associated types. A new primitive changes every interpreter. A new rule only composes the existing primitives. [Implementing Swift Generics](https://download.swift.org/docs/assets/generics.pdf)
+
+Members that each match `self` repeat the case list of their enum. One record per case states them together.
+
+```swift
+enum Step {
+    case offset(Double), mirror(Double)
+
+    var spec: (title: String, inverse: Self, apply: (Double) -> Double) {
+        switch self {
+        case .offset(let delta): ("Offset", .offset(-delta), { $0 + delta })
+        case .mirror(let center): ("Mirror", self, { 2 * center - $0 })
+        }
+    }
+}
+```
+
+Callers read `step.spec.title` or run `step.spec.apply(length)`, and a new case compiles once its arm states every field. Each read of `spec` builds the record, so bind it before a loop. Use a struct when most cases share a default and a table over `allCases` when no fact depends on an associated value.
 
 ### [02.1]-[PRODUCT_FOLDS]
 
@@ -108,8 +115,6 @@ For `summarize(samples, by: peak, mean)`, let `peak` retain `max(previous, abs(x
 
 Precomposing `step` with `(Source) -> Input` gives `contramap`. Projecting once outside the product shares a read across every consumer. Applying the same projection separately to each consumer repeats it. A transducer transforms the step independently of the accumulator. A consumer that stops must also express whether the remaining consumers keep pulling. On a single-pass source, `prefix(while:)` consumes the first rejected element. To return it, retain that element and its iterator together. A traversal reconstructs a shape under an effect. Parallel regrouping requires a lawful merge and an explicit floating-point policy.
 
-For the final state, use `events.reduce(initial, step)`. To scan intermediate states starting with the seed, use `events.lazy.reductions(initial, step)` from Swift Algorithms. A fold that keeps returning the same state still pulls every remaining element. [Reductions](https://github.com/apple/swift-algorithms/blob/87e50f483c54e6efd60e885f7f5aa946cee68023/Sources/Algorithms/Reductions.swift#L15-L43)
-
 `sequence(first: node, next: parent).prefix(limit).first(where: matches)` searches a node and its ancestors. The nonnegative limit includes the starting node and bounds the search even in a cycle. The escaping `parent` closure runs only after a miss with room for another node. Return `nil` at the root. For distinct visits, carry visited identities in `sequence(state:next:)`. [Unfolding a sequence](https://github.com/swiftlang/swift/blob/76453fdde1c598a1fa9dd2e3139e422eecb9a1ed/stdlib/public/core/UnfoldSequence.swift#L16-L93), [First match](https://github.com/swiftlang/swift/blob/76453fdde1c598a1fa9dd2e3139e422eecb9a1ed/stdlib/public/core/Sequence.swift#L861-L896)
 
 A stable top-`k` derived from the same records uses a tie order such as the arrival ordinal. Partition search requires a monotone predicate and efficient displacement for logarithmic index work. Adjacent runs and count windows can stream with bounded retained state when their width is bounded. Global grouping and time windows also need rules for key order or late arrivals. An `ArraySlice` or `Substring` can retain a large base. A regex literal or RegexBuilder description can retain typed captures in `Regex<Output>`, whereas runtime construction with unknown capture shape yields `Regex<AnyRegexOutput>`. Byte offsets, UTF-16 units, scalars and grapheme clusters are separate coordinates. For example, lowercasing can expand a scalar into multiple scalars, so a normalized match range cannot be interpreted as an offset range in the original. Preserve a mapping during normalization when ranges must remain attributable to source text. [Swift Algorithms](https://github.com/apple/swift-algorithms), [SE-0350 Regex](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0350-regex-type-overview.md), [SE-0351 RegexBuilder](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0351-regex-builder.md), [Swift strings](https://docs.swift.org/swift-book/documentation/the-swift-programming-language/stringsandcharacters/)
@@ -133,7 +138,7 @@ For `let buffer = Buffer(value: [42])`, `buffer.bufferedCount` is `1`. `inspect(
 
 Change the result to `KeyPath<R, R.Value>` and return `\R.value`. Opening can still select the witness inside the generic body, but the invariant root makes that result inexpressible outside the opened scope. Existentials with the same primary associated type can also have different `Self` identities, so a function requiring two values of one `R` cannot correlate them from the associated-type equality alone. `any Reader.Type` holds a conformer's metatype. `(any Reader).Type` holds the existential type's own metatype. [SE-0335 existential syntax](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0335-existential-any.md), [SE-0352 result erasure](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0352-implicit-open-existentials.md)
 
-A named generic parameter correlates multiple inputs or outputs. Each parameter declared as `some Reader<[Int]>` introduces a separate caller-chosen type. A result declared `some Reader<[Int]>` preserves a callee-chosen identity per generic substitution. A factory with closed alternatives can return one conforming enum for all arms. A mapping adaptor can hide its shape under `some Reader<Output>` while retaining a concrete base and the transformation `(Base.Value) -> Output`. Each read can invoke it again. Caching additionally requires identity and invalidation. An open registry can instead store mixed conformers as `any Reader<[Int]>`. In Swift 6.4, `some P?` and `any P?` spell optional opaque or existential values. `Module::Type` resolves a module qualification in source, while SwiftPM module aliases rename the module in the graph. [SE-0244 opaque results](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0244-opaque-result-types.md), [SE-0346 primary associated types](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0346-light-weight-same-type-syntax.md), [SE-0521 optional spellings](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0521-improved-optional-opaque-and-any.md), [SE-0491 module selectors](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0491-module-selectors.md), [SE-0339 module aliasing](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0339-module-aliasing-for-disambiguation.md)
+A named generic parameter correlates multiple inputs or outputs. Each parameter declared as `some Reader<[Int]>` introduces a separate caller-chosen type. A result declared `some Reader<[Int]>` preserves a callee-chosen identity per generic substitution. A factory with closed alternatives can return one conforming enum for all arms. When consumers match an enum only to reach the type each case wraps, conform those types to a protocol and accept `some P` or an opened `any P`. Keep the enum where an operation compares cases or a wire format lists them. A mapping adaptor can hide its shape under `some Reader<Output>` while retaining a concrete base and the transformation `(Base.Value) -> Output`. Each read can invoke it again. Caching additionally requires identity and invalidation. An open registry can instead store mixed conformers as `any Reader<[Int]>`. In Swift 6.4, `some P?` and `any P?` spell optional opaque or existential values. `Module::Type` resolves a module qualification in source, while SwiftPM module aliases rename the module in the graph. [SE-0244 opaque results](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0244-opaque-result-types.md), [SE-0346 primary associated types](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0346-light-weight-same-type-syntax.md), [SE-0521 optional spellings](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0521-improved-optional-opaque-and-any.md), [SE-0491 module selectors](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0491-module-selectors.md), [SE-0339 module aliasing](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0339-module-aliasing-for-disambiguation.md)
 
 ## [04]-[PARAMETER_PACKS]
 
@@ -170,6 +175,21 @@ A builder can turn heterogeneous key paths into a single row projection. For a l
 ```
 
 The expansion `Columns.buildBlock(\Ledger.revision, \Ledger.source, \Ledger.amount)` evaluates the paths at construction. Applying `audit` projects one supplied row. Repeating an effectful getter retains its effects. Replacing the three paths with stored `PartialKeyPath<Ledger>` values would erase their distinct results.
+
+`ViewBuilder.buildBlock` also takes a pack, and `Optional` conforms to `View`. Each row of a sum's editor can be an optional view, with no branch around the rows.
+
+```swift
+struct FieldEditor: View {
+    @Binding var field: Field
+
+    var body: some View {
+        $field[case: \.title, \.summary].map { TextField(field.label, text: $0) }
+        $field[case: \.isPinned].map { Toggle(field.label, isOn: $0) }
+    }
+}
+```
+
+`Field` is a `@CasePathable` enum of `title(String)`, `summary(String)` and `isPinned(Bool)` with a `label`. The [binding subscript](../../libs/swift/ui/Interface/Binding.swift) takes case paths of one associated type and returns a `Binding<Member>?`, present while one of those cases is active. Title and summary share one row, which keeps its identity when the value moves between them. A case without a row draws nothing and raises no diagnostic. Use one exhaustive `switch` when every case needs a view.
 
 When a stage depends on its predecessor, use `buildPartialBlock(first:)` and `buildPartialBlock(accumulated:next:)`. A parser builder can take `parse: (Bytes) -> Result<Header, Fault>` followed by `open: (Header) -> Result<Body, Fault>`. The second partial block returns `{ bytes in parse(bytes).flatMap(open) }`. It changes the accumulator to `(Bytes) -> Result<Body, Fault>` and checks the shared `Header` at that edge. Here `buildExpression` can introduce a local conversion, `buildEither` a tagged alternative, `buildOptional` absence and `buildArray` iteration. `buildLimitedAvailability` prevents unavailable types from escaping. `buildFinalResult` can compile the accumulated representation. SE-0566's accepted generic builder-attribute inference has an open implementation. [SE-0289 result builders](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0289-result-builders.md), [SE-0348 partial blocks](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0348-buildpartialblock.md), [SE-0566 implementation](https://github.com/swiftlang/swift/pull/86209)
 
