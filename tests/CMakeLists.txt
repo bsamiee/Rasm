@@ -17,6 +17,7 @@ endif()
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
+add_subdirectory(libs/cpp/data/expressions)
 add_subdirectory(libs/cpp/graphics/materials/limits)
 add_subdirectory(libs/cpp/graphics/materials/listing)
 add_subdirectory(libs/cpp/graphics/scheduling/abi)

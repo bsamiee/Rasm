@@ -153,6 +153,7 @@ Family toolchains:
 - The Apple Silicon dependencies of Rhino, simulation and denoising use the same platform constraint
 - `configuration` names the overlay roots, and root `CMakeLists.txt` makes every file under them a configure input
 - Overlay port `cavalier-contours` publishes the `cavc` headers as a CMake interface target
+- Overlay port `exprtk` publishes the `exprtk.hpp` header of release 0.0.3 as a CMake interface target
 - Overlay port `oidn` builds Open Image Denoise's Metal device alone, dynamic and unversioned as `liboidn-metal`
 - `oidn` patches stream the Metal network in strips of rows to limit memory use. Unpatched devices can exceed `maxMemoryMB`
 - Overlay port `sqlite-vec` builds `vec0.dll` for Windows ARM64. The registry port supplies only a static library

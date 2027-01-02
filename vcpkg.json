@@ -16,6 +16,7 @@
     "cavalier-contours",
     "eigen3",
     "embree",
+    "exprtk",
     "glaze",
     "libwebp",
     "magic-enum",
@@ -99,6 +100,12 @@
           ]
         },
         "tbb"
+      ]
+    },
+    "exprtk": {
+      "description": "Mathematical expressions with variables, strings, vectors, loops and functions, compiled once and evaluated at run time",
+      "dependencies": [
+        "exprtk"
       ]
     },
     "flux": {

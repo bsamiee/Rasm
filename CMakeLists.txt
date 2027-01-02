@@ -18,6 +18,7 @@ if(NOT BUILD_TESTING)
         list(
             REMOVE_ITEM VCPKG_MANIFEST_FEATURES
             boost-scope
+            exprtk
             libwebp
             oidn
             openvdb
@@ -163,6 +164,7 @@ add_subdirectory(libs/cpp/graphics/viewport)
 add_subdirectory(libs/cpp/graphics/charts)
 add_subdirectory(libs/cpp/graphics/materials)
 if(NOT "$ENV{PRESET_FAMILY}" STREQUAL "unreal")
+    add_subdirectory(libs/cpp/data/expressions)
     add_subdirectory(libs/cpp/graphics/material_looks)
     add_subdirectory(products/cli/mahak/rendering)
 endif()
