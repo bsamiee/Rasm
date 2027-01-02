@@ -5,11 +5,21 @@
 }:
 {
   perSystem =
-    { config, pkgs, ... }:
+    {
+      config,
+      pkgs,
+      system,
+      ...
+    }:
     let
       inherit (inputs.platform.lib.infrastructure.repositories.Rasm) doppler owner;
       inherit (pkgs.stdenv.hostPlatform) isDarwin isLinux isx86_64;
       inherit (config.devShells.default) versions;
+      sandboxAccount = lib.mapNullable (host: host.sandboxes.account) (
+        lib.findFirst (host: host.system == system && host.sandboxes != null) null (
+          lib.attrValues inputs.platform.lib.inventory.hosts
+        )
+      );
       assetsDir = ''$(git -C "$PRJ_ROOT" rev-parse --path-format=absolute --git-common-dir)/../../Rasm-Assets'';
       sysroot = pkgs.local.llvm-sysroot;
       inherit (sysroot) llvmPackages;
@@ -76,6 +86,7 @@
           links.assets = assetsDir;
           setup.assets = ''
             target="${assetsDir}"
+            [[ ! -d $target ]] || git -C "$target" sparse-checkout list >/dev/null 2>&1 || exit 0
             [[ -d $target ]] || git clone --filter=blob:none --sparse https://github.com/${owner}/Rasm-Assets "$target"
             git -C "$target" sparse-checkout set --no-cone /fonts/perso-arabic/corpus.toml /fonts/perso-arabic/naskh/Bawwab/Bawwab-Regular.ttf /fonts/perso-arabic/naskh/Mansub/Mansub-Regular.ttf
             git -C "$target" pull --ff-only
@@ -346,9 +357,15 @@
           };
           variables = {
             MAHAK_SOURCE = "$PRJ_ROOT/libs/cpp";
-            MAHAK_WORKER = "\${NAVGAN_MACHINE:+navgan run -- flakenv exec --dev-shell blender -- sh -c}";
-            MAHAK_WORKERS = "\${NAVGAN_MAX_SANDBOXES-}";
-          };
+          }
+          // lib.optionalAttrs (sandboxAccount != null) (
+            {
+              MAHAK_WORKER = "navgan run -- flakenv exec --dev-shell blender -- sh -c";
+            }
+            // lib.optionalAttrs (sandboxAccount.defaults ? max_sandboxes) {
+              MAHAK_WORKERS = toString sandboxAccount.defaults.max_sandboxes;
+            }
+          );
         };
 
         # --- [WEB]
