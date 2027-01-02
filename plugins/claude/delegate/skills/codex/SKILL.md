@@ -10,18 +10,22 @@ argument-hint: "[task]"
 
 ## [01]-[JOBS]
 
-Every job runs at `xhigh` effort on the standard service tier, and its row picks the model:
+Every job runs at `xhigh` effort on the standard service tier, and its row picks the model family. Use an explicit model ID from the owner as given. Otherwise resolve `<model>` once per family before launching jobs. Take the newest listed version and report an unavailable family when the lookup fails.
 
-| [INDEX] | [JOB]   | [WHAT_IT_DOES]                                                               | [MODEL]         |
-| :-----: | :------ | :--------------------------------------------------------------------------- | :-------------- |
-|  [01]   | Review  | Codex's own review of uncommitted changes, a branch, or a commit             | `gpt-6.1-sol`   |
-|  [02]   | Read    | Precise second reading of a finished feature, few findings and few wrong     | `gpt-6.1-sol`   |
-|  [03]   | Task    | Bounded terminal or code task its brief states                               | `gpt-6.2-sol`   |
-|  [04]   | Hunt    | Exhaustive defect search where a miss costs more than triage of false alarms | `gpt-6.3-astra` |
-|  [05]   | Trace   | One defect crossing services or processes this session failed to explain     | `gpt-6.3-astra` |
-|  [06]   | Scene   | 3D or interactive scene: WebGL, a game prototype, Blender scripting          | `gpt-6.3-astra` |
-|  [07]   | Proof   | Formal mathematics, a proof assistant, an algorithm with a stated bound      | `gpt-6.3-astra` |
-|  [08]   | Rebuild | Adversarial rebuild of one folder or package another agent built             | `gpt-6.3-astra` |
+```bash
+codex debug models | jq -er --arg family <family> '[.models[] | select(.visibility == "list") | .slug | select(test("^gpt-[0-9]+([.][0-9]+)*-" + $family + "$"))] | max_by([scan("[0-9]+") | tonumber]) // error("No listed GPT " + $family + " model")'
+```
+
+| [INDEX] | [JOB]   | [WHAT_IT_DOES]                                                               | [FAMILY] |
+| :-----: | :------ | :--------------------------------------------------------------------------- | :------- |
+|  [01]   | Review  | Codex's own review of uncommitted changes, a branch, or a commit             | `sol`    |
+|  [02]   | Read    | Precise second reading of a finished feature                                 | `sol`    |
+|  [03]   | Task    | Bounded terminal or code task its brief states                               | `sol`    |
+|  [04]   | Hunt    | Exhaustive defect search where a miss costs more than triage of false alarms | `astra`  |
+|  [05]   | Trace   | One defect crossing services or processes this session failed to explain     | `astra`  |
+|  [06]   | Scene   | 3D or interactive scene: WebGL, a game prototype, Blender scripting          | `astra`  |
+|  [07]   | Proof   | Formal mathematics, a proof assistant, an algorithm with a stated bound      | `astra`  |
+|  [08]   | Rebuild | Adversarial rebuild of one folder or package another agent built             | `astra`  |
 
 Mode is this session's call per run: `read` changes no file, `write` edits files in place in this checkout. Task, Scene, Proof, and Rebuild write, every other job reads, and findings go to a fresh write run.
 
@@ -55,9 +59,9 @@ Every `codex` command runs through `mcp__delegate__run` (found through tool sear
 Review runs Codex's own rubric without subagents over one selector, or over a prompt alone that names what to review, never both, each command a run's `command`:
 
 ```bash
-codex exec --sandbox read-only -m gpt-6.1-sol -c model_reasoning_effort='"xhigh"' -o <answer> review --uncommitted
-codex exec --sandbox read-only -m gpt-6.1-sol -c model_reasoning_effort='"xhigh"' -o <answer> review --base <branch>
-codex exec --sandbox read-only -m gpt-6.1-sol -c model_reasoning_effort='"xhigh"' -o <answer> review --commit <sha>
+codex exec --sandbox read-only -m <model> -c model_reasoning_effort='"xhigh"' -o <answer> review --uncommitted
+codex exec --sandbox read-only -m <model> -c model_reasoning_effort='"xhigh"' -o <answer> review --base <branch>
+codex exec --sandbox read-only -m <model> -c model_reasoning_effort='"xhigh"' -o <answer> review --commit <sha>
 ```
 
 Rules a review enforces sit under `## Code Review Rules` in the `AGENTS.md` nearest the code, each stating the behavior to flag and its safe path.

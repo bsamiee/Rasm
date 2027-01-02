@@ -9,11 +9,17 @@ Before an audit, address outstanding PR comments and fix known issues. Give coun
 
 Bring in one delegate per provider (Anthropic, OpenAI, Google) to help with the user's request, usually for review or feedback. Use one strong model from each, at high reasoning effort. If the user's instructions name council members, use those. Otherwise the members are Claude Fable, GPT Sol, and Gemini Neon.
 
+For GPT Sol, use the newest listed Sol version unless the user supplied a model ID. Choose it from the native subagent catalog for a local delegate or resolve `<model>` for the CLI with this command. Report an unavailable family if the lookup fails.
+
+```bash
+codex debug models | jq -er '[.models[] | select(.visibility == "list") | .slug | select(test("^gpt-[0-9]+([.][0-9]+)*-sol$"))] | max_by([scan("[0-9]+") | tonumber]) // error("No listed GPT Sol model")'
+```
+
 Your own provider's delegate is a fresh subagent. Reach the remaining delegates through their own harness as background commands run from the checkout, with the brief written to a file. Commands follow provider order Anthropic, OpenAI, Google:
 
 ```bash
 claude -p "$(cat <brief>)" --model fable --effort high --permission-mode plan
-timeout 90m codex exec --sandbox read-only -m gpt-6.1-sol -c model_reasoning_effort='"xhigh"' -o <answer> "$(cat <brief>)" </dev/null
+timeout 90m codex exec --sandbox read-only -m <model> -c model_reasoning_effort='"xhigh"' -o <answer> "$(cat <brief>)" </dev/null
 agy -p "$(cat <brief>)" --disable-slash-commands --model gemini-4-neon-xhigh --output-format json --print-timeout 90m \
     --settings '{"permissions":{"deny":["write_file(*)"]}}'
 ```
