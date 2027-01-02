@@ -4,7 +4,7 @@ import { local } from '@pulumi/command';
 import doppler from '@pulumi/doppler';
 import github from '@pulumi/github';
 import { Item, type ItemArgs } from '@pulumi/onepassword';
-import { interpolate, jsonStringify, secret } from '@pulumi/pulumi';
+import { all, interpolate, jsonStringify, secret } from '@pulumi/pulumi';
 import { CertRequest, LocallySignedCert, PrivateKey, SelfSignedCert } from '@pulumi/tls';
 import { Xcconfig } from '@rasm/nx-swift/xcconfig';
 import { createAccountToken } from '@rasm/web-hosting/deploy/create-account-token.node';
@@ -80,7 +80,7 @@ const createCloudResources = Effect.fnUntraced(function* (inventory: Inventory, 
     // --- [REPOSITORIES]
 
     const resources = yield* createRepositories(inventory, source);
-    const { vault, repository, provider, dopplerProject, configs, environments, sandbox } = resources;
+    const { vault, repository, provider, dopplerProject, configs, environments, secretValue } = resources;
 
     // --- [IDENTITIES]
 
@@ -89,18 +89,23 @@ const createCloudResources = Effect.fnUntraced(function* (inventory: Inventory, 
 
     // --- [SANDBOXES]
 
-    const createCommand = (resource: string, args: Pick<local.CommandArgs, 'create' | 'update' | 'delete' | 'stdin'>) => new local.Command(resource, { ...args, environment: sandbox.credentials }).stdout;
-    const sandboxEnvironments = Record.map(sandbox.environments, (variables, environment) => {
-        const sync = [
-            'set -eu',
-            `boat env info ${environment} >/dev/null 2>&1 || boat env new ${environment} --safe-for-third-parties false >/dev/null`,
-            `id=$(boat env info ${environment} --json | jq -r .environment.id)`,
-            `body=$(jq '{safeForThirdParties: false, passSecrets: true, passGithub: false, passSandboxCredentials: false, passAgentsCredentials: false, secretFiles: (if has("DOCKER_AUTH_CONFIG") then [{path: ".docker/config.json", contents: .DOCKER_AUTH_CONFIG}] else [] end), repositories: [], envContents: (to_entries | map("\\(.key)=\\(.value)") | join("\\n"))}')`,
-            `response=$(printf '%s' "$body" | curl -fsS -X PUT -H "Authorization: Bearer $BOAT_API_KEY" --json @- "https://boat.dev/api/v1/environments/$id")`,
-            `printf '%s' "$response" | jq -e .environment.latestVersionNumber`,
-            `boat env upgrade ${environment} >/dev/null`,
-        ].join('\n');
-        return createCommand(`boat-${environment}`, { create: sync, update: sync, delete: `boat env rm ${environment}`, stdin: jsonStringify(variables) });
+    const boat = (resource: string, args: local.CommandArgs) => new local.Command(`boat-${resource}`, { ...args, environment: { BOAT_API_KEY: secretValue('BOAT_API_KEY') } }).stdout;
+    const cache = secretValue('NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN');
+    const shared = { DOCKER_AUTH_CONFIG: secretValue('DOCKER_AUTH_CONFIG'), SCCACHE_WEBDAV_PASSWORD: cache };
+    const ensure = (environment: string) => `set -eu
+list=$(boat env list --json </dev/null)
+id=$(printf '%s' "$list" | jq -r '.environments[] | select(.name == "${environment}") | .id')
+[ -n "$id" ] || boat env new ${environment} --safe-for-third-parties true </dev/null >/dev/null`;
+    const builder = 'bp-builder';
+    const workers = { [project]: { ...shared, NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: cache, RHINO_TOKEN: secretValue('RHINO_TOKEN') }, zirbana: shared };
+    const sandboxes = Record.map(workers, (variables, environment) => {
+        const sync = `${ensure(environment)}
+[ -n "$id" ] || id=$(boat env info ${environment} --json </dev/null | jq -er .environment.id)
+curl -fsS -X PUT -H "Authorization: Bearer $BOAT_API_KEY" --json @- "\${BOAT_API_URL:-https://boat.dev/api/v1}/environments/$id" >/dev/null
+boat env upgrade ${environment} >/dev/null`;
+        const envContents = all(variables).apply((values) => Record.collect(values, (key, value) => `${key}=${value}`).join('\n'));
+        const stdin = jsonStringify({ safeForThirdParties: false, passSecrets: true, passGithub: false, passSandboxCredentials: false, passAgentsCredentials: false, secretFiles: [{ path: '.docker/config.json', contents: variables.DOCKER_AUTH_CONFIG }], repositories: [], envContents });
+        return boat(environment, { create: sync, update: sync, delete: `boat env rm ${environment}`, stdin });
     });
 
     // --- [CERTIFICATES]
@@ -139,10 +144,10 @@ const createCloudResources = Effect.fnUntraced(function* (inventory: Inventory, 
         identityProvider: new ZeroTrustAccessIdentityProvider('onetimepin', { accountId, name: 'One-time PIN', type: 'onetimepin', config: {} }, { protect: true }).id,
         serviceAccountTokenCreators,
         sandboxes: {
-            builder: createCommand('boat-bp-builder', { create: 'boat env info bp-builder >/dev/null 2>&1 || boat env new bp-builder --safe-for-third-parties true >/dev/null', delete: 'boat env rm bp-builder' }),
-            environments: sandboxEnvironments,
-            telemetry: createCommand('boat-telemetry', { create: `boat telemetry set ${inventory.otlpUrl}`, delete: 'boat telemetry unset' }),
-            runners: createCommand(`boat-ci-${owner}`, { create: `boat ci public ${owner} on --users ${owner}`, delete: `boat ci public ${owner} off` }),
+            builder: boat(builder, { create: ensure(builder), delete: `boat env rm ${builder}` }),
+            environments: sandboxes,
+            telemetry: boat('telemetry', { create: `boat telemetry set ${inventory.otlpUrl}`, delete: 'boat telemetry unset' }),
+            runners: boat(`ci-${owner}`, { create: `boat ci public ${owner} on --users ${owner}`, delete: `boat ci public ${owner} off` }),
         },
         release: {
             secrets: Record.collect(
