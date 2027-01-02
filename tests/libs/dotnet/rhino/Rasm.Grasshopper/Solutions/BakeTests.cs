@@ -113,7 +113,8 @@ public sealed class BakeTests(Fixtures fixtures) {
                 int channel = Assert.IsType<Brep>(tile.Geometry).Faces[0].MaterialChannelIndex;
                 Guid material = palette.MaterialChannelIdFromIndex(channel);
                 Assert.NotEqual(Guid.Empty, material);
-                using Material face = Assert.IsType<Material>(file.AllMaterials.FindId(material));
+                using Rhino.DocObjects.Material? face = file.AllMaterials.FindId(material);
+                Assert.NotNull(face);
                 Assert.Equal(glaze.Roughness, face.PhysicallyBased.Roughness, precision: 6);
                 palette.ClearMaterialChannels();
             })

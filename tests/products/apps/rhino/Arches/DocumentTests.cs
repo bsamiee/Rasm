@@ -164,14 +164,18 @@ public sealed class DocumentTests(Fixtures fixtures) {
 
     [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
-    public Task CancellingAfterSeveralPreviewsLeavesBothTheDocumentAndUndoStackAlone()
-        => RhinoHost.InDocumentAsync(fixtures, static doc =>
+    public Task CancellingAfterSeveralPreviewsLeavesBothTheDocumentAndUndoStackAlone() {
+        return RhinoHost.InDocumentAsync(fixtures, static doc =>
             from metre in IO.lift(() => LengthUnit.Scale(in LengthUnit.Meters, doc.ModelUnits))
             from span in IO.lift(ArchSpan.Validated(Point3d.Origin, new Point3d(6d * metre, 0d, 0d), Vector3d.ZAxis))
             from id in ArchObjects.Definition.Add(doc, new Arch(ArchShape.First(ArchType.Semicircular), span))
             from selected in Calls.Accepted(() => doc.Objects.Select(id))
-            let prior = ArchDocument.Undone(doc)
-            from checkedEdit in ArchState.Selected(doc, Some(id)).Open(RhinoQuantities.Of(doc)).Using(store =>
+            from cancelled in Cancel(doc, id, metre)
+            select cancelled);
+
+        static IO<Unit> Cancel(RhinoDoc doc, Guid id, double metre) {
+            uint[] prior = ArchDocument.Undone(doc);
+            return ArchState.Selected(doc, Some(id)).Open(RhinoQuantities.Of(doc)).Using<Unit>(store =>
                 from opening in store.Now
                 let crown = ArchParameters.Rise.In(opening)
                 from begun in crown.Write(EditPhase.Begin, 3d)
@@ -188,23 +192,28 @@ public sealed class DocumentTests(Fixtures fixtures) {
                     RhinoHost.PointsClose(new(3d * metre, 3d * metre, 0d), original.PointAtNormalizedLength(0.5), doc.ModelAbsoluteTolerance);
                     Assert.Equal(prior, ArchDocument.Undone(doc));
                 })
-                select discarded)
-            select checkedEdit);
+                select discarded);
+        }
+    }
 
     [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
-    public Task ASharedCrownStopsEachArchAtItsOwnLimitAndUndoesBothInOneStep()
-        => RhinoHost.InDocumentAsync(fixtures, static doc =>
+    public Task ASharedCrownStopsEachArchAtItsOwnLimitAndUndoesBothInOneStep() {
+        return RhinoHost.InDocumentAsync(fixtures, static doc =>
             from metre in IO.lift(() => LengthUnit.Scale(in LengthUnit.Meters, doc.ModelUnits))
-            let equilateral = 2d * double.Sqrt(3d)
             from gothic in IO.lift(ArchSpan.Validated(Point3d.Origin, new Point3d(4d * metre, 0d, 0d), Vector3d.ZAxis))
             from circular in IO.lift(ArchSpan.Validated(new Point3d(6d * metre, 0d, 0d), new Point3d(11d * metre, 0d, 0d), Vector3d.ZAxis))
             from first in ArchObjects.Definition.Add(doc, new Arch(ArchShape.First(ArchType.Drop), gothic))
             from second in ArchObjects.Definition.Add(doc, new Arch(ArchShape.First(ArchType.Segmental), circular))
             from picked in Calls.Accepted(() => doc.Objects.Select(second) && doc.Objects.Select(first))
-            let prior = ArchDocument.Undone(doc)
-            let format = RhinoQuantities.Of(doc)
-            from checkedEdit in ArchState.Selected(doc, Some(first)).Open(format).Using(store =>
+            from edited in Replay(doc, first, second, metre)
+            select edited);
+
+        static IO<Unit> Replay(RhinoDoc doc, Guid first, Guid second, double metre) {
+            uint[] prior = ArchDocument.Undone(doc);
+            QuantityFormat format = RhinoQuantities.Of(doc);
+            double equilateral = 2d * double.Sqrt(3d);
+            return ArchState.Selected(doc, Some(first)).Open(format).Using<Unit>(store =>
                 from opening in store.Now
                 let crown = ArchParameters.Rise.In(opening)
                 from begun in crown.Write(EditPhase.Begin, 2d)
@@ -236,6 +245,7 @@ public sealed class DocumentTests(Fixtures fixtures) {
                     Assert.Contains(nameof(ArchType.Equilateral), written.Description, StringComparison.OrdinalIgnoreCase);
                     Assert.Contains(written.Description, written.History, StringComparison.Ordinal);
                 })
-                select replayed)
-            select checkedEdit);
+                select replayed);
+        }
+    }
 }

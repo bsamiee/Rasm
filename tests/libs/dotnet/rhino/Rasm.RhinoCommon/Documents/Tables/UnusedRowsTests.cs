@@ -43,7 +43,8 @@ file sealed record Sill(Guid Box, Guid Unused) {
 
     public static Sill Of(RhinoDoc doc) {
         using Material basic = new() { Name = "Stone" };
-        using RenderMaterial stone = Assert.IsType<RenderMaterial>(RenderMaterial.CreateBasicMaterial(basic, doc), exactMatch: false);
+        using RenderMaterial? stone = RenderMaterial.CreateBasicMaterial(basic, doc);
+        Assert.NotNull(stone);
         Assert.True(doc.RenderMaterials.Add(stone));
         using Brep box = Assert.IsType<Brep>(new BoundingBox(0, 0, 0, 1, 1, 1).ToBrep());
         Sill sill = new(doc.Objects.AddBrep(box), doc.Materials[doc.Materials.Add()].Id);
