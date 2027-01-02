@@ -320,7 +320,7 @@ public sealed class SharedInstanceReleaseRule() : CompilationStartAnalyzer(Descr
                 ? from member in container.GetMembers()
                   where member is IMethodSymbol { MethodKind: MethodKind.Ordinary } or IPropertySymbol
                   let type = MemberType(member)
-                  where runtime.IsDisposable(type) || type is ITypeParameterSymbol parameter && parameter.ConstraintTypes.Any(runtime.IsDisposable)
+                  where runtime.IsDisposable(type) || (type is ITypeParameterSymbol parameter && parameter.ConstraintTypes.Any(runtime.IsDisposable))
                   select member
                 : [symbol];
 
