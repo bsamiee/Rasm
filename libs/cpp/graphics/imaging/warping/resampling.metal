@@ -95,7 +95,7 @@ struct Table_host {
     }
 };
 
-[[gnu::always_inline]] static inline auto warp_map_kinds(const thread Table_host&) -> uint { return warp_kinds; }
+[[gnu::always_inline]] static inline auto warp_map_kinds(const Table_host) -> uint { return warp_kinds; }
 
 struct Chains {
     const device uchar* buffer;

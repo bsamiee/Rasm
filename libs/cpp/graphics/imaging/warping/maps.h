@@ -588,7 +588,7 @@ static inline auto warp_moved(const imaging_warp_rows rows, const device imaging
 // --- [CHAINS]
 
 template <typename Host>
-static inline auto warp_map_kinds(const thread Host&) -> uint {
+static inline auto warp_map_kinds(const Host) -> uint {
     return ~0U;
 }
 
