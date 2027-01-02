@@ -86,7 +86,8 @@ mkdir -p ${directory} && echo $$ >${path}.pid && exec 2>${path}.log && ${command
     const reviewers = {
         claude: (by) => agent(brief, { label: `review:${by}`, phase: 'Review', model: 'fable', effort: 'high', schema: reportSchema }),
         codex: hosted(
-            (path) => `exec codex exec --ephemeral -s read-only -m gpt-6.2-sol --output-schema /dev/fd/3 -o ${path}.json - >/dev/null <<<${prompt} 3<<<${format}`,
+            (path) =>
+                `sol=$(codex debug models | jq -er '[.models[] | select(.visibility == "list") | .slug | select(test("^gpt-[0-9]+([.][0-9]+)*-sol$"))] | max_by([scan("[0-9]+") | tonumber]) // error("No listed GPT Sol model")') && exec codex exec --ephemeral -s read-only -m "$sol" --output-schema /dev/fd/3 -o ${path}.json - >/dev/null <<<${prompt} 3<<<${format}`,
             (path) => `the JSON in ${path}.json`,
         ),
         antigravity: hosted(
