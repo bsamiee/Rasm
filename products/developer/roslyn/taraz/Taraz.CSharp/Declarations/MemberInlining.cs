@@ -94,9 +94,10 @@ public sealed class SingleReaderRule() : CompilationStartAnalyzer(Descriptors.Si
                 .. from opening in trivia.Select(static item => item.GetStructure()).OfType<IfDirectiveTriviaSyntax>()
                    let directives = opening.GetRelatedDirectives()
                    where directives[^1] is EndIfDirectiveTriviaSyntax
-                   let last = directives.Find(static item => Fixed(item, true))
+                   let last = directives.Find(static item => Fixed(item, value: true))
                    from pair in directives.Zip(directives.Skip(1), static (start, end) => (Start: start, End: end))
-                   where pair.Start is BranchingDirectiveTriviaSyntax { BranchTaken: false } && (last is null || pair.Start.SpanStart <= last.SpanStart) && !Fixed(pair.Start, false)
+                   where pair.Start is BranchingDirectiveTriviaSyntax { BranchTaken: false }
+                       && (last is null || pair.Start.SpanStart <= last.SpanStart) && !Fixed(pair.Start, value: false)
                    select (TextSpan.FromBounds(pair.Start.FullSpan.End, pair.End.SpanStart),
                        TextSpan.FromBounds(opening.SpanStart, pair.Start.Span.End), TextSpan.FromBounds(pair.End.SpanStart, directives[^1].Span.End)),
             ];

@@ -5,13 +5,14 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <deque>
 #include <expected>
 #include <filesystem>
 #include <format>
+#include <fstream>
 #include <functional>
 #include <initializer_list>
+#include <ios>
 #include <iterator>
 #include <memory>
 #include <random>
@@ -108,14 +109,21 @@ namespace {
 
 // --- [SHEETS]
 
-auto open_image(const std::filesystem::path& path, const char* mode) { return std::unique_ptr<std::FILE, std::constant_wrapper<std::fclose>>{std::fopen(path.string().c_str(), mode)}; }
-
-auto transfer(auto stream, const Image& image, auto operation) -> bool {
-    const auto transferred = [&](const auto& level) { return operation(level.first, 1UZ, level.bytes(), stream.get()) == level.bytes(); };
-    return stream && std::ranges::all_of(borrowed(image.level, image.levels), transferred) && std::fclose(stream.release()) == 0;
+auto transfer(std::filebuf& stream, const Image& image, auto operation) -> bool {
+    const auto transferred = [&](const auto& level) {
+        const auto size = static_cast<std::streamsize>(level.bytes());
+        return std::invoke(operation, stream, static_cast<char*>(level.first), size) == size;
+    };
+    const bool complete = std::ranges::all_of(borrowed(image.level, image.levels), transferred);
+    return stream.close() != nullptr && complete;
 }
 
-auto load_sheet_tables(std::size_t at, const std::filesystem::path& folder) -> std::expected<Prepared_sheet, Failure> {
+auto load_image(const std::filesystem::path& path, const Image& image) -> bool {
+    std::filebuf stream;
+    return stream.open(path, std::ios::in | std::ios::binary) != nullptr && transfer(stream, image, &std::filebuf::sgetn);
+}
+
+auto load_sheet_tables(std::size_t at, const std::filesystem::path& folder, std::random_device::result_type batch) -> std::expected<Prepared_sheet, Failure> {
     const auto& sheet = sheets[at];
     const auto face = data::outcomes::find(sheets, at + 1U, &printing::Sheet::back);
     auto proof = sheet.proof;
@@ -137,25 +145,26 @@ auto load_sheet_tables(std::size_t at, const std::filesystem::path& folder) -> s
     Image_set pictures{};
     const auto load_input = [&](const printing::Picture& picture) -> std::expected<void, Failure> {
         const auto& image = pictures.allocate(picture.role, {.scalar = Image_scalar::float16, .width = picture.columns, .height = picture.rows});
-        return transfer(open_image(folder / picture.file, "rb"), image, std::fread)
-                   ? std::expected<void, Failure>{}
-                   : failure(Cause::invalid, std::format("could not read {} by {} pixels from {}", picture.columns, picture.rows, picture.file));
+        return load_image(folder / picture.file, image) ? std::expected<void, Failure>{}
+                                                        : failure(Cause::invalid, std::format("could not read {} by {} pixels from {}", picture.columns, picture.rows, picture.file));
     };
     const auto load_or_cache = [&](const scheduling_plan& plan, std::span<const Supplied> images) {
         auto tables = images | std::views::filter([&](const Supplied& table) { return includes(wanted, table.role); });
         const auto file = [&](const Supplied& table) { return folder / std::format("{}-{}.table", at, table.role); };
-        const bool cached = std::ranges::all_of(tables, [&](const Supplied& table) { return transfer(open_image(file(table), "rb"), *table.image, std::fread); });
+        const bool cached = std::ranges::all_of(tables, [&](const Supplied& table) { return load_image(file(table), *table.image); });
         const auto save = [&](const Supplied& table) {
             const auto path = file(table);
-            const std::filesystem::path staged{std::format("{}.{}.tmp", path.string(), std::random_device{}())};
-            auto stream = open_image(staged, "wbx");
-            return require(stream != nullptr, [&] { return failure(Cause::failed, std::format("could not create print table {}", staged.string())); }).and_then([&] {
+            const auto staged = std::filesystem::path{path}.replace_extension(std::format("{}.tmp", batch));
+            std::filebuf stream;
+            return require(stream.open(staged, std::ios::out | std::ios::binary | std::ios::noreplace) != nullptr, [&] {
+                return failure(Cause::failed, std::format("could not create print table {}", staged.string()));
+            }).and_then([&] {
                 std::error_code refused;
                 const auto replaced = [&] {
                     std::filesystem::rename(staged, path, refused);
                     return !refused;
                 };
-                return require(transfer(std::move(stream), *table.image, std::fwrite) && replaced(), [&] {
+                return require(transfer(stream, *table.image, &std::filebuf::sputn) && replaced(), [&] {
                     std::filesystem::remove(staged, refused);
                     return failure(Cause::failed, std::format("could not write print table {}", path.string()));
                 });
@@ -227,11 +236,12 @@ auto handle_call(std::span<char> reason, auto work) noexcept -> std::uint32_t {
 
 extern "C" auto surface_open(const char* folder, surface** opened, char* reason, std::size_t capacity) noexcept -> std::uint32_t {
     return handle_call(borrowed(reason, capacity), [&] {
-        return require(!sheets.empty(), [] static {
-            return failure(Cause::invalid, "the print has no sheets");
-        }).and_then([&] {
-              return traverse(std::views::indices(sheets.size()), [&](std::size_t at) { return load_sheet_tables(at, folder); });
-          }).transform([&](std::vector<Prepared_sheet> given) { *opened = std::make_unique<surface>(std::move(given)).release(); });
+        return require(!sheets.empty(), [] static { return failure(Cause::invalid, "the print has no sheets"); })
+            .and_then([&] {
+                const auto batch = std::random_device{}();
+                return traverse(std::views::indices(sheets.size()), [&](std::size_t at) { return load_sheet_tables(at, folder, batch); });
+            })
+            .transform([&](std::vector<Prepared_sheet> given) { *opened = std::make_unique<surface>(std::move(given)).release(); });
     });
 }
 
