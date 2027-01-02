@@ -388,7 +388,7 @@ internal sealed partial class TextOrCount {
 
 ## [06]-[VALIDATED_RESULTS]
 
-Domain code reads one `From` returning `Fin`, and its error is a case of the union dotnet:coding declares:
+Domain code reads one `From` returning `Fin`, and its error is a case of the union dotnet:dotnet-coding declares:
 - Types a serializer, binder, `TypeConverter`, or `Parse` reads keep the rule in the hook, and `From` reads `TryCreate`
 - Every other type sets `SkipFactoryMethods = true`, and `From` states the rule once over the private constructor
 - Independent rules join under the tuple `Apply`, and a rule per element traverses

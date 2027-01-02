@@ -13,7 +13,7 @@ description: "Use when writing, reviewing, profiling, or debugging Metal shaders
 - [05]-[SHADING](references/shading.md): GPU families, composition, local slopes, numeric modes, stencils, and exchange between threadgroups
 - [06]-[APPEARANCE](references/appearance.md): Effect controls, distributions, materials, filter support, lighting, color, and motion
 
-Use `cpp:interoperability` for host language bindings and `cpp:testing` for GPU test oracles.
+Use `cpp:interoperability` for host language bindings and `cpp:cpp-testing` for GPU test oracles.
 
 ## [01]-[DEVICES_AND_FAMILIES]
 

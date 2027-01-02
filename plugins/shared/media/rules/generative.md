@@ -1,4 +1,5 @@
 ---
+name: media-generative
 trigger: model_decision
 description: "Apply for AI image, video, music, voice, or SVG generation, edits, upscales, or 3D-to-video pipelines (gemini-api, higgsfield, hyperframes, ffmpeg)."
 ---

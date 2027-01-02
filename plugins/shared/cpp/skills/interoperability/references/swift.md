@@ -96,7 +96,7 @@ extension Image {
 
 ## [04]-[EXPORTS]
 
-Use `@c @implementation` for a function declared by an imported C header and `@c` for a standalone export. Use `swift:coding` for types an exported signature accepts.
+Use `@c @implementation` for a function declared by an imported C header and `@c` for a standalone export. Use `swift:swift-coding` for types an exported signature accepts.
 
 ```c
 #pragma once

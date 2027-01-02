@@ -6,12 +6,12 @@ Run a model from the project through Pi or T3. For a Python kernel, use Google's
 
 Select Colab in T3 or run `pi-colab` from the project directory.
 
-- Use `/colab` in Pi to pick a payer or `google <account> pi-colab` to pin the process. Automatic selection follows Relay, then looks for an attached GPU, an idle account and the largest balance
-- Pi requests compute on the first inference. It reuses a GPU on the chosen account or requests an L4. Only a capacity refusal triggers a T4 High-RAM request on that account
-- A fresh VM downloads the selected weights and vision projector on Colab. Use the same host for concurrent sessions to share the lease and loaded model
+- Use `/colab` in Pi to pick a payer or `google <account> pi-colab` to pin the process. Automatic selection uses the Relay selection on Pi's host when available
+- Pi requests compute on the first inference. It reuses a GPU on the chosen account or requests the GPU declared in Parametric_Forge. To use a T4, connect it to a notebook on that account first
+- A fresh VM downloads the selected weights and vision projector on Colab. Pi sessions on the tailnet share the broker and can reuse the same loaded model
 - Pi runs project tools on its host and passes prompts, attachments and tool output over SSH to llama.cpp on the runtime
-- The service releases a runtime after 60 idle minutes. Closing Pi keeps it. A service restart leaves it billing with no idle timer until the next message reuses it
-- `GET http://127.0.0.1:7493/` lists live leases with their account and model. Release one with `DELETE http://127.0.0.1:7493/colab/leases/<id>?release=true` on the same host. Without a lease, use `<account>_delete_runtime`. `colab stop` returns 404 for these runtimes
+- The broker releases a GPU it allocated after 60 idle minutes or on shutdown. An attached notebook GPU stays with its notebook
+- `GET /` on the Colab gateway lists live leases with their account and model. Release one with `DELETE /colab/leases/<id>`. For a runtime without a lease, use `<account>_delete_runtime`
 - `google <account> colab usage --json` gives the balance, hourly rate and assignment count. Look for an orphaned `pi-*` runtime before allocating
 
 ## [02]-[KERNELS]
@@ -53,4 +53,4 @@ Use the [Colab API](https://developers.google.com/colab/api) for programmatic al
 
 ### [03.1]-[SITE_GRANTS]
 
-If the API reports no capacity, open a blank notebook on the same account. Choose a GPU under Runtime → Change runtime type, connect and retry the message in Pi. The service can release that VM and its files after the idle window. Save other notebook work before sharing its runtime.
+If the API reports no capacity, open a blank notebook on the same account. Choose a GPU under Runtime → Change runtime type, connect and retry the message in Pi. Disconnect the notebook's GPU when finished.

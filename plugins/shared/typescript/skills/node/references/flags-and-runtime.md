@@ -15,7 +15,7 @@ Timeouts and reports leave evidence of a hang or crash:
 |  [05]   | `--report-dir=<dir>`              | Sets the folder of every report                                      |
 
 - `--process-timeout` takes a unit (`ms`, `s`, `m`, `h`), and exits `9` without one
-- Use `typescript:debugging` for reading the evidence
+- Use `typescript:typescript-debugging` for reading the evidence
 
 ## [02]-[CONFIG_AND_GATES]
 

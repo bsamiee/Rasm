@@ -6,8 +6,8 @@ Use the package or workspace that builds the Swift target. A nested package can 
 
 | [INDEX] | [TARGET]          | [SKILLS]                      | [CONDITION]                                                  |
 | :-----: | :---------------- | :---------------------------- | :----------------------------------------------------------- |
-|  [01]   | Any Swift         | `swift:coding`                | Every target, whatever it imports                            |
-|  [02]   | Tests             | `swift:testing`, `code:test`  | Test target, or pass changing one                            |
+|  [01]   | Any Swift         | `swift:swift-coding`                | Every target, whatever it imports                            |
+|  [02]   | Tests             | `swift:swift-testing`, `code:test`  | Test target, or pass changing one                            |
 |  [03]   | SDK or SPI member | `tool:inspect`, `search:code` | Framework imports, module maps, or undocumented host members |
 
 ## [02]-[SOURCES]

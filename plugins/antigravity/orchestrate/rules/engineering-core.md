@@ -43,7 +43,7 @@ Invariants apply across every conversation, plan, workflow, swarm, teamwork run,
 
 ## [04]-[SKILLS_AND_HARNESS_ROUTING]
 
-- Load `plugins/shared/` skills: `<lang>/skills/coding/SKILL.md` (`references/`), `code/skills/{rebuild,reduce,test}/`, `writing/skills/{names,prose}`
+- Load `plugins/shared/` skills: `<lang>/skills/<lang>-coding/SKILL.md` (`references/`), `code/skills/{rebuild,reduce,test}/`, `writing/skills/{names,prose}`
 - Obey `<TEAMWORK>` verbatim on `/teamwork` (zero untyped brackets); when recommending `/teamwork`, print a `/teamwork [skip-interview] ...` block
 - Keep Gemini 4 Neon via `model: "inherit"` on non-`teamwork*` subagents or `/swarm` Neon slugs; never pass `model: "pro"` (maps to Hydrogen XHigh)
 - Route work by model and coordination need:

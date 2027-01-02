@@ -239,7 +239,7 @@ def remove(name: Annotated[str, Parameter(completer=entries)], /, *, root: Resol
 
 ## [08]-[ENTRY_POINT]
 
-Entry-point modules hold one `App`, one registration by import path per command with its `help=` summary, and one result action. `exited` maps help, a status, a value, and faults, through `status` from `python:coding`:
+Entry-point modules hold one `App`, one registration by import path per command with its `help=` summary, and one result action. `exited` maps help, a status, a value, and faults, through `status` from `python:python-coding`:
 
 ```python
 """Run host executables in prepared folders."""

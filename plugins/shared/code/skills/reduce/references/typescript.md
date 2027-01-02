@@ -8,16 +8,16 @@ Use the coding skill for the language and the focused skills for the work the ta
 
 | [INDEX] | [TARGET]                        | [SKILLS]                          | [CONDITION]                                      |
 | :-----: | :------------------------------ | :-------------------------------- | :----------------------------------------------- |
-|  [01]   | Any TypeScript                  | `typescript:coding`               | Every target, whatever it imports                |
+|  [01]   | Any TypeScript                  | `typescript:typescript-coding`               | Every target, whatever it imports                |
 |  [02]   | Node runtime, configs, builds   | `typescript:node`                 | `node:*`, `package.json`, `tsconfig`, builds     |
 |  [03]   | HTTP, RPC, sockets, GraphQL     | `typescript:transport`            | Network APIs, clients, servers, sockets          |
-|  [04]   | Web, SSR, CSS, OpenTUI, UI kit  | `typescript:ui`                   | `effect/ui*`, reactivity, UI rendering           |
+|  [04]   | Web, SSR, CSS, OpenTUI, UI kit  | `typescript:typescript-ui`                   | `effect/ui*`, reactivity, UI rendering           |
 |  [05]   | Platform, SQL, AI, CLI, crypto  | `typescript:effect`               | Effect domain modules or hand-rolled equivalents |
-|  [06]   | Runtime inspection and profiles | `typescript:debugging`            | Runtime failures, leaks, compiler profiles       |
+|  [06]   | Runtime inspection and profiles | `typescript:typescript-debugging`            | Runtime failures, leaks, compiler profiles       |
 |  [07]   | Host application scripts        | `<host>:coding`                   | Imports host SDK or application globals          |
-|  [08]   | Tests                           | `typescript:testing`, `code:test` | Test suite, or pass changing one                 |
+|  [08]   | Tests                           | `typescript:typescript-testing`, `code:test` | Test suite, or pass changing one                 |
 
-`typescript:coding` routes language forms and effects to their relevant references.
+`typescript:typescript-coding` routes language forms and effects to their relevant references.
 
 ## [02]-[SOURCES]
 

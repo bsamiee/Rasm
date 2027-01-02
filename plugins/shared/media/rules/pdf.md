@@ -1,4 +1,5 @@
 ---
+name: media-pdf
 trigger: model_decision
 description: "Apply for PDF inspection, cleaning, compression, assembly, OCR, outlines, page labels, rendering, or PDF/A archiving (qpdf, mutool, ocrmypdf, pdfcpu, verapdf)."
 ---

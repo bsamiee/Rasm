@@ -7,7 +7,7 @@ description: Use when writing or configuring TypeScript for Node, covering execu
 
 Node packages, runtime, and platform layers.
 
-Use `typescript:coding` for Effect and Schema, `typescript:effect` for domain modules, `typescript:transport` for HTTP, RPC, sockets, and GraphQL, and `typescript:debugging` for runtime faults.
+Use `typescript:typescript-coding` for Effect and Schema, `typescript:effect` for domain modules, `typescript:transport` for HTTP, RPC, sockets, and GraphQL, and `typescript:typescript-debugging` for runtime faults.
 
 [REFERENCES]:
 - [01]-[PACKAGES_AND_BUILD](references/packages-and-build.md): Source-first ESM manifests, `tsconfig`, Rolldown, Vite, `node:sea`

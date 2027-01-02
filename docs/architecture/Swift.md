@@ -150,7 +150,7 @@ Targets SwiftPM declares by kind serve library modules and sit in the category o
 ## [09]-[ERRORS]
 
 Put typed failures with their owning operation. Reuse a failure type when callers have the same recovery choices, and declare common context once.
-- Use `swift:coding` for typed failure design and host error conversion
+- Use `swift:swift-coding` for typed failure design and host error conversion
 
 ## [10]-[NAMES]
 

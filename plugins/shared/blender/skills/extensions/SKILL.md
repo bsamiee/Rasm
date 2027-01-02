@@ -78,7 +78,7 @@ def unregister() -> None:
     seq.iter(option.of_optional(bpy.context.window_manager).to_list(), lambda manager: manager.keyconfigs.update(keep_properties=True))
 ```
 
-`annotated` comes from `blender:coding` typing, and `loaded` is a `persistent` `load_post` handler. A raise inside the `with` block leaves the stack unpopped, releasing every earlier acquisition before the raise reaches Blender.
+`annotated` comes from `blender:blender-coding` typing, and `loaded` is a `persistent` `load_post` handler. A raise inside the `with` block leaves the stack unpopped, releasing every earlier acquisition before the raise reaches Blender.
 
 Attachments:
 - `setattr(<host type>, "<id>_<key>", bpy.props.PointerProperty(type=<group>))` attaches a registered group, `delattr` releasing it

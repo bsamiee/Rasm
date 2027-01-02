@@ -6,13 +6,13 @@ Locate the uv project or script environment that runs the target. Use its interp
 
 | [INDEX] | [TARGET]            | [SKILLS]                                               | [CONDITION]                                     |
 | :-----: | :------------------ | :----------------------------------------------------- | :---------------------------------------------- |
-|  [01]   | Any Python          | `python:coding`                                       | Language and design                             |
+|  [01]   | Any Python          | `python:python-coding`                                       | Language and design                             |
 |  [02]   | Expressions, codecs | `python:expression`, `python:msgspec`                   | Operations either package owns                 |
 |  [03]   | Boundary validation | `python:pydantic`                                      | Hand checks of untrusted input or settings      |
 |  [04]   | Command line        | `python:cyclopts`                                      | Hand `sys.argv` or `argparse` parsing           |
 |  [05]   | Telemetry           | `python:telemetry`                                     | Hand logging setup, `print` diagnostics, timers |
 |  [06]   | Docstrings          | `python:document`                                      | Pass writing declarations                       |
-|  [07]   | Blender             | `blender:coding`                                       | Imports `bpy`                                   |
+|  [07]   | Blender             | `blender:blender-coding`                                       | Imports `bpy`                                   |
 |  [08]   | Blender add-on      | `blender:extensions`, `blender:interface`              | `register`, `Panel`, `Menu`, draw handlers      |
 |  [09]   | Blender output      | `blender:nodes`, `blender:render`                      | `NodeTree`, `RenderSettings`, compositor        |
 |  [10]   | Tests               | `code:test`                                            | Test design and suite layout                   |

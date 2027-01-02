@@ -114,7 +114,7 @@ Analyzers, suppressors, code fixes, and source generators load into the compiler
 - Libraries a component reads pack beside it in its folder, as hosts resolve no package dependencies
 - Types implementing an analyzer, generator, or fix are `internal` or `public`, as hosts refuse to load `file` types
 - Generators emit attributes consumers write as post-initialization output marked `[Embedded]` after `AddEmbeddedAttributeDefinition`
-- Use [Lint plugins](../LintPlugins.md) for folders, rules, and fixes of analyzers, and `dotnet:coding` for their registration and binding
+- Use [Lint plugins](../LintPlugins.md) for folders, rules, and fixes of analyzers, and `dotnet:dotnet-coding` for their registration and binding
 
 | [INDEX] | [SMELL]                                                      | [REBUILD]                                    |
 | :-----: | :----------------------------------------------------------- | :------------------------------------------- |

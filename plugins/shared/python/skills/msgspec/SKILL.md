@@ -59,7 +59,7 @@ def patched[S: msgspec.Struct](record: S, raw: bytes, /) -> S:
     return msgspec.convert(msgspec.to_builtins(record) | msgspec.json.decode(raw, type=dict[str, object]), type(record))
 ```
 
-`caught` is the `python:coding` decorator returning a raised `DecodeError` as a fault. Over a `rename="camel"` record, `{"closingNote": null}` clears `closing_note`, absent keys keep their field, and `{"title": ""}` fails at `$.title`. Python name `closing_note` fails under `forbid_unknown_fields=True` and drops unread without it:
+`caught` is the `python:python-coding` decorator returning a raised `DecodeError` as a fault. Over a `rename="camel"` record, `{"closingNote": null}` clears `closing_note`, absent keys keep their field, and `{"title": ""}` fails at `$.title`. Python name `closing_note` fails under `forbid_unknown_fields=True` and drops unread without it:
 - `structs.force_setattr(self, "<field>", <canonical>)` in frozen `__post_init__` gives decode, `convert`, `replace`, `==`, and `cache_hash` one form
 - `copy.deepcopy` runs `__post_init__`, `copy.copy` skips it, and `convert(record, T)` returns `record` unchecked
 - `copy.replace` stores a change of the wrong type unchecked

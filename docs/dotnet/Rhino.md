@@ -2,7 +2,7 @@
 
 C# that runs inside Rhino: plug-ins, commands, document edits, and Grasshopper 2 components.
 
-Use [functional C#](../functional/CSharp.md) for the form code takes, [DotNet](../DotNet.md) for plug-in project files, `rhino:host` for members answering otherwise than their documentation, and `rhino:testing` for suites. `TRH` findings link the rule page stating the host fact and its rebuild.
+Use [functional C#](../functional/CSharp.md) for the form code takes, [DotNet](../DotNet.md) for plug-in project files, `rhino:rhino-host` for members answering otherwise than their documentation, and `rhino:rhino-testing` for suites. `TRH` findings link the rule page stating the host fact and its rebuild.
 
 ## [01]-[DECLARATIONS]
 

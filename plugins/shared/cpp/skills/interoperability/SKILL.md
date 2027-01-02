@@ -5,7 +5,7 @@ description: "Use when designing, implementing, or reviewing C and C++ interoper
 
 # [INTEROPERABILITY]
 
-Use `cpp:build` for mixed-language targets and `dotnet:coding` for .NET bindings.
+Use `cpp:cpp-build` for mixed-language targets and `dotnet:dotnet-coding` for .NET bindings.
 
 [REFERENCES]:
 - [01]-[C_API](references/c-api.md): C headers, counted handles, callback ownership, and ABI evolution

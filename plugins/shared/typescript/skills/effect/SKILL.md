@@ -7,7 +7,7 @@ description: "Use when calling an Effect domain module family, covering SQL, per
 
 Domain module families of `effect` import by path (`effect/<family>`), and `@effect/*` packages add drivers, providers, and bridges.
 
-Use `typescript:coding` for core Effect, `typescript:node` for Node layers, `typescript:transport` for networking, `typescript:ui` for interfaces, and `typescript:testing` for test clients.
+Use `typescript:typescript-coding` for core Effect, `typescript:node` for Node layers, `typescript:transport` for networking, `typescript:typescript-ui` for interfaces, and `typescript:typescript-testing` for test clients.
 
 [REFERENCES]:
 - [01]-[SQL](references/sql.md): Statements, schema queries, repositories, migrations, batching, transactions, and drivers

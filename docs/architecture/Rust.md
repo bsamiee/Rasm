@@ -2,7 +2,7 @@
 
 Design packages around operations callers can complete. Cargo resolves and distributes packages. A package groups targets, and each target has its own crate root and module tree. Public paths, trait implementations and macro expansions define the Rust contract across those trees.
 
-Use [API design](../API.md) for caller contracts, [Rust program design](../rust/Rust.md) for program structure and [Functional Rust](../functional/Rust.md) for expression design. Use `rust:build` for manifests and toolchains.
+Use [API design](../API.md) for caller contracts, [Rust program design](../rust/Rust.md) for program structure and [Functional Rust](../functional/Rust.md) for expression design. Use `rust:rust-build` for manifests and toolchains.
 
 ## [01]-[PACKAGES]
 

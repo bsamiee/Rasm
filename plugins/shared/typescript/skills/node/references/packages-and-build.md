@@ -61,7 +61,7 @@ Root `tsconfig.json` points to one config per runtime in `.config/typescript`. E
 - Tools drive the native compiler through `@typescript/native/sync`, `async`, `ast`, `fs`, `path`, `wasm`, and `vscode`
 - `@typescript/native/{sync,async}/transport` carry custom transports, and `schemas/*.schema.json` hold config and content mapper schemas
 - `typescript` resolves to a 6.0 alias wherever a tool loads the classic compiler API by name
-- Use `typescript:debugging` for compiler profiling
+- Use `typescript:typescript-debugging` for compiler profiling
 
 ## [03]-[BUNDLING_AND_SEA]
 

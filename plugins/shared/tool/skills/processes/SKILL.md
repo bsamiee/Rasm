@@ -18,7 +18,7 @@ Targets naming an SSH host or a Linux machine send your next call to Read `refer
 - [02]-[LITTER](references/litter.md): Liveness tests, socket and temp families, locks, harness temp roots, launch jobs, VMs, and stale environments
 - [03]-[HOSTS](references/hosts.md): Linux machines, local or over SSH
 
-Use `tool:storage` for bytes on disk, `tool:debugging` for the cause of one program's hang or crash, and `terminal:history` for what a session ran.
+Use `tool:storage` for bytes on disk, `tool:tool-debugging` for the cause of one program's hang or crash, and `terminal:history` for what a session ran.
 
 Machine reads run as Claude Code loads this skill, and a Read of this file sends each line as its own parallel call first. Lines give load and limits, CPU from the second `top` sample (the first reads zero), per-program totals of CPU, MiB, and copies, stuck states, and PID 1 user processes that no launch job, system path, or app bundle explains:
 

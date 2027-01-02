@@ -456,7 +456,7 @@ Rhino host harness:
 - Hosted projects compile against SDK packages. The in-process Rhino harness supplies direct project references to Diagnostics, RhinoCommon, Storage and Traversals. Grasshopper suites add `Grasshopper2` to select its entry point
 - In-process `net10.0` builds take `System.Drawing.Common` from `RhinoMacAssemblies`, as NuGet's assembly supports Windows alone
 - Before moving `HOME`, launchers on macOS pass the account’s home in `HOST_USER_HOME` and its Application Support folder in `HOST_APPLICATION_SUPPORT`
-- [Rhino.Examples.Tests](../plugins/shared/rhino/skills/testing/templates/Rhino.Examples.Tests.csproj) runs the standalone skill examples directly against the SDK. It declares `TestHost` so Nx supplies the same profile and display channels as other Rhino hosts
+- [Rhino.Examples.Tests](../plugins/shared/rhino/skills/rhino-testing/templates/Rhino.Examples.Tests.csproj) runs the standalone skill examples directly against the SDK. It declares `TestHost` so Nx supplies the same profile and display channels as other Rhino hosts
 - Each Rhino worker seeds its own profile from that folder and runs beside an open interactive Rhino
 - Rhino waits up to 2 minutes for license readiness unless a debugger is attached
 
@@ -564,7 +564,7 @@ Change a setting:
 Upgrade:
 1. Update the Forge input in `flake.lock` to select the .NET SDK and Rhino package feed
 2. Run `nx upgrade rasm` to advance the catalog and `RhinoSdkLine` together and refresh the project locks
-3. Update [Instances.cs](../plugins/shared/rhino/skills/host/scripts/Instances.cs) from nuget.org and build it to refresh its independent lock
+3. Update [Instances.cs](../plugins/shared/rhino/skills/rhino-host/scripts/Instances.cs) from nuget.org and build it to refresh its independent lock
 
 Add a suite:
 1. Create `tests/libs/dotnet/<category>/<Assembly>/<Assembly>.Tests.csproj`, or `tests/products/<path>/<Name>.Tests.csproj` for a product

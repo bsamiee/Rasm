@@ -5,7 +5,7 @@ description: "Use when writing, building, reloading, or debugging Unreal Engine 
 
 # [CPP_UNREAL]
 
-Use `tool:debugging` for debugger sessions, `cpp:debugging` for C++ values and stops, and `python:debugging` for debugpy.
+Use `tool:tool-debugging` for debugger sessions, `cpp:cpp-debugging` for C++ values and stops, and `python:python-debugging` for debugpy.
 
 [REFERENCES]:
 - [01]-[BLUEPRINT](references/blueprint.md): Blueprint script stops and headless compile checks

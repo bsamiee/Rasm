@@ -6,12 +6,12 @@ Follow the target project's evaluated references, generated declarations, and ho
 
 | [INDEX] | [TARGET]         | [SKILLS]                                      | [CONDITION]                                      |
 | :-----: | :--------------- | :-------------------------------------------- | :----------------------------------------------- |
-|  [01]   | Any C#           | `dotnet:coding`                               | Always                                           |
+|  [01]   | Any C#           | `dotnet:dotnet-coding`                               | Always                                           |
 |  [02]   | Core packages    | `dotnet:languageext`, `dotnet:thinktecture`   | Operations either package owns                  |
 |  [03]   | Mapping          | `dotnet:mapperly`                             | Members copied between shapes by hand            |
-|  [04]   | Buffers, kernels | `dotnet:memory`                               | Span, buffer, or numeric loop written by hand    |
-|  [05]   | Drawn UI         | `dotnet:ui`                                   | Drawing, text layout, color, or Eto control code |
-|  [06]   | Tests            | `code:test`, `rhino:testing` for Rhino suites | Test project, or pass changing one               |
+|  [04]   | Buffers, kernels | `dotnet:dotnet-memory`                               | Span, buffer, or numeric loop written by hand    |
+|  [05]   | Drawn UI         | `dotnet:dotnet-ui`                                   | Drawing, text layout, color, or Eto control code |
+|  [06]   | Tests            | `code:test`, `rhino:rhino-testing` for Rhino suites | Test project, or pass changing one               |
 |  [07]   | MSBuild          | `msbuild:antipatterns`, `msbuild:evaluation`  | `.csproj`, `.props`, `.targets`                  |
 |  [08]   | Packages         | `msbuild:packaging`                           | `Directory.Packages.props`, `.slnx`              |
 

@@ -49,8 +49,8 @@
         <Project Path="libs/dotnet/ui/Rasm.Skia.NodeGraphs/Rasm.Skia.NodeGraphs.csproj" />
         <Project Path="libs/dotnet/ui/Rasm.Skia/Rasm.Skia.csproj" />
     </Folder>
-    <Folder Name="/plugins/shared/rhino/skills/testing/">
-        <Project Path="plugins/shared/rhino/skills/testing/templates/Rhino.Examples.Tests.csproj" Type="Rhino Tests" />
+    <Folder Name="/plugins/shared/rhino/skills/rhino-testing/">
+        <Project Path="plugins/shared/rhino/skills/rhino-testing/templates/Rhino.Examples.Tests.csproj" Type="Rhino Tests" />
     </Folder>
     <Folder Name="/products/apps/rhino/">
         <Project Path="products/apps/rhino/Arches/Arches.csproj" />

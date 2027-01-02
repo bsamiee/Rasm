@@ -7,7 +7,7 @@ description: Use when building HTTP APIs, HTTP clients and servers, RPC endpoint
 
 Network contracts, clients, and servers in Effect.
 
-Use `typescript:node` for Node servers and sockets, `typescript:ui` for browser queries, and `typescript:testing` for in-memory clients.
+Use `typescript:node` for Node servers and sockets, `typescript:typescript-ui` for browser queries, and `typescript:typescript-testing` for in-memory clients.
 
 [REFERENCES]:
 - [01]-[HTTP_API](references/http-api.md): `effect/http-api` contracts, parse options, security, ProblemDetails, OpenAPI

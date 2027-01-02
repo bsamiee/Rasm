@@ -2,7 +2,7 @@
 
 Language, library, and runtime behavior behind the C# this workspace compiles, for the frameworks its projects target.
 
-Use [functional C#](../functional/CSharp.md) for the form code takes, [Rhino](Rhino.md) for plug-in code, [MSBuild](MSBuild.md) for builds, and [DotNet](../DotNet.md) for project files, targets, and settings. Skills hold package members: `dotnet:languageext`, `dotnet:thinktecture`, `dotnet:mapperly`, `dotnet:memory`, and `dotnet:ui`.
+Use [functional C#](../functional/CSharp.md) for the form code takes, [Rhino](Rhino.md) for plug-in code, [MSBuild](MSBuild.md) for builds, and [DotNet](../DotNet.md) for project files, targets, and settings. Skills hold package members: `dotnet:languageext`, `dotnet:thinktecture`, `dotnet:mapperly`, `dotnet:dotnet-memory`, and `dotnet:dotnet-ui`.
 
 ## [01]-[VERSIONS]
 
@@ -286,6 +286,6 @@ public sealed unsafe class DistanceField : IDisposable {
 - `[UnmanagedCallersOnly]` methods end the process when an exception leaves them
 - Callbacks, their context, and the thread they need stay alive until the library confirms removal
 - `SuppressGCTransition` suits calls under a microsecond that never block or call back
-- Use the interop reference of `dotnet:coding` for bindings, statuses, handles, and callbacks
+- Use the interop reference of `dotnet:dotnet-coding` for bindings, statuses, handles, and callbacks
 
 [Interop practices](https://learn.microsoft.com/en-us/dotnet/standard/native-interop/best-practices) · [Generated P/Invoke](https://learn.microsoft.com/en-us/dotnet/standard/native-interop/pinvoke-source-generation)

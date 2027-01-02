@@ -1,0 +1,7 @@
+{
+    "name": "@rasm/shared-skills",
+    "private": true,
+    "pi": {
+        "skills": ["*/skills/**/SKILL.md", "*/rules/*.md"]
+    }
+}

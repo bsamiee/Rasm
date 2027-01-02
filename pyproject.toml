@@ -801,7 +801,7 @@ extend-ignore-names = [
 
 # --- [TEMPLATES]
 
-"plugins/shared/blender/skills/debugging/templates/debug_endpoint.py" = ["debugger"] # This startup template opens the Blender debugger endpoint on demand
+"plugins/shared/blender/skills/blender-debugging/templates/debug_endpoint.py" = ["debugger"] # This startup template opens the Blender debugger endpoint on demand
 
 # --- [TESTS]
 

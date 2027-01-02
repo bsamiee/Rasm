@@ -66,7 +66,7 @@ Docstrings that need a section or a description are multi-line, with closing quo
 
 ## [03]-[TYPE_ANNOTATIONS]
 
-Docstrings add meaning a type hint cannot state, with no `(str)` after an argument name, no type before `Returns:` text, and no signature in prose (`D402`). `Fault`, `Faults`, and `Reason` come from `python:coding`:
+Docstrings add meaning a type hint cannot state, with no `(str)` after an argument name, no type before `Returns:` text, and no signature in prose (`D402`). `Fault`, `Faults`, and `Reason` come from `python:python-coding`:
 
 ```python
 def connected(host: str, port: int, /, *, timeout: timedelta) -> Result[socket, Faults]:

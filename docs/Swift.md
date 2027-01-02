@@ -343,7 +343,7 @@ Suites, fixtures, and runs:
 
 ## [07]-[PUBLISHING]
 
-Use `swift:build` for SwiftPM rules on packages clients take by version.
+Use `swift:swift-build` for SwiftPM rules on packages clients take by version.
 
 Apps are release projects:
 - `MARKETING_VERSION` in project `build-settings` of each `project.xcproj` is the version, and `CURRENT_PROJECT_VERSION` reads it

@@ -6,10 +6,10 @@ Follow the workspace member and target that compile the Rust operation. A packag
 
 | [INDEX] | [TARGET] | [SKILLS]                    | [CONDITION]                                      |
 | :-----: | :------- | :-------------------------- | :----------------------------------------------- |
-|  [01]   | Any Rust | `rust:coding`               | Every target, whatever it imports                |
-|  [02]   | Tests    | `rust:testing`, `code:test` | Test package, `#[cfg(test)]` module, pass on one |
+|  [01]   | Any Rust | `rust:rust-coding`               | Every target, whatever it imports                |
+|  [02]   | Tests    | `rust:rust-testing`, `code:test` | Test package, `#[cfg(test)]` module, pass on one |
 
-Use the `rust:coding` reference for the domain of the operation. Follow workspace dependencies to their declarations when they own the behavior.
+Use the `rust:rust-coding` reference for the domain of the operation. Follow workspace dependencies to their declarations when they own the behavior.
 
 ## [02]-[SOURCES]
 
