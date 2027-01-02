@@ -103,7 +103,7 @@
             <_PublishedHeader Include="@(BindingHeader->WithMetadataValue('MethodClassName', '$(_BindingClass)'))" Condition="'@(_PublishedHeader)' == ''" />
         </ItemGroup>
         <PropertyGroup>
-            <_InterfaceDigestCommand>cmake -Dinterface_headers:STRING=&quot;@(_PublishedHeader->'%(FullPath)')&quot; @(_BindingLibrary->'-Dinterface_root:PATH=&quot;%(IncludeDirectory)&quot; -Dinterface_output:STRING=%(Identity).interface') &quot;-Dinterface_content:STRING=@digest@\n@header_lines@&quot; -P &quot;$(InterfaceDigestScript)&quot;</_InterfaceDigestCommand>
+            <_InterfaceDigestCommand>cmake -Dinterface_headers:STRING=&quot;@(_PublishedHeader->'%(FullPath)')&quot; @(_BindingLibrary->'-Dinterface_root:PATH=&quot;%(IncludeDirectory)&quot; -Dinterface_output:STRING=&quot;$(_BindingOutputDir)%(Identity).interface&quot;') &quot;-Dinterface_content:STRING=@digest@\n@header_lines@&quot; -P &quot;$(InterfaceDigestScript)&quot;</_InterfaceDigestCommand>
             <_InterfaceDigestCommand Condition="$([MSBuild]::IsOSUnixLike())">$(_InterfaceDigestCommand.Replace('$', '\$'))</_InterfaceDigestCommand>
         </PropertyGroup>
         <ItemGroup>
@@ -139,8 +139,7 @@
             <_BindingArgument Include="--generate=funcs-with-body=%(_BindingSet.Bodies)" MethodClassName="%(_BindingSet.Identity)" />
             <_BindingArgument Include="@(_BindingBody)" MethodClassName="%(_BindingSet.Identity)" Condition="'%(_BindingSet.Bodies)' == 'true'" />
             <_BindingArgument Include="@(BindingAccess->'--with-access-specifier=%(Identity)=%(Access)')" MethodClassName="%(_BindingSet.Identity)" />
-            <_BindingArgument Include="--namespace=%(_BindingSet.Namespace);--method-class-name=%(_BindingSet.Identity);--with-access-specifier=%2a=%(_BindingSet.Access);--output=source" MethodClassName="%(_BindingSet.Identity)" />
-            <_BindingArgument Include="--additional=-Xclang;--additional=-header-include-file;--additional=-Xclang;--additional=headers" MethodClassName="%(_BindingSet.Identity)" />
+            <_BindingArgument Include="--namespace=%(_BindingSet.Namespace);--method-class-name=%(_BindingSet.Identity);--with-access-specifier=%2a=%(_BindingSet.Access)" MethodClassName="%(_BindingSet.Identity)" />
             <_BindingArgument Include="@(_BindingSet->Metadata('Namespace')->Distinct()->'--generate=helper-types')" KeepMetadata="MethodClassName" />
             <_BindingArgument Include="@(_BindingLibrary->'--generate=disable-runtime-marshalling'->Distinct())" KeepMetadata="MethodClassName" />
             <_BindingArgument Include="--library-path=$([MSBuild]::ValueOrDefault('%(_BindingSet.LibraryPath)', $([MSBuild]::ValueOrDefault('%(_BindingSet.ImportLibrary)', '$(InterfaceLibrary)'))))" MethodClassName="%(_BindingSet.Identity)" Condition="'@(_BindingLibrary)' != ''" />
@@ -195,8 +194,8 @@
         <ReadLinesFromFile File="$(_BindingOutputDir)clang.resources">
             <Output TaskParameter="Lines" PropertyName="_BindingResources" />
         </ReadLinesFromFile>
-        <Exec EnvironmentVariables="$(NativeGeneratorEnvironment)" Command="ClangSharpPInvokeGenerator @&quot;$(_BindingFile).inputs&quot; --resource-directory=&quot;$(_BindingResources)&quot;" WorkingDirectory="$(_BindingScratchDir)" StandardOutputImportance="low" CustomErrorRegularExpression="^\s*(Error|Warning|Fatal error|Unhandled exception|System\.\w+Exception)\b|: (fatal )?error: |^\s*Info: Excluded .* by (config option|conflicting definition)$|^\s+at ClangSharp\." />
-        <Exec EnvironmentVariables="$(NativeGeneratorEnvironment)" Command="sed -E $(_BindingImports) -f &quot;$(MSBuildThisFileDirectory)ClangSharp.Rewrites.sed&quot; source &gt; rows &amp;&amp; sed -E -e &quot;/^\[GeneratedCode/{&quot; -e N -e N -e N -e &quot;s/^.*\n((public|internal) partial struct [A-Za-z0-9_]+\n\{\n\})$/\1/&quot; -e } rows &gt; source" WorkingDirectory="$(_BindingScratchDir)" />
+        <Exec EnvironmentVariables="$(NativeGeneratorEnvironment)" Command="ClangSharpPInvokeGenerator @&quot;$(_BindingFile).inputs&quot; --resource-directory=&quot;$(_BindingResources)&quot; --output=&quot;$(_BindingScratchDir)source&quot; --additional=-Xclang --additional=-header-include-file --additional=-Xclang --additional=&quot;$(_BindingScratchDir)headers&quot;" StandardOutputImportance="low" CustomErrorRegularExpression="^\s*(Error|Warning|Fatal error|Unhandled exception|System\.\w+Exception)\b|: (fatal )?error: |^\s*Info: Excluded .* by (config option|conflicting definition)$|^\s+at ClangSharp\." />
+        <Exec EnvironmentVariables="$(NativeGeneratorEnvironment)" Command="sed -E $(_BindingImports) -f &quot;$(MSBuildThisFileDirectory)ClangSharp.Rewrites.sed&quot; &quot;$(_BindingScratchDir)source&quot; &gt; &quot;$(_BindingScratchDir)rows&quot; &amp;&amp; sed -E -e &quot;/^\[GeneratedCode/{&quot; -e N -e N -e N -e &quot;s/^.*\n((public|internal) partial struct [A-Za-z0-9_]+\n\{\n\})$/\1/&quot; -e } &quot;$(_BindingScratchDir)rows&quot; &gt; &quot;$(_BindingScratchDir)source&quot;" />
         <ReadLinesFromFile File="$(_BindingScratchDir)headers">
             <Output TaskParameter="Lines" ItemName="_BindingDeclarationFile" />
         </ReadLinesFromFile>
@@ -238,7 +237,7 @@
             Inputs="@(_PublishedHeader);@(_InterfaceHeader);@(_InterfaceJob->'$(_BindingOutputDir)%(Identity).inputs');$(_BindingOutputDir)%(MethodClassName).interface;$(_BindingOutputDir)%(MethodClassName).InterfaceDigest.g.cs;$(MSBuildThisFileFullPath);$(InterfaceDigestScript)"
             Outputs="$(_BindingOutputDir)%(MethodClassName).digest">
         <Error Condition="'@(_InterfaceJob->WithMetadataValue(`IncludeDirectory`, ``))' != ''" Text="$(MSBuildProjectName) binds library set @(_InterfaceJob) without IncludeDirectory, which must equal the HEADERS file set BASE_DIRS of its native library for its interface digest to match that library" />
-        <Exec EnvironmentVariables="$(NativeGeneratorEnvironment)" Command="%(_InterfaceJob.Command)" WorkingDirectory="$(_BindingOutputDir)" StandardOutputImportance="low" />
+        <Exec EnvironmentVariables="$(NativeGeneratorEnvironment)" Command="%(_InterfaceJob.Command)" StandardOutputImportance="low" />
         <PropertyGroup>
             <_InterfaceDigest>$([System.IO.File]::ReadAllText('$(_BindingOutputDir)%(_InterfaceJob.Identity).interface').Substring(0, 16))</_InterfaceDigest>
             <_DigestScope>@(_InterfaceJob->'%(LibraryScope)')</_DigestScope>

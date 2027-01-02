@@ -48,9 +48,12 @@ auto softenable(Plan& plan, Resource picture, const scheduling_resource& content
 
 // --- [CAPTURES]
 
-auto pictured(std::uint32_t columns, std::uint32_t rows, const packed_float2& size) -> std::expected<void, scheduling_refusal> {
-    return every(
-        within("columns", columns, 1.0, shading_grid_longest_side), within("rows", rows, 1.0, shading_grid_longest_side), within("size", std::min(size.x, size.y), least_normal, greatest_finite));
+auto pictured(const scheduling_request& request, std::uint32_t columns, std::uint32_t rows, const packed_float2& size) -> std::expected<void, scheduling_refusal> {
+    return every(scheduling::sized(request),
+        scheduling::supplies(request, imaging_scan_role_reflectance, "reflectance"),
+        within("columns", columns, 1.0, shading_grid_longest_side),
+        within("rows", rows, 1.0, shading_grid_longest_side),
+        within("size", std::min(size.x, size.y), least_normal, greatest_finite));
 }
 
 auto densest(const scheduling_resource& content, const packed_float2& size) -> float {
@@ -65,17 +68,25 @@ auto planned(const imaging_scanned_picture& stated, const scheduling_request& re
     const packed_float2 page{static_cast<float>(request.width) * given.texel_size, static_cast<float>(request.height) * given.texel_size};
     auto scan = given;
     scan.size = std::min(given.size.x, given.size.y) > 0.0F ? given.size : page;
-    return every(pictured(columns, rows, scan.size),
+    const bool wavers = scan.drag > 0.0F || scan.sway > 0.0F || scan.banding > 0.0F;
+    return every(pictured(request, columns, rows, scan.size),
         within("scan.texel_size", scan.texel_size, least_normal, greatest_finite),
         within("scan.enlargement", scan.enlargement, least_normal, greatest_finite),
         within("scan.gutter_reach", scan.gutter_reach, scan.gutter > 0.0F ? least_normal : 0.0, greatest_finite),
         within("scan.lamp", scan.lamp, least_normal, greatest_finite),
+        within("scan.drag_length", scan.drag_length, wavers ? least_normal : 0.0, greatest_finite),
+        within("scan.streak_width", scan.streak_width, scan.streaks > 0.0F ? least_normal : 0.0, greatest_finite),
+        within("scan.wipes.width", scan.wipes.width, scan.wipes.amount > 0.0F ? least_normal : 0.0, greatest_finite),
+        within("scan.wipes.length", scan.wipes.length, scan.wipes.amount > 0.0F ? least_normal : 0.0, greatest_finite),
         within("scan.white", scan.white, double{scan.black} + least_normal, greatest_finite),
         within("keys", moved.size(), 0.0, double{imaging_scan_key_limit}),
         within("copies", copies, copier ? 1.0 : 0.0, most_copies))
         .and_then([&] {
-            return each_row(
-                copier, [](const imaging_photocopier& drum, std::uint32_t) { return within("copier.drum_length", drum.drum_length, drum.scars.spacing > 0.0F ? least_normal : 0.0, greatest_finite); });
+            return each_row(copier, [](const imaging_photocopier& drum, std::uint32_t) static {
+                return every(within_limits(drum, drum.exposure),
+                    within("copier.grain_size", drum.grain_size, drum.grain > 0.0F ? least_normal : 0.0, greatest_finite),
+                    within("copier.drum_length", drum.drum_length, drum.scars.spacing > 0.0F ? least_normal : 0.0, greatest_finite));
+            });
         })
         .transform([&] {
             Plan plan{request, imaging_scan_role_picture};
@@ -114,7 +125,7 @@ auto planned(const imaging_scanned_picture& stated, const scheduling_request& re
 
 auto planned(imaging_page_photograph photograph, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     auto& focus = photograph.focus;
-    return every(pictured(photograph.columns, photograph.rows, photograph.size),
+    return every(pictured(request, photograph.columns, photograph.rows, photograph.size),
         within_limits(photograph, photograph.distance, focus.focal_length, focus.f_number, focus.sensor_height),
         within("reach", photograph.reach, photograph.rise > 0.0F ? least_normal : 0.0, greatest_finite))
         .transform([&] {

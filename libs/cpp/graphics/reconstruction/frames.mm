@@ -122,11 +122,10 @@ struct Command_buffer {
         return resources;
     }
 
-    auto copy(std::ranges::forward_range auto pairs, id<MTLFence> _Nullable fence) const -> std::expected<void, Failure> {
+    auto copy(std::ranges::forward_range auto pairs, id<MTLFence> _Nullable before, id<MTLFence> _Nullable after) const -> std::expected<void, Failure> {
         auto copies = pairs | std::views::filter(&Copy::copied);
-        const auto order = filled(fence);
         const auto transfer = [&](auto encoder, auto wait, auto update) {
-            std::ranges::for_each(order, wait);
+            std::ranges::for_each(filled(before), wait);
             std::ranges::for_each(copies, [&](const Copy& pair) {
                 const auto size = MTLSizeMake(pair.from.width, pair.from.height, 1U);
                 const auto origin = MTLOriginMake(0U, 0U, 0U);
@@ -140,7 +139,7 @@ struct Command_buffer {
                         destinationLevel:0U
                        destinationOrigin:origin];
             });
-            std::ranges::for_each(order, update);
+            std::ranges::for_each(filled(after), update);
         };
         const auto run = Overloaded{
             [&](id<MTLCommandBuffer> commands) {
@@ -177,6 +176,7 @@ struct Made {
     Key key;
     id effect;
     id<MTLResidencySet> _Nullable resident{};
+    id<MTLFence> _Nullable staging{};
     id _Nullable scaler{};
     std::array<id<MTLTexture> _Nullable, most_inputs + 1UZ> copies{};
     std::optional<bool> falling{};
@@ -667,26 +667,30 @@ auto encode_frame(Made& made, const reconstruction_frame& frame, const Command_b
         };
         const auto record = [&](id<MTLTexture> drawn) {
             const Copy target{.from = drawn, .into = output};
-            const id<MTLResidencySet> resident = made.attach_resident(commands, target.copied() || std::ranges::any_of(supplied, &Copy::copied));
+            const bool staged = std::ranges::any_of(supplied, &Copy::copied);
+            const id<MTLResidencySet> resident = made.attach_resident(commands, target.copied() || staged);
+            const bool internal = frame.fence == nil && staged && made.key.commands == reconstruction_commands_metal4;
+            made.staging = internal && made.staging == nil ? [device newFence] : made.staging;
+            const id<MTLFence> _Nullable fence = internal ? made.staging : frame.fence;
             const auto bind = [&](bool active) {
                 std::ranges::for_each(std::views::zip(form.inputs, inputs), [&](const auto& entry) {
                     const auto& [input, given] = entry;
                     input.bind(scaler, active && given ? given->into : nil);
                 });
                 scaler.outputTexture = active ? target.from : nil;
-                scaler.fence = active ? frame.fence : nil;
+                scaler.fence = active ? fence : nil;
             };
             const auto keep = [&] -> NSArray* {
                 NSMutableArray* const held = [NSMutableArray arrayWithObject:made.effect];
                 const auto add = [&](id _Nullable object) { std::ranges::for_each(filled(object), [&](id resource) { [held addObject:resource]; }); };
-                std::ranges::for_each(std::array<id _Nullable, 3>{made.scaler, resident, frame.fence}, add);
+                std::ranges::for_each(std::array<id _Nullable, 3>{made.scaler, resident, fence}, add);
                 std::ranges::for_each(std::views::concat(supplied, std::span{&target, 1UZ}), [&](const Copy& pair) {
                     add(pair.from);
                     add(pair.copied() ? pair.into : nil);
                 });
                 return commands.retain(held);
             };
-            return commands.copy(supplied, frame.fence).and_then([&] {
+            const auto encode = [&] {
                 const auto encoded = contain([&] -> std::expected<void, Failure> {
                     bind(true);
                     form.configure(scaler, frame, made.key, restarts);
@@ -695,8 +699,11 @@ auto encode_frame(Made& made, const reconstruction_frame& frame, const Command_b
                     return {};
                 });
                 bind(false);
-                return encoded.and_then([&] { return commands.copy(std::span{&target, 1UZ}, frame.fence); }).transform(keep);
-            });
+                return encoded.and_then([&] { return commands.copy(std::span{&target, 1UZ}, fence, fence); }).transform(keep);
+            };
+            return valid({{.holds = !internal || fence != nil, .cause = Cause::out_of_memory, .reason = "Metal cannot allocate the frame staging fence"}})
+                .and_then([&] { return commands.copy(supplied, frame.fence, fence); })
+                .and_then(encode);
         };
         return each(std::views::enumerate(form.inputs), bound).and_then(targeted).and_then(record);
     });

@@ -1,5 +1,6 @@
 using System.Numerics;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Shading;
 using UnitsNet;
 
 namespace Rasm.Imaging.Cameras;
@@ -76,12 +77,51 @@ public closed record LensProjection {
         }
     }
 
-    public PixelExtent Extent { get; }
+    public PixelExtent Extent { get; private init; }
+    private ViewWindow? Framing { get; init; }
 
     private LensProjection(PixelExtent extent) => Extent = extent;
 
     public bool Upright => this is Equirectangular or Cylindrical or Panini;
     public (WrapMode Across, WrapMode Down) Wrap => this is Equirectangular ? (WrapMode.Periodic, WrapMode.Clamp) : (WrapMode.TransparentBlack, WrapMode.TransparentBlack);
+
+    internal LensProjection Framed(PixelExtent extent, ViewWindow window)
+        => this switch {
+            Rectilinear flat => new Rectilinear(extent, window, flat.Distortion),
+            Fitted => new Rectilinear(extent, window),
+            Orthographic => new Orthographic(extent, window),
+            Cylindrical => new Cylindrical(extent, window),
+            Equirectangular or Equidistant or Equisolid or Stereographic or Panini => this with { Extent = extent, Framing = window },
+        };
+
+    public shading_camera_lens Parameters() {
+        shading_camera_lens lens = new() { width = (uint)Extent.Width, height = (uint)Extent.Height };
+        shading_camera_lens shown = this switch {
+            Rectilinear flat => lens with {
+                kind = shading_camera_projection.rectilinear,
+                center = flat.Window.Center,
+                size = flat.Window.Size,
+                distortion = flat.Distortion.Map(static bent => bent.Parameters()).IfNone(default(shading_camera_distortion)),
+            },
+            Fitted fitted => ShadingTypes.shading_camera_straightened(fitted.Distorted.Parameters(), fitted.Alpha),
+            Orthographic flat => lens with { kind = shading_camera_projection.orthographic, center = flat.Window.Center, size = flat.Window.Size },
+            Cylindrical cylinder => lens with { kind = shading_camera_projection.cylindrical, center = cylinder.Window.Center, size = cylinder.Window.Size },
+            Equirectangular => lens with { kind = shading_camera_projection.equirectangular, size = new Vector2(float.Tau, float.Pi) },
+            Equidistant round => ShadingTypes.shading_camera_spanning(
+                lens with { kind = shading_camera_projection.fisheye, sweep = (float)round.Sweep.Radians }, (float)round.Sweep.Radians, Extent.ShortSide),
+            Equisolid solid => lens with {
+                kind = shading_camera_projection.fisheye,
+                factor = -0.5f,
+                sweep = (float)solid.Sweep.Radians,
+                size = new Vector2(1f, (float)Extent.Height / Extent.Width) / (float)solid.FocalRatio,
+            },
+            Stereographic stereo => ShadingTypes.shading_camera_spanning(
+                lens with { kind = shading_camera_projection.fisheye, factor = 0.5f }, (float)stereo.Sweep.Radians, Extent.Width),
+            Panini wide => ShadingTypes.shading_camera_spanning(
+                lens with { kind = shading_camera_projection.panini, panini = new Vector2(wide.Distance, wide.Compression) }, (float)wide.Field.Radians, Extent.Width),
+        };
+        return Framing is null ? shown : shown with { center = Framing.Center, size = Framing.Size };
+    }
 
     private static Fin<Angle> Opening(Angle angle, double limit) => (double)angle.Radians is > 0d and var radians && radians < limit ? angle : Fault.Of(ImagingReason.Range, angle);
 }

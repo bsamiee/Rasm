@@ -127,7 +127,10 @@ public sealed record Sky : IEffect<Sky> {
     private Seq<Option<string>> Faces => Discs ? Lights.Map(static light => light.Face) : [];
 
     public EffectNeeds Needs
-        => new EffectNeeds { Guides = [PlaneRole.Depth], Images = Maps + Faces.Somes() + Night.Bind(static night => night.Galaxy).ToSeq() + Aurora.Bind(static aurora => aurora.Current).ToSeq().Bind(static current => current.Picture.Cons(current.Energy.ToSeq())) }
+        => new EffectNeeds {
+            Guides = Distance ? [PlaneRole.Depth] : [], OptionalGuides = Distance ? [] : [PlaneRole.Depth],
+            Images = Maps + Faces.Somes() + Night.Bind(static night => night.Galaxy).ToSeq() + Aurora.Bind(static aurora => aurora.Current).ToSeq().Bind(static current => current.Picture.Cons(current.Energy.ToSeq())),
+        }
             + (Clouds.Exists(static deck => deck.Moves) || Night.Exists(static night => night.Twinkle > 0f) || Aurora.Exists(static aurora => aurora.Moves) ? Clock.Needs : EffectNeeds.None);
 
     private Option<(int Lamp, SceneSight Sight)> Shadow
@@ -153,12 +156,14 @@ public sealed record Sky : IEffect<Sky> {
            from reach in reads(Distance ? seen with { Scene = Some<Picture>(new Picture.Frame()), Depth = context.Guide(PlaneRole.Depth) } : seen).ToOption()
            select reach | place;
 
-    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => from seen in Seen(context)
-           from depth in context.Required(PlaneRole.Depth)
-           from open in Coverage.Sky.Masks(input, context)
-           let behind = context.Generated(Distance ? seen with { Scene = Some(input.Converted(context.Encoding, ColorEncoding.LinearSrgb)), Depth = Some(depth) } : seen).Converted(ColorEncoding.LinearSrgb, context.Encoding)
-           select Some<EffectResult>(Distance ? behind : BlendingMode.Normal.Mixed(input, behind.Opaque, 1f, open).IfNone(input));
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
+        Picture Behind(SkyView view) => context.Generated(view).Converted(ColorEncoding.LinearSrgb, context.Encoding);
+
+        return Seen(context).Bind(seen => Distance
+            ? context.Required(PlaneRole.Depth).Map(depth => Behind(seen with { Scene = Some(input.Converted(context.Encoding, ColorEncoding.LinearSrgb)), Depth = Some(depth) }))
+            : Coverage.Sky.Masks(input, context).Map(open => BlendingMode.Normal.Mixed(input, Behind(seen).Opaque, 1f, open).IfNone(input)))
+            .Map(static picture => Some<EffectResult>(picture));
+    }
 
     public Fin<SkyView> Lighting(EffectContext context) {
         CloudDrawing drawing = Drawing.IfNone(context.Live ? CloudDrawing.Live : CloudDrawing.Still);
@@ -167,13 +172,13 @@ public sealed record Sky : IEffect<Sky> {
                from maps in Maps.Traverse(path => context.Image(path).Map(frame => (Path: path, Map: Picture.Of(frame, ColorEncoding.LinearSrgb)))).As()
                from grids in numbers.Traverse(number =>
                    from found in Fault.Unless(number >= 1u && number <= context.Supply.Volumes.Count, ImagingReason.Missing, (nameof(CloudVolume), number))
-                   let grid = context.Supply.Volumes[(int)number - 1]
-                   from upright in Fault.Unless(grid is { Reading.weight: 0u, Up: { Y: > 0.999f } or { Z: > 0.999f } }, ImagingReason.Unsupported, (nameof(CloudVolume), number))
-                   select grid).As()
+                   select context.Supply.Volumes[(int)number - 1]).As()
                let slots = toHashMap(numbers.Map(static (number, index) => (number, (uint)index + 1u)))
                let decks = Clouds.Map(deck => deck.Body is CloudVolume volume ? deck with { Body = volume with { Grid = slots[volume.Grid] } } : deck).Strict()
+               let instant = Clock.At(context)
                select new SkyView(this with { Night = None, Aurora = None, Clouds = decks },
-                   context.Live && context.Time.IsSome ? drawing : drawing with { HalfLife = NodaTime.Duration.Zero }, camera, Clock.At(context).Time.TotalSeconds, context.Stream) {
+                   context.Live && context.Time.IsSome ? drawing : drawing with { HalfLife = NodaTime.Duration.Zero }, camera, instant.Held.TotalSeconds, context.Stream) {
+                   Frame = Clock.Hold.IsSome ? instant.Period : uint.CreateTruncating(PictureSequence.At(instant.Time, context.Rate)),
                    Shade = Shadow.Bind(shadow => context.Sights.Find(shadow.Sight).Map(view => (shadow.Lamp, view.Camera, view.Depth))),
                    CloudGrids = grids, CloudMaps = maps,
                };
@@ -189,6 +194,7 @@ public sealed record Sky : IEffect<Sky> {
 }
 
 public sealed record SkyView(Sky Settings, CloudDrawing Drawing, Camera Camera, double Time, uint Stream) : PictureGenerator {
+    public uint Frame { get; init; }
     public Option<Picture> Scene { get; init; }
     public Option<Picture> Depth { get; init; }
     public Option<(int Lamp, Camera Camera, Picture Depth)> Shade { get; init; }

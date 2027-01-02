@@ -445,7 +445,7 @@ public closed record Deblurring : IEffect<Deblurring> {
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from placed in Strength.Plane(input, context)
            from restoring in Restoring(context)
-           select Some<EffectResult>(context.Smaller(input, restoring.Times, (reduced, _) => new Picture.Filtered(reduced, restoring.Filter with { Strength = placed })));
+           select Some<EffectResult>(context.Smaller(input, restoring.Times, (reduced, smaller) => new Picture.Filtered(reduced, restoring.Filter with { Strength = placed.Map(smaller) })));
 
     private Fin<(int Times, DeblurFilter Filter)> Restoring(EffectContext context) {
         double across = this switch {

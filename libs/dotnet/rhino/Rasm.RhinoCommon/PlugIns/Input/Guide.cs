@@ -13,18 +13,20 @@ namespace Rasm.RhinoCommon.PlugIns.Input;
 
 [Flags]
 public enum GuidePermits {
-    None = 0,
-    ObjectSnap = 1,
-    Ortho = 1 << 1,
-    TrackingLine = 1 << 2,
-    From = 1 << 3,
-    Constraints = 1 << 4,
-    Tab = 1 << 5,
+    None = (int)rhino_drag_flags.none,
+    ObjectSnap = (int)rhino_drag_flags.object_snap,
+    Ortho = (int)rhino_drag_flags.ortho,
+    TrackingLine = (int)rhino_drag_flags.tracking_line,
+    From = (int)rhino_drag_flags.from,
+    Constraints = (int)rhino_drag_flags.constraints,
+    Tab = (int)rhino_drag_flags.tab,
     Standard = ObjectSnap | Ortho | TrackingLine | From | Constraints | Tab,
-    CurveSnapTangentBar = 1 << 6,
-    CurveSnapPerpendicularBar = 1 << 7,
-    CurveSnapArrow = 1 << 8,
-    CurveSnapReversedArrow = 1 << 9,
+    CurveSnapTangentBar = (int)rhino_drag_flags.tangent_bar,
+    CurveSnapPerpendicularBar = (int)rhino_drag_flags.perpendicular_bar,
+    CurveSnapArrow = (int)rhino_drag_flags.arrow,
+    CurveSnapReversedArrow = (int)rhino_drag_flags.reversed_arrow,
+    CurveSnapTangentBarEnds = (int)rhino_drag_flags.tangent_bar_ends,
+    CurveSnapPerpendicularBarEnds = (int)rhino_drag_flags.perpendicular_bar_ends,
     CurveSnapMarks = CurveSnapTangentBar | CurveSnapPerpendicularBar | CurveSnapArrow | CurveSnapReversedArrow,
 }
 
@@ -64,15 +66,15 @@ public sealed record Guide {
             start.Filter(_ => Permits.HasFlag(GuidePermits.TrackingLine)).Iter(point => getter.DrawLineFromPoint(point, showDistanceInStatusBar: true));
             getter.PermitElevatorMode((int)Elevator);
             getter.SetCursor(Cursor);
-            Conversions.Present((Permits & GuidePermits.CurveSnapMarks) is not GuidePermits.None, Permits).Iter(marks => {
-                getter.EnableCurveSnapTangentBar(marks.HasFlag(GuidePermits.CurveSnapTangentBar), drawEndPoints: false);
-                getter.EnableCurveSnapPerpBar(marks.HasFlag(GuidePermits.CurveSnapPerpendicularBar), drawEndPoints: false);
-                getter.EnableCurveSnapArrow((marks & (GuidePermits.CurveSnapArrow | GuidePermits.CurveSnapReversedArrow)) is not GuidePermits.None,
-                    reverseArrow: marks.HasFlag(GuidePermits.CurveSnapReversedArrow));
-            });
+            Mark(getter.EnableCurveSnapTangentBar, GuidePermits.CurveSnapTangentBar, GuidePermits.CurveSnapTangentBarEnds);
+            Mark(getter.EnableCurveSnapPerpBar, GuidePermits.CurveSnapPerpendicularBar, GuidePermits.CurveSnapPerpendicularBarEnds);
+            Mark(getter.EnableCurveSnapArrow, GuidePermits.CurveSnapArrow, GuidePermits.CurveSnapReversedArrow);
             SnapCursors.Iter(getter.EnableObjectSnapCursors);
             SnapsToCurves.Iter(getter.EnableSnapToCurves);
             RedrawsOnExit.Iter(redraws => getter.EnableNoRedrawOnExit(!redraws));
+
+            void Mark(Action<bool, bool> draw, GuidePermits mark, GuidePermits variant)
+                => draw((Permits & (mark | variant)) is not GuidePermits.None, Permits.HasFlag(variant));
         })
            let native = Constraint.Filter(held => held is GuideGeometry { Geometry: SubD } or GuideGeometry { Offset: not 0d }
                or GuideGeometry { Geometry: BrepFace, WireDensity.IsSome: true } || (ProjectsSnaps && held is ViewPlane { Kind: rhino_constraint_kind.construction_plane }))

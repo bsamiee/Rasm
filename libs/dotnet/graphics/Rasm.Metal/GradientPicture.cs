@@ -45,6 +45,6 @@ public sealed record GradientPicture {
 
     public KernelRun Solved(PixelExtent extent) => Operation.Run(extent, Some(Reliefs.Version(Problem)), new KernelOutput.Picture(extent));
 
-    public KernelRun Into(IMTLTexture texture)
-        => Operation.Run(PixelExtent.Validated((int)texture.Width, (int)texture.Height).ThrowIfFail(), version: None, new KernelOutput.Updated(new KernelVolume.Held(TextureLease.Lent(texture))));
+    public Fin<KernelRun> Into(IMTLTexture texture)
+        => texture.Dimensions.Map(extent => Operation.Run(extent, version: None, new KernelOutput.Updated(new KernelVolume.Held(TextureLease.Lent(texture)))));
 }

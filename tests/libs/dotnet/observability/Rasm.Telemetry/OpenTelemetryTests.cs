@@ -50,7 +50,10 @@ public sealed class OpenTelemetryTests {
             activity.TraceStateString = null;
 
             _ = ProcessEnvironment.Inject(variables, Some("3d-plot"));
+            ActivityContext parent = TraceEnvironment.Parent(Some("3d-plot"), Some<IReadOnlyDictionary<string, string?>>(variables)).IfNone(default(ActivityContext));
 
+            Assert.True(parent.IsRemote);
+            Assert.Equal((activity.TraceId, activity.SpanId), (parent.TraceId, parent.SpanId));
             Assert.Equal($"00-{activity.TraceId}-{activity.SpanId}-01", variables["_3D_PLOT_TRACEPARENT"]);
             Assert.Null(variables.GetValueOrDefault("_3D_PLOT_TRACESTATE"));
             Assert.Null(variables.GetValueOrDefault("_3D_PLOT_BAGGAGE"));

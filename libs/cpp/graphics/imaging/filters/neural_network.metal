@@ -86,7 +86,7 @@ inline auto evaluated(const thread imaging_neural_pass& pass, device half* const
     const uint padded = imaging_neural_row_weights(pass);
     const uint width = pass.layer.width;
     const uint row = index / columns;
-    stored[row < width ? row * padded + index % columns : (padded - columns) * width + index] = half(source[index]);
+    stored[row < width ? row * padded + index % columns : (padded - columns) * width + index] = half(metal::clamp(source[index], -float(HALF_MAX), float(HALF_MAX)));
 }
 
 [[kernel, host_name("imaging_neural_pass"), required_threads_per_threadgroup(imaging_neural_group_width, imaging_neural_group_height, 1)]] void neural_pass(

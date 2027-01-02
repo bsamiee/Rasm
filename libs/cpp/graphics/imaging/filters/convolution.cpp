@@ -178,7 +178,7 @@ auto group_of(const imaging_correlation_filter& filter) -> std::array<std::uint3
 auto planned(const imaging_correlation& correlation, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto filters = borrowed(correlation.filters, correlation.filter_count);
     const auto weights = borrowed(correlation.weights, correlation.weight_count);
-    return within_limits(correlation)
+    return every(sized(request), supplies(request, imaging_correlation_role_picture, "picture"), within_limits(correlation))
         .and_then([&] { return each_row(filters, [](const imaging_correlation_filter& filter, std::uint32_t row) static { return entry_within_limits<&imaging_correlation::filters>(filter, row); }); })
         .and_then([&] {
             const auto window = window_of(filters);
@@ -318,26 +318,32 @@ auto spread_in_tiles(Plan& plan, const Tiling& tiling, Resource scene, Resource 
 }
 
 auto planned(const imaging_convolution& convolution, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return within_limits(convolution, convolution.width, convolution.height).transform([&] {
-        Plan plan{request, imaging_convolution_role_picture};
-        const auto any = plan.picture();
-        const auto scene = plan.supplied(imaging_convolution_role_scene, any);
-        const auto stated = standing_whole(plane(scheduling_format_any, convolution.width, convolution.height));
-        const auto taps = std::uint64_t{convolution.width} * convolution.height;
-        const auto directly = [&] {
-            const auto spread = plan.supplied(imaging_convolution_role_spread, stated);
-            return plan.run(
-                {.function = "imaging_convolution_taps", .weight = static_cast<float>(taps)}, any, {.resources = {scene, spread}, .records = {Record{convolution}}, .reach = {reach_of(convolution)}});
-        };
-        const auto in_tiles = [&] {
-            const auto tiling = tiled(convolution, request);
-            const auto spectrum = kept_spectrum(plan, imaging_convolution_role_spectrum, tiling, [&](Plan& made) { return made.supplied(imaging_convolution_role_spread, stated); });
-            return spread_in_tiles(plan, tiling, scene, spectrum, any);
-        };
-        const bool transformed = plan.holds(imaging_convolution_role_spectrum) || plan.wants(imaging_convolution_role_spectrum);
-        plan.deliver(imaging_convolution_role_picture, taps <= std::uint64_t{imaging_convolution_direct_taps} && !transformed ? directly() : in_tiles());
-        return plan;
-    });
+    const bool picture = request.wanted == 0U || scheduling::includes(request.wanted, imaging_convolution_role_picture);
+    return every(sized(request),
+        supplies(request, imaging_convolution_role_scene, "scene", picture),
+        supplies(request, imaging_convolution_role_spread, "spread", !scheduling::includes(request.held, imaging_convolution_role_spectrum)),
+        within_limits(convolution))
+        .transform([&] {
+            Plan plan{request, imaging_convolution_role_picture};
+            const auto any = plan.picture();
+            const auto scene = plan.supplied(imaging_convolution_role_scene, any);
+            const auto stated = standing_whole(plane(scheduling_format_any, convolution.width, convolution.height));
+            const auto taps = std::uint64_t{convolution.width} * convolution.height;
+            const auto directly = [&] {
+                const auto spread = plan.supplied(imaging_convolution_role_spread, stated);
+                return plan.run({.function = "imaging_convolution_taps", .weight = static_cast<float>(taps)},
+                    any,
+                    {.resources = {scene, spread}, .records = {Record{convolution}}, .reach = {reach_of(convolution)}});
+            };
+            const auto in_tiles = [&] {
+                const auto tiling = tiled(convolution, request);
+                const auto spectrum = kept_spectrum(plan, imaging_convolution_role_spectrum, tiling, [&](Plan& made) { return made.supplied(imaging_convolution_role_spread, stated); });
+                return spread_in_tiles(plan, tiling, scene, spectrum, any);
+            };
+            const bool transformed = plan.holds(imaging_convolution_role_spectrum) || plan.wants(imaging_convolution_role_spectrum);
+            plan.deliver(imaging_convolution_role_picture, taps <= std::uint64_t{imaging_convolution_direct_taps} && !transformed ? directly() : in_tiles());
+            return plan;
+        });
 }
 
 // --- [RESTORING]
@@ -513,7 +519,8 @@ auto planned(const imaging_deconvolution& stated, const scheduling_request& requ
 // --- [DETAIL]
 
 auto planned(const imaging_detail& detail, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return every(supplies(request, imaging_detail_role_picture, "picture"),
+    return every(sized(request),
+        supplies(request, imaging_detail_role_picture, "picture"),
         supplies(request, imaging_detail_role_reference, "reference"),
         supplies(request, imaging_detail_role_estimate, "estimate"),
         inside_whole(detail, request))

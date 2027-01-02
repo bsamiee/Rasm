@@ -3,6 +3,7 @@ using Metal;
 using Rasm.Imaging;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
+using Rasm.Metal.Commands;
 using Rasm.Metal.Frames;
 using Rasm.Testing;
 using Xunit;
@@ -29,19 +30,24 @@ public sealed class TestHost : IDisposable {
     internal static IO<Unit> Drawn(Picture pass, FrameTextures frame)
         => use(Renderer.Submit(pass, frame)).Bind(static submission => submission.Completed).Bracket();
 
-    internal async Task HeldAsync(IMTLTexture pending, IMTLTexture target, Func<(IMTLCommandBuffer Command, Action Release), Task> work) {
-        using IMTLSharedEvent gate = Assert.IsType<IMTLSharedEvent>(Device.CreateSharedEvent(), exactMatch: false);
+    internal static async Task HeldAsync(IMTLTexture pending, IMTLTexture target, Func<(IMTLCommandBuffer Command, Action Release), Task> work) {
+        using IMTLCommandBuffer gate = CommandBuffer();
         using IMTLCommandBuffer command = CommandBuffer();
-        command.EncodeWait(gate, 1);
         using (IMTLBlitCommandEncoder blit = Assert.IsType<IMTLBlitCommandEncoder>(command.BlitCommandEncoder, exactMatch: false)) {
             blit.Copy(pending, target);
             blit.EndEncoding();
         }
 
-        void Release() => gate.SignaledValue = 1;
+        void Release() {
+            if (gate.Status is MTLCommandBufferStatus.Enqueued)
+                gate.Commit();
+        }
+
+        gate.Enqueue();
         try {
-            command.Commit();
+            using Submission copy = await Submission.Of(command).RunTestAsync();
             await work((command, Release));
+            _ = await copy.Completed.RunTestAsync();
         } finally {
             Release();
         }

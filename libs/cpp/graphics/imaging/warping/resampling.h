@@ -33,11 +33,12 @@ enum { imaging_warp_most_moments = 32, imaging_warp_most_taps = 1024, imaging_wa
 enum {
     imaging_warp_constant_contents MEANING("imaging_warp_content of each plane, four bits apiece, the first plane lowest"),
     imaging_warp_constant_kinds MEANING("A bit for each imaging_warp_map_kind in the chain, so a pipeline holds the maps it runs"),
-    imaging_warp_constant_followed MEANING("True where numbers of the chain follow fields"),
+    imaging_warp_constant_followed MEANING("True where numbers of a map follow fields"),
     imaging_warp_constant_filter MEANING("The filter used to reconstruct every source plane"),
     imaging_warp_constant_sequence MEANING("True where a delay may lead to another frame"),
     imaging_warp_constant_softened MEANING("True where a softened picture accompanies the first plane"),
-    imaging_warp_constant_exposure MEANING("True where an exposure follows more than one moment")
+    imaging_warp_constant_exposure MEANING("True where an exposure follows more than one moment"),
+    imaging_warp_constant_basis MEANING("One plus the noise basis shared by every turbulence map, zero where they vary")
 };
 
 CONSTANT packed_float4x4 imaging_warp_gain_exchanged = {.rows = {{1.0F, 0.0F, 0.0F, 0.0F}, {0.0F, -1.0F, 0.0F, 0.0F}, {0.0F, 0.0F, 1.0F, 0.0F}, {0.0F, 1.0F, 0.0F, 1.0F}}};

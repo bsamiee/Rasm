@@ -18,8 +18,7 @@ file sealed record ScriptReply(
         };
 }
 
-[SmartEnum<string>]
-public sealed partial class ScriptLanguage {
+public sealed record ScriptLanguage(string Key) {
     public static readonly ScriptLanguage Python3 = new("python3");
     public static readonly ScriptLanguage Python2 = new("python2");
     public static readonly ScriptLanguage CSharp = new("csharp");
@@ -32,7 +31,7 @@ public sealed partial class ScriptLanguage {
                 Inputs = inputs,
                 Outputs = outputs,
                 DataVersion = version,
-            }, version).Map(json => (json, ComputeJson.Release(inputs.Values)))) {
+            }, version).Map(json => (json, ComputeJson.Release(inputs.Values, version)))) {
                 Explained = reply => reply.Json.Bind(Decoded) is Fin<ScriptResult>.Fail(var error) && error.Only(RhinoReason.Raised, RhinoReason.Unsupported)
                     ? Some(error) : None,
             },

@@ -51,4 +51,42 @@ public sealed class LoadedPlugInIdTests : RhinoRuleTest<CallResultRule> {
         }
         """,
         Diagnostic("TRH0107").WithLocation(0).WithArguments("id"));
+
+    [Fact]
+    public Task ALoadStatusDoesNotProveRegistrationIdentity()
+        => VerifySourceAsync("""
+            using Rhino.PlugIns;
+            using System;
+
+            internal static class Registry {
+                internal static bool Matches(string path) {
+                    var status = PlugIn.LoadPlugIn(path, out var id);
+                    var copy = id;
+                    return status is LoadPlugInResult.Success or LoadPlugInResult.SuccessAlreadyLoaded
+                        && PlugIn.IdFromPath(path) == {|TRH0107:copy|};
+                }
+
+                internal static PlugIn? Lookup(string path) {
+                    if (PlugIn.LoadPlugIn(path, out var id) != LoadPlugInResult.Success) return null;
+                    return PlugIn.Find({|TRH0107:id|});
+                }
+
+                private static readonly Guid Expected = new(-1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11);
+                internal static bool Registered(string path) {
+                    if (PlugIn.LoadPlugIn(path, out var id) != LoadPlugInResult.Success) return false;
+                    return Expected.Equals({|TRH0107:id|});
+                }
+
+                internal static PlugIn? Fallback(string path) {
+                    if (PlugIn.LoadPlugIn(path, out var id) != LoadPlugInResult.Success) return null;
+                    return PlugIn.Find(id) ?? PlugIn.Find(PlugIn.IdFromPath(path));
+                }
+
+                internal static bool Recovered(string path, Guid expected) {
+                    if (PlugIn.LoadPlugIn(path, out var id) != LoadPlugInResult.Success) return false;
+                    var actual = id == Guid.Empty ? PlugIn.IdFromPath(path) : id;
+                    return actual != Guid.Empty && actual == expected;
+                }
+            }
+            """);
 }

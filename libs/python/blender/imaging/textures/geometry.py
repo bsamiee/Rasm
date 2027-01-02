@@ -292,13 +292,15 @@ class MeshAtlas(msgspec.Struct, frozen=True, eq=False):
         read = self._measured("mesh_atlas_continue", progress, window=rectangle, continuations=rows, mutual=mutual, capacity=len(rows))
         return read.map(lambda size: (rows[:size].copy(), mutual[:size].copy()))
 
-    def openness_changes(self, before: "MeshScene", after: "MeshScene", asked: Openness, /, *, body: int = 0, progress: Progress | None = None) -> Outcome[NDArray[numpy.void]]:
+    def openness_changes(
+        self, before: "MeshScene", after: "MeshScene", asked: Openness, /, *, before_body: int = 0, after_body: int = 0, progress: Progress | None = None
+    ) -> Outcome[NDArray[numpy.void]]:
         """Lists the `mesh_window` rows to measure again in `after`, as bodies that differ between the scenes can change nothing beyond the error elsewhere."""
-        return self._changes("mesh_openness_changes_find", progress, before=before.native, after=after.native, body=body, openness=msgspec.structs.asdict(asked))
+        return self._changes("mesh_openness_changes_find", progress, before=before.native, after=after.native, before_body=before_body, after_body=after_body, openness=msgspec.structs.asdict(asked))
 
-    def water_changes(self, before: "MeshDrainage", after: "MeshDrainage", /, *, body: int = 0, progress: Progress | None = None) -> Outcome[NDArray[numpy.void]]:
+    def water_changes(self, before: "MeshDrainage", after: "MeshDrainage", /, *, before_body: int = 0, after_body: int = 0, progress: Progress | None = None) -> Outcome[NDArray[numpy.void]]:
         """Lists the `mesh_window` rows in which the water on a body differs between two drainages."""
-        return self._changes("mesh_drainage_changes_find", progress, before=before.native, after=after.native, body=body)
+        return self._changes("mesh_drainage_changes_find", progress, before=before.native, after=after.native, before_body=before_body, after_body=after_body)
 
     def _changes(self, function: str, progress: Progress | None, /, **given: object) -> Outcome[NDArray[numpy.void]]:
         window_dtype = self.library.records.structured("mesh_window")

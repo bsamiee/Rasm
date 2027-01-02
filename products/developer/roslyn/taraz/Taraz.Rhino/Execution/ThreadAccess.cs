@@ -43,8 +43,6 @@ internal sealed class ThreadAccess(CompilationStart host, RhinoCommonSymbols rhi
     private readonly ImmutableArray<ISymbol> _timerElapsed = host.Members("E:System.Timers.Timer.Elapsed");
     private readonly ImmutableArray<ISymbol> _timerSynchronization = host.Members("P:System.Timers.Timer.SynchronizingObject");
 
-    private readonly ImmutableArray<ISymbol> _watcherConstructor = host.Members("M:Rhino.EventWatcher.#ctor(System.Boolean)");
-
     private readonly CallbackDispatch _dispatch = new(host, rhino);
 
     // --- [OBSERVATIONS]
@@ -100,9 +98,8 @@ internal sealed class ThreadAccess(CompilationStart host, RhinoCommonSymbols rhi
                 => (thread, thread is ExecutionThread.Worker ? taker : null),
             var taker when rhino.Workers.Contains(taker) => (ExecutionThread.Worker, taker),
             var raised when operation is IEventAssignmentOperation { EventReference: IEventReferenceOperation { Instance: { } source } }
-                && (IsOneOf(raised, _timerElapsed) ? !Synchronized(source, operation, flow()) : IsOneOf(raised, rhino.Watchers) && flow().ReachingDefinitions(source).Any(origin
-                    => origin is IObjectCreationOperation { Constructor: var constructor, Arguments: [{ Value.ConstantValue.Value: true }] }
-                    && IsOneOf(constructor, _watcherConstructor))) => (ExecutionThread.Worker, raised),
+                && (IsOneOf(raised, _timerElapsed) ? !Synchronized(source, operation, flow()) : IsOneOf(raised, rhino.Watchers)
+                    && rhino.IncludesHeadless(source, operation, flow(), token) is true) => (ExecutionThread.Worker, raised),
             _ => null,
         };
 
@@ -150,7 +147,7 @@ internal sealed class ThreadAccess(CompilationStart host, RhinoCommonSymbols rhi
     private (ExecutionThread Thread, ISymbol? Worker)? Resumption(IOperation operation, DataFlow flow)
         => operation is IAwaitOperation { Operation: var awaited, Syntax: AwaitExpressionSyntax syntax, SemanticModel: { } model }
             && !IsOneOf(model.GetAwaitExpressionInfo(syntax).GetAwaiterMethod?.ContainingType, _capturingTypes)
-            && Resumptions([.. flow.ReachingDefinitions(awaited).Select(origin => Capture(origin, flow))]) is { Thread: not ExecutionThread.Inherited } state
+            && Resumptions([.. flow.ReachingDefinitions(awaited).Select(origin => Capture(origin, operation, flow))]) is { Thread: not ExecutionThread.Inherited } state
             ? state : null;
 
     private static (ExecutionThread Thread, ISymbol? Worker) Resumptions(ImmutableArray<(ExecutionThread Thread, ISymbol? Worker)> paths)
@@ -160,14 +157,14 @@ internal sealed class ThreadAccess(CompilationStart host, RhinoCommonSymbols rhi
             _ => (ExecutionThread.Unknown, null),
         };
 
-    private (ExecutionThread Thread, ISymbol? Worker) Capture(IOperation origin, DataFlow flow)
-        => origin is IInvocationOperation call && IsOneOf(call.TargetMethod, rhino.AwaitConfigurations)
+    private (ExecutionThread Thread, ISymbol? Worker) Capture(IOperation origin, IOperation site, DataFlow flow)
+        => origin is IInvocationOperation call && IsOneOf(call.TargetMethod, rhino.Tasks.AwaitConfigurations)
             ? Argument(call, 0)?.ConstantValue.Value switch {
                 true => default,
                 int options when _awaitOptions is (var capture, _) && (options & capture) is not 0 => default,
                 int options when _awaitOptions is (_, var force) && (options & force) is not 0 => (ExecutionThread.Worker, call.TargetMethod),
                 int when _awaitOptions is null => (ExecutionThread.Unknown, null),
-                false or int => IsComplete(call, flow) ? default : (ExecutionThread.Uncaptured, call.TargetMethod),
+                false or int => IsComplete(call, flow) || (call.Instance is { } task && rhino.Tasks.Completed(task, site, flow)) ? default : (ExecutionThread.Uncaptured, call.TargetMethod),
                 _ => (ExecutionThread.Unknown, null),
             } : (ExecutionThread.Unknown, null);
 
@@ -186,13 +183,14 @@ internal sealed class ThreadAccess(CompilationStart host, RhinoCommonSymbols rhi
         ILookup<CallGraph.Edge, Observation.Call> sites = calls.ToLookup(static call => call.Edge);
         IEnumerable<Affinity> Cross(Affinity incoming, CallGraph.Edge edge)
             => from call in sites[edge]
+               where !edge.Deferred || incoming.InSolve
                where !incoming.SingleIteration || !call.RequiresMultipleIterations
                from state in incoming.Transition(edge.Caller, call.Context)
                select state;
 
         ImmutableArray<(CallGraph.Edge Edge, Affinity State)> boundaries = [
             .. from call in calls
-               where call.Context.Worker is not null || (call.Edge.Taker is not null && call.Context.Thread is ExecutionThread.Interface)
+               where !call.Edge.Deferred && (call.Context.Worker is not null || (call.Edge.Taker is not null && call.Context.Thread is ExecutionThread.Interface))
                from state in new Affinity(ExecutionThread.Unknown).Transition(call.Edge.Caller, call.Context)
                select (call.Edge, state),
         ];
@@ -252,7 +250,7 @@ internal sealed class ThreadAccess(CompilationStart host, RhinoCommonSymbols rhi
             => from call in sites[edge]
                from next in incoming.Transition(edge.Caller, call.Context)
                from state in edge.Taker is null || call.Context.Thread is ExecutionThread.Interface or ExecutionThread.Worker ? [next]
-                   : edge.CallbackParameter is { } parameter ? parameters[parameter].SelectMany(invocation => next.Transition(edge.Caller, invocation.Context))
+                   : edge is { CallsBase: true, CallbackParameter: { } parameter } ? parameters[parameter].SelectMany(invocation => next.Transition(edge.Caller, invocation.Context))
                    : []
                select state;
 

@@ -4,7 +4,7 @@ internal import Encoding
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 public import Rendering
-internal import ShadingLayout
+public import ShadingLayout
 public import SimulationLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -25,6 +25,7 @@ public import SimulationLayout
     public var gathering: effect_water_gathering = .net
     @Init(label: "in") public var scene: EffectScene = EffectScene()
     public var lamps: [SceneLamp] = []
+    public var backdrop: shading_light_studio? = nil
     public var sunlight: FieldPicture? = nil
     public var level: Float = 0
     public var resolution: Int = 128
@@ -81,11 +82,11 @@ public import SimulationLayout
         }
         let surroundings = scene.environment
         return unsafe Pass.Plan(effect_water_plan, size: size, reading: reading, writing: writing, library: EffectLibrary.planLibrary, reaching: lamps.flatMap(\.reaching)) {
-            [look, gathering, level, steps, samples] arena in
+            [look, gathering, backdrop, level, steps, samples] arena in
             unsafe effect_water_scene(
                 look: look, bands: bands, window: window ?? effect_water_window(), ripples: region ?? effect_water_ripples(), gathering: gathering, view: views.seen, whole: views.whole,
-                surroundings: surroundings, lamps: arena.buffer(lamps.lazy.map(\.record)), lamp_count: UInt32(lamps.count), level: level, steps: UInt32(steps), samples: UInt32(samples),
-                encoding: shading_color_encoding())
+                surroundings: surroundings, lamps: arena.buffer(lamps.lazy.map(\.record)), backdrop: arena.stored(backdrop), lamp_count: UInt32(lamps.count), level: level, steps: UInt32(steps),
+                samples: UInt32(samples), encoding: shading_color_encoding())
         }
     }
 

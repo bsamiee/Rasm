@@ -52,7 +52,7 @@ file sealed class ObjectJson(int rhinoVersion, Action<CommonObject>? acquired = 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class ComputeJson {
-    internal const int ServerVersion = 7;
+    internal static int ServerVersion { get; } = typeof(SerializationOptions).Assembly.GetName().Version?.Major ?? SolveWire.DefaultVersion;
 
     private static readonly FrozenDictionary<Type, string[]> s_stated = new Dictionary<Type, string[]> {
         [typeof(Line)] = [nameof(Line.From), nameof(Line.To)],
@@ -87,11 +87,12 @@ internal static class ComputeJson {
     internal static Fin<byte[]> Written(object value, int rhinoVersion)
         => Try.lift(() => JsonSerializer.SerializeToUtf8Bytes(value, Options(rhinoVersion))).Run().MapFail(error => Fault.Of(RhinoReason.Unwritable, value.GetType(), inner: error));
 
-    internal static int Release(IEnumerable<object?> values)
-        => values.Aggregate(0, static (release, value) => int.Max(release, value switch {
+    internal static int Release(IEnumerable<object?> values, int rhinoVersion)
+        => values.Aggregate(0, (release, value) => int.Max(release, value switch {
             RhinoArchive { Version: var version } => version < 50 ? version : version / 10,
-            object?[] nested => Release(nested),
-            IEnumerable<RhinoArchive> archives => Release(archives),
+            CommonObject => rhinoVersion,
+            object?[] nested => Release(nested, rhinoVersion),
+            IEnumerable<RhinoArchive> archives => Release(archives, rhinoVersion),
             _ => 0,
         }));
 

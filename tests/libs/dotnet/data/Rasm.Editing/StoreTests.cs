@@ -24,60 +24,84 @@ public sealed class StoreTests {
     [Theory]
     [InlineData(-9d, -8d)]
     [InlineData(9d, 8d)]
-    public void CancellingAnOverflowClearsTheRefusalWithoutWritingTheDisplayedLimit(double attempted, double limit) {
+    public async Task CancellingAnOverflowClearsTheRefusalWithoutWritingTheDisplayedLimit(double attempted, double limit) {
         StateSource<Level> source = StateSource.Held(new Level(1.5d, 4));
-        using Store<Level> store = source.Open(s_invariant).Run();
-        Bound<double> gain = s_gain.In(store.Now.Run());
-
-        _ = (gain.Write(EditPhase.Begin, 1.5d) >> gain.Write(EditPhase.Preview, attempted)).Run();
-        Snapshot<Level> blocked = store.Now.Run();
+        await using Store<Level> store = await source.Open(s_invariant).RunTestAsync();
+        Bound<double> gain = s_gain.In(await store.Now.RunTestAsync());
+        Snapshot<Level> blocked = await (gain.Write(EditPhase.Begin, 1.5d) >> gain.Write(EditPhase.Preview, attempted))
+            .Bind(_ => store.Now).RunTestAsync();
 
         Assert.Equal(new Level(limit, 4), Assert.Single(blocked.Targets));
         Assert.True(s_gain.In(blocked).Refused.IsSome);
         Assert.Equal(Some(EditingReason.Range), blocked.Refused[s_gain.Key].Single<Fault<EditingReason>>().Reason);
-        Assert.Equal(new Level(1.5d, 4), Assert.Single(source.Read.Run()));
+        Assert.Equal(new Level(1.5d, 4), Assert.Single(await source.Read.RunTestAsync()));
 
-        _ = gain.Write(EditPhase.Cancel, attempted).Run();
-        Snapshot<Level> cancelled = store.Now.Run();
+        Snapshot<Level> cancelled = await gain.Write(EditPhase.Cancel, attempted).Bind(_ => store.Now).RunTestAsync();
         Assert.Empty(cancelled.Refused);
         Assert.Equal(new Level(1.5d, 4), Assert.Single(cancelled.Targets));
-        Assert.Equal(new Level(1.5d, 4), Assert.Single(source.Read.Run()));
+        Assert.Equal(new Level(1.5d, 4), Assert.Single(await source.Read.RunTestAsync()));
     }
 
     [Fact]
-    public void AValidPreviewClearsItsOwnErrorWithoutCommittingUntilRelease() {
+    public async Task AValidPreviewClearsItsOwnErrorWithoutCommittingUntilRelease() {
         StateSource<Level> source = StateSource.Held(new Level(1d, 3));
-        using Store<Level> store = source.Open(s_invariant).Run();
-        Bound<double> gain = s_gain.In(store.Now.Run());
-        _ = (gain.Write(EditPhase.Begin, 1d) >> gain.Write(EditPhase.Preview, -9d)).Run();
-        Assert.True(store.Now.Run().Refused.ContainsKey(s_gain.Key));
-        _ = gain.Write(EditPhase.Preview, -2d).Run();
-        Snapshot<Level> shown = store.Now.Run();
+        await using Store<Level> store = await source.Open(s_invariant).RunTestAsync();
+        Bound<double> gain = s_gain.In(await store.Now.RunTestAsync());
+        Snapshot<Level> refused = await (gain.Write(EditPhase.Begin, 1d) >> gain.Write(EditPhase.Preview, -9d))
+            .Bind(_ => store.Now).RunTestAsync();
+        Assert.True(refused.Refused.ContainsKey(s_gain.Key));
+        Snapshot<Level> shown = await gain.Write(EditPhase.Preview, -2d).Bind(_ => store.Now).RunTestAsync();
 
         Assert.Empty(shown.Refused);
         Assert.Equal(new Level(-2d, 3), Assert.Single(shown.Targets));
-        Assert.Equal(new Level(1d, 3), Assert.Single(source.Read.Run()));
-        _ = gain.Write(EditPhase.Commit, -2d).Run();
-        Assert.Equal(new Level(-2d, 3), Assert.Single(source.Read.Run()));
+        Assert.Equal(new Level(1d, 3), Assert.Single(await source.Read.RunTestAsync()));
+        Seq<Level> committed = await gain.Write(EditPhase.Commit, -2d).Bind(_ => source.Read).RunTestAsync();
+        Assert.Equal(new Level(-2d, 3), Assert.Single(committed));
     }
 
     // --- [SETTLEMENT]
 
+    [Fact(Timeout = 15000)]
+    public async Task DisposalWaitsForTheLastSuspendedWrite() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        TaskCompletionSource entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource<Unit> resume = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        StateSource<Level> held = StateSource.Held(new Level(1d, 2));
+        StateSource<Level> delayed = held with {
+            Write = change => IO.liftAsync(() => {
+                entered.TrySetResult();
+                return resume.Task.WaitAsync(token);
+            }) >> held.Write(change),
+        };
+        Store<Level> store = await delayed.Open(s_invariant).RunTestAsync();
+        _ = await store.Now.Bind(static snapshot => s_gain.In(snapshot).Write(EditPhase.Step, 3d)).RunTestAsync();
+        Task closing = store.DisposeAsync().AsTask();
+        try {
+            await entered.Task.WaitAsync(token);
+            Assert.False(closing.IsCompleted);
+        } finally {
+            resume.TrySetResult(unit);
+            await closing;
+        }
+
+        Assert.Equal(3d, Assert.Single(await held.Read.RunTestAsync()).Gain);
+    }
+
     [Fact]
-    public void DisposingAnEditorWritesAccumulatedStepsButDropsTheLastPreview()
-        => Gen.Int[-3, 3].Array[1, 8].Where(static steps => steps.Sum() is not 0).Sample(static steps => {
+    public Task DisposingAnEditorWritesAccumulatedStepsButDropsTheLastPreview()
+        => Gen.Int[-3, 3].Array[1, 8].Where(static steps => steps.Sum() is not 0).SampleAsync(static async steps => {
             StateSource<Level> source = StateSource.Held(new Level(0d, 10));
             StateSource<Level> deferred = source.Deferred();
             Property<Level, int> number = Property.Of(static (Level state) => state.Channel);
-            using (Store<Level> store = deferred.Open(s_invariant).Run()) {
-                Snapshot<Level> snapshot = store.Now.Run();
-                _ = toSeq(steps).MapM(step => snapshot.Edited(number, new Edit<Level>(EditPhase.Step, value => value with { Channel = value.Channel + step }))).Run();
-                _ = snapshot.Edited(number, new Edit<Level>(EditPhase.Preview, new Level(0d, 100))).Run();
+            await using (Store<Level> store = await deferred.Open(s_invariant).RunTestAsync()) {
+                _ = await store.Now.Bind(snapshot =>
+                    toSeq(steps).IterM(step => snapshot.Edited(number, new Edit<Level>(EditPhase.Step, value => value with { Channel = value.Channel + step })))
+                    >> snapshot.Edited(number, new Edit<Level>(EditPhase.Preview, new Level(0d, 100)))).RunTestAsync();
             }
 
-            Assert.Equal(10, Assert.Single(source.Read.Run()).Channel);
-            _ = deferred.Accept.Run();
-            Assert.Equal(10 + steps.Sum(), Assert.Single(source.Read.Run()).Channel);
+            Assert.Equal(10, Assert.Single(await source.Read.RunTestAsync()).Channel);
+            Seq<Level> accepted = await deferred.Accept.Bind(_ => source.Read).RunTestAsync();
+            Assert.Equal(10 + steps.Sum(), Assert.Single(accepted).Channel);
         }, iter: 32);
 
     [Fact]
@@ -184,21 +208,21 @@ public sealed class StoreTests {
     // --- [MAPPING]
 
     [Fact]
-    public void ARejectedMappedIdentifierNamesTheInputAndKeepsEveryTargetIntact() {
+    public async Task ARejectedMappedIdentifierNamesTheInputAndKeepsEveryTargetIntact() {
         Property<Level, Key> mapped = Property.Of(static (Level state) => state.Channel).Mapped<Key>(
             static index => new Key.Ordinal((uint)index),
             static key => key is Key.Ordinal { Index: < 8 and var index } ? (int)index : Fault.Of(EditingReason.Missing, key));
         Level[] original = [new(2d, 5), new(6d, 1)];
         StateSource<Level> source = StateSource.Merged(toSeq(original.Select(static target => StateSource.Held(target))));
-        using Store<Level> store = source.Open(s_invariant).Run();
+        await using Store<Level> store = await source.Open(s_invariant).RunTestAsync();
         Key absent = new Key.Named("missing");
 
-        _ = mapped.In(store.Now.Run()).Write(EditPhase.Commit, absent).Run();
-
-        Fault<EditingReason> refused = store.Now.Run().Refused[mapped.Key].Single<Fault<EditingReason>>();
+        Snapshot<Level> rejected = await store.Now.Bind(snapshot => mapped.In(snapshot).Write(EditPhase.Commit, absent))
+            .Bind(_ => store.Now).RunTestAsync();
+        Fault<EditingReason> refused = rejected.Refused[mapped.Key].Single<Fault<EditingReason>>();
         Assert.Equal(Some(EditingReason.Missing), refused.Reason);
         Assert.Equal(absent, refused.Subject);
-        Assert.Equal(original, source.Read.Run());
+        Assert.Equal(original, await source.Read.RunTestAsync());
     }
 
     [Fact]

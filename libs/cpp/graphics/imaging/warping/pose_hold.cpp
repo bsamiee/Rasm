@@ -54,8 +54,12 @@ auto planned(const imaging_pose_hold& hold, const scheduling_request& request) -
                 active[pose.frames] = true;
             });
             const auto timing = plan.run({.function = "imaging_pose_timing"}, plan.picture(scheduling_format_r32_float), {.resources = {objects}, .records = {Record{table}, Record{last}}});
-            auto field = moving ? hold.camera : shading_motion_field_displacement(-1.0F);
-            field.confident = hold.camera.confident;
+            auto field = hold.camera;
+            const auto pixels = shading_motion_field_displacement(-1.0F);
+            const bool unstated = !moving && field.across.x == 0.0F && field.across.y == 0.0F && field.down.x == 0.0F && field.down.y == 0.0F;
+            field.across = unstated ? pixels.across : field.across;
+            field.down = unstated ? pixels.down : field.down;
+            field.span = moving ? field.span : pixels.span;
             const auto seconds = moving && hold.interval > 0.0F ? -hold.interval : -std::abs(field.span);
             auto durations = std::views::iota(2U, static_cast<std::uint32_t>(active.size())) | std::views::filter([&](std::uint32_t frames) { return active[frames]; });
             std::array<Resource, imaging_pose_layers> light{};

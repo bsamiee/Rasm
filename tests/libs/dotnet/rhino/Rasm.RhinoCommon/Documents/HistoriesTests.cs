@@ -1,5 +1,6 @@
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Objects;
+using Rasm.RhinoCommon.PlugIns.Commands;
 using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.Commands;
@@ -61,21 +62,19 @@ public sealed class BrokenHistoryTests(Fixtures fixtures) {
     public async Task TransformingAHistoryChildCountsOneBreakUntilTheCountIsConsumed() {
         (int observed, int consumed, int remaining) = await RhinoHost.InDocumentAsync(fixtures, static doc =>
             from cleared in Histories.Broken(reset: true)
-            from line in use(static () => new LineCurve(Point3d.Origin, new Point3d(4, 0, 0)))
-            from curve in IO.lift(() => doc.Objects.AddCurve(line))
+            from curve in IO.lift(() => doc.Objects.AddLine(Point3d.Origin, new Point3d(4, 0, 0)))
             from deselected in IO.lift(doc.Objects.UnselectAll)
-            from selected in Calls.Accepted(() => doc.Objects.Select(curve))
             from recording in Scopes.Changed(static () => HistorySettings.RecordNextCommand, static next => HistorySettings.RecordNextCommand = next, value: true)
             let next = RhinoObject.NextRuntimeSerialNumber
-            from extruded in Calls.Script(doc, "_-ExtrudeCrv 5")
-            let child = Assert.Single(Assert.IsType<RhinoObject[]>(doc.Objects.AllObjectsSince(next - 1)), static row => row.HasHistoryRecord())
+            from extruded in new Macro("ExtrudeCrv", [MacroStep.Word("SelID"), MacroStep.Of(curve), MacroStep.Enter, 5d]) { Entry = MacroEntry.Input, Scripted = true }.Completed(doc)
+            from child in IO.lift(() => Assert.Single(Assert.IsType<RhinoObject[]>(doc.Objects.AllObjectsSince(next - 1)), static row => row.HasHistoryRecord()).Id).OnMainThread
             from prior in SelectionSet.Previous(doc)
             from changed in SelectionSet.LastChanged(doc)
             from identified in IO.lift(() => {
                 Assert.Equal(SelectionSet.OfObjects([curve]), prior);
-                Assert.Equal(SelectionSet.OfObjects([child.Id]), changed);
+                Assert.Equal(SelectionSet.OfObjects([child]), changed);
             })
-            from moved in Calls.Accepted(() => doc.Objects.Transform(child.Id, Transform.Translation(0, 0, 1), deleteOriginal: true) != Guid.Empty)
+            from moved in Calls.Accepted(() => doc.Objects.Transform(child, Transform.Translation(0, 0, 1), deleteOriginal: true) != Guid.Empty).OnMainThread
             from kept in Histories.Broken()
             from taken in Histories.Broken(reset: true)
             from left in Histories.Broken()

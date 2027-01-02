@@ -140,9 +140,9 @@ mesh_sites_find(const mesh_scene* scene,
 MEANING("Sites of the places, and the number of the chart at each texel from 1, 0 where no chart lies and for places listed one by one. The top bit of that number is set where the chart lies "
         "mirrored over the shape, seen from outside, which a mirrored placement turns over. A texel whose center lies past a border takes the site the surface goes on at and the number of the "
         "chart it lies past, so both join, with a coverage of -1 where no chart covers any of it. A chart keeps its number in every tile. Where charts lie over each other the first shows. Points "
-        "in meters and unit normals, unit tangents along rising u with the sign of the bitangent in the fourth lane, unit gravity to the right and down the texture with the normal against up, "
-        "and the identity of the part under each place, which stays the same while other parts change. Points, normals and gravity hold the coverage in the fourth lane. Null for what is not "
-        "wanted") mesh_status
+        "in meters, unit normals and unit tangents use scene or body axes. Tangents follow rising u with the bitangent sign in the fourth lane. Unit gravity uses right and down the texture "
+        "with the normal against up. The identity of the part under each place stays the same while other parts change. Points, normals and gravity hold the coverage in the fourth lane. "
+        "Null for what is not wanted") mesh_status
 mesh_sites_read(const mesh_places* places,
     mesh_space space,
     packed_float3 up,

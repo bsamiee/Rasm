@@ -31,7 +31,7 @@ internal sealed record MeshFacets(Point3d[] Centers, Vector3d[] Normals, double[
     }
 
     private static (Point3d[] Centers, Vector3d[] Normals, double[] Areas, Seq<Seam> Seams) Read(Mesh mesh) {
-        double outward = mesh.SolidOrientation() < 0 ? -1d : 1d;
+        double outward = Conversions.SignedVolume(mesh) < 0d ? -1d : 1d;
         Point3d[] centers = [.. Enumerable.Range(0, mesh.Faces.Count).Select(mesh.Faces.GetFaceCenter)];
         Vector3d[] areas = [.. AreaVectors(mesh)];
         Vector3d[] normals = [.. areas.Select(area => area.Unitize() ? outward * area : Vector3d.Zero)];

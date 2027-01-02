@@ -115,16 +115,16 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
 
     // --- [LINKS]
 
-    public static RenderCheck LinksReadable { get; } = Linked(static (_, links, report) =>
+    public static RenderCheck LinksReadable { get; } = Linked(static (_, links, report, token) =>
         links.Broken.Map(broken => report(broken.Link,
             Refused(RhinoReason.Unreadable, (broken.Link.Name, Stored(broken.Link.Target)), None, broken.Error)))
-        + links.Graph.Components.Cyclic.Map(cycle => {
+        + links.Graph.Components(token).Cyclic.Map(cycle => {
             RenderFinding failure = Refused(RhinoReason.Unreadable, cycle.Choose(Stored));
             return cycle.Head.Bind(model => toSeq(links.Graph.InEdges(model)).Find(edge => cycle.Exists(source => source == edge.Source)))
                 .Map(edge => report(edge, failure)).IfNone(failure);
         }));
 
-    public static RenderCheck LinksCurrent { get; } = Linked(static (plan, links, report) =>
+    public static RenderCheck LinksCurrent { get; } = Linked(static (plan, links, report, _) =>
         links.Stale.Map(stale => report(stale, Found(RhinoReason.Mismatched, (stale.Name, Stored(stale.Target)))))
         + links.Mismatched.Map(row => report(row.Link,
             Found(RhinoReason.Mismatched, (row.Link.Name, row.Link.UnitSystem, Stored(row.Link.Target), row.FileUnit))))
@@ -378,12 +378,12 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
         => new(plan => IO.lift(() => plan.Outputs.Map(output => (Output: output, Folder: output.Folder.Of(plan.Document.SavedFile))).Strict())
             .Bind(rows => rows.ChooseM(row => find(plan, row.Output, row.Folder))));
 
-    private static RenderCheck Linked(Func<RenderPlan, LinkClosure, Func<DefinitionLink, RenderFinding, RenderFinding>, Seq<RenderFinding>> find)
+    private static RenderCheck Linked(Func<RenderPlan, LinkClosure, Func<DefinitionLink, RenderFinding, RenderFinding>, CancellationToken, Seq<RenderFinding>> find)
         => new(plan =>
             from links in plan.Linked
             from graph in plan.Definitions
             from token in IO.token
-            select find(plan, links, (link, finding) => Linked(plan.Document, links, graph, link, finding, token)).Strict());
+            select find(plan, links, (link, finding) => Linked(plan.Document, links, graph, link, finding, token), token).Strict());
 
     private static Option<string> Stored(LinkedModel model)
         => model switch {

@@ -47,7 +47,7 @@ auto planned(const imaging_sky& sky, const scheduling_request& request) -> std::
     constexpr auto analysis_side = 1080U;
     constexpr auto profile_texels = 4U;
     constexpr auto window_texels = 32.0F;
-    return within_limits(sky, sky.band, sky.retention).transform([&] {
+    return scheduling::every(scheduling::sized(request), within_limits(sky, sky.band, sky.retention)).transform([&] {
         Plan plan{request, imaging_sky_role_sky};
         const auto content = plan.picture(scheduling_format_rgba16_float);
         const auto picture = plan.required(imaging_sky_role_picture, plan.picture());
@@ -56,7 +56,7 @@ auto planned(const imaging_sky& sky, const scheduling_request& request) -> std::
             as_role(imaging_sky_role_profile, plane(scheduling_format_rgba32_float, profile_texels, 1U)),
             {.resources = {picture, matte}, .records = {Record{sky}}});
         const auto shortest = std::min(request.width, request.height);
-        const auto halvings = static_cast<std::uint32_t>(std::bit_width((std::max(shortest, 1U) - 1U) / analysis_side));
+        const auto halvings = static_cast<std::uint32_t>(std::bit_width((shortest - 1U) / analysis_side));
         const auto small = level_of(content, halvings);
         const auto cells =
             plane(content.format, (small.extent[0] + imaging_sky_coarse_stride - 1U) / imaging_sky_coarse_stride, (small.extent[1] + imaging_sky_coarse_stride - 1U) / imaging_sky_coarse_stride);

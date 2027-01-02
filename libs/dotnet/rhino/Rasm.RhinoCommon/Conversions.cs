@@ -50,7 +50,7 @@ public static class Conversions {
     public static Option<Line> Present(Line line) => Present(line.IsValid, line);
     public static Option<BoundingBox> Present(BoundingBox box) => Present(box.IsValid, box);
     public static Option<ComponentIndex> Present(ComponentIndex index) => Present(!index.IsUnset(), index);
-    public static Option<Color> Present(Color color) => Present(color.A is not 0, color);
+    public static Option<Color> Present(Color color) => Present(!color.IsEmpty && color.ToArgb() != Color.Transparent.ToArgb(), color);
 
     public static Option<uint> Serial(RhinoDoc? document) => Optional(document).Bind(static value => Present(value.RuntimeSerialNumber));
     internal static Option<RhinoDoc> Document(uint serial) => Present(serial).Bind(static id => Optional(RhinoDoc.FromRuntimeSerialNumber(id)));
@@ -85,10 +85,20 @@ public static class Conversions {
     // --- [GEOMETRY]
 
     public static Fin<Quaternion> Turn(Transform rotation)
-        => new Plane(Point3d.Origin, rotation * Vector3d.XAxis, rotation * Vector3d.YAxis) switch {
-            { IsValid: true } frame => Quaternion.Rotation(Plane.WorldXY, frame),
-            _ => Fault.Of(RhinoReason.Invalid, rotation),
-        };
+        => rotation.IsRotation
+            ? Quaternion.Rotation(Plane.WorldXY, new Plane(Point3d.Origin, rotation * Vector3d.XAxis, rotation * Vector3d.YAxis))
+            : Fault.Of(RhinoReason.Invalid, rotation);
+
+    internal static double SignedVolume(Mesh mesh) {
+        using VolumeMassProperties? mass = mesh.IsManifold(topologicalTest: true, out bool oriented, out bool boundary) && oriented && !boundary
+            ? VolumeMassProperties.Compute(mesh, volume: true, firstMoments: false, secondMoments: false, productMoments: false)
+            : null;
+        return mass?.Volume ?? 0d;
+    }
+
+    internal static void Flip(Mesh mesh) {
+        using (mesh.GetUnsafeLock(writable: true)) mesh.Flip(vertexNormals: true, faceNormals: true, faceOrientation: true, ngonsBoundaryDirection: true);
+    }
 
     // --- [DECODING]
 
@@ -130,7 +140,7 @@ public static class Conversions {
 
     public static bool Same<T>(T held, T wanted)
         => (held, wanted) switch {
-            (Color left, Color right) => left.ToArgb() == right.ToArgb() || (left.A is 0 && right.A is 0),
+            (Color left, Color right) => Present(left).Map(static color => color.ToArgb()) == Present(right).Map(static color => color.ToArgb()),
             (Rhino.DocObjects.Font left, Rhino.DocObjects.Font right) => Face(left) == Face(right),
             (Array left, Array right) => StructuralComparisons.StructuralEqualityComparer.Equals(left, right),
             (null, string { Length: 0 }) or (string { Length: 0 }, null) => true,

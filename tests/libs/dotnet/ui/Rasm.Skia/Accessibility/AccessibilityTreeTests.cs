@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Numerics;
+using System.Text;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
@@ -107,7 +108,7 @@ public sealed class AccessibilityTreeTests(RasterFixture raster) {
     [Fact]
     public void APressableMaskedSpanOffersItsActionWithoutReadingTheCharacters() {
         View text = new View.Text(new Span("swordfish") { Interaction = new Interaction.Press(static _ => unitIO) }) {
-            Style = new(StyleRole.Field) { Rules = new([(StyleRole.Field, new ViewStyle { TextStyle = new() { Replacement = '•' } })]) },
+            Style = new(StyleRole.Field) { Rules = new([(StyleRole.Field, new ViewStyle { TextStyle = new() { Replacement = new Rune('•') } })]) },
         };
         AccessibilityTree tree = raster.Open(text, new SKSize(240f, 80f)).Accessibility[RasterFixture.Pane];
         AccessibilityNode button = Assert.Single(tree.Flattened, static node => node.Role == AccessibilityRole.Button);

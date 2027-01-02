@@ -283,11 +283,13 @@ internal static class SolvedMatter {
             smoke > 0f ? MatterRates.Alike(pace) : new MatterRates { Temperature = pace });
     }
 
+    private static Vector2 Ground(Vector3 world) => new(world.X, -world.Y);
+
     private static SolvedScene.Water Water(Sea sea, EffectContext context) {
         OceanFoam foam = new();
         float ring = (float)foam.Size.Meters;
         Vector3 eye = context.Camera.Map(static camera => camera.ViewToWorld.Translation).IfNone(Vector3.Zero);
-        return new(OceanSea.Breeze with { Wind = sea.Wind, Fetch = sea.Fetch, Depth = sea.Look.Depth }, foam with { Center = ring * Vector2.Round(new Vector2(eye.X, -eye.Y) / ring) }, Interval(sea.Clock));
+        return new(OceanSea.Breeze with { Wind = sea.Wind, Fetch = sea.Fetch, Depth = sea.Look.Depth }, foam with { Center = ring * Vector2.Round(Ground(eye) / ring) }, Interval(sea.Clock));
     }
 
     // --- [EDITS]
@@ -378,14 +380,14 @@ internal static class SolvedMatter {
             CloudDeck Boxed(CloudDeck deck, CloudUpdrafts updrafts, uint number) {
                 UnitsNet.Length side = updrafts.Spacing * CloudSpacings;
                 double away = 3d * deck.BaseHeight.Meters.ToDouble() + side.Meters.ToDouble() / 2d;
-                Vector3 middle = eye + (float)away * ahead;
+                Vector2 middle = Ground(eye + (float)away * ahead);
                 bool placed = deck.CenterX != UnitsNet.Length.Zero || deck.CenterZ != UnitsNet.Length.Zero;
                 return deck with {
                     Body = new CloudVolume {
                         Grid = number, SizeX = side, SizeZ = side, Threshold = CloudWater / 10f, Softness = UnitsNet.Length.FromMeters(double.Max(side.Meters.ToDouble(), deck.Depth.Meters.ToDouble()) / Cells), Kind = CloudGrid.Density,
                     },
                     CenterX = placed ? deck.CenterX : UnitsNet.Length.FromMeters(middle.X),
-                    CenterZ = placed ? deck.CenterZ : UnitsNet.Length.FromMeters(-middle.Y),
+                    CenterZ = placed ? deck.CenterZ : UnitsNet.Length.FromMeters(middle.Y),
                 };
             }
         }

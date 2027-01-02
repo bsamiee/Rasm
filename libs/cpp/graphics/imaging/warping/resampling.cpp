@@ -10,6 +10,7 @@
 #include <expected>
 #include <limits>
 #include <numbers>
+#include <numeric>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -26,7 +27,9 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/camera.h"
+#include "graphics/shading/fields/evaluation.h"
 #include "graphics/shading/fields/field.h"
+#include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 
 #include "maps.h"
@@ -132,8 +135,9 @@ struct Kind {
 struct Maps {
     std::uint32_t kinds{};
     std::uint32_t fields{};
-    bool follows;
+    std::uint32_t basis{};
     std::uint32_t count{};
+    bool follows{};
 };
 
 template <typename Rows, typename Row>
@@ -147,9 +151,20 @@ auto chains_of(const Steps<imaging_warp_most_moments>& moments [[clang::lifetime
     return moments.bodies() | std::views::transform([](std::span<const std::byte> bytes [[clang::lifetimebound]]) static { return Steps<imaging_warp_most_maps + 1UZ>{bytes}; });
 }
 
-auto field_kinds(std::span<const std::byte> record, std::size_t offset) -> std::uint32_t {
-    const auto bytes = record.subspan(std::min(offset, record.size()));
-    return offset == 0UZ ? 0U : scheduling::Field_view{.header = loaded<field_chain_header>(bytes), .bytes = bytes}.kinds().value;
+auto fields_at(std::span<const std::byte> record [[clang::lifetimebound]], std::size_t offset, std::size_t first, scheduling::Control_name control, std::uint32_t row = 0U, std::size_t prefix = 0UZ)
+    -> std::expected<scheduling::Field_view, scheduling_refusal> {
+    const auto read = [&] {
+        const auto bytes = record.subspan(std::min(std::saturating_sub(offset, prefix), record.size()));
+        const auto header = loaded<field_chain_header>(bytes);
+        const auto step = [&](std::uint32_t start) { return loaded<field_step>(bytes.subspan(start)); };
+        const auto follower = [&](std::uint32_t start) { return loaded<field_follower>(bytes.subspan(start)); };
+        const auto size = header.bytes + sizeof(shading_texture_table) * header.pictures;
+        return every(within(control, offset, prefix + first, prefix + record.size(), row),
+            within(control, offset % field_alignment, 0, 0, row),
+            within(control, size <= bytes.size() && field_chain_fits(header, step, follower), true, true, row))
+            .transform([&] { return scheduling::Field_view{.header = header, .bytes = bytes.first(header.bytes)}; });
+    };
+    return offset == 0UZ ? scheduling::Field_view{} : read();
 }
 
 template <typename Row>
@@ -430,11 +445,21 @@ auto accepted(const imaging_warp& warp, const scheduling_request& request, const
                 };
                 return every(within("moments.maps.bytes", bytes.size(), kind.size, bytes.size(), row),
                     within("moments.maps.count", rows, 0, std::min(room, std::size_t{imaging_warp_most_rows}), row),
-                    kind.code == imaging_warp_map_kind_motion ? motion() : std::expected<void, scheduling_refusal>{});
+                    kind.code == imaging_warp_map_kind_motion ? motion() : std::expected<void, scheduling_refusal>{})
+                    .and_then([&] { return fields_at(bytes, map.fields, kind.row == 0UZ ? kind.size : first_row + rows * kind.row, "moments.maps.fields", row); });
             })
-            .transform([&] {
+            .transform([&](const scheduling::Field_view& fields) {
+                const auto kind = 1U << std::to_underlying(map.kind);
+                const auto basis = [&] {
+                    const auto stated = std::to_underlying(loaded<imaging_warp_turbulence>(bytes).noise.basis) + 1U;
+                    return map.fields == 0U && ((held.kinds & kind) == 0U || stated == held.basis) ? stated : 0U;
+                };
                 return Maps{
-                    .kinds = held.kinds | 1U << std::to_underlying(map.kind), .fields = held.fields | field_kinds(bytes, map.fields), .follows = held.follows || map.fields != 0U, .count = row
+                    .kinds = held.kinds | kind,
+                    .fields = held.fields | fields.kinds().value,
+                    .basis = map.kind == imaging_warp_map_kind_turbulence ? basis() : held.basis,
+                    .count = row,
+                    .follows = held.follows || map.fields != 0U
                 };
             });
     };
@@ -459,7 +484,7 @@ auto accepted(const imaging_warp& warp, const scheduling_request& request, const
             [](const auto& chain, std::uint32_t row) static {
                 return every(within("moments.maps", chain.bodies().size(), 0, imaging_warp_most_maps, row), within("moments.bytes", chain.starts().back(), chain.bytes(), chain.bytes(), row));
             }))
-        .and_then([&] { return data::outcomes::fold(chains, Maps{.follows = sampling.fields != 0U}, [&](Maps held, const auto& chain) { return data::outcomes::fold(chain.bodies(), held, fits); }); })
+        .and_then([&] { return data::outcomes::fold(chains, Maps{}, [&](Maps held, const auto& chain) { return data::outcomes::fold(chain.bodies(), held, fits); }); })
         .and_then(placed);
 }
 
@@ -498,29 +523,31 @@ auto planned(const imaging_warp& warp, const scheduling_request& request) -> std
     const auto moments = borrowed(static_cast<const std::byte*>(warp.moments), warp.bytes);
     const Steps<imaging_warp_most_moments> records{moments, warp.sampling.moments};
     const auto chains = chains_of(records);
-    return accepted(warp, request, chains).transform([&](Maps maps) {
+    const auto fields = fields_at(moments, warp.sampling.fields, records.starts().back(), "sampling.fields", 0U, sizeof(warp.sampling));
+    return fields.and_then([&](const auto&) { return accepted(warp, request, chains); }).transform([&](Maps maps) {
         Plan plan{request, imaging_warp_role_plane};
         auto sampling = warp.sampling;
         sampling.whole = scheduling::whole_of(sampling, request);
         const auto known = sampling.region.right > sampling.region.left && sampling.region.bottom > sampling.region.top;
         const auto frames = borrowed(warp.frames, warp.frame_count);
         const auto recalled = sampling.frames > 1U && std::ranges::any_of(frames, [](const imaging_warp_frame& frame) static { return frame.motion.handle != 0U; });
-        const auto reach = known && !recalled && !maps.follows ? reach_of(sampling, chains, request) : scheduling::everywhere;
+        const auto reach = known && !recalled && !maps.follows && sampling.fields == 0U ? reach_of(sampling, chains, request) : scheduling::everywhere;
         const auto present = [](Resource output) static { return output != Resource::none; };
         const auto traced = [&](const scheduling_pass& pass, std::span<const Resource> outputs, const auto& settings, std::uint32_t contents = 0U) {
             const auto read = [&] {
                 std::vector<Record> parameters{};
                 parameters.reserve(2UZ);
                 parameters.emplace_back(sampling, moments);
-                const auto fields = maps.fields | field_kinds(parameters.front().bytes, sampling.fields);
                 parameters.emplace_back(settings);
                 return scheduling::Reads{
                     .records = std::move(parameters),
                     .constants =
                         {constant(imaging_warp_constant_contents, contents),
                             constant(imaging_warp_constant_kinds, maps.kinds),
+                            constant(imaging_warp_constant_basis, maps.basis),
                             constant(imaging_warp_constant_followed, maps.follows),
-                            constant(field_kinds_constant, fields),
+                            fields->form(),
+                            constant(field_kinds_constant, maps.fields | fields->kinds().value),
                             constant(imaging_warp_constant_filter, sampling.sampling),
                             constant(imaging_warp_constant_sequence, sampling.frames > 1U),
                             constant(imaging_warp_constant_softened, sampling.softened.handle != 0U),

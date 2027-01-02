@@ -19,17 +19,24 @@ public static class Sequences {
         public int UpperBound(T sought) => ~sorted.BinarySearch(sought, After<T>.Order);
     }
 
-    public static int LowerBound(int low, int high, Func<int, bool> accepts) {
-        int middle = (int)(((long)low + high) >> 1);
-        return low >= high ? low : accepts(middle) ? LowerBound(low, middle, accepts) : LowerBound(middle + 1, high, accepts);
+    public static T LowerBound<T>(T low, T high, Func<T, bool> accepts) where T : IBinaryInteger<T> {
+        T middle = (low & high) + ((low ^ high) >> 1);
+        return low >= high ? low : accepts(middle) ? LowerBound(low, middle, accepts) : LowerBound(middle + T.One, high, accepts);
     }
 
     public static float LowerBound(float low, float high, Func<float, bool> accepts) {
         return Value(LowerBound(Ordered(BitConverter.SingleToInt32Bits(low)), Ordered(BitConverter.SingleToInt32Bits(high)), index => accepts(Value(index))));
 
         static float Value(int index) => BitConverter.Int32BitsToSingle(Ordered(index));
-        static int Ordered(int bits) => bits < 0 ? int.MinValue - bits : bits;
     }
+
+    public static double LowerBound(double low, double high, Func<double, bool> accepts) {
+        return Value(LowerBound(Ordered(BitConverter.DoubleToInt64Bits(low)), Ordered(BitConverter.DoubleToInt64Bits(high)), index => accepts(Value(index))));
+
+        static double Value(long index) => BitConverter.Int64BitsToDouble(Ordered(index));
+    }
+
+    private static T Ordered<T>(T bits) where T : IBinaryInteger<T>, IMinMaxValue<T> => T.IsNegative(bits) ? T.MinValue - bits : bits;
 
     extension(string name) {
         public string Unused(Func<string, bool> taken, string? numbered = null)

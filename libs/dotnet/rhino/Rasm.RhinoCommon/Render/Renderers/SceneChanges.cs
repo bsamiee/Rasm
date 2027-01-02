@@ -81,10 +81,10 @@ public sealed record SceneInstance(Guid MeshId, uint MaterialId, Transform Trans
 public sealed record SceneEnvironment(Guid Id, uint RenderHash);
 
 public sealed record SceneGround(
-    bool Enabled, double Altitude, bool IsShadowOnly, bool ShowUnderside, Option<uint> MaterialId, Vector2d TextureScale, Vector2d TextureOffset, double TextureRotation) {
+    bool Enabled, double Altitude, bool IsShadowOnly, bool ShowUnderside, Option<uint> MaterialId, Vector2d TextureScale, Vector2d TextureOffset, UnitsNet.Angle TextureRotation) {
     public Transform Laid
-        => Transform.Diagonal(1d / Span(TextureScale.X), 1d / Span(TextureScale.Y), 1d) * Transform.Rotation(-double.DegreesToRadians(TextureRotation), Point3d.Origin)
-            * Transform.Translation(-TextureOffset.X, -TextureOffset.Y, 0d);
+        => Transform.TextureMapping(new Vector3d(TextureOffset.X, TextureOffset.Y, 0d), new Vector3d(1d / Span(TextureScale.X), 1d / Span(TextureScale.Y), 1d),
+            new Vector3d(0d, 0d, -TextureRotation.Radians.ToDouble()));
 
     public bool Shows(Point3d eye, Vector3d back, bool parallel, bool includeShadows = false)
         => Enabled && (includeShadows || !IsShadowOnly) && (ShowUnderside || (parallel ? back.Z : eye.Z - Altitude) > 0d);

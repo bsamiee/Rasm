@@ -43,18 +43,18 @@ internal closed record UploadBody(long Length) {
                 .Bind(current => Fault.Unless(stamp == current, StorageReason.Contended, path))),
         };
 
-    internal static IO<T> Encode<TValue, T>(int threshold, Func<Stream, IO<TValue>> encode, Func<Local, TValue, IO<T>> upload) {
-        return IO.lift(() => Directory.CreateTempSubdirectory()).Using(
+    internal static IO<T> Encode<TValue, T>(Bucket store, Func<Stream, IO<TValue>> encode, Func<Local, TValue, IO<T>> upload) {
+        return IO.lift(store.CreateSpillDirectory).Using(
             folder => Buffered(Path.Join(folder.FullName, Path.GetRandomFileName())).Flatten(),
             static folder => IO.lift(() => folder.Delete(recursive: true)));
 
         IO<IO<T>> Buffered(string path)
-            => threshold switch {
+            => store.WriterSpillBytes switch {
                 0 => IO.lift(() => new FileStream(path, new FileStreamOptions {
                     Mode = FileMode.CreateNew, Access = FileAccess.ReadWrite, Share = FileShare.None,
                     BufferSize = 0, Options = FileOptions.Asynchronous | FileOptions.RandomAccess,
                 })).Using(file => encode(file).Map(value => upload(Of(path, file.Length), value))),
-                _ => IO.lift(() => new FileBufferingWriter(new FileBufferingWriter.Options { FileName = path, MemoryThreshold = threshold }))
+                var threshold => IO.lift(() => new FileBufferingWriter(new FileBufferingWriter.Options { FileName = path, MemoryThreshold = threshold }))
                     .Using(writer => encode(writer).Bind(value => writer.TryGetWrittenContent(out ReadOnlyMemory<byte> data, out string? spill)
                         ? upload(Of(data), value).Map(IO.pure)
                         : IO.pure(upload(Of(spill, writer.Length), value)))),
@@ -162,6 +162,7 @@ internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobH
             DestinationKey = Store.StorageKey(Key),
             ETagToMatch = source.Blob.Revision.To(),
             MetadataDirective = S3MetadataDirective.REPLACE,
+            ChecksumAlgorithm = Store.Algorithm,
             ContentType = ContentType,
             ContentEncoding = Headers.ContentEncoding.ValueUnsafe(),
             IfMatch = Store.Profile is S3Profile.CloudflareR2 ? null : When.IfMatch,
@@ -197,7 +198,7 @@ internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobH
                 BucketName = Store.Name,
                 Key = Store.StorageKey(Key),
                 ChecksumAlgorithm = Store.Algorithm,
-                ChecksumType = Store.Algorithm is null ? null : ChecksumType.FULL_OBJECT,
+                ChecksumType = Store.Algorithm == ChecksumAlgorithm.CRC64NVME ? ChecksumType.FULL_OBJECT : null,
                 ContentType = ContentType,
                 Headers = { ContentEncoding = Headers.ContentEncoding.ValueUnsafe() },
             }, static request => request.Metadata), token))
@@ -281,7 +282,7 @@ internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobH
     internal IO<Revision> Sent() {
         (bool single, S3Conditions required) = Transfer;
         return IO.lift(Store.Requires(required)).Bind(_ => required is S3Conditions.ReadMatching && Body is UploadBody.Stored { Source: var source }
-            ? UploadBody.Encode(Store.WriterSpillBytes,
+            ? UploadBody.Encode(Store,
                 output => Store.Read(source.Blob.Key, new BlobRead(), Some(source.Blob.Revision), source.Version)
                     .Bind(found => IO.lift(found.ToFin(Fault.Of(StorageReason.NotFound, source.Blob.Key))))
                     .Map(static opened => opened.Content)
@@ -429,8 +430,8 @@ internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobH
     internal static Fin<IO<WriteOutcome<FileReceipt>>> Write(Bucket store, BlobTarget target, BlobSource source, BlobHeaders headers,
         Option<Precondition> when, Option<string> continuation = default)
         => (target switch {
-            BlobTarget.Named { Key: var key } => (store.ValidKey(key), when.Stated)
-                .Apply(static (valid, condition) => (Key: valid, When: condition, Digest: DigestKind.Xxh128))
+            BlobTarget.Named named => (store.ValidKey(named.Key), when.Stated)
+                .Apply((valid, condition) => (Key: valid, When: condition, named.Digest))
                 .As(),
             BlobTarget.ContentAddressed { Prefix: var prefix, Digest: var kind } => store.ValidKey(prefix)
                 .Bind(valid => store.ValidKey(valid.TrimEnd('/')))
@@ -490,7 +491,7 @@ internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobH
         };
 
         IO<WriteOutcome<FileReceipt>> Encoded(Func<Stream, IO<Unit>> encode, BlobHeaders effective)
-            => UploadBody.Encode(store.WriterSpillBytes,
+            => UploadBody.Encode(store,
                 writer => IO.lift(() => new DigestStream(writer, digest, leaveOpen: true)).Using(hashing => encode(hashing).Bind(_ => hashing.Finish())),
                 (body, written) => Send(body, effective, HashMap((digest, written))));
     }

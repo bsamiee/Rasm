@@ -5,6 +5,7 @@ using Rasm.RhinoCommon.Documents.Files;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
+using Rhino.Render;
 
 namespace Rasm.RhinoCommon.Documents.Tables;
 
@@ -27,6 +28,12 @@ public sealed record UnusedRows {
         new RowTable(ModelComponentType.Group,
             static doc => Conversions.Rows(doc.Groups).Filter(static row => !row.IsDeleted).Map(static row => ((ModelComponent)row, row.IsReference)),
             static (doc, id) => Groups.Remove(doc, id).Map(static _ => unit)),
+        new RowTable(ModelComponentType.Material,
+            static doc => Conversions.Rows(doc.Materials).Filter(static row => !row.IsDeleted).Map(row => ((ModelComponent)row,
+                row.IsReference || row.IsDefaultMaterial || row.Index == doc.Materials.CurrentMaterialIndex || row.UseCount > 0)),
+            static (doc, id) => new ComponentRef<Material>(id).Find(doc).Bind(row => EditTransaction.Recorded(
+                Scopes.Acquired(IO.lift(() => new Material(row))), Calls.Accepted(() => doc.Materials.Delete(row)),
+                (copy, _) => Calls.Accepted(() => doc.Materials.Add(copy) >= 0)))),
         RowTable.Of(DimensionStyles.Table),
         RowTable.Of(SectionStyles.Table),
         RowTable.Of(HatchPatterns.Table),
@@ -38,8 +45,9 @@ public sealed record UnusedRows {
     public Seq<(ComponentIdentity Identity, string Name)> Rows { get; }
 
     private UnusedRows(
-        IBidirectionalGraph<ComponentIdentity, ComponentRelation> relations, Seq<(ComponentIdentity Identity, string Name)> rows, Func<ComponentIdentity, bool> kept) {
-        HashSet<ComponentIdentity> used = relations.Components.All.Fold(HashSet<ComponentIdentity>(), (held, component) =>
+        IBidirectionalGraph<ComponentIdentity, ComponentRelation> relations, Seq<(ComponentIdentity Identity, string Name)> rows,
+        Func<ComponentIdentity, bool> kept, CancellationToken cancellationToken) {
+        HashSet<ComponentIdentity> used = relations.Components(cancellationToken).All.Fold(HashSet<ComponentIdentity>(), (held, component) =>
             component.Exists(row => kept(row) || relations.InEdges(row).Any(edge => held.Contains(edge.Source))) ? held.AddRange(component) : held);
         Rows = rows.Filter(row => !used.Contains(row.Identity)).Strict();
         Relations = Rows.Map(static row => row.Identity)
@@ -48,10 +56,10 @@ public sealed record UnusedRows {
 
     public HashMap<ModelComponentType, int> Counts => LanguageExt.HashMap.createRange(Rows.CountBy(static row => row.Identity.Type));
 
-    public UnusedRows Keeping(Func<ComponentIdentity, bool> kept) => new(Relations, Rows, kept);
+    public UnusedRows Keeping(Func<ComponentIdentity, bool> kept, CancellationToken cancellationToken = default) => new(Relations, Rows, kept, cancellationToken);
 
     public static IO<UnusedRows> Read(RhinoDoc doc)
-        => IO.lift(() => {
+        => IO.lift(environment => {
             Seq<(ModelComponent Row, bool Stays)> held = s_tables.Bind(table => table.Live(doc)).Strict();
             Seq<ModelComponent> live = held.Map(static row => row.Row).Strict();
             Seq<(ComponentIdentity Identity, string Name)> rows = live.Map(static row => (ComponentIdentity.Of(row), row is Layer layer ? layer.FullPath : row.Name)).Strict();
@@ -65,13 +73,14 @@ public sealed record UnusedRows {
                 .ToLookup(static relation => relation.Source);
             FrozenSet<ComponentIdentity> kept = held.Filter(static row => row.Stays).Map(static row => ComponentIdentity.Of(row.Row))
                 .Concat(relations[s_document].Select(static relation => relation.Target)).ToFrozenSet();
-            return new UnusedRows(rows.Map(static row => row.Identity).ToBidirectionalGraph(row => relations[row], allowParallelEdges: true), rows, kept.Contains);
+            return new UnusedRows(rows.Map(static row => row.Identity).ToBidirectionalGraph(row => relations[row], allowParallelEdges: true), rows, kept.Contains, environment.Token);
         }).OnMainThread;
 
     public IO<Seq<ComponentIdentity>> Purge(RhinoDoc doc)
         => (from current in Read(doc)
-            let gone = current.Keeping(row => !Relations.ContainsVertex(row))
-            from removed in unless(gone.Rows.IsEmpty, Commits.Write(doc, gone.Relations.Components.All
+            from token in IO.token
+            let gone = current.Keeping(row => !Relations.ContainsVertex(row), token)
+            from removed in unless(gone.Rows.IsEmpty, Commits.Write(doc, gone.Relations.Components(token).All
                 .Bind(static component => toSeq(component.OrderBy(static row => row.Type is not ModelComponentType.DimStyle)))
                 .IterM(row => s_tables.First(table => table.Type == row.Type).Remove(doc, row.Id)))).As()
             select gone.Rows.Map(static row => row.Identity).Strict()).OnMainThread;
@@ -115,7 +124,9 @@ public sealed record UnusedRows {
     private static Seq<DanglingLink> Drawn(ComponentIdentity user, RhinoObject drawn, Func<Guid, DimensionStyle?> styles) {
         ObjectAttributes attributes = drawn.Attributes;
         return ArchiveGraph.Relations(user, drawn, styles)
-            + Indexed(user, RelationKind.UsesLinetype, drawn.IsInstanceDefinitionGeometry || attributes.LinetypeSource is ObjectLinetypeSource.LinetypeFromObject ? attributes.LinetypeIndex : -1);
+            + Indexed(user, RelationKind.UsesLinetype, drawn.IsInstanceDefinitionGeometry || attributes.LinetypeSource is ObjectLinetypeSource.LinetypeFromObject ? attributes.LinetypeIndex : -1)
+            + Conversions.Rows(drawn.SubobjectMaterialComponents)
+                .Bind(face => Indexed(user, RelationKind.UsesMaterial, drawn.GetMaterial(face, Utilities.DefaultRenderPlugInId).Index));
     }
 
     private static Seq<DanglingLink> Indexed(ComponentIdentity user, RelationKind kind, int index)

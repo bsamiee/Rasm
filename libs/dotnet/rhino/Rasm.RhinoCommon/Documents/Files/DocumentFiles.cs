@@ -227,7 +227,7 @@ public static class DocumentFiles {
             ? Copy(path => Definitions.Export(doc, definition.Id, path), title, body)
             : from chosen in target.In(doc).Map(static found => (
                   Ids: found.Map(static item => item.Id).Distinct().Strict(),
-                  Selectable: found.ForAll(static item => item.IsSelectable(ignoreSelectionState: true, ignoreGripsState: true, ignoreLayerLocking: true, ignoreLayerVisibility: true)),
+                  Selectable: found.ForAll(static item => item.IsSelectable(ignoreSelectionState: true, ignoreGripsState: true, ignoreLayerLocking: false, ignoreLayerVisibility: false)),
                   References: found.Exists(static item => item.IsReference))).OnMainThread
               from present in IO.lift(Fault.Unless(!chosen.Ids.IsEmpty, RhinoReason.Missing, target))
               from value in Copy(path => chosen.Selectable

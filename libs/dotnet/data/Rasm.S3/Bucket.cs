@@ -40,7 +40,10 @@ internal sealed class Bucket(S3Address address, Protocol protocol, TransferUtili
 
     internal S3Profile Profile => address.Profile;
     internal int WriterSpillBytes => address.WriterSpillBytes;
-    internal TimeSpan LeaseDuration => address.StageLeaseDuration;
+    internal DirectoryInfo CreateSpillDirectory() => address.SpillDirectory.Match(
+        Some: static root => Directory.CreateDirectory(Path.Join(root.To(), Guid.CreateVersion7().ToString("N"))),
+        None: static () => Directory.CreateTempSubdirectory());
+    internal NodaTime.Duration LeaseDuration => address.StageLeaseDuration;
     internal string Name => address.Bucket;
     internal long PartSize => config.MinSizeBeforePartUpload;
     internal int Concurrency => config.ConcurrentServiceRequests;
@@ -48,10 +51,10 @@ internal sealed class Bucket(S3Address address, Protocol protocol, TransferUtili
     internal Fin<Unit> StageConditions => Requires(S3Conditions.PutAbsent | S3Conditions.PutMatching | S3Conditions.DeleteMatching | S3Conditions.ReadMatching);
 
     internal ChecksumAlgorithm? Algorithm
-        => client.Config.RequestChecksumCalculation switch {
+        => address.Checksum.Match(Some: static algorithm => algorithm, None: () => client.Config.RequestChecksumCalculation switch {
             RequestChecksumCalculation.WHEN_SUPPORTED => ChecksumAlgorithm.CRC64NVME,
             RequestChecksumCalculation.WHEN_REQUIRED => null,
-        };
+        });
 
     // --- [CAPABILITIES]
 

@@ -81,6 +81,29 @@ public sealed class PlannedDefinitionTests {
     // --- [RECONCILIATION]
 
     [Fact]
+    public async Task AnOrientedDefinitionKeepsItsFrameAndDetectsRotationInACoarseModel() {
+        Plane insertion = Plane.WorldYZ with { Origin = new Point3d(7, 11, 13) };
+        using Point mark = new(insertion.PointAt(2, 3, 5));
+        DefinitionMetadata datum = new("Datum");
+        PlannedDefinition.Embedded child = new(datum, insertion, [new PlannedMember.Shape(mark)]);
+        PlannedDefinition.Embedded Parent(Transform placement) => Block("Holder", new PlannedMember.Instance(datum.Name, placement));
+
+        (Point3d local, Guid holder, RowChanges unchanged, RowChanges rotated) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            from coarse in IO.lift(() => { doc.ModelAbsoluteTolerance = 1d; })
+            from id in Definitions.Add(doc, datum, insertion, [new GeometryPair(mark, None)])
+            let definition = Assert.IsType<InstanceDefinition>(doc.InstanceDefinitions.FindId(id))
+            let point = Assert.IsType<Point>(Assert.Single(definition.GetObjects()).Geometry).Location
+            from made in Definitions.Reconcile(doc, [child, Parent(Transform.Identity)])
+            from same in Definitions.Reconcile(doc, [child, Parent(Transform.Identity)])
+            from rotated in Definitions.Reconcile(doc, [child, Parent(Transform.Rotation(double.Pi / 6d, Vector3d.ZAxis, Point3d.Origin))])
+            select (point, Assert.Single(made.Created).Id, same, rotated)));
+
+        Assert.Equal(new Point3d(2, 3, 5), local);
+        Assert.Empty(unchanged.Changed);
+        Assert.Equal(holder, Assert.Single(rotated.Changed).Id);
+    }
+
+    [Fact]
     public async Task ARefusedParentAttributeLeavesNoOrphanedChildDefinition() {
         using Point point = new(Point3d.Origin);
         PlannedMember link = new PlannedMember.Instance("Bracket", Transform.Identity) { Attributes = [AttributeSteps.Decals(new DecalEdit.Remove(1))] };
@@ -128,14 +151,17 @@ public sealed class PlannedDefinitionTests {
         Assert.Equal((purge, child), (spared, restored));
     }
 
-    [Fact]
-    public async Task APlanSeesItsOwnChangedRecordAndEveryMemberKeepsItsFirstIdAndWhatOthersStoredOnIt() {
+    [Theory]
+    [InlineData(0d)]
+    [InlineData(double.Pi / 7d)]
+    public async Task APlanSeesItsOwnChangedRecordAndEveryMemberKeepsItsFirstIdAndWhatOthersStoredOnIt(double radians) {
         using LineCurve twin = new(Point3d.Origin, new Point3d(1, 0, 0));
         using LineCurve single = new(new Point3d(5, 0, 0), new Point3d(6, 0, 0));
         using LineCurve reshaped = new(new Point3d(5, 0, 0), new Point3d(6, 1, 0));
         DictionaryCodec<int> course = DictionaryCodec.Json<int>("Course", 1);
         DictionaryCodec<int> survey = DictionaryCodec.Json<int>("Survey", 1);
-        Seq<PlannedDefinition> Panel(int value, LineCurve last) => [new PlannedDefinition.Embedded(new DefinitionMetadata("Panel"), new Point3d(1, 1, 1),
+        Plane insertion = new(new Point3d(1, 1, 1), new Vector3d(0d, Math.Sin(radians), Math.Cos(radians)));
+        Seq<PlannedDefinition> Panel(int value, LineCurve last) => [new PlannedDefinition.Embedded(new DefinitionMetadata("Panel"), insertion,
             Seq(twin, twin, last).Map(shape => (PlannedMember)new PlannedMember.Shape(shape) { Attributes = [course.Save<ObjectAttributes>(value)] }).Strict())];
 
         await RhinoHost.RunAsync(RhinoHost.Headless(doc => {
@@ -147,6 +173,7 @@ public sealed class PlannedDefinitionTests {
             return from made in Definitions.Reconcile(doc, Panel(17, single))
                    let panel = Assert.Single(made.Created).Id
                    let original = Members(panel).Select(static member => member.Id).ToArray()
+                   from initial in Definitions.Plan(doc, Panel(17, single))
                    from surveyed in Definitions.EditMembers(doc, panel, member => [survey.Save<ObjectAttributes>(System.Array.IndexOf(original, member.Id))])
                    from untouched in Definitions.Plan(doc, Panel(17, single))
                    from changed in Definitions.Reconcile(doc, Panel(18, single))
@@ -156,6 +183,7 @@ public sealed class PlannedDefinitionTests {
                    from settled in Definitions.Plan(doc, Panel(18, reshaped))
                    from observed in IO.lift(() => {
                        HashSet<(Guid First, Option<int> Survey, Option<int> Course)> expected = toHashSet(original.Select(static (id, index) => (id, Some(index), Some(18))));
+                       Assert.Empty(initial);
                        Assert.Empty(untouched);
                        Assert.Equal(panel, Assert.Single(changed.Changed).Id);
                        Assert.Equal(expected, recorded);

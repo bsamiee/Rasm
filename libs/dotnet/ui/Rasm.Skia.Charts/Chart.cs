@@ -108,8 +108,7 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
 
     // --- [PANELS]
 
-    public Option<UnitPoint> Legend { get; init; } = UnitPoint.TopTrailing;
-    public PhysicalAxis LegendAxis { get; init; } = PhysicalAxis.Vertical;
+    public Option<(UnitPoint At, PhysicalAxis Swatches, PhysicalAxis Ramp)> Legend { get; init; } = (UnitPoint.TopTrailing, PhysicalAxis.Vertical, PhysicalAxis.Horizontal);
     public Option<UnitPoint> Minimap { get; init; }
     public Option<UnitPoint> Zooms { get; init; }
     public Seq<(UnitPoint At, View View)> Controls { get; init; }

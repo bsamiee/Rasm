@@ -1,5 +1,6 @@
 using System.Drawing;
 using Rasm.RhinoCommon.Documents.Blocks;
+using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.Render.Materials;
@@ -12,11 +13,18 @@ namespace Rasm.RhinoCommon.Tests.Render.Materials;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-internal sealed record CornerBuilding(Guid Sill, Guid Screen, Guid Window, Guid Masonry, Guid Old) {
+internal sealed record CornerBuilding(Guid Lintel, Guid Sill, Guid Screen, Guid Window, Guid Masonry, Guid Old) {
+    internal static RenderMaterial Paint(RhinoDoc doc, Color color) {
+        using Material basic = new() { Name = color.Name, DiffuseColor = color };
+        return RenderMaterial.CreateBasicMaterial(basic, doc);
+    }
+
     internal static CornerBuilding Of(RhinoDoc doc) {
-        using RenderMaterial stock = Made("Old stock", Color.Firebrick);
+        using RenderMaterial stock = Paint(doc, Color.Firebrick);
+        using RenderMaterial stone = Paint(doc, Color.Beige);
+        Assert.True(doc.RenderMaterials.Add(stock));
+        Assert.True(doc.RenderMaterials.Add(stone));
         Guid old = stock.Id;
-        using RenderMaterial stone = Made("Stone", Color.Beige);
         int masonry = doc.Layers.Add(new Layer { Name = "Masonry" });
         doc.Layers[masonry].RenderMaterial = doc.RenderMaterials.Find(old);
 
@@ -30,7 +38,7 @@ internal sealed record CornerBuilding(Guid Sill, Guid Screen, Guid Window, Guid 
         using InstanceReferenceGeometry held = new(doc.InstanceDefinitions[window].Id, Transform.Translation(3, 0, 0));
         int bay = doc.InstanceDefinitions.Add("Bay", "", Point3d.Origin, [held, part], [follows, layered]);
 
-        _ = doc.Objects.AddBrep(part, layered);
+        Guid lintel = doc.Objects.AddBrep(part, layered);
         Assert.True(doc.Objects.Hide(doc.Objects.AddBrep(part, layered), ignoreLayerMode: true));
         _ = doc.Objects.AddBrep(part, own);
         _ = doc.Objects.AddInstanceObject(bay, Transform.Translation(0, 9, 0), layered);
@@ -40,14 +48,7 @@ internal sealed record CornerBuilding(Guid Sill, Guid Screen, Guid Window, Guid 
         Assert.True(stone.AssignTo([painted], RenderMaterial.AssignToSubFaceChoices.Keep, RenderMaterial.AssignToBlockChoices.Never, bInteractive: false));
         using Mesh screen = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 1, 1, 1), 1, 1, 1);
         Assert.NotNull(screen);
-        return new(sill, doc.Objects.AddMesh(screen), doc.Objects.AddInstanceObject(window, Transform.Translation(20, 0, 0)), doc.Layers[masonry].Id, old);
-
-        RenderMaterial Made(string name, Color color) {
-            using Material basic = new() { Name = name, DiffuseColor = color };
-            RenderMaterial made = RenderMaterial.CreateBasicMaterial(basic, doc);
-            Assert.True(doc.RenderMaterials.Add(made));
-            return made;
-        }
+        return new(lintel, sill, doc.Objects.AddMesh(screen), doc.Objects.AddInstanceObject(window, Transform.Translation(20, 0, 0)), doc.Layers[masonry].Id, old);
     }
 }
 
@@ -55,7 +56,9 @@ internal sealed record CornerBuilding(Guid Sill, Guid Screen, Guid Window, Guid 
 
 public sealed class MaterialTargetTests {
     private static readonly HashMap<string, Func<CornerBuilding, MaterialTarget>> s_reaches = HashMap<string, Func<CornerBuilding, MaterialTarget>>(
-        ("one face", static corner => new MaterialTarget.Surfaces(new SurfaceTarget(corner.Sill, new ComponentIndex(ComponentIndexType.BrepFace, 2)))),
+        ("a first coat on two faces", static corner => new MaterialTarget.Surfaces(Face(corner.Lintel, 0), Face(corner.Lintel, 2))),
+        ("one face", static corner => new MaterialTarget.Surfaces(Face(corner.Sill, 2))),
+        ("a previously painted face", static corner => new MaterialTarget.Surfaces(Face(corner.Sill, 0))),
         ("an object that keeps its painted face", static corner => new MaterialTarget.Surfaces(SurfaceTarget.Whole(corner.Sill))),
         ("an object with its faces cleared", static corner => new MaterialTarget.Surfaces(SurfaceTarget.Whole(corner.Sill)) { Faces = RenderMaterial.AssignToSubFaceChoices.Remove }),
         ("a face of a mesh", static corner => new MaterialTarget.Surfaces(new SurfaceTarget(corner.Screen, new ComponentIndex(ComponentIndexType.MeshFace, 0)))),
@@ -66,15 +69,16 @@ public sealed class MaterialTargetTests {
 
     public static TheoryData<string> Reaches => [.. s_reaches.Keys];
 
+    private static SurfaceTarget Face(Guid id, int index) => new(id, new ComponentIndex(ComponentIndexType.BrepFace, index));
+
     [Theory]
     [MemberData(nameof(Reaches))]
     public async Task WhatIsReachedIsWhatRhinoSaysChangedAndOneUndoReturnsIt(string reach) {
-        (HashSet<(Seq<Guid> Path, ComponentIndex Face)> reached, HashSet<(Seq<Guid> Path, ComponentIndex Face)> changed,
-            HashMap<(Seq<Guid> Path, ComponentIndex Face), Guid> before, HashMap<(Seq<Guid> Path, ComponentIndex Face), Guid> returned) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+        (HashSet<(Seq<Guid> Path, ComponentIndex Face)> reached, Guid assigned, HashMap<(Seq<Guid> Path, ComponentIndex Face), Guid> before,
+            HashMap<(Seq<Guid> Path, ComponentIndex Face), Guid> after, HashMap<(Seq<Guid> Path, ComponentIndex Face), Guid> returned) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
                 from corner in IO.lift(() => CornerBuilding.Of(doc))
                 let target = s_reaches[reach](corner)
-                from basic in use(static () => new Material { Name = "New", DiffuseColor = Color.SeaGreen })
-                from made in Calls.Of(() => RenderMaterial.CreateBasicMaterial(basic, doc))
+                from made in Calls.Of(() => CornerBuilding.Paint(doc, Color.SeaGreen))
                 from surfaces in target.Reached(doc)
                 let reached = toHashSet(surfaces.Bind(static row => (row.Faces.IsEmpty ? Faces(row.Placed.Object) : row.Faces).Map(face => (row.Placed.Path, face))))
                 from before in Worn(doc)
@@ -83,20 +87,65 @@ public sealed class MaterialTargetTests {
                 from after in Worn(doc)
                 from undone in Calls.Accepted(doc.Undo)
                 from returned in Worn(doc)
-                select (reached, toHashSet(after.Filter(id => id == assigned).Keys), before, returned)));
+                select (reached, assigned, before, after, returned)));
 
+        HashSet<(Seq<Guid> Path, ComponentIndex Face)> changed = toHashSet(after.Filter(id => id == assigned).Keys);
         Assert.NotEmpty(changed);
         Assert.Equal(changed, reached);
+        Assert.Equal(before.RemoveRange(reached), after.RemoveRange(reached));
         Assert.Equal(before, returned);
+    }
+
+    [Fact]
+    public async Task TwoFacesShareOnePaintAndClearingTheSecondLeavesTheFirst() {
+        (int added, bool shared, int cleared, bool restored) = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
+            from corner in IO.lift(() => CornerBuilding.Of(doc))
+            from paint in Face(corner.Sill, 0).Material(doc)
+            let face = Face(corner.Sill, 2)
+            let second = new MaterialTarget.Surfaces(face)
+            from before in Worn(doc)
+            let count = doc.Materials.Count
+            from assigned in second.Assign(doc, paint)
+            let added = doc.Materials.Count - count
+            from shown in face.Material(doc)
+            let shared = shown.Id == paint.Id
+            from cleared in second.Clear(doc)
+            from after in Worn(doc)
+            select (added, shared, cleared, before == after)));
+
+        Assert.Equal(0, added);
+        Assert.True(shared);
+        Assert.Equal(1, cleared);
+        Assert.True(restored);
+    }
+
+    [Fact]
+    public async Task ARejectedFaceEditRemovesItsPaletteEvenWithUndoOff() {
+        Error refusal = Error.New(nameof(ARejectedFaceEditRemovesItsPaletteEvenWithUndoOff));
+        (Fin<Unit> outcome, Seq<Guid> before, Seq<Guid> after, bool restored) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            from corner in IO.lift(() => CornerBuilding.Of(doc))
+            from disabled in IO.lift(() => { doc.UndoRecordingEnabled = false; })
+            let rows = IO.lift(() => toSeq(doc.Materials).Filter(static row => !row.IsDeleted).Map(static row => row.Id).Strict())
+            from before in rows
+            from original in Worn(doc)
+            from made in Calls.Of(() => CornerBuilding.Paint(doc, Color.SeaGreen))
+            let face = new MaterialTarget.Surfaces(Face(corner.Sill, 2))
+            from outcome in Commits.Write(doc, face.Assign(doc, made).Map(unit) >> IO.fail<Unit>(refusal)).Try().Run().As()
+            from after in rows
+            from current in Worn(doc)
+            select (outcome, before, after, original == current)));
+
+        Assert.Same(refusal, outcome.RequireFailure());
+        Assert.Equal(before, after);
+        Assert.True(restored);
     }
 
     private static IO<HashMap<(Seq<Guid> Path, ComponentIndex Face), Guid>> Worn(RhinoDoc doc)
         => from owners in ObjectTarget.All.InSpace(ActiveSpace.None).In(doc)
            from pieces in Instances.Placed(owners)
-           from worn in IO.lift(() => toHashMap(pieces.GroupBy(static piece => piece.Owner.Id).SelectMany(static owned => owned.Zip(Shown(owned.First().Owner)))
+           select toHashMap(pieces.GroupBy(static piece => piece.Owner.Id).SelectMany(static owned => owned.Zip(Shown(owned.First().Owner)))
                .SelectMany(static shown => Faces(shown.First.Object).Map(face => (
-                   (shown.First.Path, face), shown.First.Object.GetRenderMaterial(face, Utilities.DefaultRenderPlugInId, shown.Second)?.Id ?? Guid.Empty)))))
-           select worn;
+                   (shown.First.Path, face), shown.First.Object.GetRenderMaterial(face, Utilities.DefaultRenderPlugInId, shown.Second)?.Id ?? Guid.Empty))));
 
     private static ObjectAttributes[] Shown(RhinoObject owner) {
         ObjectAttributes[] shown = [owner.Attributes];

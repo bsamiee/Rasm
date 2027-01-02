@@ -225,7 +225,7 @@ internal static class BondEditor {
     private static IO<MaterialFinish> Closed(Rhino.RhinoDoc document, MaterialFinish finish, bool across)
         => (from extent in IO.lift(PixelExtent.Validated(finish.Texels, finish.Texels))
             from design in DesignMaterial.Resolve(finish.Design, Some(document))
-            from library in MaterialLibrary.For(design)
+            from library in use(MaterialLibrary.For(design))
             from program in use(library.Compile(design))
             from spacings in program.Spacings
             let tile = finish.Tile(extent) with { Stretch = Some(0f) }

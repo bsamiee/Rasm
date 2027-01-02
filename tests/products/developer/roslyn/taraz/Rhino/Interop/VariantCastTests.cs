@@ -13,17 +13,18 @@ public sealed class VariantCastTests : RhinoRuleTest<VariantCastRule> {
         using System.Globalization;
         using Rhino.Render;
 
-        internal static class Parameters {
-            internal static double Strength(RenderContent content) {
-                object value = content.GetParameter("strength");
+        internal abstract class Parameters : RenderMaterial {
+            internal double Strength() {
+                object value = base.GetParameter("strength");
                 return {|#0:(double)value|};
             }
 
-            internal static double Converted(RenderContent content) {
-                object value = content.GetParameter("strength");
+            internal double Converted() {
+                object value = base.GetParameter("strength");
                 return Convert.ToDouble(value, CultureInfo.InvariantCulture);
             }
 
+            internal static double Custom(RenderContent content) => (double)content.GetParameter("strength");
             internal static double Unboxed(object value) => (double)value;
         }
         """,
@@ -34,9 +35,9 @@ public sealed class VariantCastTests : RhinoRuleTest<VariantCastRule> {
         => VerifyAnalyzerAsync("""
         using Rhino.Render;
 
-        internal static class Parameters {
-            internal static double? Slot(RenderContent content, string slot) {
-                object value = content.GetChildSlotParameter(slot, "amount");
+        internal abstract class Parameters : RenderMaterial {
+            internal double? Slot(string slot) {
+                object value = base.GetChildSlotParameter(slot, "amount");
                 return {|TRH0404:value as double?|};
             }
 
@@ -53,13 +54,13 @@ public sealed class VariantCastTests : RhinoRuleTest<VariantCastRule> {
         => VerifyAnalyzerAsync("""
         using Rhino.Render;
 
-        internal static class Parameters {
-            internal static double Strength(RenderContent content, bool textured) {
+        internal abstract class Parameters : RenderMaterial {
+            internal double Strength(bool textured) {
                 object value;
                 if (textured)
-                    value = content.GetChildSlotParameter("texture", "strength");
+                    value = base.GetChildSlotParameter("texture", "strength");
                 else
-                    value = content.GetParameter("strength");
+                    value = base.GetParameter("strength");
                 return {|TRH0404:(double)value|};
             }
         }

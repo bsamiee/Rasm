@@ -154,9 +154,13 @@ public sealed record MaterialExr : MaterialFormat {
     // --- [READING]
 
     public override IO<Seq<MaterialImport>> Read(string path)
-        => PictureFile.Exr.Open(path, file => file.Metadata.Fields.Keys.Any(static key => key is TexelAttribute or PropertiesAttribute or ComponentsAttribute or PitchAttribute)
-            ? Read(file, path).Map(maps => Seq(new MaterialImport(Path.GetFileNameWithoutExtension(path), maps, Unread(file))))
-            : IO.pure(Seq<MaterialImport>())).Bind(read => read.IsEmpty ? TextureSet.Separate.Read(path) : IO.pure(read));
+        => Archive(path).Bind(read => read.Match(Some: static material => IO.pure(Seq(material)), None: () => TextureSet.Separate.Read(path)));
+
+    public static IO<Option<MaterialImport>> Archive(string path)
+        => PictureFile.Exr.Open(path, file => TextureSet.Stated(file.Metadata.Fields).IsNone
+            && file.Metadata.Fields.Keys.Any(static key => key is TexelAttribute or PropertiesAttribute or ComponentsAttribute or PitchAttribute)
+            ? Read(file, path).Map(maps => Some(new MaterialImport(Path.GetFileNameWithoutExtension(path), maps, Unread(file))))
+            : IO.pure(Option<MaterialImport>.None));
 
     private static Seq<string> Unread(ExrSource file)
         => file.Planes.Choose(static plane => plane.Name).Filter(static name => MaterialListing.Channel(name).IsNone).Distinct().Strict();
@@ -169,7 +173,7 @@ public sealed record MaterialExr : MaterialFormat {
            from description in IO.lift(Read(file.Metadata.Fields))
            from lanes in IO.lift(() => MappedLanes.Reaches(path) ? layers.Traverse(layer => Plain(file, layer.Channel, layer.Plane)).As().Map(static found => found.Flatten().Strict()) : None)
            from shape in IO.lift(file.Stream(layers[0].Plane))
-           from mapped in IO.lift(() => lanes.Map(starts => new MappedLanes(path, origin, file.Metadata.Fields, shape.Window.Width, starts)))
+           from mapped in IO.lift(() => lanes.Traverse(starts => MappedLanes.Opened(path, origin, file.Metadata.Fields, shape.Window.Width, starts)).As())
            from planes in mapped.Match(
                Some: held => IO.lift(() => Mapped(held, layers.Map(static layer => layer.Channel), shape, file.Metadata.Fields)),
                None: () => Decoded(file, layers))

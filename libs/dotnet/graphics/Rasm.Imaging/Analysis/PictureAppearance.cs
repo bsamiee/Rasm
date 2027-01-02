@@ -43,7 +43,9 @@ public sealed record PictureAppearance {
 
     private static unsafe Fin<PictureAppearance> Read(PixelFrame swatch, Option<UnitsNet.Length> width) {
         (uint columns, uint rows) = ((uint)swatch.Size.Width, (uint)swatch.Size.Height);
-        using SpanOwner<float> workspace = SpanOwner<float>.Allocate((int)imaging_appearance_workspace(columns, rows));
+        ulong length = imaging_appearance_workspace(columns, rows);
+        if (length > (ulong)System.Array.MaxLength) return Fault.Of(ImagingReason.Oversize, (columns, rows));
+        using SpanOwner<float> workspace = SpanOwner<float>.Allocate((int)length);
         imaging_appearance_measurement measured;
         fixed (float* pixels = swatch.Block)
         fixed (float* scratch = workspace.Span)
@@ -133,6 +135,7 @@ public sealed record AppearanceSearch {
     public float Tint { get; init; } = 0.15f;
 
     [Range(0f, 0.9f)] public float Unmatched { get; init; }
+    [Range(0f, 1f)] public Option<float> MissingTexturePenalty { get; init; } = 1f;
 
     public bool Upright { get; init; }
 
@@ -150,8 +153,8 @@ public sealed record AppearanceSearch {
             ref readonly imaging_appearance_measurement second = ref looks[index];
             ref readonly imaging_appearance_difference found = ref differences[index];
             (bool compared, bool sized, bool known) = (found.texture.compared > 0u, first.width > 0f, second.width > 0f);
-            float texture = first.octave_count > 0u ? Texture : 0f;
-            float distance = (Color * found.color.distance + texture * (compared ? found.texture.distance : 1f)) / (Color + texture);
+            float texture = first.octave_count > 0u && (compared || MissingTexturePenalty.IsSome) ? Texture : 0f;
+            float distance = (Color * found.color.distance + texture * (compared ? found.texture.distance : MissingTexturePenalty.IfNone(0f))) / (Color + texture);
             float stops = Vector3.Sum(found.color.light) / 3f;
             int columns = (int)second.color_count;
             return new AppearanceDifference {

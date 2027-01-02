@@ -108,18 +108,11 @@ auto cells_of(const packed_float3& size, std::uint32_t count, std::uint32_t mult
     return {along(size.x), along(size.y), along(size.z)};
 }
 
-auto room_of(const effect_flame& flame) -> packed_float3 {
-    const auto farthest = 1.0F + (1.0F + effect_flame_root_swing) * flame.turbulence + effect_flame_sheet_reach * flame.sheet;
-    const auto risen = flame.height * farthest;
-    const auto spread = flame.width * (std::sqrt(farthest) + 2.0F * flame.sway * farthest);
-    return {.x = spread + 2.0F * std::abs(flame.lean.x) * risen, .y = risen, .z = spread + 2.0F * std::abs(flame.lean.y) * risen};
-}
-
 auto boxed(const effect_volume& volume) -> effect_volume {
     const auto inferred = [&] {
         auto box = volume;
         const bool flaming = volume.form == effect_volume_form_flame;
-        box.size = flaming ? room_of(volume.flame) : volume.density.extent;
+        box.size = flaming ? effect_flame_room(volume.flame) : volume.density.extent;
         box.place = flaming ? volume.place : volume.density.place;
         return box;
     };

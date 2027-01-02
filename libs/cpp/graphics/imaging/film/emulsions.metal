@@ -11,6 +11,7 @@
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
 
+#include "damage.h"
 #include "emulsions.h"
 #include "grain.h"
 #include "stocks.h"
@@ -23,6 +24,7 @@ constexpr constant float gray_card = 0.18F;
 constexpr constant float points_per_stop = 12.0F;
 
 constant bool moved_stated [[function_constant(imaging_film_constant_moved)]];
+constant bool spectral_marks [[function_constant(imaging_film_gate_constant_marked)]];
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -518,8 +520,10 @@ template <uint Count, typename Profile>
     metal::texture2d_array<float, metal::access::sample> slices [[texture(2)]],
     metal::texture2d<float, metal::access::read> held [[texture(3)]],
     metal::texture2d<float, metal::access::read> table [[texture(4)]],
+    metal::texture2d_array<float, metal::access::sample> drawings [[texture(5), function_constant(spectral_marks)]],
+    metal::texture2d<float, metal::access::sample> guide [[texture(6), function_constant(spectral_marks)]],
     constant imaging_film_exposure& settings [[buffer(0)]],
-    constant imaging_film_frame& lens [[buffer(1), function_constant(moved_stated)]],
+    const device imaging_film_gate* const lens [[buffer(1), function_constant(moved_stated)]],
     const uint lane [[thread_index_in_threadgroup]],
     const uint3 lanes [[threads_per_threadgroup]]) {
     constexpr uint most_slices = 256U;
@@ -528,11 +532,8 @@ template <uint Count, typename Profile>
     const bool spectral = exposure.light == imaging_film_light_reflectance || exposure.light == imaging_film_light_radiance;
     threadgroup float4 responses[most_slices];
     const uint2 at = grid_position();
-    const auto passing = [&] {
-        const imaging_film_frame frame = lens;
-        return frame.straight().picture(rotation(frame.gauge.travel) * frame.point(graphics::shading::sample_position(at)));
-    };
     const bool spectrum_moved = is_function_constant_defined(moved_stated) && moved_stated;
+    const bool worn = is_function_constant_defined(spectral_marks) && spectral_marks;
     const auto integrated = [&] {
         const uint count = metal::is_null_texture(slices) ? 0U : metal::min(slices.get_array_size(), most_slices);
         const auto response = [&](const uint slice) {
@@ -540,9 +541,29 @@ template <uint Count, typename Profile>
             return weight * film.spectral(exposure.light, exposure.shortest + exposure.interval * float(slice));
         };
         fill_threadgroup_table(responses, {lane, lanes.x * lanes.y}, response, count);
-        const Film_picture seen = spectrum_moved ? passing() : Film_picture{float2(0.0F), 1.0F};
-        const auto light = [&](const uint slice) { return spectrum_moved ? slices.sample(edge_linear, seen.texel, slice).r : slices.read(at, slice).r; };
-        return seen.share * fold(Steps<most_slices>(count), float4(0.0F), [&](const uint slice, const float4 sum) { return sum + metal::max(light(slice), 0.0F) * responses[slice]; });
+        const auto placed = [&](const float2 place, const float3 transmission) {
+            return fold(Steps<most_slices>(count), float4(0.0F), [&](const uint slice, const float4 sum) {
+                const float light = spectrum_moved ? slices.sample(edge_linear, place, slice).r : slices.read(at, slice).r;
+                const auto tint = [&] { return (transmission * primary_spectra(Wavelengths{exposure.shortest + exposure.interval * float(slice), 0.0F})).x; };
+                return sum + metal::max(light, 0.0F) * (worn ? tint() : 1.0F) * responses[slice];
+            });
+        };
+        const auto passing = [&] {
+            const imaging_film_gate gate = *lens;
+            const auto marks = [&](const float2 point, const Film_layers layers) {
+                const auto seen = [&] {
+                    const Film_marked marked{gate.marking, imaging_film_place_gate, Film_rows::after(lens + 1, gate.marking), {drawings, guide}};
+                    return marked.worn(point, layers);
+                };
+                return worn ? seen() : float4(0.0F);
+            };
+            const float2 center = graphics::shading::sample_position(at);
+            const Film_aperture aperture = aperture_at(center, gate, marks, 1.0F);
+            const auto picture_at = [&](const float2 place, const bool) { return placed(place, aperture.transmission); };
+            const float4 light = aperture.sampled(picture_at, aperture.under.texel, center, gate.marking.frame);
+            return aperture.flicker * (light * aperture.under.share * aperture.opened + film.exposed(aperture.transmission * aperture.reflected));
+        };
+        return spectrum_moved ? passing() : placed(float2(0.0F), float3(1.0F));
     };
     const auto colored = [&] {
         const float4 color = picture.read(at);

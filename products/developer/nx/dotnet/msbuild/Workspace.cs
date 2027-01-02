@@ -320,7 +320,7 @@ internal sealed partial class Workspace(string root, ILookup<string, string> inh
                 projectType,
                 primary.GetPropertyValue("Language"),
                 outer.GetPropertyValue("Platform"),
-                primary.GetPropertyValue("TargetExt"),
+                primary.GetPropertyValue("PublishExtension") is { Length: > 0 } published ? published : primary.GetPropertyValue("TargetExt"),
                 instances.Exists(IsTest) || testHost is not null,
                 testHost,
                 Host("BenchHost"),

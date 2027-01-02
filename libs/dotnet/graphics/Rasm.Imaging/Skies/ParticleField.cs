@@ -26,7 +26,7 @@ public sealed record ParticleField : IEffect<ParticleField>, IDomains<ParticleFi
 
     public static ParticleField BokehLights { get; } = Default with {
         Elements = new Scatter(ShortSideLength.Create(0.21f), ShortSideLength.Create(0.033f)) {
-            Evenness = 0.4f, Density = 0.32f, Brightness = -0.8f, Levels = 3, Sizes = Distribution.PerLevel(1.15f, 3), Lights = Distribution.PerLevel(0.25f, 3),
+            Evenness = 0.4f, Density = 0.32f, Brightness = -0.8f, Layers = Default.Elements.Layers, Levels = 3, Sizes = Distribution.PerLevel(1.15f, 3), Lights = Distribution.PerLevel(0.25f, 3),
         },
         Depth = 2.6f,
         DepthVariation = 0.85f,
@@ -64,7 +64,7 @@ public sealed record ParticleField : IEffect<ParticleField>, IDomains<ParticleFi
     };
 
     public Scatter Elements { get; init; } =
-        new(ShortSideLength.Create(0.093f), ShortSideLength.Create(0.0024f)) { Density = 0.38f, Brightness = -0.5f, Levels = 3, Sizes = Distribution.PerLevel(1.15f, 3), Lights = Distribution.PerLevel(-0.25f, 3), LightByRank = -1f };
+        new(ShortSideLength.Create(0.093f), ShortSideLength.Create(0.0024f)) { Density = 0.38f, Brightness = -0.5f, Layers = 4, Levels = 3, Sizes = Distribution.PerLevel(1.15f, 3), Lights = Distribution.PerLevel(-0.25f, 3), LightByRank = -1f };
 
     public ColorRamp Colors { get; init; } = Ramps.Between(
         new Unicolour(ColourSpace.RgbLinear, 1d, 0.72d, 0.28d), new Unicolour(ColourSpace.RgbLinear, 1d, 0.90d, 0.62d));
@@ -117,7 +117,7 @@ public sealed record ParticleField : IEffect<ParticleField>, IDomains<ParticleFi
     [Range(0d, 1d)] public float CatEye { get; init; }
 
     private bool Visible => !Elements.IsEmpty && Aperture.Obstruction is not 1f && (Covering || Radiance.IsSome);
-    private int Layers => (ScreenSpeed is not 0f || Nearest.IsSome) && DepthVariation > 0f && Depth > 1f ? 4 : 1;
+    private int Layers => (ScreenSpeed is not 0f || Nearest.IsSome) && DepthVariation > 0f && Depth > 1f ? Elements.Layers : 1;
 
     private Scatter Glinting
         => Twinkle is 0f ? Elements : Elements with {
@@ -207,7 +207,7 @@ public sealed record ParticleField : IEffect<ParticleField>, IDomains<ParticleFi
 
     private Fin<Picture> Veil(RampTable inks, EffectContext context) {
         Vector4 sum = inks.Samples.Aggregate(Vector4.Zero, static (held, ink) => held + new Vector4(ink.AsVector3() * ink.W, ink.W));
-        return context.Associated([new Vector4(sum.AsVector3() / sum.W, 1f - float.Pow(1f - Haze, 1f / Layers))])
+        return context.Associated([sum.W > 0f ? new Vector4(sum.AsVector3() / sum.W, 1f - float.Pow(1f - Haze, 1f / Layers)) : Vector4.Zero])
             .Map(Picture (texel) => new Picture.Filtered(texel, new ImageFilter.Scale(context.Extent, Resampling.Nearest)));
     }
 

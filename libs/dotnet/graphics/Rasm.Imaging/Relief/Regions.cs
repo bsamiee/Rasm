@@ -38,7 +38,7 @@ public sealed partial class RegionTrait {
     public static readonly RegionTrait Area = new(Preset.Key(), static region => region.area);
     public static readonly RegionTrait Length = new(Preset.Key(), static region => 2f * region.half_extent.X);
     public static readonly RegionTrait Width = new(Preset.Key(), static region => 2f * region.half_extent.Y);
-    public static readonly RegionTrait Proportion = new(Preset.Key(), static region => region.half_extent == Vector2.Zero ? 1f : region.half_extent.X / region.half_extent.Y);
+    public static readonly RegionTrait Proportion = new(Preset.Key(), static region => region.half_extent.Y > 0f ? region.half_extent.X / region.half_extent.Y : 1f);
 
     [UseDelegateFromConstructor]
     public partial float Of(imaging_region region);
@@ -81,6 +81,7 @@ public sealed record RegionMap(
     internal RegionMap Moved(Warp warp)
         => this with {
             Indices = Indices.Through(warp, PlaneRole.ObjectId),
+            Names = Names.Through(warp, PlaneRole.ObjectId),
             Places = Places.Through(warp, PlaneRole.Position),
             Cuts = Cuts.Through(warp, PlaneRole.Position),
             Lifts = Lifts.Through(warp, PlaneRole.Position),

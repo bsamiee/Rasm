@@ -34,6 +34,7 @@ internal static class Waters {
             }).IfNone(default(effect_water_ripples)),
             gathering = gathering with { center = gathering.center * s_across },
             view = view, whole = sea.Window.Whole(view), surroundings = Atmospheres.Around(sea.Surroundings),
+            backdrop = pins.Of(stated.Backdrop.Map(static room => room.Parameters()).ToNullable()),
             lamps = pins.Of<shading_light>(stated.Lamps.Map(Atmospheres.Upright).ToArray()), lamp_count = (uint)stated.Lamps.Count, level = (float)stated.Level.Meters,
             steps = (uint)stated.Steps, samples = (uint)stated.Samples,
         };

@@ -242,7 +242,7 @@ internal static class MaterialLinks {
         return from alone in rows.IsEmpty ? design : Linked(design, Joints(design).Filter(link => kept.Contains(link.From) && kept.Contains(link.To)).Strict(), [],
                    design.Steps.Map(static step => step.Key).Filter(key => !kept.Contains(key)).Distinct().Strict())
                from library in design.Library
-               from empty in MaterialDesign.Of(MaterialEdit.Empty, library)
+               from empty in MaterialDesign.Of(library)
                from part in places.FoldM(empty, (held, place) => alone.Lifted(place).Bind(each => held.Edit(MaterialEdit.Lay(each)))).As()
                select part;
     }

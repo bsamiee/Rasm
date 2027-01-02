@@ -181,7 +181,7 @@ struct Foam {
 
     auto stepped(Step& step, const Scene& scene, const State& before) const -> std::expected<State, scheduling::Failure> {
         simulation_foam_frame frame{.foam = scene.foam, .before = before.window, .side = side, .interval = static_cast<float>(step.moment.interval), .time = step.moment.end()};
-        std::array<scheduling::Bound, simulation_foam_role_liquid + 1U> resources{};
+        std::array<scheduling::Bound, simulation_foam_role_contacts + 1U> resources{};
         const data::outcomes::Overloaded surface{
             [&](const Ocean&, const Ocean::State& state) {
                 frame.bands = state.bands;
@@ -195,7 +195,8 @@ struct Foam {
             }
         };
         scene.water.visit([&](const auto& track) { std::ranges::for_each(step.state(*track), [&](const auto& state) { surface(track->solver(), state); }); });
-        return step.run(operation_of<simulation_foam_plan>(frame, resources), before.made.frames).transform([&](Results made) {
+        const auto wanted = scene.foam.capacity > 0U ? scheduling::role_mask(simulation_foam_role_age, simulation_foam_role_contacts) : 0U;
+        return step.run(operation_of<simulation_foam_plan>(frame, resources, wanted), before.made.frames).transform([&](Results made) {
             return State{.made = std::move(made), .window = simulation_foam_window(&frame.foam, &frame.bands, side, frame.time)};
         });
     }

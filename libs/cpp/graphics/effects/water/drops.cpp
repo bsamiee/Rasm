@@ -187,7 +187,9 @@ auto planned(const effect_drops_scene& scene, const scheduling_request& request)
         const auto picture = plan.supplied(effect_drops_role_scene);
         plan.output({.function = "effect_drops_drawn"},
             as_role(effect_drops_role_picture, plan.picture()),
-            {.resources = {picture, seen_light(plan, picture, effect_drops_role_whole, wide), form}, .records = {Record{frame}}, .reach = {Reach{}, everywhere, around(effect_drops_beside)}});
+            {.resources = {picture, seen_light(plan, picture, {.scene = effect_drops_role_scene, .whole = effect_drops_role_whole}, wide), form},
+                .records = {Record{frame}},
+                .reach = {Reach{}, everywhere, around(effect_drops_beside)}});
         return plan;
     });
 }

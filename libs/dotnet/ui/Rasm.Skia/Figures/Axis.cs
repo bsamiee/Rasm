@@ -148,7 +148,7 @@ public closed record Axis : IInterpolated<Axis> {
 
         public Instant Origin { get; }
         public DateTimeZone Zone { get; }
-        public IsoDayOfWeek WeekStart { get; init; } = IsoDayOfWeek.Monday;
+        public Option<IsoDayOfWeek> WeekStart { get; init; }
         public Option<CalendarSystem> Calendar { get; init; }
         public Option<Notation> Elapsed { get; init; }
 
@@ -175,8 +175,9 @@ public closed record Axis : IInterpolated<Axis> {
                 None: () => new CalendarTicks(In(format.Culture)).Written(format, least.IfNone(Resolution)));
 
         internal override Time In(CultureInfo culture)
-            => Calendar.IsSome ? this : this with {
-                Calendar = Some(CalendarOf(culture)).Filter(held => Seq(Domain.Low - s_margin, Domain.High + s_margin)
+            => Calendar.IsSome && WeekStart.IsSome ? this : this with {
+                WeekStart = WeekStart.IfNone(culture.DateTimeFormat.FirstDayOfWeek.ToIsoDayOfWeek()),
+                Calendar = Calendar || Some(CalendarOf(culture)).Filter(held => Seq(Domain.Low - s_margin, Domain.High + s_margin)
                     .ForAll(at => Try.lift(() => Moment(at).InZone(Zone, held)).Run().IsSucc)),
             };
 

@@ -165,8 +165,9 @@ auto write_file(const CRhinoFileWriteOptions& options, const ON_wString& target,
         });
         properties.UpdateIOSettingsFromFileWriteOptions(staged);
         CRhinoFileWriteOptions actual;
-        found.WriteFile(std::move(staged), actual);
-        return write_facts(actual, texts);
+        const bool written = found.WriteFile(std::move(staged), actual);
+        return require(written || actual.WriteState() == CRhinoFileWriteOptions::kWriteFailed || actual.WriteFailedReason() == CRhinoFileWriteOptions::kUserCanceled, values::Rhino_error::declined)
+            .and_then([&] { return write_facts(actual, texts); });
     });
 }
 

@@ -15,6 +15,7 @@ using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Units;
 using Rasm.Storage.Files;
+using Rhino;
 using Rhino.DocObjects;
 
 namespace Darkroom.Output.Proofs;
@@ -25,9 +26,9 @@ internal sealed record ProofPaper(Option<SheetSize> Size = default) : INamedValu
     public static Seq<(string Name, ProofPaper Value)> NamedValues { get; }
         = [("Fitted", new ProofPaper()), .. SheetSize.Published.Map(static size => (size.Name, new ProofPaper(Some(size))))];
 
-    internal Fin<(Sheet Sheet, DrawingScale Scale)> Holding((UnitsNet.Length Width, UnitsNet.Length Height) print, UnitsNet.Length margin) {
+    internal Fin<(Sheet Sheet, DrawingScale Scale)> Holding((UnitsNet.Length Width, UnitsNet.Length Height) print, UnitsNet.Length margin, LengthUnit unit) {
         DraftingConvention practice = Size.Map(static size => DraftingConvention.Of(size) with { Sizes = [size] })
-            .IfNone(static () => FrameRatio.Metric(LocalText.Culture) ? DraftingConvention.Iso : DraftingConvention.Ncs);
+            .IfNone(() => unit.IsCustomary.IfNone(() => !FrameRatio.Metric(LocalText.Culture)) ? DraftingConvention.Ncs : DraftingConvention.Iso);
         return practice.Scales.LimitedTo(DrawingScale.Full)
             .Bind(scales => (practice with { Scales = scales }).Fit(print.Width, print.Height, Some(margin)).ToFin(Fault.Of(RhinoReason.OutOfRange, print)));
     }
@@ -49,7 +50,7 @@ internal static class ProofSheet {
             from camera in IO.lift(print.Window.Map(print.Camera.Cropped).IfNone(() => print.Camera))
             let pixels = camera.Pixels
             let printed = Printed(resolution, pixels)
-            from held in IO.lift(() => paper.Holding(printed, s_foot))
+            from held in IO.lift(() => paper.Holding(printed, s_foot, camera.Unit))
             let space = held.Sheet.DrawingSpace
             let size = (Width: held.Scale.ToPaper(printed.Width), Height: held.Scale.ToPaper(printed.Height))
             from page in IO.lift(PagePrint.Validated(PrintPaper.Of(held.Sheet), double.Max(Density, pixels.Width / size.Width.Inches.ToDouble())))

@@ -25,6 +25,7 @@ public sealed record PrimitiveSubD : ISingleOperation<GeometricPrimitive, SubD> 
         => IO.lift(Fault.Unless(Stated(Cap, SubDEndCapStyle.Unset) && Stated(CapEdges, SubDEdgeTag.Unset)
                 && Stated(VertexLocation, SubDComponentLocation.Unset) && SubDEdgeSharpness.IsValidValue(Sharpness, creaseResult: true),
                 RhinoReason.Invalid, (Cap, CapEdges, VertexLocation, Sharpness)))
+            .Bind(_ => IO.lift(Fault.Unless(primitive is Box || Sharpness == SubDEdgeSharpness.SmoothValue, RhinoReason.Unsupported, (primitive, Sharpness))))
             .Bind(_ => primitive.Made(
                 _ => FromMesh(primitive),
                 box => IO.lift(() => Divisions.Flat(box.X.Length, box.Y.Length, box.Z.Length))

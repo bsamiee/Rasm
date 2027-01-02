@@ -1,5 +1,6 @@
 using Eto.Drawing;
 using Rasm.ClangSharp;
+using Rasm.Editing.Values;
 using Rasm.Geometry.Curves;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Panels;
@@ -88,9 +89,10 @@ public closed record DisplayImage {
     public sealed record Path(VectorPath Outline) : DisplayImage {
         public Option<PathFill> Fill { get; init; }
         public Option<DisplayPen> Stroke { get; init; }
+        public Factor PixelTolerance { get; init; } = Factor.Create(0.05f);
 
         internal Seq<rhino_path_segment> Segments(double scale)
-            => Outline.Cubics(tolerance: 0.05d / scale).Subpaths.Bind(subpath => Seq(subpath.Start).Cons(subpath.Segments.Map(static segment => segment is VectorSegment.Cubic cubic
+            => Outline.Cubics((float)PixelTolerance / scale).Subpaths.Bind(subpath => Seq(subpath.Start).Cons(subpath.Segments.Map(static segment => segment is VectorSegment.Cubic cubic
                 ? Seq(cubic.StartControl, cubic.EndControl, cubic.End) : Seq(segment.End))).Map((points, index) => {
                     rhino_path_segment row = new() { point_count = (uint)points.Count, starts = index is 0, closes = subpath.Closed && index == subpath.Segments.Count };
                     points.Map(point => new Vector2d(point.Real * scale, point.Imaginary * scale)).AsSpan().CopyTo(row.points);

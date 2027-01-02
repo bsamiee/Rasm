@@ -10,12 +10,15 @@
 
 #include "downsampling.h"
 
+#if defined(__cplusplus) || defined(__METAL_VERSION__)
+#include "graphics/shading/textures.h"
+#endif
+
 #ifdef __METAL_VERSION__
 #include "graphics/imaging/camera/defocus.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/sequences.h"
-#include "graphics/shading/textures.h"
 #else
 #include <stddef.h>
 
@@ -184,6 +187,32 @@ MEANING("Passes that soften a picture around each place, evenly, along an axis o
 
 #endif
 
+#if defined(__cplusplus) || defined(__METAL_VERSION__)
+namespace graphics::imaging {
+
+static inline auto wrap_of(const imaging_blur_edge edge) -> shading_texture_wrap {
+    switch (edge) {
+    case imaging_blur_edge_transparent:
+    case imaging_blur_edge_normalize:
+    case imaging_blur_edge_layer:
+        return shading_texture_wrap_transparent_black;
+    case imaging_blur_edge_clamp:
+        return shading_texture_wrap_clamp;
+    case imaging_blur_edge_periodic:
+        return shading_texture_wrap_periodic;
+    case imaging_blur_edge_mirror:
+        return shading_texture_wrap_mirror;
+    }
+}
+
+static inline auto sample_wrap(const imaging_blur_edge edge) -> shading_texture_wrap {
+    const auto wrap = wrap_of(edge);
+    return wrap == shading_texture_wrap_transparent_black ? shading_texture_wrap_clamp : wrap;
+}
+
+}
+#endif
+
 #ifdef __METAL_VERSION__
 
 namespace graphics::imaging {
@@ -293,25 +322,10 @@ struct Streamline {
 
 // --- [EDGES]
 
-static inline auto wrap_of(const imaging_blur_edge edge) -> shading_texture_wrap {
-    switch (edge) {
-    case imaging_blur_edge_transparent:
-    case imaging_blur_edge_normalize:
-    case imaging_blur_edge_layer:
-        return shading_texture_wrap_transparent_black;
-    case imaging_blur_edge_clamp:
-        return shading_texture_wrap_clamp;
-    case imaging_blur_edge_periodic:
-        return shading_texture_wrap_periodic;
-    case imaging_blur_edge_mirror:
-        return shading_texture_wrap_mirror;
-    }
-}
-
 static inline auto bounded(const imaging_blur_edge edge) -> bool { return wrap_of(edge) == shading_texture_wrap_transparent_black; }
 
 static inline auto read_wrapped(const metal::texture2d<float> picture, const float2 share, const float level, const imaging_blur_edge edge) -> float4 {
-    const shading_texture_wrap wrap = bounded(edge) ? shading_texture_wrap_clamp : wrap_of(edge);
+    const shading_texture_wrap wrap = sample_wrap(edge);
     return trilinear(picture, share * float2(texture_extent(picture)), level, wrap, wrap);
 }
 

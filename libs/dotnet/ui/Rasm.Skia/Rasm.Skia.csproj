@@ -48,4 +48,9 @@
         <ProjectReference Include="../../typography/Rasm.Typography/Rasm.Typography.csproj" />
         <ProjectReference Include="../../typography/Rasm.Unicode/Rasm.Unicode.csproj" />
     </ItemGroup>
+
+    <ItemGroup Label="Analyzer Metadata">
+        <AssemblyMetadata Include="Taraz.MemberRole" Value="M:Rasm.Skia.Sessions.InterfaceSession`1.Close;SuspendingDisposal" />
+        <AssemblyMetadata Include="Taraz.MemberRole" Value="M:Rasm.Skia.Sessions.InterfaceSession`1.DisposeAsync;SuspendingDisposal" />
+    </ItemGroup>
 </Project>

@@ -86,13 +86,13 @@ auto filtered(const scheduling_request& request, std::span<const char> function,
 }
 
 auto planned(const imaging_edge_matte& edge, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return every(supplies(request, imaging_edge_matte_role_picture, "picture"), within_limits(edge)).transform([&] {
+    return every(sized(request), supplies(request, imaging_edge_matte_role_picture, "picture"), within_limits(edge)).transform([&] {
         return filtered(request, "imaging_edge_matte_picture", imaging_edge_matte_role_picture, imaging_edge_matte_role_matte, edge, edge.reach);
     });
 }
 
 auto planned(const imaging_adaptive_sharpen& sharpening, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return every(supplies(request, imaging_sharpening_role_picture, "picture"), within_limits(sharpening)).transform([&] {
+    return every(sized(request), supplies(request, imaging_sharpening_role_picture, "picture"), within_limits(sharpening)).transform([&] {
         return filtered(request, "imaging_sharpen", imaging_sharpening_role_picture, imaging_sharpening_role_sharp, sharpening, sharpening.amount > 0.0F ? sharpening.radius : 0.0F);
     });
 }
@@ -100,7 +100,7 @@ auto planned(const imaging_adaptive_sharpen& sharpening, const scheduling_reques
 // --- [EDGES]
 
 auto planned(const imaging_edge_trace& trace, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return every(within_limits(trace, trace.deviation, trace.rounds, trace.low), within("high", trace.high, trace.low, greatest_finite)).transform([&] {
+    return every(sized(request), supplies(request, imaging_edge_trace_role_scene, "scene"), within_limits(trace), within("high", trace.high, trace.low, greatest_finite)).transform([&] {
         Plan plan{request, imaging_edge_trace_role_edges};
         const auto softened = texels(3.0F * trace.deviation);
         const auto profiled = [&](Resource read, Reach reach) {
@@ -138,23 +138,28 @@ auto planned(const imaging_coherent_lines& stated, const scheduling_request& req
     auto lines = stated;
     lines.whole = whole_of(stated, request);
     const bool part = lines.whole.x != request.width || lines.whole.y != request.height;
-    return every(within_limits(stated), inside_whole(stated, request), supplies(request, imaging_coherent_lines_role_form, "form", part)).transform([&] {
-        Plan plan{request, imaging_coherent_lines_role_drawing};
-        const auto content = plan.picture(scheduling_format_rgba16_float);
-        const auto picture = plan.supplied(imaging_coherent_lines_role_picture);
-        const auto given = plan.supplied(imaging_coherent_lines_role_form, standing_whole(any_size(plan.picture())));
-        const auto along = given != Resource::none ? given : form(plan, picture, content, lines.structure);
-        const Record record{lines};
-        const auto response = plan.run({.function = "imaging_line_response"},
-            content,
-            {.resources = {picture, along},
-                .records = {record},
-                .reach = {around(texels(imaging_line_surround_reach * lines.width * (1.0F + 1.0F / static_cast<float>(imaging_line_profile_taps)) + 2.0F)), Reach{}}});
-        plan.output({.function = "imaging_line_joined"},
-            as_role(imaging_coherent_lines_role_drawing, plan.picture()),
-            {.resources = {picture, response}, .records = {record}, .reach = {Reach{}, around(texels(lines.width * lines.coherence + 1.0F))}});
-        return plan;
-    });
+    return every(sized(request),
+        supplies(request, imaging_coherent_lines_role_picture, "picture"),
+        within_limits(stated),
+        inside_whole(stated, request),
+        supplies(request, imaging_coherent_lines_role_form, "form", part))
+        .transform([&] {
+            Plan plan{request, imaging_coherent_lines_role_drawing};
+            const auto content = plan.picture(scheduling_format_rgba16_float);
+            const auto picture = plan.supplied(imaging_coherent_lines_role_picture);
+            const auto given = plan.supplied(imaging_coherent_lines_role_form, standing_whole(any_size(plan.picture())));
+            const auto along = given != Resource::none ? given : form(plan, picture, content, lines.structure);
+            const Record record{lines};
+            const auto response = plan.run({.function = "imaging_line_response"},
+                content,
+                {.resources = {picture, along},
+                    .records = {record},
+                    .reach = {around(texels(imaging_line_surround_reach * lines.width * (1.0F + 1.0F / static_cast<float>(imaging_line_profile_taps)) + 2.0F)), Reach{}}});
+            plan.output({.function = "imaging_line_joined"},
+                as_role(imaging_coherent_lines_role_drawing, plan.picture()),
+                {.resources = {picture, response}, .records = {record}, .reach = {Reach{}, around(texels(lines.width * lines.coherence + 1.0F))}});
+            return plan;
+        });
 }
 
 // --- [CONTOURS]

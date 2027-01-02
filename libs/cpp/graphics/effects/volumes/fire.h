@@ -8,6 +8,8 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/blending.h"
+#include "graphics/shading/fields/field.h"
+#include "graphics/shading/light/transport.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/textures.h"
@@ -85,6 +87,7 @@ typedef struct SUBJECT(form) effect_flame_picture {
     float extinction PARAMETER(parameter_unit_square_meter_per_kilogram, 0.0F, INFINITY, "Light one kilogram of its soot takes away") USUAL(1000.0F, 10000.0F);
     uint32_t slices PARAMETER(parameter_unit_one, 1, effect_flame_most_slices, "Slices through its depth, which the sheet crosses in between") USUAL(4, 8);
     effect_flame flame MEANING("Its heat counts from 0 to 1 along the colors, so its temperature has no part here");
+    packed_float3 turn MEANING("Rotation about the root in the frame of the picture, as in field_placement");
 } effect_flame_picture;
 
 #ifndef __METAL_VERSION__
@@ -96,8 +99,16 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_flame_picture_ro
 
 #endif
 
-static_assert(sizeof(effect_flame_picture) == 144U && alignof(effect_flame_picture) == 8U && __builtin_offsetof(effect_flame_picture, flame) == 40U);
+static_assert(sizeof(effect_flame_picture) == 160U && alignof(effect_flame_picture) == 8U && __builtin_offsetof(effect_flame_picture, flame) == 40U);
 static_assert(sizeof(effect_flame) == 104U && alignof(effect_flame) == 4U && __builtin_offsetof(effect_flame, octaves) == 48U && __builtin_offsetof(effect_flame, soot) == 84U);
+
+static inline packed_float3 effect_flame_room(const effect_flame flame) {
+    const float farthest = 1.0F + (1.0F + effect_flame_root_swing) * flame.turbulence + effect_flame_sheet_reach * flame.sheet;
+    const float risen = flame.height * farthest;
+    const float spread = flame.width * (PRECISE(sqrt)(farthest) + 2.0F * flame.sway * farthest);
+    const packed_float3 size = {spread + 2.0F * __builtin_fabsf(flame.lean.x) * risen, risen, spread + 2.0F * __builtin_fabsf(flame.lean.y) * risen};
+    return size;
+}
 
 #ifndef __METAL_VERSION__
 
@@ -215,14 +226,24 @@ template <typename Table>
     const float2 local = frame * float3(pixel, 1.0F);
     const float span = footprint_width(frame);
     const effect_flame flame = with<&effect_flame::temperature>(picture.flame, 1.0F);
-    const Steps<effect_flame_most_slices> slices(metal::max(picture.slices, 1U));
+    const uint count = metal::clamp(picture.slices, 1U, uint(effect_flame_most_slices));
     const float rise = metal::saturate(local.y / flame.height);
     const float reach =
         flame.width * (0.5F * metal::sqrt(1.0F + (effect_flame_root_swing + rise) * flame.turbulence + effect_flame_sheet_reach * flame.sheet) + flame.sway * metal::max(local.y / flame.height, 0.0F));
-    const float thickness = 2.0F * reach / float(slices.count);
+    const float4 turn = attitude_of(float3(picture.turn));
+    const float4 back(-turn.xyz, turn.w);
+    const float3 direction = rotated(back, float3(0.0F, 0.0F, -1.0F));
+    const float3 size(effect_flame_room(flame));
+    const float3 start = rotated(back, float3(local, metal::length(size)));
+    const float3 low = size * float3(-0.5F, 0.0F, -0.5F);
+    const bool turned = metal::any(float3(picture.turn) != 0.0F);
+    const auto hit = graphics::shading::box_interval(start, direction, low, low + size);
+    const float3 front = turned ? start + direction * hit.first : float3(local, reach);
+    const float thickness = (turned ? hit.length() : 2.0F * reach) / float(count);
+    const Steps<effect_flame_most_slices> slices(thickness > 0.0F ? count : 0U);
     const float4 passed = fold(slices, float4(0.0F, 0.0F, 0.0F, 1.0F), [&](const uint slice, const float4 held) {
-        const float front = reach - thickness * float(slice);
-        const Burning_sheet sheet = burning_sheet(flame, float3(local, front), float3(local, front - thickness), span, 0.0F);
+        const float3 from = front + direction * (thickness * float(slice));
+        const Burning_sheet sheet = burning_sheet(flame, from, from + direction * thickness, span, 0.0F);
         const float kept = metal::exp(-picture.extinction * sheet.soot * thickness);
         const float heat = metal::saturate(0.5F * (sheet.temperatures.x + sheet.temperatures.y));
         return float4(held.rgb + held.a * (1.0F - kept) * ramp_sample(glow, 0U, glow.get_width(), 0.0F, heat).rgb, held.a * kept);

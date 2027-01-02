@@ -139,7 +139,7 @@ internal static class MaterialReading {
             FidelityCondition.PartScattering => maps.Any(MaterialProperty.Subsurface, [], static (_, scattered) => scattered.W is > 0f and < 1f),
             FidelityCondition.Thin => maps.Reaches(MaterialProperty.GeometryThinWalled),
             FidelityCondition.Covered => !maps.Levelled,
-            FidelityCondition.Deep => maps.Range(property).Most.X is 0f && maps.Range(MaterialProperty.GeometryThinWalled).Least.X < 1f,
+            FidelityCondition.Deep => maps.Range(property).Most.X is 0f && maps.IsSolid,
         };
     }
 }

@@ -60,9 +60,7 @@ public sealed partial record PrintPlate {
 public sealed partial record PagePhotograph {
     public PanoramaProjection Lens { get; init; } = new PanoramaProjection.Rectilinear();
 
-    public Fin<LensProjection> Projected(PixelExtent extent)
-        => ViewWindow.Centered((float)(Focus.SensorHeight / Focus.FocalLength) * extent.Width / extent.Height, extent)
-            .Bind(window => Lens.Of(new LensProjection.Rectilinear(extent, window)));
+    public Fin<LensProjection> Projected(PixelExtent extent) => Focus.Projected(extent).Bind(rendering => Lens.Of(rendering));
 }
 
 public sealed partial record WholeSheet {

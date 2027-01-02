@@ -142,15 +142,10 @@ public sealed class HostModeRule() : CompilationStartAnalyzer(Descriptors.Unatte
                 && (IsEventDocument(left, callback, flow) ? right : IsEventDocument(right, callback, flow) ? left : null) is { } operand
                 && sdk.DocumentOrigin(flow, operand) is IInvocationOperation creation && IsOneOf(creation.TargetMethod, sdk.Headless) ? creation : null;
 
-        bool ExcludesHeadless(IEventReferenceOperation source, DataFlow flow)
-            => source.Event.IsStatic || (source.Instance is { } watcher
-                && flow.ReachingDefinitions(watcher) is { IsEmpty: false } origins
-                && origins.All(origin => origin is IObjectCreationOperation { Type: { } type, Arguments: [{ Value.ConstantValue.Value: false }] }
-                    && IsSame(type, source.Event.ContainingType)));
-
         return new([.. watchedEvents, .. sdk.Watchers], (reference, analysis)
             => reference is IEventReferenceOperation { Parent: IEventAssignmentOperation { Adds: true, HandlerValue: var handler } operation } source
-                && host.Flow(analysis, operation) is var flow && ExcludesHeadless(source, flow)
+                && host.Flow(analysis, operation) is var flow && (source.Event.IsStatic
+                    || (source.Instance is { } watcher && sdk.IncludesHeadless(watcher, operation, flow, analysis.CancellationToken) is false))
                 ? (from callback in Callbacks(handler, flow)
                    let steps = callback.Body.Descendants(InSameFunction).ToImmutableArray()
                    from creation in steps.Select(step => ComparedDocument(step, callback.Method, flow)).OfType<IInvocationOperation>().Distinct()

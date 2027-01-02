@@ -41,6 +41,35 @@ public sealed class ArchiveGraphTests {
     }
 
     [Fact]
+    public async Task ARendererUsesBothMaterialIdsOnlyWhenAssignedByTheObject() {
+        using File3dm model = new();
+        using Material front = new() { Name = "Outside" };
+        using Material back = new() { Name = "Lining" };
+        model.AllMaterials.Add(front);
+        model.AllMaterials.Add(back);
+        Guid[] faces = [.. model.AllMaterials.Select(static material => material.Id)];
+        using ObjectAttributes attributes = new() { MaterialSource = ObjectMaterialSource.MaterialFromLayer };
+        using MaterialRef assigned = attributes.MaterialRefs.Create(new() {
+            PlugInId = Guid.NewGuid(), MaterialSource = ObjectMaterialSource.MaterialFromObject,
+            FrontFaceMaterialId = faces[0], BackFaceMaterialId = faces[1],
+        });
+        using MaterialRef inherited = attributes.MaterialRefs.Create(new() {
+            PlugInId = Guid.NewGuid(), MaterialSource = ObjectMaterialSource.MaterialFromParent,
+            FrontFaceMaterialId = Guid.NewGuid(), BackFaceMaterialId = Guid.NewGuid(),
+        });
+        attributes.MaterialRefs.Add(assigned.PlugInId, assigned);
+        attributes.MaterialRefs.Add(inherited.PlugInId, inherited);
+        Guid host = model.Objects.AddPoint(Point3d.Origin, attributes);
+
+        ArchiveGraph graph = await RhinoHost.RunAsync(ArchiveGraph.Of(model).OnMainThread);
+
+        Assert.Equal(faces.Order(), graph.Components.Edges.Where(edge => edge.Source.Id == host && edge.Kind == RelationKind.UsesMaterial)
+            .Select(static edge => edge.Target.Id).Order());
+        Assert.DoesNotContain(graph.Dangling, static link => link.Kind == RelationKind.UsesMaterial);
+        Assert.DoesNotContain(graph.Unreferenced, static row => row.Type is ModelComponentType.Material);
+    }
+
+    [Fact]
     public async Task ABlockOneLeaderDrawsAsItsOwnArrowIsUsed() {
         using File3dm model = new();
         using Point tip = new(Point3d.Origin);

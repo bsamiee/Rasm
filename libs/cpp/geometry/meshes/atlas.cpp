@@ -453,7 +453,7 @@ auto beyond_borders(const Atlas& atlas, const mesh_window& window, std::uint32_t
 }
 
 auto continued_rows(const Atlas& atlas, const mesh_window& window, std::uint32_t reach, const Progress& progress) -> std::expected<std::vector<mesh_continuation>, mesh_status> {
-    const auto parts = atlas.cells(window);
+    const auto parts = reach == 0U ? std::vector<std::size_t>{} : atlas.cells(window);
     std::vector<std::vector<mesh_continuation>> found(parts.size());
     const auto follow = [&](std::size_t index) {
         const auto part = shared_part(atlas.cell(parts[index]), window);
@@ -464,9 +464,11 @@ auto continued_rows(const Atlas& atlas, const mesh_window& window, std::uint32_t
                        | std::views::transform([](const Continued& held) static { return held.row; })
                        | std::ranges::to<std::vector>();
     };
-    return atlas.overlaid.make(progress.part(0.3), [&atlas](const Progress& part) { return overlays(atlas, part); })
-        .and_then([&] { return each(parts.size(), 1UZ, progress.part(0.7), follow); })
-        .transform([&] { return found | std::views::join | std::ranges::to<std::vector>(); });
+    return require(parts.empty(), [&] {
+        return atlas.overlaid.make(progress.part(0.3), [&atlas](const Progress& part) { return overlays(atlas, part); });
+    }).and_then([&] {
+          return each(parts.size(), 1UZ, progress.part(0.7), follow);
+      }).transform([&] { return found | std::views::join | std::ranges::to<std::vector>(); });
 }
 
 auto landing(const Atlas& atlas, const mesh_continuation& continuation) -> std::optional<std::size_t> {
@@ -514,7 +516,7 @@ auto paired_with(const Atlas& atlas, const mesh_continuation& continuation) -> s
 }
 
 auto continuations(const mesh_atlas& atlas) noexcept -> std::expected<std::vector<mesh_continuation>, mesh_status> {
-    return atlas.raster.reach == 0U ? std::vector<mesh_continuation>{} : attempted([&] { return continued_rows(atlas, atlas.whole(), atlas.raster.reach, {}); });
+    return attempted([&] { return continued_rows(atlas, atlas.whole(), atlas.raster.reach, {}); });
 }
 
 // --- [WINDOWS]
@@ -743,7 +745,8 @@ extern "C" mesh_status mesh_shape_tiles_read(const mesh_shape* shape, uint32_t s
 extern "C" mesh_status mesh_atlas_create(
     const mesh_shape* shape, const mesh_raster* raster, const uint32_t* _Nullable cancelled, double* _Nullable share, float* _Nullable pitch, mesh_atlas* _Nullable* _Nonnull atlas) noexcept {
     return boundary({.cancelled = cancelled, .share = share}, [&](const Progress& progress) {
-        return require(raster->width > 0U && raster->height > 0U && std::isfinite(raster->corner.x) && std::isfinite(raster->corner.y), mesh_status_invalid)
+        return require(
+            raster->width > 0U && raster->height > 0U && std::in_range<std::int16_t>(raster->reach) && std::isfinite(raster->corner.x) && std::isfinite(raster->corner.y), mesh_status_invalid)
             .and_then([&] { return require(!shape->held->coordinates.empty(), mesh_status_missing); })
             .and_then([&] { return laid(shape->held, *raster, progress); })
             .transform([&](std::unique_ptr<mesh_atlas> made) {

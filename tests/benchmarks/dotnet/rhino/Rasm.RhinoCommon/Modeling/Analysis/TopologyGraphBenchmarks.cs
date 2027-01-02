@@ -23,7 +23,7 @@ public class TopologyGraphBenchmarks : OperationBenchmark<TopologyGraph> {
     public TopologyGraph Build() => Measure();
 
     private ulong Digest(TopologyGraph topology) {
-        Seq<Seq<int>> components = topology.Components;
+        Seq<Seq<int>> components = Run(topology.Components, Cancellation);
         double totalWeight = topology.Graph.Edges.Sum(topology.Weight);
         DigestValidator.Require(nameof(Build), topology.Graph.VertexCount == Divisions * Divisions
             && topology.Graph.EdgeCount == 2 * Divisions * (Divisions - 1)

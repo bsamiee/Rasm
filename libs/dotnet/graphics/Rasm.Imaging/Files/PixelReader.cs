@@ -44,10 +44,10 @@ public sealed record PixelReader(PixelExtent Extent, Rectangle Window, PixelCont
         }
     }
 
-    private readonly struct Picking(PixelFrame source, PixelExtent size, Rectangle region, Memory2D<Vector4> pixels) : IAction {
+    private readonly struct Picking<T>(PixelFrame source, ReadOnlyMemory2D<T> view, PixelExtent size, Rectangle region, Memory2D<T> pixels) : IAction where T : unmanaged {
         public void Invoke(int i) {
-            ReadOnlySpan<Vector4> row = source.View.Span.GetRowSpan(PixelExtent.Center(region.Y + i, size.Height, source.Extent.Height) - source.Origin.Y);
-            Span<Vector4> line = pixels.Span.GetRowSpan(i);
+            ReadOnlySpan<T> row = view.Span.GetRowSpan(PixelExtent.Center(region.Y + i, size.Height, source.Extent.Height) - source.Origin.Y);
+            Span<T> line = pixels.Span.GetRowSpan(i);
             for (int x = 0; x < line.Length; x++)
                 line[x] = row[PixelExtent.Center(region.X + x, size.Width, source.Extent.Width) - source.Origin.X];
         }
@@ -131,7 +131,7 @@ public sealed record PixelReader(PixelExtent Extent, Rectangle Window, PixelCont
     internal PixelReader Turned(int orientation) {
         PixelExtent upright = orientation >= 5 ? Extent.Transposed : Extent;
         return orientation is < 2 or > 8 ? this
-            : Whole(upright, new Rectangle(0, 0, upright.Width, upright.Height), Content, Read(Window).Map(frame => frame.Turned(orientation))) with { Integers = Integers };
+            : Whole(upright, Extent.Turned(Window, orientation), Content, Read(Window).Map(frame => frame.Turned(orientation))) with { Integers = Integers };
     }
 
     public PixelReader Converted(ColorEncoding target)
@@ -157,13 +157,31 @@ public sealed record PixelReader(PixelExtent Extent, Rectangle Window, PixelCont
         });
 
     public Fin<PixelReader> Reduced(PixelExtent size, bool averaged = true) {
-        return Extent == size ? this :
-            from whole in Fault.Unless(Fills && !Integers, ImagingReason.Unsupported, (Window, Integers))
-            from smaller in Fault.Unless(size.Width <= Extent.Width && size.Height <= Extent.Height, ImagingReason.Range, (Extent, size))
-            let content = averaged ? Content.WithAlpha(Averaging.Blended(Content)) : Content
-            select Declared(size, content) with {
-                Read = region => IO.lift(PixelExtent.Validated(region.Width, region.Height)).Bind(extent => PixelFrame.Filled(region.Location, extent, size, content, Filled(region))),
-            };
+        return this switch {
+            _ when Extent == size => this,
+            { Fills: false } => Rebased().Bind(reader => reader.Reduced(size, averaged)),
+            _ when averaged && Content.Encoding.ValueUnsafe() is ColorEncoding { Transfer: not Transfer.Linear } encoded =>
+                Converted(ColorEncoding.Linear(encoded.Gamut)).Reduced(size).Map(reader => reader.Converted(encoded)),
+            _ => from whole in Fault.Unless(!averaged || !Integers, ImagingReason.Unsupported, (Window, Integers))
+                 from smaller in Fault.Unless(size.Width <= Extent.Width && size.Height <= Extent.Height, ImagingReason.Range, (Extent, size))
+                 let content = averaged ? Content.WithAlpha(Averaging.Blended(Content)) : Content
+                 select Declared(size, content) with {
+                     Integers = Integers,
+                     Read = region => IO.lift(PixelExtent.Validated(region.Width, region.Height)).Bind(extent => Integers
+                         ? Picked(region, extent)
+                         : PixelFrame.Filled(region.Location, extent, size, content, Filled(region))),
+                 },
+        };
+
+        IO<PixelFrame> Picked(Rectangle region, PixelExtent extent)
+            => from read in Covering(size.Scaled(region, Extent))
+               from samples in IO.lift(read.UInt32Samples.ToFin(Fault.Of(ImagingReason.Missing, region)))
+               from frame in IO.lift(Fin<PixelFrame> () => {
+                   Memory2D<uint> integers = new(new uint[checked(extent.Width * extent.Height)], extent.Height, extent.Width);
+                   ParallelHelper.For(0, extent.Height, new Picking<uint>(read, samples, size, region, integers));
+                   return PixelFrame.Integers(integers, size, region.Location);
+               })
+               select frame.As(Content);
 
         Func<Memory2D<Vector4>, IO<Unit>> Filled(Rectangle region) {
             int rows = (int)long.Max(1L, (long)Rows(Extent.Width, 1, 1) * size.Height / Extent.Height);
@@ -172,7 +190,7 @@ public sealed record PixelReader(PixelExtent Extent, Rectangle Window, PixelCont
                 Memory2D<Vector4> target = pixels[top..(top + strip.Height), ..];
                 return Covering(size.Scaled(strip, Extent)).Bind(read => IO.lift(() => {
                     if (averaged) ParallelHelper.For(0, strip.Height, new Averaging(read, size, strip, target));
-                    else ParallelHelper.For(0, strip.Height, new Picking(read, size, strip, target));
+                    else ParallelHelper.For(0, strip.Height, new Picking<Vector4>(read, read.View, size, strip, target));
                 }));
             });
         }
@@ -249,6 +267,6 @@ public sealed record PixelReader(PixelExtent Extent, Rectangle Window, PixelCont
 
     // --- [WRITING]
 
-    public IO<Unit> Save(string path, OutputDepth depth, Option<FileMetadata> metadata = default)
-        => IO.lift(PictureFile.Of(this, path, depth)).Bind(file => file.Save(path, metadata.IfNone(FileMetadata.Empty)));
+    public IO<Unit> Save(string path, OutputDepth depth, Option<FileMetadata> metadata = default, bool gainMap = false)
+        => IO.lift(PictureFile.Of(this, path, depth, gainMap)).Bind(file => file.Save(path, metadata.IfNone(FileMetadata.Empty)));
 }

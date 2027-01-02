@@ -308,12 +308,52 @@ public sealed class CapturedWriteTests : CSharpRuleTest<CapturedWriteRule> {
                 internal static IO<Unit> Post(IO<Unit> work) => work;
 
                 internal static IO<int> Run(IO<int> work) => work;
+
+                internal static (int Value, Unit Posted) Reply(IO<int> work) => (work.Run(), unit);
             }
 
             internal static class Posts {
                 internal static IO<Seq<int>> Posted(Atom<Seq<int>> journal, IO<int> read)
                     => from posted in Queue.Post(read.Bind(value => journal.SwapIO(held => held.Add(value))).Map(static _ => unit))
                        select journal.Value;
+
+                internal static IO<int> Registered(Atom<int> runs, IO<int> read)
+                    => from first in read
+                       from posted in Queue.Post(runs.SwapIO(static count => count + 1).Map(static _ => unit))
+                       from next in read
+                       select runs.Value;
+
+                internal static Seq<int> Deferred(Seq<Atom<int>> cells)
+                    => from cell in cells
+                       let posted = Queue.Post(cell.SwapIO(static count => count + 1).Map(static _ => unit))
+                       select cell.Value;
+
+                internal static IO<int> Lifted(Atom<int> cell, IO<int> read)
+                    => from posted in read.Bind(value => Queue.Post(IO.lift(() => cell.Swap(_ => value)).Map(static _ => unit)))
+                       select cell.Value;
+
+                internal static IO<int> Eager(Atom<int> cell, IO<int> read)
+                    => from posted in read.Bind(value => Queue.Post(IO.pure({|TNET0304:cell.Swap(_ => value)|}).Map(static _ => unit)))
+                       select cell.Value;
+
+                internal static Seq<int> Immediate(Seq<Atom<int>> cells)
+                    => from cell in cells
+                       let posted = Queue.Post(IO.pure({|TNET0304:cell.SwapIO(static count => count + 1)|}.Run()).Map(static _ => unit))
+                       select cell.Value;
+
+                internal static int BeforePosting(Seq<int> values) {
+                    int result = 0;
+                    Queue.Post(IO.pure(values.Iter(value => {|TNET0304:result = value|})));
+                    return result;
+                }
+
+                internal static IO<int> WithReply(Atom<int> cell, IO<int> read)
+                    => from reply in read.Map(value => Queue.Reply({|TNET0304:cell.SwapIO(_ => value)|}))
+                       select cell.Value;
+
+                internal static IO<int> Forwarded(Atom<int> cell, IO<int> read)
+                    => from ran in read.Bind(value => Queue.Run({|TNET0304:cell.SwapIO(_ => value)|}))
+                       select cell.Value;
 
                 internal static IO<Seq<int>> Returned(Atom<Seq<int>> journal, IO<int> read)
                     => from ran in Queue.Run(read.Bind(value => {|TNET0304:journal.SwapIO(held => held.Add(value))|}).Map(static rows => rows.Count))

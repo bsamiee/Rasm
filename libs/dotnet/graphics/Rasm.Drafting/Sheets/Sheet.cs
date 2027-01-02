@@ -57,7 +57,7 @@ public sealed record Sheet {
         }
     }
 
-    public StyleMetrics At(DrawingScale scale) => new(Size, scale, Convention);
+    public StyleMetrics At(DrawingScale scale, Option<CultureInfo> culture = default) => new(Size, scale, Convention) { Culture = culture.IfNone(CultureInfo.InvariantCulture) };
 
     public Option<DrawingScale> FitScale(UnitsNet.Length modelWidth, UnitsNet.Length modelHeight, Option<UnitsNet.Length> margin = default)
         => margin.IfNone(UnitsNet.Length.Zero) is var inset && SheetBounds.Measured(inset) && DrawingSpace.Inset(inset) is var area
@@ -80,12 +80,12 @@ public sealed record Sheet {
         return Zones.Find(zone => string.Equals(zone.Reference, name, StringComparison.OrdinalIgnoreCase)).Map(static zone => zone.Bounds);
     }
 
-    public DrawingMarks TitleBlock(TitleBlock block, Option<TitleBlockForm> form = default, bool blanks = false)
-        => (form || Convention.TitleBlocks.Map(forms => forms.At(Size))).Map(held => held.Marks(block, At(DrawingScale.Full), blanks).Moved(DrawingSpace.Right - held.Width, DrawingSpace.Bottom))
+    public DrawingMarks TitleBlock(TitleBlock block, Option<TitleBlockForm> form = default, bool blanks = false, Option<CultureInfo> culture = default)
+        => (form || Convention.TitleBlocks.Map(forms => forms.At(Size))).Map(held => held.Marks(block, At(DrawingScale.Full, culture), blanks).Moved(DrawingSpace.Right - held.Width, DrawingSpace.Bottom))
             .IfNone(DrawingMarks.Empty);
 
-    public DrawingMarks RevisionTable(Seq<RevisionEntry> revisions, RevisionTableForm form)
-        => form.Marks(revisions, At(DrawingScale.Full)).Moved(DrawingSpace.Right - form.Width, DrawingSpace.Top);
+    public DrawingMarks RevisionTable(Seq<RevisionEntry> revisions, RevisionTableForm form, Option<CultureInfo> culture = default)
+        => form.Marks(revisions, At(DrawingScale.Full, culture)).Moved(DrawingSpace.Right - form.Width, DrawingSpace.Top);
 
     private string Column(ZoneGrid grid, int index) => (ZoneGrid.Ordered(grid.Columns, _columns.Count + 1, index) + 1).ToString(CultureInfo.InvariantCulture);
 

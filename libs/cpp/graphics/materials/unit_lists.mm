@@ -824,6 +824,11 @@ auto faces(const Layout_record& record, const material_unit_request& request, co
     return stated.empty() ? std::vector{whole} : stated | std::ranges::to<std::vector>();
 }
 
+auto depth_axis(packed_float3 facing) -> std::size_t {
+    const std::array magnitudes{std::abs(facing.x), std::abs(facing.y), std::abs(facing.z)};
+    return static_cast<std::size_t>(std::ranges::max_element(magnitudes) - magnitudes.begin());
+}
+
 auto searches(std::span<const material_unit_region> faces, const material_unit_measure& measure, material_unit_state state) -> std::expected<std::vector<Unit_search>, Failure> {
     const auto unlisted = reason_of(measure.listing);
     const auto square = std::bit_cast<std::array<float, 3U>>(measure.square);
@@ -835,7 +840,7 @@ auto searches(std::span<const material_unit_region> faces, const material_unit_m
         constexpr auto inward = 0x1p-13F;
         const auto& region = faces[index];
         const auto facing = std::bit_cast<std::array<float, 3U>>(region.facing);
-        const auto depth = static_cast<std::size_t>(std::ranges::max_element(facing, {}, [](float held) static { return std::abs(held); }) - facing.begin());
+        const auto depth = depth_axis(region.facing);
         const auto across = depth == 0U ? 2UZ : 0UZ;
         const auto up = depth == 1U ? 2UZ : 1UZ;
         const auto low = std::bit_cast<std::array<float, 3U>>(region.low);
@@ -919,7 +924,7 @@ auto cut_out(const Layout_record& record, const Set_units& whole, std::span<cons
     const auto cut = [&](Set_units made, const material_set_unit& unit) -> std::expected<Set_units, Failure> {
         const auto& face = faces[unit.region];
         const auto corners = corners_in(unit);
-        const bool front = std::abs(face.facing.z) > 0.0F;
+        const bool front = depth_axis(face.facing) == 2U;
         const auto molded = molded_in(corners);
         const auto own = lines_of(molded);
         auto trimmed = std::ranges::fold_left(lines_of(corners.subspan(molded.size())), std::vector{Shape{.outline = own.front(), .holes = {own.begin() + 1, own.end()}}}, cut_along);

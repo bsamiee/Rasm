@@ -166,7 +166,7 @@ auto validate_domain(const Library& library, const material_domain& domain, cons
     const auto whole = [&](id<MTLTexture> _Nullable image) { return image == nil || (image.width == domain.width && image.height == domain.height); };
     const auto& origin = domain.placement.origin;
     const auto& turn = domain.placement.turn;
-    const std::array coordinates{origin.x, origin.y, origin.z, turn.x, turn.y, turn.z, turn.w, domain.overlap, domain.feather, domain.stretch, passes.finest};
+    const std::array coordinates{origin.x, origin.y, origin.z, turn.x, turn.y, turn.z, turn.w, domain.overlap, domain.feather, domain.stretch, passes.finest, passes.reach};
     const auto search = passes.exposure != nullptr ? *passes.exposure : imaging_relief_sky_view{};
     const bool relief =
         passes.exposure != nullptr || passes.finest > 0.0F || passes.weathering != nullptr || passes.wash != nullptr || passes.grouping != nullptr || (outline != nullptr && outline->mask != nullptr);
@@ -177,7 +177,8 @@ auto validate_domain(const Library& library, const material_domain& domain, cons
              .reason = "the domain is empty or longer than this device can address"},
             {.holds = std::isfinite(domain.placement.texel) && (domain.placement.texel > 0.0F || ((sampled || domain.positions != nullptr) && !relief && domain.placement.texel >= 0.0F)),
                 .reason = "the domain states no finite meters per texel"},
-            {.holds = std::ranges::all_of(coordinates, [](float value) static { return std::isfinite(value); }) && domain.overlap >= 0.0F && domain.feather >= 0.0F && passes.finest >= 0.0F,
+            {.holds = std::ranges::all_of(coordinates, [](float value) static { return std::isfinite(value); }) && domain.overlap >= 0.0F && domain.feather >= 0.0F && passes.finest >= 0.0F
+                      && passes.reach >= 0.0F,
                 .reason = "the placement and relief scales must be finite, with nonnegative distances"},
             {.holds = domain.stretch >= 0.0F && domain.stretch <= 1.0F, .reason = "a spacing stretches by a share from 0 to 1"},
             {.holds =
@@ -310,7 +311,8 @@ auto Bake::create(const material_program& program,
         auto replaced = displaced(*program.state, *stated, instance);
         return make(std::move(stated), Domain{.bounds = over, .owner = owner_of(instance)}, Environment{around}, memory, pace, std::move(replaced));
     };
-    return validate_program(*program.state, over)
+    return scheduling::valid({{.holds = std::isfinite(memory) && memory >= 0.0F, .reason = "requires a finite nonnegative share", .control = "memory"}})
+        .and_then([&] { return validate_program(*program.state, over); })
         .and_then([&] { return validate_domain(*program.state->library, over, around); })
         .and_then([&] { return instanced(program.state, instance); })
         .and_then(&Instanced::made)

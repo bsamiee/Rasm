@@ -170,7 +170,7 @@ typedef struct material_passes {
         1.0F,
         "Smallest edge or crevice that wears or gathers dirt by itself, followed by three sizes of 4 times the last each. 0 takes a 1,024th of the width the program shows itself at where a plane or "
         "row reads convexity and measures none elsewhere") USUAL(0.0002F, 0.01F);
-    uint32_t reserved;
+    float reach PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Way water carries deposited coverage until 1/e is left. Zero leaves it in place");
 } material_passes;
 
 typedef struct material_environment {

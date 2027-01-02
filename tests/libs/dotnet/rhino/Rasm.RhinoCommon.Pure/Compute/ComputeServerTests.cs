@@ -142,6 +142,8 @@ public sealed class ComputeServerTests {
 
         Assert.True((await AnsweredAsync(nearest, "[true, 0.25]")).ThrowIfFail());
         Assert.Equal((true, 0.25d), (await AnsweredAsync(nearest.As<(bool Found, double At)>(), "[true, 0.25]")).ThrowIfFail());
+        ComputeCall<(bool Found, double At)> both = ComputeCall.Of<(bool Found, double At)>(() => stored.As<Curve>().ClosestPoint(Point3d.Origin, out parameter));
+        Assert.Equal((true, 0.25d), (await AnsweredAsync(both, "[true, 0.25]")).ThrowIfFail());
         Assert.Equal(new { Volume = 8d, Centroid = new Point3d(1d, 1d, 1d) },
             (await AnsweredAsync(ComputeCall.Of(() => VolumeMassProperties.Compute(stored.As<Brep>())).Select(static mass => new { mass.Volume, mass.Centroid }), """[8, {"X":1,"Y":1,"Z":1}]"""))
             .ThrowIfFail());
@@ -197,7 +199,7 @@ public sealed class ComputeServerTests {
         using Server server = new(static request => request.Route switch {
             "/healthcheck" => (HttpStatusCode.OK, "healthy"),
             "/validate" => (HttpStatusCode.Unauthorized, "bad key"),
-            "/activechildren" => (HttpStatusCode.OK, "0"),
+            "/activechildren?initialize=false" => (HttpStatusCode.OK, "0"),
             "/idlespan" => (HttpStatusCode.OK, "3600"),
             _ => (HttpStatusCode.InternalServerError, ""),
         });
@@ -210,7 +212,13 @@ public sealed class ComputeServerTests {
             select (healthy, accepted, children, idle)).RunTestAsync();
 
         Assert.Equal((true, false, 0, NodaTime.Duration.FromSeconds(3600d)), facts);
-        Assert.Equal(["/healthcheck", "/validate", "/activechildren", "/idlespan"], server.Received.Map(static request => request.Route));
+        Assert.Equal(["/healthcheck", "/validate", "/activechildren?initialize=false", "/idlespan"], server.Received.Map(static request => request.Route));
+    }
+
+    [Fact]
+    public async Task ScriptingRetainsAdditionalLanguagesOfferedByTheWorker() {
+        using Server server = new(static _ => (HttpStatusCode.OK, """{"enabled":true,"runtime":"ready","languages":[{"name":"custom","started":true}]}"""));
+        Assert.True((await server.Client.Scripting.RunTestAsync())[new ScriptLanguage("custom")]);
     }
 
     [Fact]
@@ -283,6 +291,7 @@ public sealed class ComputeServerTests {
         Assert.Equal(["/io", "/grasshopper", "/grasshopper"], server.Received.Map(static request => request.Route));
         Assert.Equal("md5_KEY", server.Received[1].Json.GetProperty("Pointer").GetString());
         JsonElement sent = server.Received[2].Json;
+        Assert.Equal(typeof(RhinoDoc).Assembly.GetName().Version?.Major, sent.GetProperty("DataVersion").GetInt32());
         Assert.Equal("<ghx/>"u8.ToArray(), sent.GetProperty("Algo").GetBytesFromBase64());
         Assert.Equal(1.5d, sent.GetProperty("AngleTolerance").GetDouble(), precision: 9);
         Assert.Equal(("Meters", 0), (sent.GetProperty("ModelUnits").GetString(), sent.GetProperty("DataFormat").GetInt32()));
@@ -291,7 +300,7 @@ public sealed class ComputeServerTests {
 
         Assert.Equal(["minor"], solved.Warnings);
         Assert.Equal(Map(("decode", NodaTime.Duration.FromMilliseconds(12d)), ("solve", NodaTime.Duration.FromMilliseconds(48.5d))), solved.Timings);
-        Assert.True(solved.Archive.IsNone);
+        Assert.Equal(Convert.FromBase64String("AAAA"), Assert.Single(solved.Archive.ToSeq()).ToArray());
         Assert.Equal([new Point3d(10d, 20d, 30d)], solved.Output<Point3d>("pts").ThrowIfFail());
         Assert.Equal(
             [(Seq(0, 0), Seq<Option<Point3d>>()), (Seq(0, 1), Seq(Option<Point3d>.None, Some(new Point3d(10d, 20d, 30d))))],
@@ -325,6 +334,21 @@ public sealed class ComputeServerTests {
         Assert.Equal(["/io"], server.Received.Map(static request => request.Route));
     }
 
+    [Fact]
+    public async Task AScalarPortRejectsBadCountsAndIntegralBoundsBeforePostingAndSendsOneItemPerBranch() {
+        using Server server = new(static _ => Ports);
+        GrasshopperDefinition panel = await server.Client.Run(GrasshopperDefinition.Read("panel.gh")).RunTestAsync();
+        GrasshopperTree crowded = GrasshopperTree.OfBranches<int>([(Seq(0), Seq(Some(1), Some(2))), (Seq(1), Seq(Some(3)))]);
+        foreach (GrasshopperTree tree in Seq(GrasshopperTree.Of<int>(), GrasshopperTree.Of(1, 2), crowded))
+            _ = await Expect.FailReasonAsync(server.Client.Run(panel.Solve(s_context, ("width", tree))), RhinoReason.OutOfRange);
+        _ = await Expect.FailReasonAsync(server.Client.Run(panel.Solve(s_context, ("width", GrasshopperTree.Of(11L)))), RhinoReason.Unwritable);
+        Assert.Equal(["/io"], server.Received.Map(static request => request.Route));
+
+        GrasshopperTree branches = GrasshopperTree.OfBranches<int>([(Seq(0), Seq(Some(1))), (Seq(1), Seq(Some(2)))]);
+        _ = await server.Client.Run(panel.Solve(s_context, ("width", branches))).RunTestAsync();
+        Assert.Equal(["{0}", "{1}"], server.Received[1].Json.GetProperty("Values")[0].GetProperty("InnerTree").EnumerateObject().Select(static branch => branch.Name), StringComparer.Ordinal);
+    }
+
     [Theory]
     [InlineData(HttpStatusCode.OK)]
     [InlineData(HttpStatusCode.InternalServerError)]
@@ -336,6 +360,7 @@ public sealed class ComputeServerTests {
         Fin<DefinitionResult> solved = await Expect.RunSafeAsync(server.Client.Run(GrasshopperDefinition.Read("panel.gh")).Bind(panel => server.Client.Run(panel.Solve(s_context))));
 
         DefinitionResult partial = Assert.IsType<DefinitionResult>(Expect.FailedReason(solved, RhinoReason.Raised).Subject);
+        Assert.True(partial.Archive.IsNone);
         Assert.Equal([3], partial.Output<int>("count").ThrowIfFail());
     }
 

@@ -205,7 +205,7 @@ auto clustered(Plan& plan, const Sampled_source& sampled, const imaging_palette&
 
 // --- [SCOPES]
 
-auto scope_bins(const imaging_scope& scope) -> std::uint64_t { return std::uint64_t{scope.columns} * scope.rows * scope.planes; }
+auto scope_bins(const imaging_scope& scope) -> std::uint64_t { return imaging_scope_bytes(&scope) / sizeof(std::uint32_t); }
 
 // --- [CELLS]
 
@@ -424,10 +424,26 @@ auto planned(const imaging_measurement& measurement, const scheduling_request& r
         within("row_count", measurement.row_count, 1.0, imaging_measurement_row_limit),
         part_within_limits<&imaging_measurement::ranks>(measurement),
         part_within_limits<&imaging_measurement::palette>(measurement),
-        within("scope_count", measurement.scope_count, 0.0, imaging_scope_limit),
+        within("scope_count", measurement.scope_count, 0.0, measurement.scopes != nullptr ? imaging_scope_limit : 0U),
         part_within_limits<&imaging_measurement::patches>(measurement),
         part_within_limits<&imaging_measurement::tiles>(measurement))
-        .and_then([&] { return each_row(views, [](const imaging_scope_view& view, std::uint32_t row) static { return entry_within_limits<&imaging_measurement::scopes>(view, row); }); })
+        .and_then([&] {
+            return each_row(views, [&](const imaging_scope_view& view, std::uint32_t row) {
+                const auto& scope = view.drawing.scope;
+                const bool drawn = includes(request.wanted, imaging_scope_role(row - 1U, imaging_measurement_role_drawing));
+                const bool levels = scope.kind != imaging_scope_kind_plane;
+                return every(entry_within_limits<&imaging_measurement::scopes>(view, row),
+                    within("scopes.width", view.width, drawn, imaging_pixel_maximum_texture_side, row),
+                    within("scopes.height", view.height, drawn, imaging_pixel_maximum_texture_side, row),
+                    within("scopes.mark_count", view.mark_count, 0U, view.marks != nullptr ? imaging_scope_most_marks : 0U, row),
+                    within("scopes.drawing.scope.levels.bins", levels ? scope.levels.bins : 1.0F, scheduling::least_normal, scheduling::greatest_finite, row),
+                    within("scopes.drawing.scope.levels.start",
+                        scope.levels.start,
+                        levels && scope.levels.stops != 0U ? scheduling::least_normal : -scheduling::greatest_finite,
+                        scheduling::greatest_finite,
+                        row));
+            });
+        })
         .and_then([&] {
             return each(borrowed(measurement.tiles), [&](const imaging_tiles& tiles) {
                 return every(within("tiles.high", tiles.high, tiles.low, 1.0),

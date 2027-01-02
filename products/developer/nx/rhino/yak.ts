@@ -9,11 +9,12 @@ import { Array, DateTime, Effect, FileSystem, PathFilter, Record, Schema, Struct
 
 const MANIFEST = 'manifest.yml';
 const PLATFORMS = { darwin: 'mac', win32: 'win' } as const;
+const TARGETS = [...Record.values(PLATFORMS), 'any'] as const;
 const EXTENSIONS = new Set(['.rhp', '.gha']);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const YakFiles = Schema.fromJsonString(Schema.Struct(Struct.Record(Record.values(PLATFORMS), Schema.optionalKey(Schema.NonEmptyArray(NxWorkspace.Root.check(Schema.makeFilter(NxWorkspace.isContained)))))).check(Schema.isMinProperties(1)));
+const YakFiles = Schema.fromJsonString(Schema.Struct(Struct.Record(TARGETS, Schema.optionalKey(Schema.NonEmptyArray(NxWorkspace.Root.check(Schema.makeFilter(NxWorkspace.isContained)))))).check(Schema.isMinProperties(1)));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -22,6 +23,7 @@ const plugIns = PathFilter.select([PathFilter.include({ match: (path, directory)
 
 const Yak = {
     platforms: PLATFORMS,
+    targets: TARGETS,
     get host() {
         return platform === 'win32' ? PLATFORMS.win32 : PLATFORMS.darwin;
     },

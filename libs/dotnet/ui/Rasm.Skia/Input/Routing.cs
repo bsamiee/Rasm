@@ -41,10 +41,7 @@ internal static class Routing {
                 InputEvent.Pointer pointer => PointerCapture.Moved(mount, pane, pointer, now),
                 InputEvent.Hover hover => hover.At.IsNone && mount.Pointers.Pointer.Exists(at => at.Pane != pane)
                     ? mount : mount.Pointed(pane, hover.At, hover.Modifiers),
-                InputEvent.Scroll scroll => Latch.Received(mount, pane, scroll.EffectivePhase, scroll.At,
-                    new Gesture.Scroll(scroll.At, scroll.Delta) {
-                        Modifiers = scroll.Modifiers, Precise = scroll.Precise, Coasting = scroll.Coasting, IsDirectionInvertedFromDevice = scroll.IsDirectionInvertedFromDevice,
-                    }, now),
+                InputEvent.Scroll scroll => Latch.Received(mount, pane, scroll.EffectivePhase, scroll.At, new Gesture.Scroll(scroll), now),
                 InputEvent.Magnify magnify => Latch.Received(mount, pane, magnify.Phase, magnify.At, new Gesture.Magnify(magnify), now),
                 InputEvent.Rotate rotate => Latch.Received(mount, pane, rotate.Phase, rotate.At, new Gesture.Rotate(rotate.At, rotate.Radians) { Modifiers = rotate.Modifiers }, now),
                 InputEvent.Pressed pressed => mount.Keyed(pane, pressed, now),

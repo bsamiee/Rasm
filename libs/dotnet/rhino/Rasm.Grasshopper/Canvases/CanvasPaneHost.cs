@@ -42,14 +42,14 @@ internal sealed class CanvasPaneHost(OverlayHost docked, Canvas canvas, Document
 
     internal static IO<Unit> Opened<TState>(Canvas canvas, Document document, Interface<TState> declaration, StateSource<TState> state, TimeProvider clock,
         Func<Document, HashMap<Key, Guid>> targets, Option<Key> layoutKey) where TState : notnull
-        => from control in Scopes.Acquired(IO.lift(() => new InterfaceControl(clock)))
+        => Scopes.Retained(
+           from control in Scopes.Acquired(IO.lift(() => new InterfaceControl(clock)))
            from fonts in CanvasAppearance.Fonts
            from host in Scopes.Acquired(IO.lift(() => new CanvasPaneHost(control.Host, canvas, document, targets, fonts)))
            from covered in host.Cover
            from layout in IO.lift(() => Layout(Pinned(declaration.InitialLayout), layoutKey))
-           from session in Scopes.Acquired(declaration.Open(host, host.Bound(state), clock, layout))
-           from watched in host.Watch
-           select unit;
+           from session in declaration.Open(host, host.Bound(state), clock, layout)
+           select (Session: session, Host: host), static shown => shown.Session.Close()).Bind(static shown => shown.Host.Watch);
 
     private static StateSource<SessionLayout> Layout(SessionLayout fallback, Option<Key> layoutKey)
         => (from key in layoutKey

@@ -95,15 +95,19 @@ auto cut_column(const constant material_region& region, const uint column, const
     device float* totals [[buffer(3)]],
     device uchar* moves [[buffer(4)]],
     const device float* costs [[buffer(5)]],
-    const uint column [[thread_position_in_threadgroup]]) {
+    const uint lane [[thread_position_in_threadgroup]],
+    const uint lanes [[threads_per_threadgroup]]) {
     const uint width = region.cut.x;
     const auto place = [&](const uint row, const uint across) { return (row & 1U) * width + across; };
     each(Steps<material_cut_rows>(region.extent.y), [&](const uint index) {
         const uint row = metal::min(region.first.y + index, region.cut.y - 1U);
         const auto before = [&](const uint across) { return row == 0U ? 0.0F : totals[place(row + 1U, across)]; };
-        const Cut_step step = cut_step(region, row, column, costs[row * width + column], before);
-        totals[place(row, column)] = step.total;
-        moves[row * width + column] = uchar(step.move);
+        each(Steps<material_cut_columns>((width + lanes - 1U - lane) / lanes), [&](const uint block) {
+            const uint column = block * lanes + lane;
+            const Cut_step step = cut_step(region, row, column, costs[row * width + column], before);
+            totals[place(row, column)] = step.total;
+            moves[row * width + column] = uchar(step.move);
+        });
         metal::threadgroup_barrier(metal::mem_flags::mem_device);
     });
 }

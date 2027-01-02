@@ -128,8 +128,6 @@ internal sealed record WallFace(SurfaceTarget Target, Rhino.Geometry.Plane Frame
 }
 
 internal sealed record LaidFace(WallFace Face, ArcPolygon Outline, Transform Standing) {
-    private const double Even = 1e-5;
-
     public ArcPolygon Outline { get; } = Outline;
     internal Guid Wall { get; init; } = Face.Target.Object;
     internal Option<MaterialOverrides> Own { get; init; }
@@ -140,11 +138,8 @@ internal sealed record LaidFace(WallFace Face, ArcPolygon Outline, Transform Sta
 
     internal static Option<LaidFace> Of(WallFace face, Transform to, Transform placement) {
         (Complex origin, Complex across, Complex up) = (Flat((Vector3d)(to * face.Frame.Origin)), Flat(to * face.Frame.XAxis), Flat(to * face.Frame.YAxis));
-        double turn = double.Sign(across.Cross(up));
-        bool even = Complex.Abs(up - turn * Complex.ImaginaryOne * across) <= Even * Complex.Abs(across);
-        Seq<Seq<ArcVertex>> rings = (even ? face.Outline.Shell.Cons(face.Outline.Holes) : face.Outline.Flattened(face.Tolerances.Absolute).Map(static line => line.Init.Map(static at => new ArcVertex(at))))
-            .Map(ring => ring.Map(vertex => vertex with { Position = origin + vertex.Position.Real * across + vertex.Position.Imaginary * up, Bulge = turn * vertex.Bulge }).Strict()).Strict();
-        return to.TryGetInverse(out Transform back) ? Some(new LaidFace(face, new ArcPolygon(rings[0], rings.Tail), placement * back) {
+        return to.TryGetInverse(out Transform back) ? Some(new LaidFace(face,
+            face.Outline.Placed(origin, across, Some(up), face.Tolerances.Absolute * Complex.Abs(across)), placement * back) {
             Openings = face.Arches.Map(opening => opening with { Origin = to * opening.Origin, X = to * opening.X, Y = to * opening.Y }).Strict(),
         }) : None;
 

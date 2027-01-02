@@ -109,7 +109,7 @@ internal sealed class StreamCache : IDisposable {
     private ImmutableList<(UInt128 Digest, int Number, GraphicsStream Stream)>? _resting = [];
 
     internal unsafe Fin<(int Number, GraphicsStream Stream)> Taken(int number, Func<int, Option<UInt128>> named, Func<int, (uint Earlier, ulong Carried)> counted)
-        => GraphicsSession.Export(nameof(Planners.scheduling_first_frame)).Bind(address => {
+        => GraphicsSession.Interface.Run(() => {
             using GCHandle<Func<int, (uint Earlier, ulong Carried)>> context = new(counted);
             nint state = GCHandle<Func<int, (uint Earlier, ulong Carried)>>.ToIntPtr(context);
             return toSeq((Volatile.Read(ref _resting) ?? []).Where(row => row.Number < number).OrderByDescending(static row => row.Number))
@@ -117,9 +117,7 @@ internal sealed class StreamCache : IDisposable {
                     Some: static row => (row.Number, row.Stream),
                     None: () => GraphicsStream.Create().Map(stream => (Number: First(0) - 1, Stream: stream)));
 
-            int First(int held)
-                => (int)((delegate* unmanaged[Cdecl]<ulong, ulong, delegate* unmanaged[Cdecl]<void*, ulong, ulong*, uint>, void*, ulong>)address)(
-                    (ulong)number, (ulong)held, &Counted, (void*)state);
+            int First(int held) => (int)Planners.scheduling_first_frame((ulong)number, (ulong)held, &Counted, (void*)state);
         });
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]

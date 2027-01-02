@@ -47,7 +47,6 @@ using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
 using scheduling::Resource;
-using scheduling::sized;
 using scheduling::supplies;
 using scheduling::within;
 using scheduling::within_limits;
@@ -618,7 +617,7 @@ auto measured(const imaging_lighting& lighting, const scheduling_request& reques
         const auto normals = plan.run({.function = "imaging_light_normals"},
             plane(scheduling_format_rgba16_float, width, height),
             {.resources = {scene, subject, shape(imaging_light_role_normals), shape(imaging_light_role_depth)}, .records = {record, Record{part}}});
-        return plan.run({.function = "imaging_light_facings", .weight = static_cast<float>(width * height)}, content, {.resources = {scene, normals}});
+        return plan.run({.function = "imaging_light_facings", .unit = scheduling_unit_simdgroups, .weight = static_cast<float>(width * height)}, content, {.resources = {scene, normals}});
     };
     steadied(imaging_light_role_readings, 0U, plane(scheduling_format_rgba32_float, imaging_measured_columns, imaging_light_row_count), readings);
     const auto ball = plan.wants(imaging_light_role_facings) ? std::optional{plane(scheduling_format_rgba32_float, imaging_light_facing_side, imaging_light_facing_side)} : std::nullopt;
@@ -628,18 +627,12 @@ auto measured(const imaging_lighting& lighting, const scheduling_request& reques
 
 auto planned(const imaging_lighting& lighting, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto region = region_of(lighting.region, request.width, request.height);
-    const auto [left, top, right, bottom] = region;
     const bool shaped = (request.held & scheduling::role_mask(imaging_light_role_subject, imaging_light_role_normals, imaging_light_role_depth)) != 0U;
-    return sized(request)
-        .and_then([&] {
-            return every(within("region.left", left, 0.0, right - 1.0),
-                within("region.top", top, 0.0, bottom - 1.0),
-                within("region.right", right, 1.0, request.width),
-                within("region.bottom", bottom, 1.0, request.height));
-        })
-        .and_then([&] { return supplies(request, imaging_light_role_scene, "scene"); })
-        .and_then([&] { return within("facings", shaped ? 1.0 : 0.0, includes(request.wanted, imaging_light_role_facings) ? 1.0 : 0.0, 1.0); })
-        .and_then([&] { return within_limits(lighting, lighting.likeness, lighting.settling); })
+    return every(inside_picture(region, request),
+        supplies(request, imaging_light_role_scene, "scene"),
+        within("facings", shaped ? 1.0 : 0.0, includes(request.wanted, imaging_light_role_facings) ? 1.0 : 0.0, 1.0),
+        within("elapsed", lighting.elapsed, 0.0, scheduling::greatest_finite),
+        within_limits(lighting, lighting.likeness, lighting.height, lighting.settling))
         .transform([&] { return measured(lighting, request, region); });
 }
 

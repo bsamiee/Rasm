@@ -174,14 +174,14 @@ static inline auto strength(const float2 range, const float value) -> float {
                 .velocity = packed_float3(flow.xyz + float3(0.0F, up * jump, 0.0F)),
                 .before = packed_float3(point),
                 .life = metal::max(step.foam.half_life, 2.0F * jump / shading_standard_gravity),
-                .density = drop ? 998.0F : 1.225F,
+                .density = drop ? simulation_medium_water.density : simulation_medium_air.density,
                 .number = index
             };
         };
         const auto advance = [&] {
-            const Particle_surroundings around{.medium = {.density = 1.225F, .viscosity = 1.81e-5F}};
+            const Particle_surroundings around{.medium = simulation_medium_air};
             const Particle_flight start{.particle = prior, .acceleration = float3(0.0F, -shading_standard_gravity, 0.0F), .interval = step.interval};
-            const simulation_particle_water water{.level = flow.w, .velocity = packed_float3(flow.xyz), .density = 998.0F, .viscosity = 0.001F};
+            const simulation_particle_water water{.level = flow.w, .velocity = packed_float3(flow.xyz), .density = simulation_medium_water.density, .viscosity = simulation_medium_water.viscosity};
             const Particle_flight air = simulation_particle_air{.strength = 1.0F}(start, around);
             simulation_particle next = simulation_particle_move{.pace = 1.0F}(water(air, around), around).particle;
             next.before = prior.position;
@@ -197,7 +197,7 @@ static inline auto strength(const float2 range, const float value) -> float {
         const float2 uv = location(step.window, place);
         const float depth = current.sample(tile_linear, float3(earlier, 0.5F)).w - point.position.y;
         const bool inside = metal::all(earlier >= 0.0F && earlier < 1.0F && uv >= 0.0F && uv < 1.0F);
-        const bool touches = point.density > 500.0F ? depth >= -point.radius : depth <= point.radius;
+        const bool touches = point.density == simulation_medium_water.density ? depth >= -point.radius : depth <= point.radius;
         const uint2 cell = uint2(metal::saturate(uv) * float(side));
         return inside && touches ? cell.x + side * cell.y : side * side;
     };

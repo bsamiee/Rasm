@@ -41,9 +41,11 @@ public sealed record S3Address(Uri Endpoint, string Bucket, string? Region, Opti
     public Option<long> PartSizeBytes { get; init; }
     public Option<int> ConcurrentServiceRequests { get; init; }
     public int WriterSpillBytes { get; init; } = 1 << 20;
+    public Option<FolderPath> SpillDirectory { get; init; }
+    public Option<ChecksumAlgorithm> Checksum { get; init; }
     public bool ParallelDownloads { get; init; }
     public Option<Action<AmazonS3Config>> ConfigureClient { get; init; }
-    public TimeSpan StageLeaseDuration { get; init; } = TimeSpan.FromMinutes(1);
+    public NodaTime.Duration StageLeaseDuration { get; init; } = NodaTime.Duration.FromMinutes(1);
 
     public static S3Address Borrow(IAmazonS3 client, string bucket, Option<string> prefix = default, S3Profile profile = S3Profile.Compatible) {
         Amazon.Runtime.Endpoints.Endpoint resolved = client.DetermineServiceOperationEndpoint(new ListObjectsV2Request { BucketName = bucket });

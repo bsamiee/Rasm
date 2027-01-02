@@ -114,4 +114,71 @@ public sealed class BackgroundControlTests : RhinoRuleTest<CallReachabilityRule>
                 }, CancellationToken.None, TaskCreationOptions.None, TaskScheduler.Default);
         }
         """);
+
+    [Fact]
+    public Task WatcherModesFollowStableOwnersAndSubscriptionGuards()
+        => VerifySourceAsync("""
+            using Rhino;
+            using Eto.Forms;
+
+            internal static class Controls {
+                private static readonly EventWatcher All = new(true);
+                private static EventWatcher Interactive { get; } = new(false);
+
+                internal static void Subscribe(Label label, EventWatcher unknown) {
+                    All.DeleteRhinoObject += (_, _) => {|TRH0502:label.Text|} = "all";
+                    Interactive.DeleteRhinoObject += (_, _) => label.Text = "interactive";
+                    if (unknown.IncludeHeadlessDocuments)
+                        unknown.DeleteRhinoObject += (_, _) => {|TRH0502:label.Text|} = "guarded";
+                    if (!unknown.IncludeHeadlessDocuments)
+                        unknown.DeleteRhinoObject += (_, _) => label.Text = "filtered";
+                }
+            }
+            """);
+
+    [Fact]
+    public Task OnlyTheSameCompletedTaskCanContinueInlineWithoutCapture()
+        => VerifySourceAsync("""
+            using System.Threading.Tasks;
+            using Eto.Forms;
+
+            internal static class Status {
+                internal static async Task Guarded(Task task, Label label) {
+                    var copy = task;
+                    if (!task.IsCompleted) return;
+                    await copy.ConfigureAwait(false);
+                    label.Text = "done";
+                }
+
+                internal static async Task Previous(Task task, Label label) {
+                    await task;
+                    await task.ConfigureAwait(false);
+                    label.Text = "done";
+                }
+
+                internal static async Task Forced(Task task, Label label) {
+                    if (!task.IsCompleted) return;
+                    await task.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+                    {|TRH0502:label.Text|} = "done";
+                }
+            }
+            """);
+
+    [Fact]
+    public Task AConfiguredAwaitableHoldsTheOriginalTask()
+        => VerifySourceAsync("""
+            using System.Threading.Tasks;
+            using Eto.Forms;
+
+            internal static class Refresh {
+                internal static async Task Read(Task task, Label label) {
+                    var pending = task.ConfigureAwait(false);
+                    task = Task.CompletedTask;
+                    if (task.IsCompleted) {
+                        await pending;
+                        {|TRH0502:label.Text|} = "updated";
+                    }
+                }
+            }
+            """);
 }

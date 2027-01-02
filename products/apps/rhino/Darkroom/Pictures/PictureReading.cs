@@ -146,6 +146,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
     public Option<CameraView> LiveCamera { get; init; }
     public Option<string> LiveCameraName { get; init; }
     public Option<string> LiveStyle { get; init; }
+    internal Option<(LengthUnit Unit, bool SceneLights)> Model { get; init; }
     public Option<(Guid Viewport, CameraView Camera)> Viewer { get; init; }
     public Option<DocumentStamp> SceneStamp { get; init; }
     internal (long Model, long Cameras) PlanRevision { get; init; }
@@ -318,7 +319,9 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                 Sheets: result.Frame.Map(graded => Sheeted(doc, graded.Camera.Sheet)).IfNone(HashMap<Key, Transform>()),
                 Live: Optional(doc.Views.ActiveView).Map(static view => view.ActiveViewport).Filter(port => active.Exists(current => current.Viewport == port.Id)).Map(static port => {
                     using DisplayModeDescription? style = port.DisplayMode;
-                    return (port.Name, Style: Optional(style?.LocalName));
+                    bool lit = style is not null && (style.Id == DisplayModeDescription.RaytracedId
+                        || style.DisplayAttributes.LightingScheme is DisplayPipelineAttributes.LightingSchema.SceneLighting);
+                    return (port.Name, Style: Optional(style?.LocalName), Model: Viewports.SpaceIn(Some(port)) == Space.Model, Lit: lit);
                 }))).OnMainThread
             select result with {
                 Sheets = projection.Sheets,
@@ -327,6 +330,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                 LiveCamera = active.Map(static current => current.Camera),
                 LiveCameraName = projection.Live.Map(static port => port.Name).Filter(static name => !string.IsNullOrWhiteSpace(name)),
                 LiveStyle = projection.Live.Bind(static port => port.Style),
+                Model = from port in projection.Live where port.Model from current in active select (current.Camera.Unit, port.Lit),
                 Viewer = viewer,
                 SceneStamp = stamp,
                 PlanRevision = plan.Value,

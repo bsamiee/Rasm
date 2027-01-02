@@ -97,6 +97,7 @@ TNET0908 | LanguageExt.Effects | Error | LeaseIdentity
 TNET0909 | LanguageExt.Effects | Error | UnjoinedRace
 TNET0910 | LanguageExt.Effects | Error | StagedRelease
 TNET0911 | LanguageExt.Effects | Error | CancelledRun
+TNET0912 | LanguageExt.Effects | Error | BlockingInitializer
 TNET1001 | LanguageExt.Collections | Error | SeqSpread
 TNET1002 | LanguageExt.Collections | Error | IndexedIter
 TNET1003 | LanguageExt.Collections | Error | QuadraticTraversal

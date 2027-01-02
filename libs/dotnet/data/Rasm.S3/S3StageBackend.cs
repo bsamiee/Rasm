@@ -51,7 +51,7 @@ internal sealed class StageLease : IDisposable {
                 Some(condition), Some(id.ToString("N"))).Whole());
 
     internal IO<Unit> Start()
-        => use(() => new PeriodicTimer(_owner.LeaseDuration / 3))
+        => use(() => new PeriodicTimer((_owner.LeaseDuration / 3).ToTimeSpan()))
             .Bind(timer => IO.liftVAsync(() => TickAsync(timer))
                 .Bind(tick => tick ? _held.ValueIO.Bind(Renew).Map(static _ => true) : IO.pure(value: false))
                 .RepeatWhile(identity)
@@ -73,7 +73,7 @@ internal sealed class StageLease : IDisposable {
         => from at in _owner.Now
            let remaining = (held.Expires - at).ToTimeSpan()
            from active in IO.lift(Fault.Unless(remaining > TimeSpan.Zero, StorageReason.Contended, Key))
-           let expires = at + NodaTime.Duration.FromTimeSpan(_owner.LeaseDuration)
+           let expires = at + _owner.LeaseDuration
            from revision in Put(_owner, Key, new Precondition.Matching(held.Revision), expires).Timeout(remaining)
            from updated in _held.SwapIO(_ => (revision, expires))
            select unit;
@@ -203,7 +203,7 @@ internal sealed class S3StageBackend(Bucket owner) : StageBackend {
                 Some: row => Fault.Unless(row.Expires <= at, StorageReason.Contended, (Key: key, row.Expires))
                     .Map<Precondition>(_ => new Precondition.Matching(row.Revision)),
                 None: static () => new Precondition.Absent()))
-            let expires = at + NodaTime.Duration.FromTimeSpan(owner.LeaseDuration)
+            let expires = at + owner.LeaseDuration
             from revision in StageLease.Put(owner, key, condition, expires)
                 .MapFail(error => StorageReason.Taken.IsCauseOf(error) || StorageReason.Conflict.IsCauseOf(error)
                     ? Fault.Of(StorageReason.Contended, key, inner: error) : error)

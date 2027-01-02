@@ -32,6 +32,7 @@ using Rasm.Storage.Files;
 using Rasm.Storage.Serialization;
 using Rasm.Traversals;
 using Rhino;
+using Rhino.Render;
 using Wacton.Unicolour;
 
 namespace Darkroom;
@@ -116,6 +117,7 @@ internal sealed record Workspace(
     private static readonly Unicolour s_missing = new(ColourSpace.Rgb, 1d, 0.22d, 0.12d);
 
     internal Seq<LightState> SceneLights { get; init; }
+    internal Option<(Size Pixels, PrintResolution Resolution, Seq<UnitRect> Guides)> Framing { get; init; }
 
     // --- [READINGS]
 
@@ -224,7 +226,7 @@ internal sealed record Workspace(
                 .Bind(static finding => finding.Objects).Distinct().Strict() switch {
                 { IsEmpty: true } => graded,
                     var missing => new PictureKind.Isolated(stack, new CoverageSource.Objects(missing), DimOutside: false, s_missing,
-                        Some(new OverlayHatch(new SignalLight(Picture.Working.Linear(s_missing), Transfer.Gamma.Srgb.Encode), PictureKind.Isolated.Boundary, 9f, 0.62f) {
+                        Some(new OverlayHatch(new SignalLight(Picture.Working.Linear(s_missing), ColorEncoding.Srgb.Encode), PictureKind.Isolated.Boundary, 9f, 0.62f) {
                             Duty = Fraction.Clamped(0.2f),
                             FilterWidth = 1f,
                         })),
@@ -348,9 +350,28 @@ internal sealed record Workspace(
     internal static StateSource<Workspace> Mounted(RhinoDoc doc) {
         StateSource<Workspace> state = StateSource.Join(Of(doc), SceneLighting.State(doc),
             static (workspace, lights) => workspace with { SceneLights = lights }, static workspace => (workspace with { SceneLights = [] }, workspace.SceneLights));
-        return state.Displayed(DeliveryReading.Displayed) with {
+        return state.Displayed(Framed).Displayed(DeliveryReading.Displayed) with {
             Changed = Source.merge(state.Changed, DeliveryReading.Changed(doc)),
         };
+    }
+
+    private static IO<Workspace> Framed(Workspace workspace)
+        => (from tool in workspace.View.Held<PictureTool.Frame>()
+            from frame in workspace.Picture.Frame
+            select RenderSettingsSource.Read(workspace.Document, settings => IO.lift(() => {
+                using SafeFrame safe = settings.SafeFrame;
+                QueuedRender entry = workspace.Now;
+                Size view = workspace.Picture.LiveCamera.Map(static camera => camera.Pixels).IfNone(frame.Camera.Pixels);
+                Size pixels = entry.Size.Pixels.IfNone(() => entry.Region.Map(region => region.Of(view, safe).Map(static area => area.Size).IfFail(view)).IfNone(view));
+                return workspace with {
+                    Framing = Some((pixels, entry.Print.IfNone(() => PrintResolution.Of(settings)), tool.SafeFrames ? Guides(safe, frame.Camera.Pixels) : Seq<UnitRect>())),
+                };
+            }))).IfNone(() => IO.pure(workspace));
+
+    private static Seq<UnitRect> Guides(SafeFrame configured, Size pixels) {
+        using SafeFrame safe = new(configured) { Enabled = true, ActionFrameOn = true, TitleFrameOn = true };
+        return PixelExtent.Validated(pixels.Width, pixels.Height).ToOption().ToSeq().Bind(extent => Seq(RenderRegion.ActionFrame, RenderRegion.TitleFrame)
+            .Choose(region => region.Of(pixels, safe).ToOption()).Map(extent.Area)).Strict();
     }
 
     internal static IO<Workspace> Read(RhinoDoc doc)

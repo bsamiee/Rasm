@@ -59,7 +59,7 @@ public static class Events {
     public static Operation<StreamReceipt> Append<T>(StreamKey stream, Seq<T> events, Option<Precondition> when = default, Seq<(string Kind, string Value)> tags = default)
         where T : class
         => (
-                Fault.Unless(stream.IsValid && !events.IsEmpty, StorageReason.Invalid, (Stream: stream, Events: typeof(T), events.Count)),
+                Fault.Unless(stream.IsValid && !events.IsEmpty && events.ForAll(static value => value is not null), StorageReason.Invalid, (Stream: stream, Events: typeof(T), events.Count)),
                 Precondition.Appending(when),
                 Fault.Unless(
                     !when.Exists(rule => rule is Precondition.AtVersion { Version: var version } && version > long.MaxValue - events.Count),

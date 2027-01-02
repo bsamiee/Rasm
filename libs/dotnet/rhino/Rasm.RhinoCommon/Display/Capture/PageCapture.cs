@@ -27,7 +27,7 @@ public closed record PageMark {
         FieldText Content, (UnitsNet.Length X, UnitsNet.Length Y) Anchor, UnitsNet.Length Height, Rhino.DocObjects.Font Font, Color Fill,
         TextHorizontalAlignment Horizontal, TextVerticalAlignment Vertical) : PageMark {
         public Option<(Color Color, UnitsNet.Length Width)> Outline { get; init; }
-        public double Rotation { get; init; }
+        public UnitsNet.Angle Rotation { get; init; }
     }
 
     public sealed record Line((UnitsNet.Length X, UnitsNet.Length Y) Start, (UnitsNet.Length X, UnitsNet.Length Y) Next, Color Stroke, UnitsNet.Length Width) : PageMark {
@@ -38,7 +38,7 @@ public closed record PageMark {
     }
 
     public sealed record Image(Bitmap Bitmap, (UnitsNet.Length X, UnitsNet.Length Y) Corner, (UnitsNet.Length Width, UnitsNet.Length Height) Extent) : PageMark {
-        public double Rotation { get; init; }
+        public UnitsNet.Angle Rotation { get; init; }
 
         public static IO<Image> Of(PixelFrame frame, (UnitsNet.Length X, UnitsNet.Length Y) corner, (UnitsNet.Length Width, UnitsNet.Length Height) extent, bool alpha = true)
             => Scopes.Acquired(IO.lift(() => (alpha ? frame : frame.Flattened).Read(AlphaConvention.Straight,
@@ -213,15 +213,13 @@ internal sealed record PrintedPage(PageCapture Capture, PagePrint Print, RhinoDo
                 let at = ink.At(text.Anchor, dots)
                 let edge = text.Outline.IfNone((Color.Empty, UnitsNet.Length.Zero))
                 from drawn in IO.lift(() => pdf.DrawText(number, words, at.X, at.Y, ink.Up(text.Height, PagePrint.PointsPerInch), text.Font, text.Fill, edge.Color,
-                    ink.Up(edge.Width, PagePrint.PointsPerInch), (float)double.RadiansToDegrees(text.Rotation), text.Horizontal, text.Vertical))
+                    ink.Up(edge.Width, PagePrint.PointsPerInch), (float)text.Rotation.Degrees.ToDouble(), text.Horizontal, text.Vertical))
                 select drawn,
-            PageMark.Line { Rest.IsEmpty: true } line => IO.lift(() => pdf.DrawLine(
-                number, ink.At(line.Start, dots), ink.At(line.Next, dots), line.Stroke, ink.Up(line.Width, dots))),
             PageMark.Line line => IO.lift(() => pdf.DrawPolyline(
                 number, line.Points(ink, dots), Conversions.Unset(line.Fill), line.Stroke, ink.Up(line.Width, dots))),
             PageMark.Image image => IO.lift(() => {
                 RectangleF bounds = image.Bounds(ink, dots);
-                pdf.DrawBitmap(number, image.Bitmap, bounds.X, bounds.Y, bounds.Width, bounds.Height, (float)double.RadiansToDegrees(image.Rotation));
+                pdf.DrawBitmap(number, image.Bitmap, bounds.X, bounds.Y, bounds.Width, bounds.Height, (float)image.Rotation.Degrees.ToDouble());
             }),
         };
     }

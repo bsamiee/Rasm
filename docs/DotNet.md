@@ -401,7 +401,7 @@ Projects under `tests/` state their references and the host they run in. Names, 
 - Each run stages reports privately, then the SDK's per-module results replace `.artifacts/dotnet/test/<project path>/<configuration>`
 - `tests/support/dotnet/Rasm.Testing` owns test scope and assertions, and `Rasm.Benchmarking` owns benchmark execution and profiles
 - `Rasm.Testing.Containers` owns image pins and shared server fixtures, and its cases hand out connection strings, buckets, and clients
-- Suites reference their plug-in as any other project. The Rhino harness finds it under `products/apps/rhino` and passes its `.rhp` to the host
+- Suites mark the plug-in project reference with `OutputItemType="RhinoPlugIn"`. The SDK references the body DLL normally and the harness takes the shell path from the referenced project
 - Suites compile against the plug-in's body assembly, and its native package assets are copied beside the suite
 
 Subjects, what their projects state, and what a case opens:
@@ -428,8 +428,8 @@ Rhino host harness:
 - `RhinoInstallation.targets` finds Rhino for each of them and takes its major and lowest build from `RhinoSdkLine`
 - Installed-app drivers use ordinary solution entries, reference the Rhino SDK packages themselves and name the plug-ins under test in `NxTestPackage`
 - In-process projects build the Windows framework form unless their `SupportedPlatforms` leave Windows out
-- On the Mac, `nx test-host Rasm.RhinoCommon.Tests` runs the local suite first. With the Forge `windows` command and a running guest it then runs the Windows form headless with the same seed and filters. Mac-only configurations stay local
-- Pass `--windows=only` to run just the guest suite or `--windows=off` to run just the local suite. Add `--excludeTaskDependencies` for a guest run without the Mac build, as in `run-on darwin nx test-host Rasm.RhinoCommon.Tests --windows=only --excludeTaskDependencies` from Ogden
+- On the Mac, `nx test-host Rasm.RhinoCommon.Tests` runs only the local suite, even when Parallels is running
+- For suites with Windows support, pass `--windows=auto` to follow the local run with the headless suite in a running guest using the same seed and filters. Pass `--windows=only` for the guest alone. Add `--excludeTaskDependencies` to omit the Mac build, as in `run-on darwin nx test-host Rasm.RhinoCommon.Tests --windows=only --excludeTaskDependencies` from Ogden
 - Parallels shares the checkout. Windows builds under `.artifacts/dotnet-windows` and places reports in the suite’s `windows` subdirectory. The Mac and guest run one after the other to share the seat
 - `windows rhino` starts or resumes the guest for interactive sign-in. Close Rhino in Windows before the first batch run. `windows suspend` puts the guest to sleep
 - Rhino.Inside boots the target framework form matching this OS, the plain form on macOS and Linux
@@ -455,7 +455,8 @@ Rhino host harness:
 - Hosts require the same major as `RhinoSdkLine` and a build of its lower bound's day or later, as revisions count per platform
 - Hosted projects compile against SDK packages. The in-process Rhino harness supplies direct project references to Diagnostics, RhinoCommon, Storage and Traversals. Grasshopper suites add `Grasshopper2` to select its entry point
 - In-process `net10.0` builds take `System.Drawing.Common` from `RhinoMacAssemblies`, as NuGet's assembly supports Windows alone
-- Launchers on macOS pass the account's Application Support folder in `HOST_APPLICATION_SUPPORT` before moving `HOME`
+- Before moving `HOME`, launchers on macOS pass the account’s home in `HOST_USER_HOME` and its Application Support folder in `HOST_APPLICATION_SUPPORT`
+- [Rhino.Examples.Tests](../plugins/shared/rhino/skills/testing/templates/Rhino.Examples.Tests.csproj) runs the standalone skill examples directly against the SDK. It declares `TestHost` so Nx supplies the same profile and display channels as other Rhino hosts
 - Each Rhino worker seeds its own profile from that folder and runs beside an open interactive Rhino
 - Rhino waits up to 2 minutes for license readiness unless a debugger is attached
 
@@ -479,7 +480,7 @@ Release projects state `Version` in their project file and are packable or publi
 - Root props supply authors, license, project URL, and repository, and leave every other project unpackable and unpublishable
 - `pack` writes `.artifacts/dotnet/package/<project>/<version>/`, and `Darbast` packs as an `MSBuildSdk` with `Sdk/` and `tools/`
 - Rhino SDK packages pass their compile assets to consumers of a packed library, and the host supplies their assemblies
-- Libraries naming AppKit or Metal types pass `Microsoft.macOS.Ref` on through NuGet compile references
+- The macOS and Windows desktop reference packs supply compile-time assemblies to the projects that declare them. Consumers using AppKit or Metal APIs need a macOS target or the corresponding reference assembly supplied by their host
 - `Rasm.Metal` builds its embedded Metal library in-repo via `.config/dotnet/Metal.targets` and `.config/metal.cfg`
 - Projects compiling shaders with C headers of their own need `clang++` and the patched `ClangSharpPInvokeGenerator` on `PATH`, and those binding a native library `cmake` too
 - Packable projects place each `NativeLibrary` file for the running host under `runtimes/<rid>/native/` on a local pack, and stop when any file of a target runtime is missing under `-c release` (`PackAllNativeRuntimes=true`)
@@ -496,12 +497,12 @@ Release projects state `Version` in their project file and are packable or publi
 - Version actions of `@rasm/nx-dotnet` write `Version` in the project file and move `AnalyzerReleases.Unshipped.md` rows under a release
 
 Rhino plug-ins:
-- Set `PlugInId` and declare `Definition` on `<ProjectName>PlugIn` in the root namespace, or give its qualified type name in `PlugInDefinition`
+- Set `PlugInId` for a host entry class. Projects under `products/apps/rhino` select an isolated body by setting `PlugInDefinition` to `<ProjectName>PlugIn` in the root namespace unless the project specifies another qualified type
 - Set `PlugInKind` to `Import`, `Export`, `Digitizer` or `Render` for a specialized Rhino base class. Its definition must implement the corresponding `IDefined<T>` contract
-- The package compiles one entry source for both the body and the small host assembly. A `.rhp` derives from Rhino’s `PlugIn` and a `.gha` from Grasshopper’s `Plugin`
-- Use `GrasshopperDefinition` to add Grasshopper components to a Rhino plug-in. A standalone `.gha` uses `PlugInDefinition` by default
+- The SDK compiles a normal library and its dependency file. A second compilation uses a separate intermediate directory for the host entry point. `PublishExtension` selects the shell extension and defaults to `.rhp`. A `.rhp` derives from Rhino’s `PlugIn` and a `.gha` from Grasshopper’s `Plugin`
+- Use `GrasshopperDefinition` alone to build a standalone `.gha`, or together with `PlugInDefinition` to add Grasshopper components to a Rhino plug-in
 - The shell loads the adjacent body DLL through its own `AssemblyLoadContext` and resolves dependencies from the SDK’s `.deps.json`. Only runtime delegates and host types cross that boundary
-- `icons/mark.svg` becomes the plug-in icon and package icon, and `icons/*.svg` become light and dark command icons
+- `icons/mark.svg` becomes the plug-in icon and package icon. Each command SVG embeds once per theme as `name.svg` and `name_darkmode.svg`, the pair Rhino resolves
 - `usvg`, `resvg` and `svg_to_ico` paint those SVG files
 - Without a source SVG, `icons/mark.ico` and `icons/mark.png` supply the plug-in and package icons independently
 - Suites load the built shell. Yak packs the SDK publish folder
@@ -509,10 +510,10 @@ Rhino plug-ins:
 - `LibraryScope="System"` leaves resolution to the runtime
 - Rhino bindings use `LibraryScope="Process"` because plug-ins register classes and commands in the same host. On macOS the resolver tries the library’s install name before the adjacent file, and each binding checks its headers against the loaded image
 - A managed library that registers Objective-C classes declares `<AssemblyMetadata Include="ObjectiveCClasses" Value="true" />`. Mac shells share the library and its packaged dependencies only when their module identities match. Install matching builds of plug-ins that share the library. Each shell still loads its own product body
-- `Darbast` writes `manifest.yml` from the project’s assembly and package properties. It lists the SDK publish files in `yak-files.json` by `SupportedPlatform` (consuming `PlugInNativeLibrary` and `PlugInExcludedPublishFile` supplied by the consumer's MSBuild targets), omitting assemblies and runtime folders for other systems
-- On a local publish, `SelectPlugInLibraries` in `products/apps/rhino/Directory.Build.targets` passes only the running host's native libraries and `Darbast` lists only the host Yak platform when native libraries are present. Under `-c release` (`PackAllNativeRuntimes=true`), it selects every target runtime's native libraries, checks their interface digests, and stops when any file is missing
-- `nx pack` builds one Yak archive per key (`mac`, `win`, or both) from a single publish. Each list gives sorted paths from the publish folder with `/`, including `manifest.yml` and excluding `yak-files.json`
-- Release packages for macOS include Metal archives from the publish list. A freshly built archive takes precedence beside its matching dylib
+- `Darbast` writes `manifest.yml` from the project’s assembly and package properties. It adds `PlugInNativeLibrary` and removes `PlugInExcludedPublishFile` before the SDK resolves publish conflicts. The files in `yak-files.json` must satisfy both the owner’s platform limits and the runtime of the asset
+- On a local publish, `SelectPlugInLibraries` in `products/apps/rhino/Directory.Build.targets` selects native libraries and `YakPlatform` items for the running host. Under `-c release` (`PackAllNativeRuntimes=true`), it selects every target runtime's native libraries, checks their interface digests, and stops when any file is missing
+- `nx pack` builds one Yak archive per key (`mac`, `win`, or `any` for a project without declared platforms) from a single publish. Each list gives sorted paths from the publish folder with `/`, including `manifest.yml` and excluding `yak-files.json`. The development loader uses the host list or the universal list
+- Release packages for macOS include Metal archives from the publish list. The pack target’s `archives` option maps each native library to its pipeline archive. A freshly built archive takes precedence beside its matching dylib
 - Without `yak-files.json`, the Nx plugin packs the publish folder apart from earlier archives, targeting `mac`, `win`, or `any` from the plug-in's `SupportedPlatform` items
 - `nx install` takes the archive for the running system or a universal archive, replaces the entire Yak package directory and removes case-insensitive duplicates
 - A release on the Mac pushes each archive through `yak push` with `YAK_TOKEN`

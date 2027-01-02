@@ -219,8 +219,8 @@ simulation_foam_window(const simulation_foam* foam, const effect_water_bands* ba
 [[gnu::nothrow]] MEANING("One frame of foam. It keeps its age as pair 0 from one frame to the next, and starts from none without it") size_t simulation_foam_plan(
     const simulation_foam_frame* frame, SCHEDULING_OUTPUT);
 
-[[gnu::nothrow]] MEANING("Side counts the cells along each ring. Eight half lives before a moment decide what it shows") scheduling_status simulation_foams_create(
-    simulation_world* world, const simulation_foam_scene* scene, uint32_t side, simulation_foams* _Nullable* _Nonnull foams, void* _Nullable* _Nullable error);
+[[gnu::nothrow]] MEANING("Side counts the cells along each ring. Unmixed foam fades in eight half lives. Fresh foam mixes with earlier cover, and particles carry their own history") scheduling_status
+simulation_foams_create(simulation_world* world, const simulation_foam_scene* scene, uint32_t side, simulation_foams* _Nullable* _Nonnull foams, void* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] scheduling_status simulation_foams_edit(simulation_foams* foams, const simulation_foam_scene* scene, void* _Nullable* _Nullable error);
 

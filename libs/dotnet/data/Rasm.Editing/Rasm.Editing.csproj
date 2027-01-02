@@ -31,4 +31,9 @@
         <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
         <ProjectReference Include="../Rasm.Traversals/Rasm.Traversals.csproj" />
     </ItemGroup>
+
+    <ItemGroup Label="Analyzer Metadata">
+        <AssemblyMetadata Include="Taraz.MemberRole" Value="M:Rasm.Editing.Store`1.Close;SuspendingDisposal" />
+        <AssemblyMetadata Include="Taraz.MemberRole" Value="M:Rasm.Editing.Store`1.DisposeAsync;SuspendingDisposal" />
+    </ItemGroup>
 </Project>

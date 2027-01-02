@@ -96,8 +96,8 @@ extension imaging_padding {
 // --- [WEAR]
 
 extension imaging_erosion {
-    public init(of ground: imaging_erosion_ground, in storm: imaging_erosion_storm, over domain: imaging_relief_domain) {
-        self.init(domain: domain, process: .init(storm: storm, ground: ground), continuations: 0)
+    public init(of ground: imaging_erosion_ground, in storm: imaging_erosion_storm, over domain: imaging_relief_domain, reach: SIMD2<Float> = .zero) {
+        self.init(domain: domain, process: .init(storm: storm, ground: ground), continuations: 0, reach: reach)
     }
 
     public func plan(

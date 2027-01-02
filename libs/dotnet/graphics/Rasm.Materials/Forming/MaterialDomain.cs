@@ -28,9 +28,9 @@ public sealed record MaterialAtlas(
 
     internal Seq<SurfaceTexture> Textures => Positions.Cons(Charts.ToSeq() + Slots.Map(static slots => slots.Names).ToSeq());
 
-    public static IO<MaterialAtlas> Of(MaterialLibrary library, MeshBody mesh, PixelExtent extent, uint padding = Reach)
-        => use(IO.lift(mesh.Pin)).Bind(pinned => MaterialLibrary.Apart(_ => Laid(library, pinned.Body,
-            new mesh_raster { slot = uint.MaxValue, width = (uint)extent.Width, height = (uint)extent.Height, reach = padding }))).Bracket();
+    public static IO<MaterialAtlas> Of(MaterialLibrary library, MeshBody mesh, PixelExtent extent, uint padding = Reach, Option<uint> slot = default, Vector2 corner = default)
+        => use(IO.lift(() => library.Active.Bind(_ => mesh.Pin()))).Bind(pinned => MaterialLibrary.Apart(_ => Laid(library, pinned.Body,
+            new mesh_raster { slot = slot.IfNone(uint.MaxValue), corner = corner, width = (uint)extent.Width, height = (uint)extent.Height, reach = padding }))).Bracket();
 
     private static unsafe Fin<MaterialAtlas> Laid(MaterialLibrary library, mesh_body body, mesh_raster raster)
         => library.Created<material_atlas, Fin<MaterialAtlas>>((native, made, error) => {
@@ -190,6 +190,7 @@ public sealed record MaterialWash(
 public sealed record MaterialSurroundings {
     public Seq<MaterialSupply> Supplies { get; init; }
     public Option<ReliefErosion> Erosion { get; init; }
+    public UnitsNet.Length Reach { get; init; }
     public Option<MaterialWash> Wash { get; init; }
     public Option<ReliefMeasure.Sky> SkyView { get; init; }
     public Option<UnitsNet.Length> Finest { get; init; }
@@ -216,6 +217,7 @@ public sealed record MaterialSurroundings {
                 }).ToNullable()),
                 outline = pins.Of(Outline.Map(held => held.Parameters(library, pins)).ToNullable()),
                 finest = (float)Finest.IfNone(UnitsNet.Length.Zero).Meters,
+                reach = (float)Reach.Meters,
             },
         };
 }

@@ -18,7 +18,7 @@ internal import simd
 public enum MaterialSurface: Sendable {
     case uniform(material_texel)
     case baked(MaterialMaps)
-    case program(MaterialProgram, extent: SIMD2<Float> = .zero, corner: SIMD2<Float> = .zero, texels: Int = 0, environment: MaterialProgram.Environment? = nil, instance: MaterialBake.Instance? = nil)
+    case program(MaterialProgram, extent: SIMD2<Float> = .zero, corner: SIMD3<Float> = .zero, texels: Int = 0, environment: MaterialProgram.Environment? = nil, instance: MaterialBake.Instance? = nil)
 
     var source: MaterialProgram? {
         switch self {
@@ -37,7 +37,7 @@ public enum MaterialSurface: Sendable {
             unsafe surface.rows = try maps.rows.map(library.unretained)
         case .program(let program, let extent, let corner, let count, let environment, let instance):
             try library.require(program.library)
-            unsafe (surface.program, surface.extent, surface.corner) = (program.handle, extent, corner)
+            unsafe (surface.program, surface.extent, surface.corner) = (program.handle, extent, packed_float3(corner))
             unsafe surface.texels = try RenderingError.require(UInt32(exactly: texels ?? count), or: .unmet(.parameters))
             unsafe surface.environment = try arena.lowered(environment, in: library)
             unsafe surface.instance = try arena.lowered(instance, in: library)

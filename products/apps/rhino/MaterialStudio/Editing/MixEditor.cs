@@ -228,7 +228,7 @@ internal sealed record Blend(MaterialControl<material_units> Units, Option<(Mate
             Face = static (_, preset) => new Item<MaterialPreset>(preset.Title) { Section = preset.Family, Terms = preset.Synonyms, Note = preset.Source },
             Help = "The new lot starts at a tenth of the mix. Add a clay again for another firing of it, and give that lot its own heat.",
         },
-        Row.Run<StudioState>("Clay From a Color…", state => StockDialog.Color("Color of the Brick", state.Document).Bind(color => Matched(state, color))) with {
+        Row.Run<StudioState>("Clay From a Color…", state => StockDialog.Color("Color of the Brick").Bind(color => Matched(state, color))) with {
             Key = Some(KeyOf(nameof(Unicolour))),
             Help = "Adds a lot of the nearest clay, fired to this color.",
         },

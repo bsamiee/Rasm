@@ -135,14 +135,13 @@ public sealed record ParticleDesign {
 }
 
 public sealed record ParticleView(Camera Camera) {
-    public Seq<ParticleLook> Looks { get; init; } = [ParticleLook.Dust];
+    public Vector3 Up { get; init; } = Vector3.UnitZ;
     public Option<Camera> Opened { get; init; }
     public Option<EffectLamp.Distant> Sun { get; init; }
     public DomeLight Sky { get; init; } = new();
     public NodaTime.Duration Shutter { get; init; }
     public NodaTime.Duration Ahead { get; init; }
     public Option<SurroundingVolumes> Volumes { get; init; }
-    public Gamut Working { get; init; } = Gamut.StandardRgb;
 
     private Option<VolumeSlices> Slices => Volumes.Bind(static held => held.Slices);
 
@@ -150,7 +149,7 @@ public sealed record ParticleView(Camera Camera) {
         Seq<(simulation_particle_look Record, Seq<FieldPart.Following> Follows)> looks = styles.Map(look => look.Stated(working)).Strict();
         Seq<Field> fields = Field.Ordered(looks.Bind(static look => look.Follows.Map(static part => part.Field)));
         Func<Field, uint> number = fields.Numbered();
-        Seq<KernelResource> sources = BoundFields.Pictures(fields).Distinct().Strict();
+        Seq<KernelResource> sources = Field.Resources(fields).Distinct().Strict();
         HashMap<KernelResource, int> places = toHashMap(sources.Map(static (source, index) => (source, index + 1)));
         return from planner in IO.lift(static () => SimulationLibrary.Export(nameof(SimulationNative.simulation_particle_sprites_plan)))
                from bound in sources.MapM(source => source is Picture { Content: PixelContent.Values { Whole: true } } image
@@ -181,7 +180,7 @@ public sealed record ParticleView(Camera Camera) {
                 return (nint)pins.Of<simulation_particle_drawing>(new simulation_particle_drawing {
                     fields = pins.Of<field_node>(nodes), field_count = (nuint)nodes.Length, looks = pins.Of<field_node>(rows), look_count = (nuint)rows.Length, capacity = (uint)living.Particles.Count, time = living.Time,
                     sight = new simulation_particle_sight {
-                        domain = domain.Record, view = view.Camera.Metric(), opened = view.Opened.IfNone(view.Camera).Metric(), up = Vector3.UnitZ, froxels = view.Slices.Map(static slices => slices.Froxels).IfNone(default(effect_froxels)),
+                        domain = domain.Record, view = view.Camera.Metric(), opened = view.Opened.IfNone(view.Camera).Metric(), up = view.Up, froxels = view.Slices.Map(static slices => slices.Froxels).IfNone(default(effect_froxels)),
                         sun = view.Sun.Map(static lamp => new shading_distant_light { direction = Vector3.Normalize(lamp.Direction), irradiance = lamp.Irradiance }).IfNone(default(shading_distant_light)),
                         dome = new shading_dome_light { above = view.Sky.Above, below = view.Sky.Below }, shutter = (float)view.Shutter.TotalSeconds, ahead = (float)view.Ahead.TotalSeconds, interval = (float)interval.TotalSeconds,
                     },

@@ -31,11 +31,22 @@ public sealed partial class FilterFunction {
     private static readonly SKRuntimeColorFilterBuilder s_affine = SKRuntimeEffect.BuildColorFilter("""
         uniform float4x4 affine;
         uniform int extended;
+        uniform int perceptual;
+        uniform colorFilter encode;
+        uniform colorFilter decode;
         half4 main(half4 color) {
+            if (color.a <= 0.0) return half4(0.0);
+            if (perceptual != 0) color = encode.eval(half4(toLinearSrgb(color.rgb / color.a) * color.a, color.a));
             float4 made = affine * float4(color);
-            return half4(extended != 0 ? made : float4(clamp(made.rgb, 0.0, made.a), made.a));
+            half4 result = half4(extended != 0 ? made : float4(clamp(made.rgb, 0.0, made.a), made.a));
+            return perceptual != 0 ? half4(fromLinearSrgb(decode.eval(result).rgb / result.a) * result.a, result.a) : result;
         }
         """);
+
+    private static readonly SKRuntimeEffectChildren s_transfer = new(s_affine.Effect) {
+        ["encode"] = SKColorFilter.CreateLinearToSrgbGamma(),
+        ["decode"] = SkiaColors.ToLinear,
+    };
 
     public static readonly FilterFunction Blur = new(3f, 0f, NonNegative, static (amount, input, _, tile) => amount is 0f ? input : SKImageFilter.CreateBlur(amount, amount, tile, input));
     public static readonly FilterFunction Grayscale = new(0f, 0f, NonNegative, Matrixed(static (amount, luma) => Toward(Rows(luma, luma, luma), amount)));
@@ -43,7 +54,7 @@ public sealed partial class FilterFunction {
     public static readonly FilterFunction Brightness = new(0f, 1f, NonNegative, Matrixed(static (amount, _) => Matrix4x4.CreateScale(amount)));
 
     public static readonly FilterFunction Contrast = new(0f, 1f, NonNegative, Matrixed(static (amount, _)
-        => Matrix4x4.CreateScale(amount) with { Translation = new Vector3((1f - amount) / 2f) }));
+        => Matrix4x4.CreateScale(amount) with { Translation = new Vector3((1f - amount) / 2f) }, perceptual: true));
 
     public static readonly FilterFunction HueRotate = new(0f, 0f, float.IsFinite, Matrixed(static (amount, luma) => {
         (float sin, float cos) = float.SinCosPi(amount % 360f / 180f);
@@ -53,8 +64,8 @@ public sealed partial class FilterFunction {
         return (Matrix4x4.Lerp(Rows(luma, luma, luma), Matrix4x4.Identity, cos) + Rows(red, green, blue) * sin) with { M44 = 1f };
     }));
 
-    public static readonly FilterFunction Invert = new(0f, 0f, NonNegative, Matrixed(static (amount, _) => Toward(s_negative, amount)));
-    public static readonly FilterFunction Sepia = new(0f, 0f, NonNegative, Matrixed(static (amount, _) => Toward(s_sepia, amount)));
+    public static readonly FilterFunction Invert = new(0f, 0f, NonNegative, Matrixed(static (amount, _) => Toward(s_negative, amount), perceptual: true));
+    public static readonly FilterFunction Sepia = new(0f, 0f, NonNegative, Matrixed(static (amount, _) => Toward(s_sepia, amount), perceptual: true));
 
     public static readonly FilterFunction Opacity = new(0f, 1f, NonNegative, static (amount, input, _, _)
         => Applied(Matrix4x4.Identity * float.Min(amount, 1f), input, extended: true));
@@ -72,18 +83,19 @@ public sealed partial class FilterFunction {
     private static Matrix4x4 Rows(Vector3 red, Vector3 green, Vector3 blue) => new(red.X, green.X, blue.X, 0f, red.Y, green.Y, blue.Y, 0f, red.Z, green.Z, blue.Z, 0f, 0f, 0f, 0f, 1f);
     private static Matrix4x4 Toward(Matrix4x4 full, float amount) => Matrix4x4.Lerp(Matrix4x4.Identity, full, float.Min(amount, 1f));
 
-    private static Func<float, SKImageFilter?, ColorBoundary, SKShaderTileMode, SKImageFilter?> Matrixed(Func<float, Vector3, Matrix4x4> affine)
-        => (amount, input, boundary, _) => Applied(affine(amount, boundary.Luma), input, boundary.PreservesExtendedRange);
+    private static Func<float, SKImageFilter?, ColorBoundary, SKShaderTileMode, SKImageFilter?> Matrixed(Func<float, Vector3, Matrix4x4> affine, bool perceptual = false)
+        => (amount, input, boundary, _) => Applied(affine(amount, boundary.Luma), input, boundary.PreservesExtendedRange, perceptual && !boundary.Destination.IsSrgb);
 
-    private static SKImageFilter? Applied(Matrix4x4 affine, SKImageFilter? input, bool extended) {
+    private static SKImageFilter? Applied(Matrix4x4 affine, SKImageFilter? input, bool extended, bool perceptual = false) {
         if (affine.IsIdentity)
             return input;
 
         using SKRuntimeEffectUniforms uniforms = new(s_affine.Effect) {
             [nameof(affine)] = MemoryMarshal.Cast<Matrix4x4, float>(new ReadOnlySpan<Matrix4x4>(in affine)),
             [nameof(extended)] = extended ? 1 : 0,
+            [nameof(perceptual)] = perceptual ? 1 : 0,
         };
-        using SKColorFilter color = s_affine.Effect.ToColorFilter(uniforms);
+        using SKColorFilter color = s_affine.Effect.ToColorFilter(uniforms, s_transfer);
         return SKImageFilter.CreateColorFilter(color, input);
     }
 }

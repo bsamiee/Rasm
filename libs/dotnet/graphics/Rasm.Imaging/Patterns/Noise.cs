@@ -61,6 +61,8 @@ public sealed record NoiseSource(
 
     [Usual(-1d, 1d)] public float DriftY { get; init; }
 
+    [Usual(-1d, 1d)] public float DriftZ { get; init; }
+
     [Range(0f, float.MaxValue)][Usual(0d, 4d)] public float Evolution { get; init; }
 
     public NodaTime.Duration Period { get; init; }
@@ -90,7 +92,7 @@ public sealed record NoiseSource(
         }
     }
 
-    internal bool Animated => this is not { DriftX: 0f, DriftY: 0f, Evolution: 0f };
+    internal bool Animated => this is not { DriftX: 0f, DriftY: 0f, DriftZ: 0f, Evolution: 0f };
 
     public Fin<NoiseSource> Rescaled(ShortSideLength width)
         => ((float)ScaleX switch {
@@ -128,13 +130,13 @@ public sealed record NoiseSource(
                    Detail = stated.octaves.detail, Roughness = stated.octaves.roughness, Lacunarity = stated.octaves.lacunarity, Damping = stated.octaves.damping,
                    Advection = stated.octaves.advection, Turn = Angle.FromRadians(stated.octaves.turn),
                },
-               Distortion = stated.distortion, Stages = (int)stated.stages, DriftX = stated.drift.X, DriftY = stated.drift.Y, Evolution = stated.evolution, Seed = unchecked((int)stated.seed),
+               Distortion = stated.distortion, Stages = (int)stated.stages, DriftX = stated.drift.X, DriftY = stated.drift.Y, DriftZ = stated.drift.Z, Evolution = stated.evolution, Seed = unchecked((int)stated.seed),
            };
 
     public field_noise Parameters() {
         field_noise shared = new() {
             period = (float)Period.TotalSeconds,
-            wavelength = new Vector3(ScaleX, ScaleY, ScaleZ), drift = new Vector3(DriftX, DriftY, 0f), evolution = Evolution, seed = unchecked((uint)Seed), distortion = Distortion, stages = (uint)Stages,
+            wavelength = new Vector3(ScaleX, ScaleY, ScaleZ), drift = new Vector3(DriftX, DriftY, DriftZ), evolution = Evolution, seed = unchecked((uint)Seed), distortion = Distortion, stages = (uint)Stages,
             impulses = (uint)Gabor.Default.Impulses,
             octaves = new shading_octaves {
                 detail = Octaves.Detail, roughness = Octaves.Roughness, lacunarity = Octaves.Lacunarity, damping = Octaves.Damping, advection = Octaves.Advection, turn = (float)Octaves.Turn.Radians,
@@ -183,7 +185,8 @@ public sealed record NoiseSource(
             Field travel = Patterns.Field.Of(new field_time { pace = 1f, period = noise.period }).Through(at => (float)Travel(at, noise.period), noise.period);
             return Patterns.Field.Of(noise with { drift = Vector3.Zero })
                 .Following(static (ref held) => ref held.place.origin.X, travel * way.X + noise.place.origin.X)
-                .Following(static (ref held) => ref held.place.origin.Y, travel * way.Y + noise.place.origin.Y);
+                .Following(static (ref held) => ref held.place.origin.Y, travel * way.Y + noise.place.origin.Y)
+                .Following(static (ref held) => ref held.place.origin.Z, travel * drift.Z + noise.place.origin.Z);
         }
     }
 
@@ -205,7 +208,7 @@ public sealed record NoiseSource(
             wavelength = noise.wavelength with { Z = depth },
             drift = Vector3.Zero,
             evolution = noise.period > 0f ? Evolution : 0f,
-            place = new field_placement { origin = new Vector3((float)(DriftX * travel), (float)(DriftY * travel), noise.period > 0f ? 0f : (float)(-turns * depth)) },
+            place = new field_placement { origin = new Vector3((float)(DriftX * travel), (float)(DriftY * travel), (float)(DriftZ * travel - (noise.period > 0f ? 0d : turns * depth))) },
         };
     }
 
@@ -221,23 +224,25 @@ public sealed record Patches(
     public float Stretch { get; init; } = 1f;
 
     public Field Drawn(HashSeed seed) {
-        const float Crest = 3.5f;
-        return this is not { Reach: > 0f, Share: > 0f } ? 0f : Raised((float)Normal.InvCDF(0d, 1d, double.Min(Share, double.BitDecrement(1d))));
+        return this is { Reach: > 0f, Share: > 0f } ? Raised(Field.Of(new field_noise {
+            wavelength = new Vector3(Reach * float.Max(Stretch, 1f), Reach, 0f), basis = shading_noise_basis.perlin, seed = seed.Hashed,
+            octaves = new shading_octaves {
+                detail = float.Clamp(float.Log2(Reach / Finest), 0f, (float)shading_octaves_limit.count - 1f), roughness = float.Exp2(1f - Exponent / 2f), lacunarity = 2f,
+            },
+        })) : 0f;
 
-        Field Raised(float lift) {
-            Field noise = Field.Of(new field_noise {
-                wavelength = new Vector3(Reach * float.Max(Stretch, 1f), Reach, 0f), basis = shading_noise_basis.perlin, seed = seed.Hashed,
-                octaves = new shading_octaves {
-                    detail = float.Clamp(float.Log2(Reach / Finest), 0f, (float)shading_octaves_limit.count - 1f), roughness = float.Exp2(1f - Exponent / 2f), lacunarity = 2f,
-                },
-            });
-            Field even = Field.Above(noise.Y, 1f - Share);
-            Field height = (Field.Max(noise, -lift) + lift) / (Crest + float.Max(lift, 0.5f - Crest));
-            return Rise switch {
-                <= 0f => even,
-                >= 1f => height,
-                var rise => Field.Lerp(even, height, rise),
-            };
+        Field Raised(Field noise) => Rise switch {
+            <= 0f => Coverage(noise),
+            >= 1f => Height(noise),
+            var rise => Field.Lerp(Coverage(noise), Height(noise), rise),
+        };
+
+        Field Coverage(Field noise) => Share >= 1f ? 1f : noise.Y.Through((1f - Share, 0f), (1f - Share, 1f));
+
+        Field Height(Field noise) {
+            const float Crest = 3.5f;
+            float lift = (float)Normal.InvCDF(0d, 1d, double.Min(Share, double.BitDecrement(1d)));
+            return (Field.Max(noise, -lift) + lift) / float.Max(0.5f, Crest + lift);
         }
     }
 }

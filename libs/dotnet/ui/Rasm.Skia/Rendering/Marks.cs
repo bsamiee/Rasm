@@ -41,7 +41,6 @@ internal sealed record MarkPicture(LayoutNode Layout, MarkKey Mark) {
     internal Option<SKColorF> Lead { get; init; }
     internal Option<Marker> Marker { get; init; }
     internal double Sample { get; init; }
-    internal bool Extended { get; init; }
 }
 
 internal readonly record struct Sprite(SKPoint At, float Degrees, float Diameter, Option<float> Value, float Opacity);
@@ -98,7 +97,7 @@ internal static class Marks {
                     : Dots(pass, layout, context, geometry, points))
                 .Iter(picture => canvas.DrawPicture(picture)),
             Figure.Field field => pass.Cache.Marks.GetOrAdd(pass.Resources,
-                new(layout, geometry) { Lead = lead, Extended = pass.Cache.Boundary.PreservesExtendedRange }, () => {
+                new(layout, geometry) { Lead = lead }, () => {
                     Option<ColorRamp> scale = layout.Style.Cascaded.Scale;
                     if (geometry.Frame.Plane.Separable)
                         return scale.Match(Some: ramp => Ramp(ramp, pass.Cache.Boundary), None: () => lead.Bind(color => Optional(SKShader.CreateLinearGradient(
@@ -118,7 +117,8 @@ internal static class Marks {
     internal static Unit Label(SKCanvas canvas, PaintPass pass, LayoutNode.Text layout, PaintContext context, Figure.Label label, SKColorF color)
         => context.Plot.Iter(frame => {
             MarkKey geometry = MarkKey.Of(label.Along, frame, context.Pen(layout.Style)).Geometry();
-            pass.Cache.Labels.GetOrAdd(pass.Resources, (layout.Typeset, geometry, Samples.Canonical(label.Offset)), () => layout.Typeset.Along(geometry.Traced(pass).Path, label.Offset))
+            pass.Cache.Labels.GetOrAdd(pass.Resources, (layout.Typeset, geometry, Samples.Canonical(label.Offset), Samples.Canonical(label.Normal)),
+                () => layout.Typeset.Along(geometry.Traced(pass).Path, label.Offset, label.Normal))
                 .Iter(blob => canvas.DrawText(blob, 0f, 0f, pass.Cache.Solid(pass.Resources, color)));
         });
 
@@ -230,7 +230,7 @@ internal static class Marks {
     // --- [SCALAR_FIELDS]
 
     internal static Option<SKPaint> Valued(PaintPass pass, ColorRamp scale, SKImage source, SKRect crop, SKRect target, SKSamplingOptions sampling)
-        => pass.Cache.Valued.GetOrAdd(pass.Resources, (scale, source.UniqueId, crop, target, sampling, pass.Cache.Boundary.PreservesExtendedRange),
+        => pass.Cache.Valued.GetOrAdd(pass.Resources, (scale, source.UniqueId, crop, target, sampling),
             () => Ramp(scale, pass.Cache.Boundary).Bind(ramp => ramp.Using(colors => Looked(source, colors, sampling, ImageFit.Mapping(crop, target)))));
 
     extension(Figure.Field values) {

@@ -288,8 +288,8 @@ public sealed class SolutionTests {
 
     [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
-    public async Task SimultaneousEvaluationsDoNotShareInputsOrReplaceTheOriginalDefinition() {
-        await RhinoHost.RunAsync((
+    public Task SimultaneousEvaluationsDoNotShareInputsOrReplaceTheOriginalDefinition() {
+        return RhinoHost.RunAsync((
             from graph in Definition.With<Subtraction>(Garden.TreeFromList([53d]), Garden.TreeFromList([3d]))
             let inlet = new Listen { UserName = nameof(Listen), ClusterInput = true }
             let outlet = new Shout { UserName = nameof(Shout), ClusterOutput = true }
@@ -301,10 +301,10 @@ public sealed class SolutionTests {
             from results in IO.liftAsync(() => Fixtures.TogetherAsync(
                 () => EvaluateAsync(graph.Document, 13d),
                 () => EvaluateAsync(graph.Document, 71d)))
-            from detached in graph.Document.Edit(("Detach", nameof(Listen)),
-                DocumentEdit.Disconnect(new WireEnds(inlet.InstanceId, graph.Component.Parameters.Input(0).InstanceId)))
+            from withdrawn in wired.Withdraw
             from original in Definition.Solved<double>(graph)
             from observed in IO.lift(() => {
+                Assert.True(withdrawn);
                 Assert.Equal([10d, 68d], results);
                 Assert.Equal([50d], original);
             })

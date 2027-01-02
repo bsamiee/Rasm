@@ -55,7 +55,10 @@ public sealed record Clip(string Source) : IDomains<Clip> {
 
     // --- [READING]
 
-    public IO<FileMetadata> Metadata() => Open(Source).Map(static held => held.Metadata);
+    public IO<FileMetadata> Metadata()
+        => OperatingSystem.IsMacOSVersionAtLeast(26) && Movies.Exists(extension => extension.Equals(Path.GetExtension(Source), StringComparison.OrdinalIgnoreCase))
+            ? AppleMovies.Metadata(Source)
+            : PictureFile.Metadata(Source);
 
     internal static IO<PictureSequence> Open(string path)
         => OperatingSystem.IsMacOSVersionAtLeast(26) && Movies.Exists(extension => extension.Equals(Path.GetExtension(path), StringComparison.OrdinalIgnoreCase))
@@ -64,12 +67,20 @@ public sealed record Clip(string Source) : IDomains<Clip> {
               from first in PictureFile.Open(files.File(0), static image => image.Pixels(new()).Map(pixels => (pixels.Extent, image.Metadata)))
               select Sequenced(first.Extent, PicturesPerSecond, files.Count, first.Metadata, files.File, index => PictureFile.Streamed(files.File(index), new()));
 
-    internal static PictureSequence Sequenced(PixelExtent extent, double rate, int count, FileMetadata metadata, Func<int, string> file, Func<int, IO<PixelReader>> opened)
-        => new(extent, rate, index => new Picture.Image(new PixelSource.Deferred(
-            new XxHash128().Integer(new ImageLocation(file(index)).Digest(new())).Integer(index).GetCurrentHashAsUInt128(),
-            new PixelContent.Colors(AlphaConvention.Associated, ColorEncoding.LinearSrgb),
-            opened(index).Bind(pixels => IO.lift(Fault.Unless(pixels.Extent == extent, ImagingReason.Mismatch, (file(index), pixels.Extent, extent))
-                .Map(_ => pixels.Converted(ColorEncoding.LinearSrgb))))))) { Count = count, Metadata = metadata };
+    internal static PictureSequence Sequenced(PixelExtent extent, double rate, int count, FileMetadata metadata, Func<int, string> file, Func<int, IO<PixelReader>> opened,
+        PixelContent.Colors? content = null) {
+        PixelContent.Colors colors = content ?? new(AlphaConvention.Associated, ColorEncoding.LinearSrgb);
+        ColorEncoding encoding = colors.Stated.IfNone(ColorEncoding.LinearSrgb);
+        return new(extent, rate, index => {
+            string path = file(index);
+            UInt128 key = new XxHash128().Integer(new ImageLocation(path).Digest(new())).Integer(index).GetCurrentHashAsUInt128();
+            IO<PixelReader> image = from pixels in opened(index)
+                                    from sized in IO.lift(Fault.Unless(pixels.Extent == extent, ImagingReason.Mismatch, (path, pixels.Extent, extent)))
+                                    let converted = pixels.Converted(encoding)
+                                    select content is null ? converted : converted.As(colors);
+            return new Picture.Image(new PixelSource.Deferred(key, colors, image));
+        }) { Count = count, Metadata = metadata };
+    }
 
     private static (int Count, Func<int, string> File) Numbered(string path) {
         string stem = Path.GetFileNameWithoutExtension(path);

@@ -10,10 +10,10 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Materials;
 using Rasm.RhinoCommon.Render.Materials;
+using Rasm.RhinoCommon.Units;
 using Rasm.Skia;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Styling;
-using Rhino;
 
 namespace MaterialStudio.Delivery;
 
@@ -41,7 +41,7 @@ internal sealed record DeliverySettings {
     internal Sheet Sheet => new(Paper, Orientation);
 
     internal static ScaleSeries Series(DocumentUnits units)
-        => units.Length.IsKnownUnitSystem(out UnitSystem system) && system is UnitSystem.Inches or UnitSystem.Feet ? ScaleSeries.Architectural : ScaleSeries.Iso5455;
+        => units.Length.IsCustomary.IfNone(noneValue: false) ? ScaleSeries.Architectural : ScaleSeries.Iso5455;
 
     internal static string Named(DocumentUnits units, DrawingScale scale) => Series(units).Notation(scale).IfNone(scale.ToString);
 }

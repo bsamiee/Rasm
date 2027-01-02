@@ -40,8 +40,7 @@ public static class ContentField {
         => new(
             key,
             (row, content, prompt, state) => Bound(row, content, prompt, write(state), texture),
-            (field, state) => Conversions.Cast<T>(field is Color4fField color && color.SystemColorValue is T system ? system : field.GetValue<T>(), key)
-                .Bind(value => read(state, value)),
+            (field, state) => Value<T>(field).Bind(value => read(state, value)),
             state => write(state),
             file: false);
 
@@ -54,9 +53,17 @@ public static class ContentField {
             (row, content, prompt, state) => row.Limits.Match(
                 Some: limits => Fault.Of(RhinoReason.Unsupported, (row.Key, nameof(File), limits)),
                 None: () => Conversions.Required<Field>(content.Fields.AddFilename(key, path.Get(state), prompt, row.Section), subject: key)),
-            (field, state) => Conversions.Required(field.GetValue<string>(), subject: key).Map(read => path.Set(read, state)),
+            (field, state) => Value<string>(field).Map(read => path.Set(read, state)),
             state => path.Get(state),
             file: true);
+
+    private static Fin<T> Value<T>(Field field) where T : notnull
+        => Conversions.Cast<T>(field switch {
+            StringField text => Conversions.Unset(Optional(text.Value)),
+            Color4fField color when default(T) is Color => color.SystemColorValue,
+            Color4fField color => color.Value,
+            _ => field.GetValue<T>(),
+        }, field.Name);
 
     private static Fin<Field> Bound<TState, T>(ContentField<TState> row, RenderContent content, string prompt, T value, FieldTexture texture)
         where TState : notnull where T : notnull {

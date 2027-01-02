@@ -39,7 +39,8 @@ internal sealed class FormedMaterial : BakedMaterial<FormedMaterial, FormedSurfa
         Embedded = Pictures,
     };
 
-    private bool _prepared;
+    private readonly Lock _preparing = new();
+    private Task<Fin<Unit>>? _preparation;
 
     public static ContentDefinition<FormedSurface> Definition => BaseDefinition with { Icon = DesignMaterial.RegisteredIcon };
 
@@ -83,7 +84,7 @@ internal sealed class FormedMaterial : BakedMaterial<FormedMaterial, FormedSurfa
         => Binding.Change(_ => surface).Map(unit) >> Contents.Edit(this, DesignMaterial.Remember(finish)).Map(unit) >> Kept(bake);
 
     private protected override Fin<MaterialFinish> Worn(FormedSurface state)
-        => Finish.Map(finish => finish with { MappingChannel = state.Channel, MappedScale = 1d, Across = 0d, Up = 0d, Rotation = 0d });
+        => Finish.Map(finish => finish with { MappingChannel = state.Channel, MappedScale = 1d, Across = 0d, Up = 0d, Rotation = UnitsNet.Angle.Zero });
 
     public override IO<Unit> Prepare()
         => from document in IO.lift(() => Optional(DocumentAssoc)).OnMainThread
@@ -96,6 +97,8 @@ internal sealed class FormedMaterial : BakedMaterial<FormedMaterial, FormedSurfa
 
     protected override IO<Unit> Simulated(FormedSurface state, Material simulation, RenderTexture.TextureGeneration generation)
         => IO.lift(() => Written(Shown, state, simulation, generation))
-            >> when(IO.lift(() => generation is RenderTexture.TextureGeneration.Allow && Shown.Exists(static bake => !bake.IsAvailable) && !Interlocked.Exchange(ref _prepared, value: true)),
-                IO.lift(() => ignore(Session.StartAsync(Prepare())))).As();
+            >> when(IO.lift(() => generation is RenderTexture.TextureGeneration.Allow && Shown.Exists(static bake => !bake.IsAvailable)), IO.lift(() => {
+                lock (_preparing)
+                    _preparation = _preparation is { IsCompleted: false } running ? running : Session.StartAsync(Prepare());
+            })).As();
 }

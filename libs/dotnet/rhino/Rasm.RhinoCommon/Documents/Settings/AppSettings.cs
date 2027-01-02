@@ -13,6 +13,10 @@ using Rhino.UI;
 
 namespace Rasm.RhinoCommon.Documents.Settings;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public enum NudgeSpace { Unset = -1, World, ConstructionPlane, View, Uvn }
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class AppSettings {
@@ -89,6 +93,10 @@ public static class AppSettings {
 
     public static Preference<bool> DragStartsWindowSelection { get; } = Setting(static () => ModelAidSettings.DragStartsWindowSelection);
     public static Preference<bool> OrthoUseZ { get; } = Setting(static () => ModelAidSettings.OrthoUseZ);
+    public static Preference<UnitsNet.Angle> OrthoAngle { get; } = Setting(static () => ModelAidSettings.OrthoAngle)
+        .Map(static radians => UnitsNet.Angle.FromRadians(Quantities.Exact(radians)), static angle => angle.Radians.ToDouble());
+    public static Preference<OsnapModes> ObjectSnaps { get; } = Setting(static () => ModelAidSettings.OsnapModes);
+    public static Preference<bool> OrientAutoCPlaneToView { get; } = Setting(static () => ModelAidSettings.OrientAutoCPlaneToView);
     public static Preference<bool> ShowLayoutDropShadow { get; } = Setting(static () => AppearanceSettings.ShowLayoutDropShadow);
 
     public static Preference<Option<bool>> ShowOrthoHashMarks { get; } = Stored<bool>(s_modelAid);
@@ -101,6 +109,12 @@ public static class AppSettings {
     private static readonly Preference<double> s_nudge = Setting(static () => ModelAidSettings.NudgeKeyStep);
     private static readonly Preference<double> s_ctrl = Setting(static () => ModelAidSettings.CtrlNudgeKeyStep);
     private static readonly Preference<double> s_shift = Setting(static () => ModelAidSettings.ShiftNudgeKeyStep);
+
+    public static Preference<NudgeSpace> NudgeMode { get; } = Of(
+        IO.lift(static () => Direction((NudgeSpace)ModelAidSettings.NudgeMode)),
+        static space => IO.lift(Direction(space)).Bind(static known => IO.lift(() => ignore(ModelAidSettings.NudgeMode = (int)known))));
+
+    private static Fin<NudgeSpace> Direction(NudgeSpace space) => Conversions.Present(Enum.IsDefined(space), space).ToFin(Fault.Of(RhinoReason.Invalid, space));
 
     public static Preference<(UnitsNet.Length Nudge, UnitsNet.Length Ctrl, UnitsNet.Length Shift)> NudgeSteps(RhinoDoc doc) {
         uint serial = doc.RuntimeSerialNumber;

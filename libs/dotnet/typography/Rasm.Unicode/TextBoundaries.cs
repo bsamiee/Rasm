@@ -48,6 +48,8 @@ public static class TextBoundaries {
         }
     }
 
+    public static int Next(ReadOnlySpan<char> text) => Meziantou.Framework.Unicode.GetGraphemeClusterLength(text);
+
     public static Seq<int> Graphemes(ReadOnlySpan<char> text) {
         List<int> stops = [0];
         foreach (System.Range grapheme in Meziantou.Framework.Unicode.EnumerateGraphemeClusters(text))

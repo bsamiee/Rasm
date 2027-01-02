@@ -532,15 +532,18 @@ auto starts_of(const viewport_texturing& texturing) -> std::array<viewport_textu
     const auto across = place_of(sheet.across);
     const auto up = place_of(sheet.up);
     const auto normal = across.cross(up);
-    const auto offset = (place_of(texturing.scene) - place_of(sheet.origin)) / double{texturing.texture.tile};
+    const auto offset = place_of(texturing.scene) - place_of(sheet.origin);
+    const auto tile = texturing.texture.tile;
     const std::array<std::array<Vector3, 2>, 6> planes{{{-normal, up}, {normal, up}, {across, -normal}, {across, normal}, {across, up}, {-across, up}}};
     const auto cosine = std::cos(double{texturing.texture.turn});
     const auto sine = std::sin(double{texturing.texture.turn});
     std::array<viewport_texture_start, planes.size()> starts{};
     std::ranges::transform(planes, starts.begin(), [&](const std::array<Vector3, 2>& axes) {
-        const auto right = offset.dot(axes[0]);
-        const auto top = offset.dot(axes[1]);
-        const simd_double2 turned{(cosine * right) + (sine * top), (cosine * top) - (sine * right)};
+        const auto x = offset.dot(axes[0]);
+        const auto y = offset.dot(axes[1]);
+        const auto right = x / double{tile.x};
+        const auto top = y / double{tile.y};
+        const simd_double2 turned{((cosine * x) + (sine * y)) / double{tile.x}, ((cosine * y) - (sine * x)) / double{tile.y}};
         const simd_double2 skewed{right - (top / std::numbers::sqrt3), 2 * top / std::numbers::sqrt3};
         const auto rest = [](double place) static { return static_cast<float>(place - std::floor(place)); };
         return viewport_texture_start{.turned = {rest(turned.x), rest(turned.y)}, .ahead = {rest(skewed.x), rest(skewed.y)}, .cell = {numbered(std::floor(skewed.x)), numbered(std::floor(skewed.y))}};
@@ -713,8 +716,8 @@ auto planned(const viewport_terrain_view& view, const scheduling_request& reques
                 surface_pictures(plan, true),
                 {.resources = {heights, mapped ? Resource::none : ceilings}, .records = {ground}});
 
-            const bool stands = plan.holds(viewport_terrain_role_positions) && !plan.holds(viewport_terrain_role_normals);
-            const auto normals = stands ? Resource::none : surface[1];
+            const auto supplied = plan.holds(viewport_terrain_role_positions) || plan.holds(viewport_terrain_role_depths);
+            const auto seen = supplied ? surface_of(plan) : std::array{surface[0], surface[1], surface[2], Resource::none};
             const auto suns = borrowed(view.suns, view.exposure.suns);
             const auto whole = suns.empty() ? view.exposure.rays : view.exposure.suns;
             const auto rounds = std::max((whole + viewport_exposure_most_rays - 1U) / viewport_exposure_most_rays, 1U);
@@ -731,8 +734,7 @@ auto planned(const viewport_terrain_view& view, const scheduling_request& reques
                 const auto exposure = round + 1U == rounds ? as_role(viewport_terrain_role_exposure, sum) : scheduling_resource{};
                 return plan.run({.function = "viewport_terrain_exposed", .weight = static_cast<float>(count) * static_cast<float>(view.terrain.steps)},
                     std::array{exposure, sum},
-                    {.resources = {surface[0], normals, Resource::none, Resource::none, before, heights, ceilings},
-                        .records = {Record{pass}, ground, listed(suns | std::views::drop(first) | std::views::take(count), viewport_sun{})}})[1];
+                    {.resources = beside(seen, {before, heights, ceilings}), .records = {Record{pass}, ground, listed(suns | std::views::drop(first) | std::views::take(count), viewport_sun{})}})[1];
             });
             plan.deliver(viewport_terrain_role_total, total);
             return plan;

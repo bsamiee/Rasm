@@ -67,10 +67,10 @@ public static class GraphSearch {
     // --- [DIRECTED]
 
     extension<TVertex, TEdge>(IVertexListGraph<TVertex, TEdge> graph) where TVertex : notnull where TEdge : IEdge<TVertex> {
-        public (Seq<Seq<TVertex>> All, Seq<Seq<TVertex>> Cyclic) Components => graph.Decompose(CancellationToken.None).Groups;
+        public (Seq<Seq<TVertex>> All, Seq<Seq<TVertex>> Cyclic) Components(CancellationToken cancellationToken = default) => graph.Decompose(cancellationToken).Groups;
 
         public Fin<Seq<TVertex>> SourceFirst(Func<Seq<TVertex>, Error> cyclic, CancellationToken cancellationToken = default) {
-            Fin<Seq<TVertex>> order = Try.lift(() => graph.Decompose(cancellationToken).Groups).Run().Bind<Seq<TVertex>>(groups => groups.Cyclic.IsEmpty
+            Fin<Seq<TVertex>> order = Try.lift(() => graph.Components(cancellationToken)).Run().Bind<Seq<TVertex>>(groups => groups.Cyclic.IsEmpty
                 ? groups.All.Map(static group => group[0]).Strict()
                 : Error.Many(toSeq(Cancellable(groups.Cyclic, cancellationToken).Select(cyclic)).Strict()));
             cancellationToken.ThrowIfCancellationRequested();
@@ -175,12 +175,10 @@ public static class GraphSearch {
     // --- [UNDIRECTED]
 
     extension<TVertex, TEdge>(IUndirectedGraph<TVertex, TEdge> graph) where TVertex : notnull where TEdge : IEdge<TVertex> {
-        public Seq<Seq<TVertex>> Components {
-            get {
-                Dictionary<TVertex, int> labels = [with(graph.VertexCount)];
-                graph.ConnectedComponents(labels);
-                return Partitioned(graph.Vertices, vertex => labels[vertex], CancellationToken.None);
-            }
+        public Seq<Seq<TVertex>> Components(CancellationToken cancellationToken = default) {
+            Dictionary<TVertex, int> labels = [with(graph.VertexCount)];
+            Compute(new ConnectedComponentsAlgorithm<TVertex, TEdge>(graph, labels), cancellationToken);
+            return Partitioned(graph.Vertices, vertex => labels[vertex], cancellationToken);
         }
 
         public Option<Seq<TEdge>> ShortestPath(TVertex source, TVertex target, CancellationToken cancellationToken = default)
@@ -196,11 +194,13 @@ public static class GraphSearch {
 
     // --- [IMPLICIT]
 
-    public static Seq<T> Reach<T>(Seq<T> roots, Func<Seq<T>, Seq<T>> next, int depth = int.MaxValue) where T : notnull
-        => depth <= 0 || roots.IsEmpty ? [] : toSeq(LanguageExt.List.unfold((roots, toHashSet(roots)), (layer, seen) => {
+    public static Seq<T> Reach<T>(Seq<T> roots, Func<Seq<T>, Seq<T>> next, Option<int> depth = default) where T : notnull {
+        IEnumerable<Seq<T>> layers = LanguageExt.List.unfold((roots, toHashSet(roots)), (layer, seen) => {
             Seq<T> found = next(layer).Filter(vertex => !seen.Contains(vertex)).Distinct<EqDefault<T>, T>().Strict();
             return found.IsEmpty ? None : Some((found, found, seen.TryAddRange(found)));
-        }).Take(depth).SelectMany(static layer => layer));
+        });
+        return roots.IsEmpty ? [] : toSeq(depth.Fold(layers, static (all, count) => all.Take(count)).SelectMany(static layer => layer));
+    }
 
     public static IO<(Seq<TVertex> Vertices, HashMap<TVertex, Fin<TRead>> Readings)> Reach<TVertex, TRead>(
         Seq<TVertex> roots, Func<TVertex, IO<TRead>> read, Func<TVertex, TRead, Seq<TVertex>> neighbors,

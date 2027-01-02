@@ -158,7 +158,10 @@ public closed record HatchFill {
                 }).As();
         }
 
-        public Lined Combine(Lined other) => new(Families + other.Families, UnitMath.Min(Pitch, other.Pitch), TrueSize, Pen);
+        public Fin<Lined> Combine(Lined other)
+            => TrueSize == other.TrueSize && (Pen.IsNone || other.Pen.IsNone || Pen == other.Pen)
+                ? new Lined(Families + other.Families, UnitMath.Min(Pitch, other.Pitch), TrueSize, Pen || other.Pen)
+                : Fault.Of(DraftingReason.Incompatible, (TrueSize, Pen, other.TrueSize, other.Pen));
 
         internal static Lined Ruled(Angle angle, UnitsNet.Length repeat, Seq<(UnitsNet.Length Offset, Seq<UnitsNet.Length> Dashes)> lines, Option<LineWidth> pen = default, bool trueSize = false) {
             (double sine, double cosine) = double.SinCos(angle.Radians.ToDouble());

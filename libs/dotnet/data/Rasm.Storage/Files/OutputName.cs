@@ -92,10 +92,12 @@ public sealed partial class OutputConvention {
                 .As(),
             StorageReason.Invalid);
 
-    internal Fin<(OutputName Name, FilePath Path)> Placed(FolderPath folder, NamePart stem, OutputName name, Option<OutputVersion> version)
+    public string Join(params Seq<NamePart> parts) => string.Join(Separator, parts.Map(static part => part.To()));
+
+    internal Fin<(OutputName Name, FilePath Path)> Placed(FolderPath folder, string lead, OutputName name, Option<OutputVersion> version)
         => NamePart.From(string.Concat([
                 string.Join(Separator, [
-                    Lead(stem, name.Scope),
+                    lead,
                     .. version.ToSeq().Map(held => VersionMark + Padded(held.To(), VersionDigits)),
                     .. name.Parts.Map(static part => part.To()),
                 ]),
@@ -110,8 +112,6 @@ public sealed partial class OutputConvention {
             .SelectMany(entry => Versions(entry, leads))
             .AggregateBy(static row => row.Scope, OutputVersion.MinValue, static (top, row) => row.Version.To() > top.To() ? row.Version : top, StringComparer.OrdinalIgnoreCase)
             .ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
-
-    internal string Lead(NamePart stem, Seq<NamePart> scope) => string.Join(Separator, [stem.To(), .. scope.Map(static part => part.To())]);
 
     private static string Padded(int number, int minimum)
         => number.ToString(new string('0', minimum), CultureInfo.InvariantCulture);
@@ -138,8 +138,8 @@ public sealed record OutputName(Seq<NamePart> Scope, OutputVersioning Version, S
     public static IO<Seq<(OutputName Name, FilePath Path)>> Plan(FolderPath folder, Seq<(NamePart Stem, OutputName Name)> names,
         Option<OutputConvention> convention = default, FileWriteMode mode = FileWriteMode.CreateNew) {
         OutputConvention rules = convention.IfNone(OutputConvention.Default);
-        FrozenSet<string> leads = names.Filter(static row => row.Name.Version is OutputVersioning.Next)
-            .Map(row => rules.Lead(row.Stem, row.Name.Scope)).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+        Seq<(string Lead, OutputName Name)> outputs = names.Map(row => (rules.Join(row.Stem.Cons(row.Name.Scope)), row.Name)).Strict();
+        FrozenSet<string> leads = outputs.Choose(static row => row.Name.Version is OutputVersioning.Next ? Some(row.Lead) : None).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
         return from entries in leads.Count > 0 || mode is FileWriteMode.CreateNew
                    ? NativeFiles.Answered(
                        folder,
@@ -148,8 +148,7 @@ public sealed record OutputName(Seq<NamePart> Scope, OutputVersioning Version, S
                    : IO.pure(Seq<string>())
                from limit in IO.lift(() => NativeFiles.MaxNameBytes(folder)).OffUi
                let versions = rules.Versions(leads, entries)
-               from placed in IO.lift(names.Traverse(row => row.Name.Resolved(versions, rules.Lead(row.Stem, row.Name.Scope))
-                   .Bind(version => rules.Placed(folder, row.Stem, row.Name, version))).As())
+               from placed in IO.lift(outputs.Traverse(row => row.Name.Resolved(versions, row.Lead).Bind(version => rules.Placed(folder, row.Lead, row.Name, version))).As())
                from valid in IO.lift(Validate(
                    placed,
                    mode switch {

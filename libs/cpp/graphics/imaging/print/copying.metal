@@ -285,10 +285,13 @@ static inline auto glass_field(const shading_random_seed seed) -> uint { return 
     const float near = spread(copier.blur);
     const float wide = copier.starvation > 0.0F ? spread(copier.starvation_reach) : 0.0F;
     const float held = near * (1.0F - copier.starvation * wide);
-    const float clumps = gradient_noise(branch(field, 1U))(point / copier.grain_size, texel / copier.grain_size).value;
+    const auto clumps = [&] {
+        const float overlap = copier.exposure > 0.0F ? metal::smoothstep(0.0F, copier.exposure, near) : float(near > 0.0F);
+        return copier.grain * gradient_noise(branch(field, 1U))(point / copier.grain_size, texel / copier.grain_size).value * overlap;
+    };
     const imaging_film_variation fading = copier.fading;
     const float supplied = copier.supply + fading.amount * varied(fading, point, texel, branch(field, 2U));
-    const float toner = metal::saturate(0.5F + copier.contrast * (held * supplied - copier.exposure + copier.grain * clumps * metal::smoothstep(0.0F, copier.exposure, near)));
+    const float toner = metal::saturate(0.5F + copier.contrast * (held * supplied - copier.exposure + (copier.grain > 0.0F ? clumps() : 0.0F)));
 
     const float stray = scattered(copier.stray, point, texel, branch(field, 3U)).covered;
     const auto thrown = [&] {

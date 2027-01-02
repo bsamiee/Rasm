@@ -69,6 +69,14 @@ public sealed class GraphiteDevice : IDisposable {
         lock (s_gate) return s_shared.Value.Filter(held => ReferenceEquals(held.Recorder, recorder)).ToFin(Fault.Of(SkiaReason.Unfit, nameof(SKGraphiteRecorder)));
     }
 
+    internal static IMTLCommandBuffer? Commands(IMTLDevice device) {
+        lock (s_gate) return s_shared.Value.Filter(held => held.Device.Handle == device.Handle && !held._context.IsDeviceLost)
+            .Match(Some: static held => held.Queue.CommandBuffer(), None: () => {
+                using IMTLCommandQueue? queue = device.CreateCommandQueue();
+                return queue?.CommandBuffer();
+            });
+    }
+
     internal Fin<T> Recording<T>(Func<Fin<T>> record) {
         lock (s_gate) return Try.lift(() => {
             using IDisposable active = _generation.GetDisposable();

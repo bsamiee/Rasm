@@ -1,3 +1,11 @@
+O:Rhino.Display.ViewCapture.CaptureToBitmap;NewResource
+O:Rhino.Display.RhinoView.CaptureToBitmap;NewResource
+M:Rhino.Runtime.Interop.ViewCaptureFromPointer(System.IntPtr);NewResource
+M:Rhino.Display.ViewCaptureSettings.CreatePreviewSettings(System.Drawing.Size);NewResource
+M:Rhino.Render.RenderWindow.Create(System.Drawing.Size);NewResource
+M:Rhino.Render.RenderWindow.OpenChannel(Rhino.Render.RenderWindow.StandardChannels);NewResource
+M:Rhino.Render.RenderWindow.GetBitmap;NewResource
+M:Rhino.Render.RenderWindow.Channel.Clone;NewResource
 P:Rhino.Display.RhinoViewport.DisplayMode;NewResource
 O:Rhino.Display.DisplayModeDescription.GetDisplayMode;NewResource
 O:Rhino.Display.DisplayModeDescription.FindByName;NewResource
@@ -39,8 +47,13 @@ O:Rhino.Input.Custom.GetEllipsoid.Get;OwnedOutput
 O:Rhino.Input.Custom.GetEllipsoid.GetMesh;OwnedOutput
 O:Rhino.Input.Custom.GetTruncatedCone.Get;OwnedOutput
 O:Rhino.Input.Custom.GetTruncatedCone.GetMesh;OwnedOutput
+O:Rhino.Render.RenderContent.SetChild;ConditionalOwner
+M:Rhino.Render.RenderMaterialTable.Add(Rhino.Render.RenderMaterial);ConditionalOwner
+M:Rhino.Render.RenderEnvironmentTable.Add(Rhino.Render.RenderEnvironment);ConditionalOwner
+M:Rhino.Render.RenderTextureTable.Add(Rhino.Render.RenderTexture);ConditionalOwner
 O:Rhino.DocObjects.RhinoObject.EnableCustomGrips;ConditionalOwner
 T:Eto.Forms.Window;OptionalDisposal
+P:Rhino.Input.GetCompletedEventArgs.Get;SharedInstance
 T:Eto.Drawing.SystemFonts;SharedInstance
 T:Eto.Drawing.Fonts;SharedInstance
 T:Eto.Drawing.Brushes;SharedInstance

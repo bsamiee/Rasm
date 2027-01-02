@@ -97,8 +97,29 @@ public sealed class LatestWork {
 
 public static class Scopes {
     private static readonly ConditionalWeakTable<object, ConcurrentDictionary<Delegate, object>> s_layered = [];
+    private static readonly System.Threading.AsyncLocal<List<IO<Unit>>?> s_closing = new();
 
     // --- [RELEASES]
+
+    internal static IO<Unit> Disposed(EnvIO scope)
+        => IO.lift(static () => new List<IO<Unit>>()).Bind(pending =>
+            IO.lift(scope.DisposeResources).Holding(s_closing, pending).OnMainThread
+                .Ensuring(_ => pending.RunEvery())).Uninterrupted;
+
+    public static IO<Unit> Closed(EnvIO scope) => Disposed(scope).Ensuring(IO.lift(scope.DisposeNonResources));
+
+    public static void Close(EnvIO? scope) {
+        try {
+            scope?.DisposeResources();
+        } finally {
+            scope?.DisposeNonResources();
+        }
+    }
+
+    public static void Retire(IO<Unit> release, Option<HostSession> owner = default) {
+        if (s_closing.Value is { } pending) pending.Add(Session.With(owner, release));
+        else Session.Retire(release, owner);
+    }
 
     public static IO<Unit> Released(Action release) => Released(IO.lift(release));
 
@@ -130,6 +151,25 @@ public static class Scopes {
     // --- [OWNERSHIP]
 
     public static IO<T> Acquired<T>(IO<T> acquire) where T : IDisposable => Acquired(acquire, static held => IO.lift(held.Dispose));
+
+    public static IO<T> Retained<T>(IO<T> acquire) where T : System.IAsyncDisposable
+        => Retained(acquire, static held => IO.liftVAsync(() => held.DisposeAsync().ToUnit()));
+
+    public static IO<T> Retained<T>(IO<T> acquire, Func<T, IO<Unit>> release) {
+        return from parent in IO.env
+               from owner in Session.Owner
+               from held in IO.lift(() => EnvIO.New(token: parent.Token, syncContext: parent.SyncContext)).Transferring(
+                   scope => acquire.Scoped(Some(scope)).Transferring(
+                       value => IO.lift(() => Register(parent.Resources, owner, scope, value)), value => release(value).OnMainThread), Closed)
+               select held;
+
+        T Register(Resources resources, Option<HostSession> owner, EnvIO scope, T value) {
+            IO<Unit>? end = release(value).OnMainThread.Ensuring(Closed(scope));
+            return resources.Acquire(scope, _ => IO.lift(() => {
+                if (Interlocked.Exchange(ref end, value: null) is { } close) Retire(close, owner);
+            })).Return(value);
+        }
+    }
 
     public static IO<T> Acquired<T>(IO<T> acquire, Func<T, IO<Unit>> release)
         => IO.env.Bind(environment =>

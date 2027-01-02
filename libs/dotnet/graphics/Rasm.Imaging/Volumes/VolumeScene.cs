@@ -95,6 +95,7 @@ public sealed record VolumeScene : IEffect<VolumeScene> {
     public Seq<EffectLamp> Lamps { get; init; }
     public Seq<VolumeMask> Masks { get; init; }
     public bool Shadows { get; init; } = true;
+    public UnitsNet.Length ShadowBias { get; init; } = UnitsNet.Length.FromCentimeters(2);
     public VolumeView View { get; init; } = s_daylit;
 
     [Range(1e-9d, double.PositiveInfinity)]

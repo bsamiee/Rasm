@@ -16,6 +16,7 @@ using Rasm.Imaging.Effects;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon;
+using Rasm.Traversals;
 using Xunit;
 
 namespace Darkroom.Tests;
@@ -31,8 +32,8 @@ public sealed class GradingTests(Fixtures fixtures) {
         Effect formation = EffectSamples.Entry(ImageFormation.Default);
         Effect print = EffectSamples.Entry(Posterize.Default);
         Workspace room = (await Studio.RoomAsync(fixtures)) with { Stack = EffectChain.Validated([masked, light, extra, formation, print]).ThrowIfFail() };
-        Snapshot<Workspace> snapshot = await RhinoHost.RunAsync(use(StateSource.Held(room).Open(new(CultureInfo.InvariantCulture)))
-            .Bind(static store => store.Now).Bracket());
+        Snapshot<Workspace> snapshot = await RhinoHost.RunAsync(StateSource.Held(room).Open(new(CultureInfo.InvariantCulture))
+            .Using(static store => store.Now));
         Property<Workspace, Seq<Effect>> films = EffectRows.List(snapshot).Member;
 
         Assert.Equal(Some(Seq(print, formation, extra, masked)), films.Read(room));
@@ -47,7 +48,7 @@ public sealed class GradingTests(Fixtures fixtures) {
         Workspace room = (await Studio.RoomAsync(fixtures)) with { Stack = stack, View = new WorkspaceView { Tool = Some<PictureTool>(new PictureTool.Light()) } };
 
         (EffectChain dragged, EffectChain released) = await RhinoHost.RunOnMainThreadAsync(
-            from store in use(StateSource.Held(room).Open(new(CultureInfo.InvariantCulture)))
+            StateSource.Held(room).Open(new(CultureInfo.InvariantCulture)).Using(store =>
             from before in store.Now
             let hand = BaseAdjustments.Warmth.In(before)
             from started in hand.Write(EditPhase.Begin, new(3200d))
@@ -55,7 +56,7 @@ public sealed class GradingTests(Fixtures fixtures) {
             from preview in store.Now
             from escaped in hand.Write(EditPhase.Cancel, new(3200d))
             from after in store.Now
-            select (Assert.Single(preview.Targets).Stack, Assert.Single(after.Targets).Stack));
+            select (Assert.Single(preview.Targets).Stack, Assert.Single(after.Targets).Stack)));
 
         Assert.Contains(local, dragged.Effects);
         Assert.Equal(3200d, Assert.Single(dragged.Effects.OfType<Effect<WhiteBalance>>(), static effect => effect.Where == Coverage.Whole).State.White.Cct);

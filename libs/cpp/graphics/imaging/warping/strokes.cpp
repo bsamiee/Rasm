@@ -80,9 +80,16 @@ auto brushed(const imaging_warp_brushing& brushing, const scheduling_request& re
 
 auto planned(const imaging_warp_brushing& brushing, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto& work = brushing.work;
-    return every(within("work.count", work.count, 0, brushing.strokes != nullptr ? int{imaging_warp_most_strokes} : 0),
+    return every(graphics::scheduling::sized(request),
+        graphics::scheduling::within_limits(work, work.kept),
+        within("work.count", work.count, 0, brushing.strokes != nullptr ? int{imaging_warp_most_strokes} : 0),
         within("work.width", work.width, 0, shading_grid_longest_side),
         within("work.height", work.height, work.width > 0U ? 1 : 0, shading_grid_longest_side))
+        .and_then([&] {
+            return graphics::scheduling::each_row(strokes_of(brushing), [](const imaging_warp_stroke& stroke, std::uint32_t row) static {
+                return graphics::scheduling::entry_within_limits<&imaging_warp_brushing::strokes>(stroke, row, stroke.radius, stroke.falloff);
+            });
+        })
         .transform([&] { return brushed(brushing, request); });
 }
 

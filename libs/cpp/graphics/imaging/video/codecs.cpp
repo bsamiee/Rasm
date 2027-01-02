@@ -14,6 +14,7 @@
 
 #include "data/outcomes/borrowed.hxx"
 #include "graphics/imaging/filters/resizing.hxx"
+#include "graphics/imaging/motion.hxx"
 #include "graphics/imaging/presentation.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
@@ -83,6 +84,21 @@ auto tiled(std::span<const char> function, const scheduling_resource& image, std
 
 // --- [REFUSALS]
 
+constexpr auto encodable(imaging_jpeg_color color) -> bool {
+    constexpr std::array models{
+        imaging_jpeg_color_luminance,
+        imaging_jpeg_color_rgb,
+        imaging_jpeg_color_cmyk,
+        imaging_jpeg_color_ycbcr_444,
+        imaging_jpeg_color_ycck,
+        imaging_jpeg_color_ycbcr_422,
+        imaging_jpeg_color_ycbcr_411,
+        imaging_jpeg_color_ycbcr_420,
+        imaging_jpeg_color_ycbcr_410
+    };
+    return std::ranges::contains(models, color);
+}
+
 auto accepted(const imaging_codec& clip, const scheduling_request& request) -> std::expected<scheduling::Field_view, scheduling_refusal> {
     const auto& partition = clip.stream.partition;
     const auto fields = fields_of(clip.fields);
@@ -92,6 +108,10 @@ auto accepted(const imaging_codec& clip, const scheduling_request& request) -> s
     };
     return every(sized(request, widest),
         fields.fits(imaging_codec_role_followed),
+        motion_span(clip.stream.motion.field, scheduling::includes(request.held, imaging_codec_role_motion), "stream.motion.field.span"),
+        motion_span(clip.stream.drag.field, scheduling::includes(request.held, imaging_codec_role_drag), "stream.drag.field.span"),
+        scheduling::within_limits(clip, clip.stream.correction.quality),
+        within("stream.correction.color", encodable(clip.stream.correction.color), true, true),
         divided("stream.partition.largest", partition.largest, imaging_codec_limit_block),
         divided("stream.partition.smallest", partition.smallest, partition.largest))
         .transform([&] { return fields; });
@@ -162,8 +182,10 @@ auto planned(const imaging_codec& clip, const scheduling_request& request) -> st
 auto planned(const imaging_jpeg_history& history, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto copies = borrowed(history.copies, history.copy_count);
     const auto accepted = [](const imaging_jpeg_copy& copy, std::uint32_t row) static {
-        return every(
-            within("copies.coding.quality", copy.coding.quality, 1.0, 100.0, row), within("copies.width", copy.width, 0.0, widest, row), within("copies.height", copy.height, 0.0, widest, row));
+        return every(scheduling::entry_within_limits<&imaging_jpeg_history::copies>(copy, row, copy.coding.quality),
+            within("copies.coding.color", encodable(copy.coding.color), true, true, row),
+            within("copies.width", copy.width, 0.0, widest, row),
+            within("copies.height", copy.height, 0.0, widest, row));
     };
     const auto count = every(sized(request, widest), within("copy_count", static_cast<double>(copies.size()), 1.0, widest));
     return count.and_then([&] { return each_row(copies, accepted); }).transform([&] {

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using CsCheck;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
@@ -23,7 +24,7 @@ public sealed class TypesettingTests(RasterFixture raster) {
     public async Task ConcurrentPasswordFieldsPaintOneBarForEachUserPerceivedCharacter() {
         ElementStyle mask = RasterFixture.Styled(ViewStyle.Unpainted with {
             TextStyle = new TextStyle {
-                Replacement = '|',
+                Replacement = new Rune('|'),
                 LetterSpacing = 4f,
             },
             TextPaint = new TextPaint { Palette = [(ushort.MaxValue, new ColorValue.Fixed(Css.Red))] },

@@ -58,7 +58,7 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
             new ColorTransform.Exponent(ExponentStyle.Basic, new(2f)),
         ]), new(0.0791015625f, 0.015625f, 0.390625f, 1f) },
         { new ColorTransform.Range(Some((0f, 0.25f)), Some((0.25f, 0.75f)), Clamps: true), new(0.40625f, 0.75f, 0.75f, 1f) },
-        { Transfer.Gamma.Srgb.Encode, new(0.30968254f, 0.53709873f, 0.64607662f, 1f) },
+        { ColorEncoding.Srgb.Encode, new(0.30968254f, 0.53709873f, 0.64607662f, 1f) },
     };
 
     [Theory]
@@ -149,7 +149,7 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
         using IMTLTexture first = host.Texture(extent);
         using IMTLTexture second = host.Texture(extent);
         using EnvIO scope = EnvIO.New(token: TestContext.Current.CancellationToken);
-        await host.HeldAsync(pending, input, async held => {
+        await TestHost.HeldAsync(pending, input, async held => {
             Submission[] submitted = await Fixtures.TogetherAsync(() => SubmittedAsync(first, new Vector3(2f, 0.5f, 1f)), () => SubmittedAsync(second, new Vector3(1f, 1.5f, 0.5f)));
             held.Release();
             await Task.WhenAll(submitted.Select(submission => submission.Completed.RunTestAsync().AsTask()));

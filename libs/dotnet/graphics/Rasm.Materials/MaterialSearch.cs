@@ -154,8 +154,8 @@ public sealed unsafe class MaterialCatalog : IDisposable {
             term_count = (nuint)material.Terms.Count,
             text = (sbyte*)material.Design.Map(text => (nint)pins.Text(text)).IfNone(0),
         }).ToArray());
-        return library.Created<material_search, MaterialCatalog>((native, made, error) =>
-            library.Table->search_create(native, entries, (nuint)own.Count, made, error), nameof(MaterialCatalog), made => new MaterialCatalog(library, own, made));
+        return library.Active.Bind(_ => library.Created<material_search, MaterialCatalog>((native, made, error) =>
+            library.Table->search_create(native, entries, (nuint)own.Count, made, error), nameof(MaterialCatalog), made => new MaterialCatalog(library, own, made)));
     }
 
     public Fin<Seq<MaterialMatch>> Find(

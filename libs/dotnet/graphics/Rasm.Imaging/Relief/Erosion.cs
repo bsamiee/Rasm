@@ -63,6 +63,7 @@ public sealed record ReliefErosion(ErosionStorm Storm, ErosionGround Ground) {
 
 public sealed record Erosion(ReliefGrid Grid, ReliefErosion Process) {
     public int Channel { get; init; }
+    public (UnitsNet.Length First, UnitsNet.Length Second) Reach { get; init; }
     public Option<ReliefMesh> Mesh { get; init; }
 
     public Option<Picture> Sky { get; init; }

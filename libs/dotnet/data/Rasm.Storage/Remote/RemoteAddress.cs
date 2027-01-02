@@ -55,11 +55,11 @@ public sealed record RemoteAddress(
         Timeout = Timeout.InfiniteTimeSpan,
     };
 
-    public Option<TimeSpan> RequestTimeout { get; init; }
+    public Option<NodaTime.Duration> RequestTimeout { get; init; }
 
     protected internal override IO<StoreInterpreter> Connect(IO<Instant> now)
         => IO.lift(Limits.IfNone(RemoteLimits.Default).Validated()
-                .Bind(limits => Fault.Unless(RequestTimeout.ForAll(static deadline => deadline > TimeSpan.Zero && deadline.TotalMilliseconds < uint.MaxValue), StorageReason.Invalid, RequestTimeout)
+                .Bind(limits => Fault.Unless(RequestTimeout.ForAll(static deadline => deadline > NodaTime.Duration.Zero && deadline.TotalMilliseconds < uint.MaxValue), StorageReason.Invalid, RequestTimeout)
                     .Map(_ => limits)))
             .Bind(limits => new Connection(this, Client.IfNone(s_client), limits, now).Open());
 }
@@ -153,7 +153,7 @@ internal sealed class Connection(RemoteAddress address, HttpClient client, Remot
 
     private IO<T> Timed<T>(IO<T> exchange)
         => address.RequestTimeout.Fold(exchange, (request, timeout) => IO.liftVAsync(async env => {
-            using EnvIO deadline = env.LocalCancelWithTimeout(timeout);
+            using EnvIO deadline = env.LocalCancelWithTimeout(timeout.ToTimeSpan());
             try {
                 return await request.RunAsync(deadline).ConfigureAwait(false);
             } catch (OperationCanceledException error) when (deadline.Token.IsCancellationRequested && !env.Token.IsCancellationRequested) {

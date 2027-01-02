@@ -233,19 +233,17 @@ public sealed partial class ArcChain {
                 .Filter(static part => part.From < part.To).Map(static part => part.Arc.Part(part.From, part.To)), Tolerance);
     }
 
-    public Fin<ArcChain> Placed(Complex origin, Complex scaleRotation) {
-        double scale = Complex.Abs(scaleRotation);
-        return Fault.Unless(Complex.IsFinite(origin) && scale is > 0d and < double.PositiveInfinity, GeometryReason.Degenerate, (origin, scaleRotation))
-            .Bind(_ => Validated(Arcs.Map(arc => arc.Placed(at => origin + scaleRotation * at)), Tolerance * scale));
+    public Fin<ArcChain> Placed(Complex origin, Complex x, Option<Complex> y = default) {
+        Complex up = y.IfNone(Complex.ImaginaryOne * x);
+        double tolerance = Tolerance * double.Max(Complex.Abs(x), Complex.Abs(up));
+        return Fault.Unless(Complex.IsFinite(origin) && double.Abs(x.Cross(up)) is > 0d and < double.PositiveInfinity, GeometryReason.Degenerate, (origin, x, up))
+            .Bind(_ => Validated(Arcs.Bind(ArcPolygon.Placement(origin, x, up, tolerance)), tolerance));
     }
 
     public Fin<ArcChain> Mirrored(Complex at, Complex direction) {
-        double length = Complex.Abs(direction);
-        Complex axis = direction / length;
-        Complex rotation = axis * axis;
-        Complex Reflect(Complex point) => at + rotation * Complex.Conjugate(point - at);
-        return Fault.Unless(Complex.IsFinite(at) && length is > 0d and < double.PositiveInfinity, GeometryReason.Degenerate, (at, direction))
-            .Bind(_ => Validated(Arcs.Map(arc => arc.Placed(Reflect, mirrored: true)), Tolerance));
+        Complex axis = direction / Complex.Abs(direction);
+        Complex x = axis * axis;
+        return Placed(at - x * Complex.Conjugate(at), x, Some(-Complex.ImaginaryOne * x));
     }
 
     public Fin<ArcChain> Offset(double distance, ArcCorner corner) {

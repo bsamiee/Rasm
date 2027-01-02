@@ -101,4 +101,79 @@ public sealed class TeardownConstructionTests : CSharpRuleTest<TeardownConstruct
                 }
             }
             """);
+
+    [Fact]
+    public Task TheGuardMustReferToTheSameInstanceAndStorage()
+        => VerifySourceAsync("""
+            using System;
+            using System.IO;
+
+            internal sealed class Holder : IDisposable {
+                private readonly Lazy<Stream> _cache = new();
+                private Lazy<Stream> _replaceable = new();
+                private Stream? _value;
+                private Stream Value => _value ??= new MemoryStream();
+                private readonly Holder _other;
+                internal Holder(Holder other) => _other = other;
+
+                public void Dispose() {
+                    var alias = _cache;
+                    if (alias.IsValueCreated) _cache.Value.Dispose();
+                    if (_other._cache.IsValueCreated) {|TNET0403:_cache.Value|}.Dispose();
+                    if (_other._value is not null) {|TNET0403:Value|}.Dispose();
+                    if (_replaceable.IsValueCreated) _replaceable.Value.Dispose();
+                    if (_replaceable.IsValueCreated) {
+                        _replaceable = new();
+                        {|TNET0403:_replaceable.Value|}.Dispose();
+                    }
+                    Action deferred = () => _cache.Value.Dispose();
+                    Close();
+                }
+
+                private void Close() => {|TNET0403:_cache.Value|}.Dispose();
+                public void Dispose(bool unrelated) => _cache.Value.Dispose();
+            }
+            """);
+
+    [Fact]
+    public Task ReleasingAnAsyncLazyDoesNotRequireOpeningIt()
+        => VerifySourceAsync("""
+            using System;
+            using System.IO;
+            using Microsoft.VisualStudio.Threading;
+
+            internal sealed class Holder(AsyncLazy<Stream> source) : IDisposable {
+                public void Dispose() {
+                    if (source.IsValueCreated) source.GetValue().Dispose();
+                    if (source.IsValueFactoryCompleted) _ = source.GetValueAsync();
+                    _ = {|TNET0403:source.GetValueAsync()|};
+                    source.DisposeValue();
+                }
+            }
+            """);
+
+    [Fact]
+    public Task AGuardProtectsOnlyTheCallsItDominates()
+        => VerifySourceAsync("""
+            using System;
+            using System.IO;
+
+            internal class Owner : IDisposable {
+                private readonly Lazy<Stream> _source = new();
+                public void Dispose() => Dispose(true);
+                protected virtual void Dispose(bool disposing) {
+                    if (_source.IsValueCreated) Close();
+                    {|TNET0403:_source.Value|}.Dispose();
+                }
+                private void Close() => _source.Value.Dispose();
+            }
+
+            internal sealed class Buffer : MemoryStream {
+                private readonly Lazy<Stream> _cache = new();
+                protected override void Dispose(bool disposing) {
+                    if (disposing) {|TNET0403:_cache.Value|}.Dispose();
+                    base.Dispose(disposing);
+                }
+            }
+            """);
 }

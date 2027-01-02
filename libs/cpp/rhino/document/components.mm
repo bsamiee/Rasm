@@ -326,6 +326,21 @@ auto edit_attributes(ON_3dmObjectAttributes& attributes, const rhino_attributes_
     };
     return values::visit_enumerator(edit.kind,
         Overloaded{
+            [&](magic_enum::enum_constant<rhino_attributes_edit_kind_restore_frames>) {
+                return present(data.frames, values::Rhino_error::invalid).and_then([&](const rhino_attribute_frames& frames) {
+                    const auto outward = std::bit_cast<ON_Xform>(frames.outward);
+                    const auto inward = std::bit_cast<ON_Xform>(frames.inward);
+                    const auto restore = [&](ON_UserData& entry) {
+                        const auto prior = borrowed(frames.origin).and_then([&](const ON_3dmObjectAttributes& origin) { return borrowed(origin.GetUserData(entry.m_userdata_uuid)); });
+                        const auto& original = prior ? prior->m_userdata_xform : ON_Xform::IdentityTransformation;
+                        std::ranges::replace(std::span{&entry.m_userdata_xform, 1UZ}, inward * (outward * original), original);
+                    };
+                    return require(outward.IsValid() && inward.IsValid(), values::Rhino_error::invalid).transform([&] {
+                        std::ranges::for_each(values::linked(borrowed(attributes.FirstUserData()), std::mem_fn(&ON_UserData::Next)), restore);
+                        return done();
+                    });
+                });
+            },
             [&](magic_enum::enum_constant<rhino_attributes_edit_kind_decal_update>) {
                 return present(data.decal, values::Rhino_error::invalid).and_then([&](const ON_Decal& decal) {
                     return decals([&, next = static_cast<std::uint32_t>(decal.DecalCRC())](ON_DecalObjectAttributesWrapper& held) {

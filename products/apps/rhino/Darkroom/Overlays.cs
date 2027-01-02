@@ -30,7 +30,6 @@ using Rasm.Skia.Panels;
 using Rasm.Skia.Sessions;
 using Rasm.Skia.Styling;
 using Rhino;
-using Rhino.Render;
 using SkiaSharp;
 using Wacton.Unicolour;
 
@@ -274,14 +273,8 @@ internal static class Overlays {
 
     private static Option<string> ViewportNote(Workspace workspace, SessionView session, CultureInfo culture)
         => workspace.View switch {
-            _ when session.Tool == PanelInterface.Picture && workspace.View.Held<PictureTool.Frame>().IsSome => workspace.Picture.Frame.Map(frame => {
-                using RenderSettings settings = workspace.Document.RenderSettings;
-                using SafeFrame safe = settings.SafeFrame;
-                QueuedRender entry = workspace.Now;
-                System.Drawing.Size view = workspace.Picture.LiveCamera.Map(static camera => camera.Pixels).IfNone(frame.Camera.Pixels);
-                System.Drawing.Size pixels = entry.Size.Pixels.IfNone(() => entry.Region.Map(region => region.Of(view, safe).Map(static area => area.Size).IfFail(view)).IfNone(view));
-                return Wording.PrintSize(pixels, Some(entry.Print.IfNone(() => PrintResolution.Of(settings))), culture);
-            }),
+            _ when session.Tool == PanelInterface.Picture && workspace.View.Held<PictureTool.Frame>().IsSome
+                => workspace.Framing.Map(frame => Wording.PrintSize(frame.Pixels, Some(frame.Resolution), culture)),
             { Plain: true } => Some(Wording.Write(culture, "Picture.AsRhinoMadeIt")),
             _ when workspace.StoppedBanner => workspace.Picture.Stopped.Map(stopped => Wording.Write(culture,
                 "Picture.StoppedElapsed", ("span", Wording.FormatSpan(stopped.State.Elapsed, culture)))),

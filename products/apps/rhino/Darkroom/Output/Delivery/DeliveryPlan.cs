@@ -1,4 +1,5 @@
 using System.Drawing;
+using Darkroom.Grading;
 using Darkroom.Looks;
 using Darkroom.Output.Formats;
 using Darkroom.Queue;
@@ -118,6 +119,10 @@ internal sealed record DeliveryRequest(OutputCapture Capture, Option<FilePath> D
                        graded && row.Run.Bind(static run => run.Grade).IsNone ? row.Entry.Stack(looks, stack) : EffectChain.Empty, row.Run) {
                        Caption = row.Entry.Caption(looks, activeLook, stack),
                    }).Strict()) { Lens = lens };
+
+    internal static IO<DeliveryRequest> Table(RhinoDoc doc, ViewWork work)
+        => work.Grade.Match(Some: static grade => IO.lift(ViewWork.Effects.Decode(grade)), None: () => DocumentGrade.Read(doc).Map(static grade => grade.Stack))
+            .Bind(stack => Of(doc, work.Output with { Targets = [], ExportStMap = false, Proof = None }, LookLibrary.Empty, None, stack, [], date: work.Date, document: work.Document));
 
     internal static IO<DeliveryRequest> Of(Workspace workspace)
         => Of(workspace, workspace.Run.Work.Filter(_ => workspace.UsesRunPrints).Map(static run => run.Id), workspace.Deliverable);

@@ -83,7 +83,7 @@ public static class SkyLighting {
         => from moment in RenderSettingsSource.Read(doc, static settings => settings.Sun, sun => Standing(weather, sun))
            from texture in IO.lift(() => Contents.ChildAt(environment, environment.TextureChildSlotName)).OnMainThread
            from held in IO.lift(() => File.Exists(Utilities.FindFile(doc, texture.Filename))).OnMainThread
-           let stands = Stands(weather, moment.Sky)
+           let stands = Stands(weather, moment.Sky, height)
            from drawn in unless(held && stands,
                from root in IO.lift(static () => Session.SettingsFolder)
                from filed in Filed(doc, moment, NodaTime.Duration.Zero, height, Path.Join(root.To(), nameof(SkyLighting)), None)
@@ -138,9 +138,11 @@ public static class SkyLighting {
             }, Sun.ColorFromAltitude(sun.Altitude));
         });
 
-    private static bool Stands(Sky held, Sky next)
-        => held.Lights.Count == next.Lights.Count
-            && held.Lights.Zip(next.Lights).ForAll(static pair => Vector3.Distance(Vector3.Normalize(pair.First.Direction), Vector3.Normalize(pair.Second.Direction)) < 1e-3f);
+    private static bool Stands(Sky held, Sky next, int height) {
+        float pixel = 2f * float.SinPi(0.5f / height);
+        return held.Lights.Count == next.Lights.Count
+            && held.Lights.Zip(next.Lights).ForAll(pair => Vector3.Distance(Vector3.Normalize(pair.First.Direction), Vector3.Normalize(pair.Second.Direction)) < pixel);
+    }
 
     // --- [PICTURE]
 
@@ -185,7 +187,10 @@ public static class SkyLighting {
         double step = double.Pi / down;
         return (float)Enumerable.Range(0, down / 2).Sum(double (int row) => {
             (double sine, double cosine) = double.SinCos((down / 2d - row - 0.5d) * step);
-            return sine * cosine * step * (double.Tau / across) * Enumerable.Range(row * across, across).Sum(double (int at) => Luminous(around[at].AsVector3()));
+            double light = 0d;
+            foreach (Vector4 pixel in around.View.Span.GetRowSpan(row))
+                light += Luminous(pixel.AsVector3());
+            return sine * cosine * step * (double.Tau / across) * light;
         });
     }
 

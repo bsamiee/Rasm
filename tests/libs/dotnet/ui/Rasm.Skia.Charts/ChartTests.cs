@@ -12,6 +12,7 @@ using Rasm.Skia.Rendering;
 using Rasm.Skia.Styling;
 using Rasm.Testing;
 using SkiaSharp;
+using Wacton.Unicolour.Datasets;
 using Xunit;
 using static Rasm.Testing.DrawnViews;
 
@@ -37,6 +38,28 @@ public sealed class ChartTests(ViewFixture ui) : IClassFixture<ViewFixture> {
             Expect.Close([-below / total, above / total], second.Values.Items.AsSpan(), 1e-6f);
             Expect.Close([0f, 0f], second.Floor.Items.AsSpan(), 1e-6f);
         }, iter: 16, threads: 1);
+
+    [Fact]
+    public void ChartLegendsCanPairEitherScaleDirectionWithEitherSwatchDirection() {
+        Figure.Path line = new([Vector2.Zero, Vector2.One]);
+        Chart chart = new(new Series("First", line), new Series("Second", line)) {
+            Color = new ColorAxis(PlotPlane.Cartesian.Unit.X, new ColorRamp.Mapped(Colourmaps.Viridis)),
+        };
+        Assert.Equal((UnitPoint.TopTrailing, PhysicalAxis.Vertical, PhysicalAxis.Horizontal), Assert.Single(chart.Legend.ToSeq()));
+
+        foreach (PhysicalAxis swatches in PhysicalAxis.Items)
+            foreach (PhysicalAxis ramp in PhysicalAxis.Items) {
+                Chart placed = chart with { Legend = (UnitPoint.TopTrailing, swatches, ramp) };
+                Legend legend = Assert.Single(Flattened(placed, ui.Context).OfType<Legend>());
+                View.Flex parts = Assert.IsType<View.Flex>(legend.Build(ui.Context));
+                View.Plotted scale = Assert.IsType<View.Plotted>(parts.Views[0]);
+
+                Assert.Equal(ramp.Cross, parts.Axis);
+                Assert.Equal(ramp, Assert.IsType<PlotPlane.Track>(scale.Plane).Along);
+                Assert.Equal(ramp, Assert.Single(scale.Guides).Along);
+                Assert.Equal(swatches, Assert.IsType<View.Scroll>(parts.Views[1]).Axis);
+            }
+    }
 
     [Fact]
     public void AccessibleAxesSkipUntitledGuidesAndKeepTheFirstTitleOnEachAxis() {

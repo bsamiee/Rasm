@@ -42,7 +42,7 @@ public closed record LightShape {
     public sealed record PointLight(Point3d Location, double Radius, LightSpace Space = LightSpace.World) : LightShape;
     public sealed record SpotLight(Point3d Location, Vector3d Direction, Angle Angle, double HotSpot, double Radius, LightSpace Space = LightSpace.World) : LightShape;
     public sealed record DirectionalLight(Point3d Location, Vector3d Direction, LightSpace Space = LightSpace.World) : LightShape;
-    public sealed record LinearLight(Point3d Location, Vector3d Length, Vector3d Width) : LightShape;
+    public sealed record LinearLight(Point3d Location, Vector3d Length, Vector3d Width, Vector3d Direction) : LightShape;
     public sealed record RectangularLight(Point3d Location, Vector3d Length, Vector3d Width, Vector3d Direction) : LightShape;
     public sealed record AmbientLight : LightShape;
 
@@ -58,8 +58,9 @@ public closed record LightShape {
     public Option<(Point3d Origin, Vector3d Direction)> Aim => Center.Bind<(Point3d Origin, Vector3d Direction)>(center => this switch {
         SpotLight spot => (center, spot.Direction),
         DirectionalLight directional => (center, directional.Direction),
+        LinearLight line => (center, line.Direction),
         RectangularLight rectangle => (center, rectangle.Direction),
-        PointLight or LinearLight or AmbientLight => None,
+        PointLight or AmbientLight => None,
     });
 
     public Option<(Vector3d Length, Vector3d Width)> Sides => this switch {
@@ -108,8 +109,9 @@ public closed record LightShape {
     private LightShape Turned(Transform rotation, Vector3d direction) => this switch {
         SpotLight spot => spot with { Direction = direction },
         DirectionalLight directional => directional with { Direction = direction },
+        LinearLight line => new LinearLight(rotation * line.Location, rotation * line.Length, rotation * line.Width, direction),
         RectangularLight rectangle => new RectangularLight(rotation * rectangle.Location, rotation * rectangle.Length, rotation * rectangle.Width, direction),
-        PointLight or LinearLight or AmbientLight => this,
+        PointLight or AmbientLight => this,
     };
 
     public Step<Light> Written() => Step.Write<Light>(light => IO.lift(() => Write(light))) with { Holds = Matches };
@@ -127,7 +129,7 @@ public closed record LightShape {
                 Conversions.Present(!focused, spot.HotSpot).Iter(focus => light.HotSpot = focus);
             },
             DirectionalLight directional => () => (light.Location, light.Direction) = (directional.Location, directional.Direction),
-            LinearLight linear => () => (light.Location, light.Length, light.Width) = (linear.Location, linear.Length, linear.Width),
+            LinearLight linear => () => (light.Location, light.Length, light.Width, light.Direction) = (linear.Location, linear.Length, linear.Width, linear.Direction),
             RectangularLight rectangular => () => (light.Location, light.Length, light.Width, light.Direction) =
                 (rectangular.Location, rectangular.Length, rectangular.Width, rectangular.Direction),
             AmbientLight => static () => { },
@@ -142,7 +144,7 @@ public closed record LightShape {
             LightStyle.CameraSpot or LightStyle.WorldSpot
                 => new SpotLight(light.Location, light.Direction, Angle.FromRadians(Quantities.Exact(light.SpotAngleRadians)), light.HotSpot, light.Radius, space),
             LightStyle.CameraDirectional or LightStyle.WorldDirectional => new DirectionalLight(light.Location, light.Direction, space),
-            LightStyle.WorldLinear => new LinearLight(light.Location, light.Length, light.Width),
+            LightStyle.WorldLinear => new LinearLight(light.Location, light.Length, light.Width, light.Direction),
             LightStyle.WorldRectangular => new RectangularLight(light.Location, light.Length, light.Width, light.Direction),
             LightStyle.Ambient => new AmbientLight(),
             LightStyle.None => None,
@@ -232,6 +234,7 @@ public sealed record LightState(Guid Id, LightSpec Spec, bool Solo, string Descr
     public bool Editable { get; init; }
     public double Watts { get; init; }
     public LengthUnit Unit { get; init; } = LengthUnit.Meters;
+    public double Tolerance { get; init; } = RhinoMath.ZeroTolerance;
 
     internal LightState Shaped(LightShape shape) => this with { Spec = Spec with { Shape = shape } };
 }
@@ -239,7 +242,8 @@ public sealed record LightState(Guid Id, LightSpec Spec, bool Solo, string Descr
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Lights {
-    private static Fin<string> SlotKey(KeyName owner) => Session.Product.Map(product => $"{product:N}.{owner}");
+    private static Fin<string> SlotPrefix => Session.Product.Map(static product => $"{product:N}.");
+    private static Fin<string> SlotKey(KeyName owner) => SlotPrefix.Map(prefix => prefix + owner);
 
     private static Seq<(string Slot, LightObject Light)> Slotted(RhinoDoc doc, string key)
         => Conversions.Rows(doc.Lights).Filter(static row => !row.IsDeleted)
@@ -305,6 +309,7 @@ public static class Lights {
                         Editable = !row.IsReference && !row.IsLocked && row.Attributes.Space is ActiveSpace.ModelSpace,
                         Watts = light.PowerWatts,
                         Unit = doc.ModelUnits,
+                        Tolerance = doc.ModelAbsoluteTolerance,
                     }));
                 })
                 .As()
@@ -314,7 +319,8 @@ public static class Lights {
 
     public static StateSource<Seq<LightState>> State(RhinoDoc doc)
         => StateSource.Of(Read(doc),
-            (DocumentEvents.LightsChanged.In(doc).Signal() + DocumentEvents.LayersChanged.In(doc).Signal()
+            (DocumentEvents.LightsChanged.In(doc).Signal() + DocumentEvents.LayersChanged.In(doc).Signal() + DocumentEvents.PropertiesChanged.In(doc).Signal()
+                + DocumentEvents.UnitsChanged.In(doc).Signal()
                 + DocumentEvents.UndoRedone.In(doc).Choose(static change => Conversions.Present(change.Stepped, unit))).Signal(perTurn: true).Feed,
             commit => from before in Read(doc)
                       from after in IO.lift(() => commit.Change(before))
@@ -361,9 +367,9 @@ public static class Lights {
         => Commits.Write(doc,
             (from row in Editable(doc, id)
              from light in use(row.DuplicateLightGeometry)
-             from attributes in use(doc.CreateDefaultAttributes)
+             from attributes in Copied(row.Attributes)
              from copied in Scopes.Retained(light, change.Run(light))
-             from prepared in IO.lift(() => (attributes.LayerIndex, copied.Id) = (row.Attributes.LayerIndex, Guid.Empty))
+             from prepared in IO.lift(() => copied.Id = Guid.Empty)
              from added in Inserted(doc, copied, attributes)
              select added.Id).Bracket());
 
@@ -389,7 +395,7 @@ public static class Lights {
                 None: () => Added(doc, written, attributes).Map(static added => added.Id))
             select placed);
 
-    public static IO<(RowChanges Changes, Seq<Guid> Members)> Reconcile(RhinoDoc doc, KeyName owner, Seq<(string Slot, LightSpec Spec)> lights)
+    public static IO<(RowChanges Changes, Seq<Guid> Members)> Reconcile(RhinoDoc doc, KeyName owner, Seq<(string Slot, LightSpec Spec)> lights, Option<ObjectAttributes> attributes = default)
         => Commits.Write(doc,
             from gamma in PreProcessGamma(doc)
             from key in IO.lift(() => SlotKey(owner))
@@ -399,9 +405,9 @@ public static class Lights {
                 ? Some(change.Row.Light.Id) : None).Strict()
             from result in RowPlan.Apply(doc, plan,
                 create: spec =>
-                    (from attributes in use(doc.CreateDefaultAttributes)
-                     from keyed in IO.lift(() => Fault.Unless(attributes.SetUserString(key, spec.Slot), RhinoReason.Unwritable, spec.Slot))
-                     from added in Added(doc, spec.Spec.Written(gamma), Some(attributes))
+                    (from style in attributes.Match(Some: Copied, None: () => use(doc.CreateDefaultAttributes))
+                     from keyed in IO.lift(() => Fault.Unless(style.SetUserString(key, spec.Slot), RhinoReason.Unwritable, spec.Slot))
+                     from added in Added(doc, spec.Spec.Written(gamma), Some(style))
                      select ComponentIdentity.Of(added)).Bracket(),
                 change: (row, spec) => Edited(doc, row.Light, spec.Spec.Written(gamma)).Map(static changes => changes.Changed.Head),
                 remove: (row, _) =>
@@ -419,6 +425,16 @@ public static class Lights {
                 from isolated in when(row.New.Solo != row.Old.Exists(static old => old.Solo), Solo(doc, id, row.New.Solo)).As()
                 select unit);
     }
+
+    private static IO<ObjectAttributes> Copied(ObjectAttributes source)
+        => from copy in use(Calls.Of(source.Duplicate))
+           from cleared in IO.lift(() => {
+               copy.ObjectId = Guid.Empty;
+               return SlotPrefix.ToOption().ToSeq().Bind(prefix => Conversions.Rows(copy.GetUserStrings().AllKeys)
+                   .Filter(key => key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && KeyName.Qualified(key[prefix.Length..]))).Strict();
+           })
+           from detached in cleared.IterM(key => Calls.Accepted(() => copy.DeleteUserString(key)))
+           select copy;
 
     private static IO<LightObject> Added(RhinoDoc doc, Step<Light> written, Option<ObjectAttributes> attributes)
         => (from staged in use(static () => new Light())

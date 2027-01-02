@@ -224,7 +224,7 @@ public sealed class TiffTests(ImageProbeFixture probe, Fixtures fixtures) {
         SixLabors.ImageSharp.ImageInfo info = await SixLabors.ImageSharp.Image.IdentifyAsync(path, TestContext.Current.CancellationToken);
         Assert.Equal((1, 1), (info.Width, info.Height));
         _ = Assert.Throws<NotSupportedException>(() => SixLabors.ImageSharp.Image.Load(path).Dispose());
-        Assert.Equal(new FileMetadata(Some("Press"), None, Some(254d), Map(("Caption", "North: winter"), ("View", "West"))),
+        Assert.Equal(new FileMetadata(Some("Press"), None, Some(254d), Map(("Caption", "North: winter"), ("View", "West"))) { VerticalDensity = Some(127d) },
             await PictureFile.Metadata(path).RunTestAsync());
     }
 

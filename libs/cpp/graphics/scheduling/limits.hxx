@@ -60,8 +60,13 @@ auto every(const std::same_as<std::expected<void, scheduling_refusal>> auto&... 
 
 template <std::ranges::input_range Rows, typename Check>
 auto each_row(Rows&& rows, Check check) -> std::expected<void, scheduling_refusal> {
-    return data::outcomes::each(
-        std::views::zip(std::views::iota(1U), std::forward<Rows>(rows)), [&check](const auto& numbered) { return std::invoke(check, std::get<1>(numbered), std::get<0>(numbered)); });
+    return data::outcomes::each(std::views::zip(std::views::iota(1U), std::forward<Rows>(rows)), [&check](const auto& numbered) {
+        const auto& [row, entry] = numbered;
+        return std::invoke(check, entry, row).transform_error([row](scheduling_refusal refusal) {
+            refusal.row = refusal.row == 0U && refusal.control != nullptr ? row : refusal.row;
+            return refusal;
+        });
+    });
 }
 
 inline auto lamp_direction(const shading_light& lamp, std::uint32_t row, Control_name control = "lamps.center") -> std::expected<void, scheduling_refusal> {

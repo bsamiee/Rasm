@@ -140,7 +140,10 @@ internal static class Reliefs {
 
     internal static KernelRun Eroded(Picture heights, PixelExtent extent, Erosion erosion, Seq<imaging_erosion_role> written) {
         imaging_relief leveled = new() { domain = Domain(erosion.Grid), channel = (uint)erosion.Channel, complete = Complete(heights).Flag };
-        imaging_erosion asked = new() { domain = leveled.domain, process = erosion.Process.Parameters(), continuations = Rows(erosion.Mesh) };
+        imaging_erosion asked = new() {
+            domain = leveled.domain, process = erosion.Process.Parameters(), continuations = Rows(erosion.Mesh),
+            reach = new Vector2((float)erosion.Reach.First.Meters, (float)erosion.Reach.Second.Meters),
+        };
         return PlannedOperation.Of(nameof(Planners.imaging_erosion_plan), _ => asked, written, [
             (imaging_erosion_role.levels, PlannedOperation.Of(nameof(Planners.imaging_relief_plan), leveled, imaging_relief_role.levels, [(imaging_relief_role.heights, heights)])
                 .Run(extent, Some(Version(leveled)), new KernelOutput.Picture(Channels: 1)).Values()),

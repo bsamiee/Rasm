@@ -6,6 +6,7 @@ using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Patterns;
+using Rasm.Imaging.Pixels;
 using UnitsNet.Units;
 using Wacton.Unicolour;
 
@@ -121,6 +122,8 @@ public sealed record ColorVision(ConeKind Cone, [property: Unit(RatioUnit.Decima
 public sealed record GradientMapping(ColorRamp Ramp) : IEffect<GradientMapping> {
     public static GradientMapping Default { get; } = new(Ramps.Grayscale);
 
+    public LevelRange Lightness { get; init; } = new(0f, 1f);
+
     public static EffectLook<GradientMapping> Thermal { get; } =
         new(nameof(Thermal), new GradientMapping(new ColorRamp.Smooth(Seq(
             new Unicolour(ColourSpace.Rgb, 0.05d, 0.08d, 0.35d), new Unicolour(ColourSpace.Rgb, 0.1d, 0.55d, 0.78d),
@@ -129,5 +132,5 @@ public sealed record GradientMapping(ColorRamp Ramp) : IEffect<GradientMapping> 
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => context.Ramp(Ramp).Map(table => EffectResult.Graded(input, ColorTransform.Of([
-            context.Encoding.Decode, new ColorTransform.Ramp(table, context.Working, ColorTransform.Of([])), context.Encoding.Encode])));
+            context.Encoding.Decode, new ColorTransform.Ramp(table, context.Working, ColorTransform.Of([])) { Lightness = Lightness }, context.Encoding.Encode])));
 }

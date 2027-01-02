@@ -82,7 +82,7 @@ public static class UndoRecords {
                         from scope in IO.env
                         from journal in Scopes.Acquired(IO.lift(() => new ReplayJournal(doc, scope)), static held => held.Ended)
                         from entered in Scopes.Acquired(IO.lift(() => { doc.RuntimeData[key] = journal; }), _ => IO.lift(() => ignore(doc.RuntimeData.Remove(key))))
-                        from released in DocumentEvents.UndoRedone.Signal(perTurn: true).Within(_ => journal.Release)
+                        from released in DocumentEvents.UndoRedone.In(doc).Signal(perTurn: true).Within(_ => journal.Release)
                         select journal)
                     .Map(static life => life.Value);
                 return owner.Match(Some: session => followed.Scoped(Some(session.Scope)), None: () => followed.Scoped(Some(EnvIO.New(token: CancellationToken.None))));
@@ -115,10 +115,12 @@ public static class UndoRecords {
     }
 
     private static readonly AsyncLocal<uint> s_replaying = new();
-    private static readonly AsyncLocal<Atom<Seq<Error>>?> s_refusals = new();
+    private static readonly ThreadLocal<(uint Document, Atom<Seq<Error>> Refusals)?> s_step = new();
     private static readonly Atom<uint> s_changed = Atom(0u);
 
-    public static ReadModel<UndoState> History { get; } = new(HostEvent.Of(s_changed), Read) { AllDocuments = DocumentEvents.UndoRedone.Signal() };
+    public static ReadModel<UndoState> History { get; } = new(HostEvent.Of(s_changed) + DocumentEvents.UndoRedone.Marks(), Read);
+
+    internal static Option<uint> Stepping => s_step.Value is { } step ? Some(step.Document) : None;
 
     private static Seq<ReplayJournal> Journals(RhinoDoc doc) => toSeq(doc.RuntimeData.Values).Choose(static held => Optional(held as ReplayJournal)).Strict();
 
@@ -182,13 +184,13 @@ public static class UndoRecords {
     internal static Fin<Unit> Step<TSubject>(RhinoDoc doc, Func<bool> step, TSubject subject, Option<int> index = default) {
         bool enabled = doc.UndoRecordingEnabled;
         Atom<Seq<Error>> refusals = Atom(Seq<Error>());
-        Atom<Seq<Error>>? prior = s_refusals.Value;
+        (uint Document, Atom<Seq<Error>> Refusals)? prior = s_step.Value;
         Fin<Unit> stepped;
         try {
-            s_refusals.Value = refusals;
+            s_step.Value = (doc.RuntimeSerialNumber, refusals);
             stepped = Try.lift(() => Fault.Unless(step(), RhinoReason.Declined, subject, index)).Run();
         } finally {
-            s_refusals.Value = prior;
+            s_step.Value = prior;
         }
 
         Fin<Unit> finished = Fault.Unless(doc.IsLive, RhinoReason.Unfinished, doc.RuntimeSerialNumber).Bind(_ => (
@@ -256,7 +258,7 @@ public static class UndoRecords {
                     ? replay
                     : ReplayJournal.Of(doc, standing.Owner).Bind(journal => journal.Enqueue(standing, replay));
                 _ = (Session.Run(delivered, nameof(Register), owner: standing.Owner), Try.lift(() => Placed(doc, standing, inverse, replay)).Run())
-                    .Apply(static (_, _) => unit).As().IfFail(static error => s_refusals.Value is { } failures
+                    .Apply(static (_, _) => unit).As().IfFail(static error => s_step.Value is { Refusals: var failures }
                         ? ignore(failures.Swap(refusals => refusals.Add(error))) : Session.Failed(error));
             });
     }

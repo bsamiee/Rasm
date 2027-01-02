@@ -16,7 +16,7 @@ public enum CaptiveChange {
 public closed record CagePlace {
     public sealed record Control(Option<ObjectAttributes> Attributes = default, Option<HistoryRecord> History = default, bool Reference = false) : CagePlace;
     public sealed record Cage(Option<ObjectAttributes> Attributes = default) : CagePlace;
-    public sealed record Replacing(Guid Id) : CagePlace;
+    public sealed record Replacing(Guid Id, bool PreserveGrips = true) : CagePlace;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -30,7 +30,8 @@ public static unsafe class Cages {
                 add.History.ValueUnsafe(),
                 add.Reference)).ToFin(Fault.Of(RhinoReason.Declined, place)),
             CagePlace.Cage { Attributes: var attributes } => ObjectEdits.SetGeometry(doc, place, Guid.Empty, control, attributes),
-            CagePlace.Replacing { Id: var id } => Conversions.Present(id).ToFin(Fault.Of(RhinoReason.Invalid, place)).Bind(held => ObjectEdits.SetGeometry(doc, place, held, control)),
+            CagePlace.Replacing replacement => Conversions.Present(replacement.Id).ToFin(Fault.Of(RhinoReason.Invalid, place))
+                .Bind(id => ObjectEdits.SetGeometry(doc, place, id, control, preserveGrips: replacement.PreserveGrips)),
         }).OnMainThread;
 
     public static IO<Option<(Guid Control, Seq<(Guid Id, bool Live)> Captives)>> Captives(RhinoDoc doc, Guid id)

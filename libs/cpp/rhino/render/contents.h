@@ -55,6 +55,8 @@ typedef struct rhino_bake_need {
 
 [[gnu::nothrow]] rhino_status rhino_content_refresh(const CRhRdkContent* content);
 
+[[gnu::nothrow]] rhino_status rhino_material_channels_copy(const ON_Material* source, ON_Material* target);
+
 // --- [USER_DATA]
 
 [[gnu::nothrow]] rhino_status rhino_content_data_register(rhino_content_data_key key);

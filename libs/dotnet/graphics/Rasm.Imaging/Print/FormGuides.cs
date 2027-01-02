@@ -1,7 +1,7 @@
-using System.Drawing;
 using System.Numerics;
 using Rasm.Editing.Properties;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Depth;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Patterns;
@@ -55,33 +55,32 @@ public sealed record FormGuides : IDomains<FormGuides> {
             }),
             None: static () => new FormLead());
 
-    private Fin<(Printing.Form Form, Option<(Picture Vectors, shading_motion_field Field, float Seconds)> Motion)> Read(Picture seen, ColorEncoding encoding, float smoothing, EffectContext context)
-        => from normals in Normals.Traverse(context.Image).As()
-           from surface in Surface ? context.Surface.Map(static held => Some(held.Positions)) : Option<Picture>.None
-           from outlines in Outlines ? Parted(context).Map(Some) : Option<Picture>.None
-           from motion in Carried ? context.Since(seen, encoding) : Option<(Picture Vectors, shading_motion_field Field, float Seconds)>.None
-           from strokes in Strokes.Traverse(stroke => Within(stroke, context)).As()
-           select (new Printing.Form(seen, smoothing) {
-               Strokes = strokes.Strict(), Positions = surface, Normals = normals.Map(frame => Laid(frame, context)), Outlines = outlines,
-           }, motion);
+    private Fin<(Printing.Form Form, Option<(Picture Vectors, shading_motion_field Field, float Seconds)> Motion)> Read(Picture seen, ColorEncoding encoding, float smoothing, EffectContext context) {
+        return from normals in Normals.Traverse(context.Image).As()
+               from surface in Surface || Outlines ? context.Surface.Map(Some) : Option<ViewSurface>.None
+               from motion in Carried ? context.Since(seen, encoding) : Option<(Picture Vectors, shading_motion_field Field, float Seconds)>.None
+               from strokes in Strokes.Traverse(stroke => Within(stroke, context)).As()
+               select (new Printing.Form(seen, smoothing) {
+                   Strokes = strokes.Strict(), Normals = normals.Map(frame => Laid(frame, context)),
+                   Positions = surface.Filter(_ => Surface).Map(static Picture (view) => view.Located
+                       ? view.Points : new Picture.Positional(view.Points, new PositionalOperation.WorldPosition(view.Camera, Matrix4x4.Identity))),
+                   Outlines = surface.Filter(_ => Outlines).Map(Parted),
+               }, motion);
 
-    private static Fin<Picture> Parted(EffectContext context)
-        => from depth in context.Required(PlaneRole.Depth)
-           from camera in context.View
-           let line = new ContourLine(new Vector4(1f, 1f, 0f, 1f), new VaryingNumber(2f), [
-               (new ContourMarks.Silhouette(GeometryOutline.Default.Step), depth), .. context.Guide(PlaneRole.ObjectId).Map(static things => ((ContourMarks)new ContourMarks.Identity(), things)).ToSeq(),
-           ])
-           select (Picture)new Picture.Filtered(depth, new Outlines(line) { Depth = Some(depth), Lens = Some(camera.Lens) });
+        Picture Parted(ViewSurface view) {
+            Picture depth = view.Distances;
+            ContourLine line = new(new Vector4(1f, 1f, 0f, 1f), new VaryingNumber(2f), [
+                (new ContourMarks.Silhouette(GeometryOutline.Default.Step), depth), .. context.Guide(PlaneRole.ObjectId).Map(static things => ((ContourMarks)new ContourMarks.Identity(), things)).ToSeq(),
+            ]);
+            return new Picture.Filtered(depth, new Outlines(line) { Depth = Some(depth), Lens = Some(view.Camera.Lens), Window = view.Window });
+        }
+    }
 
     // --- [PLACES]
 
     internal static Picture Whole(PixelFrame frame, EffectContext context) => Picture.Of(frame).Scaled(frame.Extent, context.Canvas);
 
-    internal static Picture Laid(PixelFrame frame, EffectContext context) {
-        Picture whole = Whole(frame, context);
-        return context.Window.Map(held => new Rectangle(held.Origin, new Size(context.Extent.Width, context.Extent.Height)))
-            .Fold(whole, static (picture, window) => new Picture.Filtered(picture, new ImageFilter.Crop(window)));
-    }
+    internal static Picture Laid(PixelFrame frame, EffectContext context) => Picture.Of(frame).Scaled(frame.Extent, context.Extent, window: context.Window);
 
     private static Fin<LiquifyStroke> Within(LiquifyStroke stroke, EffectContext context)
         => context.Window.Match(

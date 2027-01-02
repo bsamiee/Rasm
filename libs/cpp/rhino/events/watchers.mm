@@ -277,6 +277,8 @@ struct Notice {
         std::ranges::for_each(recipients(immediate), [&encoded](const auto& registration) { registration->notify(encoded); });
     }
 
+    auto unresolved() const noexcept -> bool { return !main && kind == rhino_event_flags_object_replaced && ON_UuidIsNil(std::bit_cast<ON_UUID>(event.data.object.object.id)); }
+
     auto pending(this const Notice& self [[clang::lifetimebound]]) -> std::optional<const Notice&> {
         return std::ranges::any_of(self.recipients(false), &values::Registration<rhino_watch_callbacks>::active) ? std::optional<const Notice&>{self} : std::nullopt;
     }
@@ -303,10 +305,20 @@ public:
     }
 
     auto settle(std::uint32_t document, bool headless) noexcept -> void {
-        gate_.run([&] noexcept {
-            const auto origins = pending_ | std::views::transform(&Notice::event) | std::views::transform(&Event::document);
-            auto matching = origins | std::views::filter([document](const Document_origin& origin) noexcept { return origin.serial == document; });
-            std::ranges::for_each(matching, [headless](Document_origin& origin) noexcept { origin.headless = headless; });
+        values::contain([&] {
+            const bool main = values::on_main_thread();
+            const auto replacements = gate_.run([&] {
+                auto matching = std::views::indices(pending_.size()) | std::views::filter([&](std::size_t index) { return pending_[index].event.document.serial == document; });
+                std::ranges::for_each(matching, [&](std::size_t index) { pending_[index].event.document.headless = headless; });
+                return matching | std::views::filter([&](std::size_t index) { return main && pending_[index].unresolved(); }) | std::views::transform([&](std::size_t index) {
+                    return std::pair{index, pending_[index].event.data.object};
+                }) | std::ranges::to<std::vector>();
+            });
+            std::ranges::for_each(replacements, [&](const auto& pending) {
+                const auto& [index, prior] = pending;
+                const auto change = replacement_of(document, prior.previous.serial, prior.object.serial);
+                gate_.run([&] noexcept { pending_[index].event.data.object = change; });
+            });
         });
     }
 
@@ -329,12 +341,9 @@ private:
             auto& origin = notice.event.document;
             origin.headless = origin.headless.or_else([&origin] { return origin_of(origin.serial).headless; }).value_or(true);
         });
-        auto replacements = sending_ | std::views::filter([](const Notice& notice) static { return !notice.main && notice.kind == rhino_event_flags_object_replaced; });
-        std::ranges::for_each(replacements, [](Notice& notice) static noexcept {
-            values::contain([&notice] {
-                auto& change = notice.event.data.object;
-                change = replacement_of(notice.event.document.serial, change.previous.serial, change.object.serial);
-            });
+        std::ranges::for_each(sending_ | std::views::filter(&Notice::unresolved), [](Notice& notice) static noexcept {
+            auto& change = notice.event.data.object;
+            values::contain([&] { change = replacement_of(notice.event.document.serial, change.previous.serial, change.object.serial); });
         });
         std::ranges::for_each(sending_, [](const Notice& notice) static noexcept { values::contain([&notice] { notice.send(false); }); });
         sending_.clear();

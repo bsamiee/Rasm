@@ -304,8 +304,8 @@ extension ColorStep {
         showing view: imaging_selective_view = .graded, style: imaging_grading_settings = .linear, _ members: FieldMember<imaging_selective_grade>...
     ) -> Self {
         let record = imaging_selective_grade(
-            tint: tint.linearRGBA(.sRGB), turn: turns, chroma: chroma, density: density, stops: stops, space: hue, shown: view, fields: 0, canvas: .pixels, light: .init(rgb: .luminance), style: style,
-            outside: 0)
+            tint: tint.linearRGBA(.sRGB), turn: turns, chroma: chroma, density: density, stops: stops, space: hue, shown: view, fields: 0, canvas: .pixels, light: .init(rgb: .luminance),
+            working: shading_color_gamut.rec709, style: style, outside: 0)
         return Self(record, members + (field.map { field in [.varying(\.outside, following: Following(field.inverted))] } ?? []))
     }
 

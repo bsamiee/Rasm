@@ -142,12 +142,17 @@ public sealed record Posterize(
     : IEffect<Posterize> {
     public static Posterize Default { get; } = new();
 
+    public Dither Method { get; init; } = Dither.Bayer8;
+
     [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)] public Option<ShortSideLength> DitherCell { get; init; }
 
-    public Option<EffectReach> Reach(EffectContext context) => new EffectReach(0);
+    public Option<EffectReach> Reach(EffectContext context) => Quantizer.Validated(Levels).ToOption().Bind(levels => Rounded(levels, context).Reach(context));
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => Quantizer.Validated(Levels).Map(levels => Some<EffectResult>(new Picture.Quantized(input, new QuantizationScheme.Uniform(levels, Dither.Bayer8, DitherStrength) {
+        => Quantizer.Validated(Levels).Map(levels => Some<EffectResult>(new Picture.Quantized(input, Rounded(levels, context))));
+
+    private QuantizationScheme.Uniform Rounded(Quantizer levels, EffectContext context)
+        => new(levels, Method, DitherStrength) {
             Encoding = context.Encoding, PreserveHue = RetainHue, Cell = DitherCell.Map(cell => (float)cell.Pixels(context.Canvas)).IfNone(1f), First = context.Origin,
-        })));
+        };
 }

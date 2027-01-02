@@ -10,12 +10,12 @@
 #include <optional>
 #include <ranges>
 #include <span>
-#include <utility>
 
 #include <RhRdkContent.h>
 #include <RhRdkMaterial.h>
 #include <RhRdkObjectDataAccess.h>
 #include <RhRdkPlugIn.h>
+#include <RhRdkVariant.h>
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/requirements.hxx"
@@ -56,20 +56,20 @@ struct Data_key {
 
 class Content_data final : public CRhRdkContent::ICustomUserData {
 public:
-    explicit Content_data(const Data_key& key, ON_wString value = {})
-        : key_{key}, value_{std::move(value)} {}
+    explicit Content_data(const Data_key& key, std::span<const std::uint8_t> value = {})
+        : key_{key}, value_{value.data(), value.size_bytes()} {}
 
     auto PlugInId() const -> const UUID& override { return key_.plugin; }
 
     auto CustomUserDataId() const -> const UUID& override { return key_.id; }
 
-    auto Write(CRhRdkVariant& value) const -> void override { value.SetValue(value_); }
+    auto Write(CRhRdkVariant& value) const -> void override { value = value_; }
 
-    auto Read(const CRhRdkVariant& value) -> void override { value_ = value.AsString(); }
+    auto Read(const CRhRdkVariant& value) -> void override { value_ = value; }
 
 private:
     Data_key key_;
-    ON_wString value_;
+    CRhRdkVariant value_;
 };
 
 class Data_factory final : public CRhRdkContent::CCustomUserDataFactory {
@@ -107,6 +107,16 @@ auto hold_content_changes(std::int32_t expected_changes, bool wait_cursor) -> st
 extern "C" rhino_status rhino_content_refresh(const CRhRdkContent* content) noexcept {
     return values::boundary(
         values::main_thread_only([](const CRhRdkContent& target) static { return edit_content(target, [](CRhRdkContent&) static { return all<values::Rhino_error>(); }); }), borrowed(content));
+}
+
+extern "C" rhino_status rhino_material_channels_copy(const ON_Material* source, ON_Material* target) noexcept {
+    return values::boundary(
+        [](const ON_Material& prior, ON_Material& next) static {
+            next.m_material_channel = prior.m_material_channel;
+            return all<values::Rhino_error>();
+        },
+        borrowed(source),
+        borrowed(target));
 }
 
 // --- [USER_DATA]
@@ -149,8 +159,9 @@ extern "C" rhino_status rhino_content_data_read(const CRhRdkContent* content, rh
             return present(prior, values::Rhino_error::missing).and_then([&receiver](const CRhRdkContent::ICustomUserData& data) {
                 CRhRdkVariant held;
                 data.Write(held);
-                const ON_String text{held.AsString()};
-                return values::answer(receiver, borrowed(text.Array(), text.UnsignedLength()));
+                std::size_t count{};
+                const auto* buffer = static_cast<const std::uint8_t*>(held.AsBuffer(count));
+                return values::answer(receiver, borrowed(buffer, count));
             });
         },
         values::receiver_of(bytes));
@@ -158,15 +169,12 @@ extern "C" rhino_status rhino_content_data_read(const CRhRdkContent* content, rh
 
 extern "C" rhino_status rhino_content_data_write(const CRhRdkContent* content, rhino_content_data_key key, const uint8_t* _Nullable data, size_t count) noexcept {
     return with_data(borrowed(content), key, [=](const CRhRdkContent& target, const Data_key& asked, auto) {
-        return build_from(
-            [&](int size, std::span<const std::uint8_t> text) {
-                auto supplied = std::make_unique<Content_data>(asked, text.empty() ? ON_wString{} : ON_wString{text.data(), size});
-                return edit_content(target, [&supplied](CRhRdkContent& edited) {
-                    return require(edited.AttachCustomUserData(supplied.get()), values::Rhino_error::declined).transform([&supplied] { static_cast<void>(supplied.release()); });
-                });
-            },
-            values::bounded_count<int>(count),
-            values::elements_of(data, count));
+        return values::elements_of(data, count).and_then([&](std::span<const std::uint8_t> bytes) {
+            auto supplied = std::make_unique<Content_data>(asked, bytes);
+            return edit_content(target, [&supplied](CRhRdkContent& edited) {
+                return require(edited.AttachCustomUserData(supplied.get()), values::Rhino_error::declined).transform([&supplied] { static_cast<void>(supplied.release()); });
+            });
+        });
     });
 }
 

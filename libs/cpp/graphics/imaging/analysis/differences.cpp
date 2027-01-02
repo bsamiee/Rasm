@@ -74,7 +74,8 @@ auto sensitivity(float density) -> std::vector<Response> {
 }
 
 auto planned(const imaging_difference& difference, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return within_limits(difference, difference.reach, difference.pixels_per_degree).transform([&] {
+    const auto region = region_of(difference.region, request.width, request.height);
+    return scheduling::every(inside_picture(region, request), scheduling::finite("alignment", difference.alignment), within_limits(difference)).transform([&] {
         Plan plan{request, imaging_difference_role_picture};
         const auto any = scheduling::any_size(plan.picture());
         const auto selection = plan.supplied(imaging_difference_role_selection, any);
@@ -100,7 +101,7 @@ auto planned(const imaging_difference& difference, const scheduling_request& req
             return radius > 0U ? filtered() : Impression{.color = aligned, .features = Resource::none};
         };
         auto moved = difference;
-        moved.region = region_of(difference.region, request.width, request.height);
+        moved.region = region;
         auto still = moved;
         still.alignment = {.rows = {{1.0F, 0.0F}, {0.0F, 1.0F}, {0.0F, 0.0F}}};
         const auto first = seen(imaging_difference_role_first, still);

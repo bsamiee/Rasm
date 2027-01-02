@@ -15,8 +15,6 @@ namespace Rasm.Metal.Passes;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Videos {
-    private static readonly shading_color_pixel s_codes = new() { encoding = new() { transfer = shading_color_transfer.srgb }, alpha = shading_color_alpha.premultiplied };
-
     // --- [PLAYBACK]
 
     internal static PlannedOperation Stated(PlayedFrame played, PixelExtent given, double interval)
@@ -49,7 +47,7 @@ internal static class Videos {
                 motion_field: coded.Motion.Map(static held => held.Field).IfNone(default(shading_motion_field)),
                 drag_field: coded.Drag.Map(static held => held.Field).IfNone(default(shading_motion_field)),
                 damage_seed: coded.Seed.Parameters(), interval: (float)interval, time: (float)coded.Time.TotalSeconds, frame: (uint)coded.Number),
-            pixels = s_codes,
+            pixels = coded.Picture.Content.Parameters(),
         }, imaging_codec_role.shown, [
             (imaging_codec_role.picture, coded.Picture), (imaging_codec_role.motion, coded.Motion.Map(static held => held.Vectors)),
             (imaging_codec_role.drag, coded.Drag.Map(static held => held.Vectors)), (imaging_codec_role.older, new PictureCopies(coded.Older) { Layered = true }),
@@ -61,7 +59,7 @@ internal static class Videos {
                 coding = save.Coding.Parameters(), left = (uint)save.Cut.X, top = (uint)save.Cut.Y,
                 width = (uint)save.Size.Map(static size => size.Width).IfNone(0), height = (uint)save.Size.Map(static size => size.Height).IfNone(0),
             }).ToArray()),
-            copy_count = (nuint)history.Saves.Count, pixels = s_codes,
+            copy_count = (nuint)history.Saves.Count, pixels = input.Content.Parameters(),
         }, imaging_jpeg_role.saved, [(imaging_jpeg_role.picture, input)]);
 
     // --- [DAMAGE]
@@ -78,7 +76,7 @@ internal static class Videos {
 
     private static unsafe imaging_glitch Torn(FieldChain chain, shading_texture_table sites, shading_texture_table stream, PinnedMemory pins) {
         imaging_glitch stated = MemoryMarshal.Read<imaging_glitch>(chain.Record.Span);
-        return stated with { glitch = stated.glitch with { blocks = stated.glitch.blocks with { sites = sites, stream = stream } }, fields = pins.Of(chain.Bytes), pixels = s_codes };
+        return stated with { glitch = stated.glitch with { blocks = stated.glitch.blocks with { sites = sites, stream = stream } }, fields = pins.Of(chain.Bytes) };
     }
 
     private static shading_texture_table Handle(Option<IMTLTexture> texture) => texture.Map(static held => new shading_texture_table { handle = held.GpuResourceId.Impl }).IfNone(default(shading_texture_table));

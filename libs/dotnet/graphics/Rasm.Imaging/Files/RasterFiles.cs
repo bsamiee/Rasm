@@ -32,7 +32,6 @@ using SixLabors.ImageSharp.Metadata.Profiles.Cicp;
 using SixLabors.ImageSharp.Metadata.Profiles.Exif;
 using SixLabors.ImageSharp.Metadata.Profiles.Icc;
 using SixLabors.ImageSharp.PixelFormats;
-using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Files;
 
@@ -145,6 +144,11 @@ internal static class RasterFiles {
                     Tagged(image, ExifKey.ResolutionUnit).Map(static unit => (int)unit.AsInteger()).IfNone((int)ResUnit.INCH)))
                 || Optional(image.Resolution).Filter(static stated => stated.Unit is not ResolutionUnit.None).Map(static stated => stated.ToPerInch().X),
             toSeq(image.Text).Map(static text => (text.Key, text.Value)) + Text(image, ExifKey.ImageDescription).ToSeq().Bind(FileMetadata.Fielded) + Framed(image)) with {
+            VerticalDensity = Tagged(image, ExifKey.YResolution).Bind(resolution => FileMetadata.DotsPerInch(resolution.AsDouble(),
+                    Tagged(image, ExifKey.ResolutionUnit).Map(static unit => (int)unit.AsInteger()).IfNone((int)ResUnit.INCH)))
+                || Optional(image.Resolution).Filter(static stated => stated.Unit is not ResolutionUnit.None).Map(static stated => stated.ToPerInch().Y),
+            LensFocalLength = Tagged(image, ExifKey.FocalLength).Map(static entry => UnitsNet.Length.FromMillimeters(entry.AsDouble())),
+            Aperture = Tagged(image, ExifKey.FNumber).Map(static entry => (float)entry.AsDouble()),
             FocalLengthIn35mmFilm = Tagged(image, ExifKey.FocalLengthIn35mmFilm).Map(static entry => (ushort)entry.AsInteger()),
             Peak = Nits(image.Hdr?.MaxContentLightLevel),
             Average = Nits(image.Hdr?.MaxFrameAverageLightLevel),
@@ -203,13 +207,14 @@ internal static class RasterFiles {
                 exif.Set(ExifKey.DateTimeOriginal, stamp);
             });
             metadata.Zone.Iter(zone => exif.Set(ExifKey.OffsetTimeOriginal, zone));
-            metadata.Density.Map(static density => new SixLabors.ImageSharp.Rational(density)).Iter(density => {
-                exif.Set(ExifKey.XResolution, new ExifFraction(density.Numerator, density.Denominator));
-                exif.Set(ExifKey.YResolution, new ExifFraction(density.Numerator, density.Denominator));
-                exif.Set(ExifKey.ResolutionUnit, (ushort)ResUnit.INCH);
-            });
+            metadata.FocalLengthIn35mmFilm.Iter(length => exif.Set(ExifKey.FocalLengthIn35mmFilm, length));
+            metadata.LensFocalLength.Iter(length => exif.Set(ExifKey.FocalLength, Fraction((double)length.Millimeters)));
+            metadata.Aperture.Iter(aperture => exif.Set(ExifKey.FNumber, Fraction(aperture)));
+            metadata.Density.Iter(density => exif.Set(ExifKey.XResolution, Fraction(density)));
+            metadata.VerticalDensity.Iter(density => exif.Set(ExifKey.YResolution, Fraction(density)));
+            metadata.VerticalDensity.Iter(_ => exif.Set(ExifKey.ResolutionUnit, (ushort)ResUnit.INCH));
             exif.Set(ExifKey.ColorSpace, content.Encoding == Some(ColorEncoding.Srgb) ? (ushort)1 : ushort.MaxValue);
-            (image.Exif, image.Resolution) = (exif, metadata.Density.Map(static density => new Resolution(density, density, ResolutionUnit.PerInch)).ToNullable());
+            (image.Exif, image.Resolution) = (exif, metadata.Density.Map(density => new Resolution(density, metadata.VerticalDensity.IfNone(density), ResolutionUnit.PerInch)).ToNullable());
             profile.Flatten().Iter(icc => image.IccProfile = icc.ToByteArray());
             metadata.Fields.ToSeq().Filter(_ => texts).Iter(field => image.Text.Add(new TextEntry(field.Key, field.Value)));
             return image;
@@ -225,19 +230,28 @@ internal static class RasterFiles {
 
     // --- [READING]
 
-    internal static IO<OpenedImage> Image(ImageBytes bytes, string path, Option<AlphaConvention> declared = default, ReaderOptions? stated = null)
-        => Opened(bytes, path, s_context, declared, stated ?? s_basis);
+    private static ExifFraction Fraction(double value) {
+        SixLabors.ImageSharp.Rational fraction = new(value);
+        return new(fraction.Numerator, fraction.Denominator);
+    }
 
-    internal static IO<OpenedImage> Developed(ImageBytes bytes, string path)
-        => Opened(bytes, path, s_cameras, None, new RawReaderOptions { ConvertColorTo = ColorProfile.DisplayP3, DefaultToneCurve = true });
+    internal static IO<OpenedImage> Image(ImageBytes bytes, string path, Option<AlphaConvention> declared = default, ReaderOptions? stated = null, int page = 0, bool orient = true)
+        => Opened(bytes, path, s_context, declared, stated ?? s_basis, page, orient);
 
-    private static IO<OpenedImage> Opened(ImageBytes bytes, string path, EgamiContext context, Option<AlphaConvention> declared, ReaderOptions basis)
+    internal static IO<OpenedImage> Developed(ImageBytes bytes, string path, Option<RawReaderOptions> development = default, bool orient = true, int page = 0)
+        => Opened(bytes, path, s_cameras, None, development.IfNone(static () => new RawReaderOptions { ConvertColorTo = ColorProfile.DisplayP3, DefaultToneCurve = true }), page, orient);
+
+    private static IO<OpenedImage> Opened(ImageBytes bytes, string path, EgamiContext context, Option<AlphaConvention> declared, ReaderOptions basis, int page, bool orient)
         => from metadata in IO.lift(() => bytes.Read(stream => Raster.ReadMetadata(stream, context, basis)))
            from info in IO.lift(() => bytes.Read(stream => Raster.Probe(stream, context, basis with { Hdr = new HdrDecode() })))
-           let source = new Source(bytes, path, context, metadata, info, declared, basis)
+           let count = Optional(info.FrameCount).Match(Some: IO.pure, None: () => use(() => bytes.Read(stream => Raster.Load(stream, context, basis))).Map(static raster => raster.FrameCount).Bracket())
+           from found in page is 0 ? unitIO : count.Bind(total => IO.lift(Fault.Unless(page >= 0 && page < total, ImagingReason.NoSamples, page)))
+           let source = new Source(bytes, path, context, metadata, orient ? info : info with { Orientation = ImageOrientation.Normal }, declared,
+               page is 0 ? basis : basis with { Frames = page..(page + 1) })
            let expands = info.Layout == RgbaF16.Layout || metadata.GainMap is not null
            let layered = metadata.FormatDetails is PsdDetails { Layers.Count: > 0 } details ? Some(details) : None
-           select OpenedImage.Of(Stated(metadata), reading => expands && !reading.Values ? Expanded(source, reading) : Pixels(source, reading), layered.Map(held => Layered(source, held))) with {
+           select OpenedImage.Of(Stated(metadata), reading => page > 0 || (expands && !reading.Values) ? Expanded(source, reading, expands) : Pixels(source, reading), layered.Map(held => Layered(source, held))) with {
+               Pages = count,
                Layers = IO.pure(layered.ToSeq().Bind(static held => toSeq(held.Layers)).Filter(static layer => layer.Kind is not PsdLayerKind.GroupEnd).Map(static layer => layer.Name).Strict()),
                Standard = Some(Pixels(source, new ImageReading())).Filter(_ => expands),
                GainMap = expands ? Gains(source) : IO.pure(Option<EmbeddedGainMap>.None),
@@ -260,10 +274,10 @@ internal static class RasterFiles {
            select PixelReader.Decoded(extent, content, source.Path, reading.Partial, (region, canvas, token) => rows.Read(region, canvas, limited, token))
                .Turned((int)source.Info.Orientation);
 
-    private static IO<PixelReader> Expanded(Source source, ImageReading reading)
-        => (from raster in use(() => source.Bytes.Read(stream => Raster.Load(stream, source.Context, source.Basis with { Hdr = new HdrDecode() })))
-            from encoding in IO.lift(EncodingOf(raster.Metadata))
-            from frame in Frame(raster, Colored(source, raster.Layout, encoding.IfNone(ColorEncoding.LinearSrgb), raster.Metadata))
+    private static IO<PixelReader> Expanded(Source source, ImageReading reading, bool expands)
+        => (from raster in use(() => source.Bytes.Read(stream => Raster.Load(stream, source.Context, expands && !reading.Values ? source.Basis with { Hdr = new HdrDecode() } : source.Basis)))
+            from encoding in IO.lift(reading.Values ? Option<ColorEncoding>.None : EncodingOf(raster.Metadata))
+            from frame in Frame(raster, reading.Values ? new PixelContent.Values() : Colored(source, raster.Layout, encoding.IfNone(expands ? ColorEncoding.LinearSrgb : ColorEncoding.Srgb), raster.Metadata))
             from judged in IO.lift(frame.Checked(source.Path, reading.Partial, Noted(raster.Metadata, source.Metadata.Warnings.Count, frame.Window)))
             select (PixelReader)judged.Turned((int)source.Info.Orientation)).Bracket();
 
@@ -300,7 +314,7 @@ internal static class RasterFiles {
     private static PixelContent.Colors Colored(Source source, PixelLayoutInfo layout, ColorEncoding encoding, RasterMetadata metadata)
         => new(source.Declared.IfNone(layout.HasAlpha ? AlphaConvention.Straight : AlphaConvention.Opaque), encoding) {
             Headroom = encoding.Transfer switch {
-                Transfer.Linear or Transfer.Pq or Transfer.Hlg => float.Max(1f, (float)((metadata.Hdr?.MaxContentLightLevel ?? 0d) / DynamicRange.High.WhiteLuminance)),
+                Transfer.Linear or Transfer.Pq or Transfer.Hlg => float.Max(1f, (float)((metadata.Hdr?.MaxContentLightLevel ?? 0d) / encoding.Transfer.Range.WhiteLuminance)),
                 Transfer.Gamma or Transfer.Log => 1f,
             },
         };
@@ -475,18 +489,22 @@ internal static class RasterFiles {
         Span<byte> chunk = stackalloc byte[Lead + 3 * sizeof(uint)];
         long end = stream.Position;
         long at = start + Signature;
-        while (true) {
+        while (at <= end - chunk.Length) {
             stream.Position = at;
             stream.ReadExactly(chunk[..Lead]);
-            if (chunk[sizeof(uint)..Lead].SequenceEqual("cLLI"u8)) break;
+            if (chunk[sizeof(uint)..Lead].SequenceEqual("IEND"u8)) break;
+            if (chunk[sizeof(uint)..Lead].SequenceEqual("cLLI"u8) && BinaryPrimitives.ReadUInt32BigEndian(chunk) == 2 * sizeof(uint)) {
+                BinaryPrimitives.WriteUInt32BigEndian(chunk[Lead..], Units(levels.MaxContentLightLevel));
+                BinaryPrimitives.WriteUInt32BigEndian(chunk[(Lead + sizeof(uint))..], Units(levels.MaxFrameAverageLightLevel));
+                BinaryPrimitives.WriteUInt32BigEndian(chunk[^sizeof(uint)..], Crc32.HashToUInt32(chunk[sizeof(uint)..^sizeof(uint)]));
+                stream.Position = at;
+                stream.Write(chunk);
+                break;
+            }
+
             at += Lead + BinaryPrimitives.ReadUInt32BigEndian(chunk) + sizeof(uint);
         }
 
-        BinaryPrimitives.WriteUInt32BigEndian(chunk[Lead..], Units(levels.MaxContentLightLevel));
-        BinaryPrimitives.WriteUInt32BigEndian(chunk[(Lead + sizeof(uint))..], Units(levels.MaxFrameAverageLightLevel));
-        BinaryPrimitives.WriteUInt32BigEndian(chunk[^sizeof(uint)..], Crc32.HashToUInt32(chunk[sizeof(uint)..^sizeof(uint)]));
-        stream.Position = at;
-        stream.Write(chunk);
         stream.Position = end;
 
         static uint Units(double? nits) => uint.CreateSaturating(double.Round((nits ?? 0d) * 10_000d, MidpointRounding.ToEven));
@@ -519,7 +537,7 @@ internal static class RasterFiles {
             from stated in IO.lift(() => {
                 image.Metadata.ExifProfile = new ExifProfile(described.Exif?.ToBytes().ToArray());
                 image.Metadata.IccProfile = described.IccProfile.IsEmpty ? null : new IccProfile(described.IccProfile.ToArray());
-                metadata.Density.Iter(density => (image.Metadata.HorizontalResolution, image.Metadata.VerticalResolution) = (density, density));
+                metadata.Density.Iter(density => (image.Metadata.HorizontalResolution, image.Metadata.VerticalResolution) = (density, metadata.VerticalDensity.IfNone(density)));
             })
             from filled in PixelReader.Bands(Seq(file.Pixels), 1, (_, band, frame) => Filled(frame, band, PixelChannelType.Unorm8, y => MemoryMarshal.AsBytes(image.DangerousGetPixelRowMemory(y).Span)))
             from saved in IO.liftAsync(environment => image.SaveAsync(stream, new SixLabors.ImageSharp.Formats.Jpeg.JpegEncoder { Quality = file.Quality, ColorType = file.Color.Type }, environment.Token).ToUnit())
@@ -530,11 +548,13 @@ internal static class RasterFiles {
     internal static IO<Unit> Written(PictureFile.GainMap file, FileMetadata metadata, Stream stream)
         => (from coder in IO.lift(Fault.Unless(file.Container.Lossy, ImagingReason.Unsupported, file.Container).Bind(_ => Coding(file.Container)))
             from encoding in IO.lift(file.Pixels.Content.Encoding.ToFin(Fault.Of(ImagingReason.Unsupported, file.Pixels.Content)))
+            let target = file.Target.IfNone(() => new ColorEncoding(encoding.Gamut, Transfer.Gamma.Srgb))
+            from profile in IO.lift(target.Icc().ToFin(Untagged(target)))
             from light in Held(file.Pixels, ColorEncoding.Linear(encoding.Gamut), metadata)
             from standard in file.Standard.Match(
-                Some: pixels => Held(pixels, new ColorEncoding(encoding.Gamut, Transfer.Gamma.Srgb), metadata).Map(static Raster (shown) => shown),
+                Some: pixels => Held(pixels, target, metadata).Map(static Raster (shown) => shown),
                 None: () => use(Raster (EnvIO environment) => light.Derive(
-                    steps => steps.ToneMap().ConvertColor(encoding.Gamut == Gamut.StandardRgb ? ColorProfile.Srgb : ColorProfile.DisplayP3), environment.Token)))
+                    steps => steps.ToneMap().ConvertColor(ColorProfile.FromIcc(profile.ToByteArray())), environment.Token)))
             from written in IO.lift(environment => {
                 standard.Metadata.GainMap = GainMap.Create(light, standard, new() { MultiChannel = file.Container != ImageFormat.Heic || !light.IsGray() || !standard.IsGray() });
                 standard.Save(stream, coder.Format, coder.Options(new(file.Pixels, file.Container, OutputDepth.UInt8) { Quality = file.Quality }), progress: null, environment.Token);

@@ -74,7 +74,8 @@ public static class Manipulators {
             Scale scale = (daily ? new Scale(new Notation.Time(NodaTime.Duration.FromSeconds(1))) : Scale.Count).Within(0d, end);
             Seq<double> stations = daily && (spacing <= 0d || stride >= end) ? []
                 : toSeq(Enumerable.Range(0, (int)double.Ceiling(end / stride))).Map(index => index * stride).Add(end);
-            return Track.Through(stations.Map(at => (at, dome.Center + dome.Radius * site.Direction(site.InstantOf(Placed(at))))))
+            return stations.Traverse(at => site.Direction(site.InstantOf(Placed(at))).Map(direction => (at, dome.Center + dome.Radius * direction))).As().ToOption()
+                .Bind(Track.Through)
                 .Map(track => Windowed(track,
                     Endpoint(nameof(SunWindow.Start), static day => day.Start, static (day, value) => SunWindow.Validated(value, day.End, day.Step)),
                     Endpoint(nameof(SunWindow.End), static day => day.End, static (day, value) => SunWindow.Validated(day.Start, value, day.Step)),

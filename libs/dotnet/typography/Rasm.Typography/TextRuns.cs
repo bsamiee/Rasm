@@ -67,7 +67,7 @@ internal static class TextRuns {
         SKTypeface face = fonts.Typeface(style);
         Font primary = fonts.HarfBuzzFont(face);
         if (style.Stated.Mask.ToNullable() is { } mask)
-            return [(0, text.Length, Fallback(fonts, [mask], style, primary, culture).IfNone(face))];
+            return [(0, text.Length, Fallback(fonts, mask.ToString(), style, primary, culture).IfNone(face))];
         if (Covers(primary, text))
             return [(0, text.Length, face)];
         List<(int Start, int Length, SKTypeface Typeface)> clusters = [];
@@ -149,7 +149,7 @@ internal static class TextRuns {
         ReadOnlySpan<GlyphInfo> glyphs;
         ReadOnlySpan<GlyphPosition> placements;
         if (style.Stated.Mask.ToNullable() is { } mask) {
-            uint id = font.TryGetGlyph(mask, out uint found) ? found : 0;
+            uint id = font.TryGetGlyph(mask.Value, out uint found) ? found : 0;
             GlyphPosition advance = new() { XAdvance = font.GetHorizontalGlyphAdvance(id) };
             int count = graphemes.Length - 1;
             glyphs = (GlyphInfo[])[.. Enumerable.Range(0, count).Select(index => new GlyphInfo {

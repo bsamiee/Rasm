@@ -11,13 +11,14 @@ using Jeffijoe.MessageFormat;
 using Jeffijoe.MessageFormat.Formatting;
 using Jeffijoe.MessageFormat.Formatting.Formatters;
 using Jeffijoe.MessageFormat.Parsing;
+using NodaTime;
 using SuperLinq;
 
 namespace Rasm.Editing;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public readonly union MessageValue(double, int, long, string, DateTimeOffset);
+public readonly union MessageValue(double, int, long, string, OffsetDateTime);
 
 public sealed partial record Messages(Func<CultureInfo, string, Option<string>> Pattern) : Monoid<Messages> {
     private sealed class Formatter : IMessageFormatter {
@@ -94,7 +95,9 @@ public sealed partial record Messages(Func<CultureInfo, string, Option<string>> 
         return IsPlain(pattern) ? pattern : s_formatter.FormatMessage(pattern,
             arguments.IsEmpty ? FrozenDictionary<string, object?>.Empty
                 : arguments.Rev().DistinctBy(static argument => argument.Name, StringComparer.Ordinal)
-                    .ToDictionary(static argument => argument.Name, static object? ((string Name, MessageValue Value) argument) => argument.Value.Value, StringComparer.Ordinal),
+                    .ToDictionary(static argument => argument.Name, static object? ((string Name, MessageValue Value) argument) => argument.Value.Value is OffsetDateTime date
+                        ? date.ToDateTimeOffset()
+                        : argument.Value.Value, StringComparer.Ordinal),
             language.Equals(CultureInfo.InvariantCulture)
                 || string.Equals(language.TwoLetterISOLanguageName, culture.TwoLetterISOLanguageName, StringComparison.Ordinal) ? culture
                 : new CultureInfo(language.Name, useUserOverride: false) { NumberFormat = culture.NumberFormat, DateTimeFormat = culture.DateTimeFormat });

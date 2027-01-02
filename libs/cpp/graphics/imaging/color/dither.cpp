@@ -45,7 +45,10 @@ auto carried(const imaging_dither& dither, const scheduling_request& request) ->
             return within("mask_side", texels, least, imaging_noise_mask_limit_texels);
         });
     };
-    return sized(request).and_then([&] { return supplies(request, imaging_dither_role_scene, "scene"); }).and_then([&] { return dither.errors.columns > 0U ? spreads() : screened(); });
+    return every(sized(request),
+        supplies(request, imaging_dither_role_scene, "scene"),
+        includes(request.held, imaging_dither_role_palette) ? std::expected<void, scheduling_refusal>{} : within_limits(dither, dither.rounding.max_code))
+        .and_then([&] { return dither.errors.columns > 0U ? spreads() : screened(); });
 }
 
 // --- [MASKS]

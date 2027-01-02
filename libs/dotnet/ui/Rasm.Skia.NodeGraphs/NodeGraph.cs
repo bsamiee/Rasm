@@ -117,7 +117,7 @@ internal sealed record GraphDrawing(NodeGraph Editor, PlacedGraph Placed, PlotPl
             HashSet<Key> kept = toHashSet(Selected.Lead.ToSeq() + Joinable.ToSeq().Bind(held => held.Port.Node.Cons(held.Wire.Bind(Graph.FindWire).Map(static wire => wire.To.Node).ToSeq())));
             HashSet<Key> visible = near.Map(region => toHashSet(Placed.NodesIn(region))).IfNone(() => toHashSet(Placed.Nodes.Map(static node => node.Value.Key)));
             HashMap<Key, int> cycles = Graph.Schema.Acyclic && !Graph.IsAcyclic
-                ? toHashMap(Graph.Topology.Components.Cyclic.Map(static (members, index) => members.Map(member => (member, index))).Flatten()) : [];
+                ? toHashMap(Graph.Topology.Components(CancellationToken.None).Cyclic.Map(static (members, index) => members.Map(member => (member, index))).Flatten()) : [];
             Seq<(Wire Wire, Fin<WireRoute> Route)> wires = near.Map(Placed.WiresIn).IfNone(() => toSeq(Placed.Wires.Keys))
                 .Choose(key => from wire in Graph.FindWire(key) from route in Placed.Wires.Find(key) select (Wire: wire, Route: route)).Strict();
             Seq<View> regions = Placed.Frames.Filter(frame => !Graph.Collapsed.Contains(frame.Value.Key)).Choose(frame => Outline(frame.Value.Key, frame.Box, StyleRole.Group));

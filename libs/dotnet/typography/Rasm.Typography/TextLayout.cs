@@ -199,22 +199,37 @@ public sealed class TextLayout {
         return outline.Outline();
     }
 
-    public Option<SKTextBlob> Along(SKPath path, float offset) {
+    public Option<SKTextBlob> Along(SKPath path, float offset = 0f, float normal = 0f) {
         using SKTextBlobBuilder builder = new();
         using SKPathMeasure measure = new(path);
         using SpanOwner<ushort> glyphs = SpanOwner<ushort>.Allocate(LongestRun);
         using SpanOwner<SKRotationScaleMatrix> transforms = SpanOwner<SKRotationScaleMatrix>.Allocate(glyphs.Length);
-        float length = measure.Length;
+        float start = 0f;
+        float end = measure.Length;
         foreach ((GlyphRun run, SKPoint origin) in PathGlyphs) {
             int count = 0;
             for (int index = 0; index < run.Glyphs.Length; index++) {
                 SKPoint at = run.Positions.Span[index] + origin;
                 float half = run.Advances.Span[index] / 2f;
                 float center = offset + at.X + half;
-                if (center >= 0f && center < length && measure.GetPositionAndTangent(center, out SKPoint point, out SKPoint tangent)) {
+                if (center < start && start > 0f) {
+                    measure.SetPath(path);
+                    start = 0f;
+                    end = measure.Length;
+                }
+
+                while (center >= end) {
+                    start = end;
+                    if (!measure.NextContour())
+                        break;
+                    end += measure.Length;
+                }
+
+                if (center >= start && center < end && measure.GetPositionAndTangent(center - start, out SKPoint point, out SKPoint tangent)) {
+                    float across = at.Y + normal;
                     glyphs.Span[count] = run.Glyphs.Span[index];
                     transforms.Span[count++] = new SKRotationScaleMatrix(tangent.X, tangent.Y,
-                        point.X - tangent.X * half - tangent.Y * at.Y, point.Y - tangent.Y * half + tangent.X * at.Y);
+                        point.X - tangent.X * half - tangent.Y * across, point.Y - tangent.Y * half + tangent.X * across);
                 }
             }
 

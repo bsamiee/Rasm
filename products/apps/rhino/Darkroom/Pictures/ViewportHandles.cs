@@ -27,7 +27,6 @@ using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Documents.Views;
 using Rasm.RhinoCommon.Imaging;
-using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Units;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Drawing;
@@ -151,7 +150,7 @@ internal static class ViewportHandles {
             .Map(session => {
                 bool bare = session.Hidden || view.CornerHeld;
                 bool lighting = !bare && session.Tool == PanelInterface.Render && !state.RenderingPreview
-                    && SceneLighting.InModel(workspace.Document) && SceneLighting.Focused(state).IsSome;
+                    && state.Picture.Model.IsSome && SceneLighting.Focused(state).IsSome;
                 return view.ViewportComparison.Filter(_ => !bare).Match(
                     Some: styles => ComparisonStrip.Shown(workspace, styles).IfNone(Widget.Empty) + (lighting ? SceneLighting.Handles(workspace) : Widget.Empty),
                     None: () => {
@@ -354,15 +353,7 @@ internal static class ViewportHandles {
         Bound<UnitRect> crop = workspace.Of(Property.Of(static (Workspace state) => state.View.Region)
             .Mapped(value => value.IfNone(bounds), static value => Some(value)));
         return camera.Sheet.Crop(tool.Ratio is FrameRatio.Whole ? Bound.ReadOnly(crop.Key, crop.Name, bounds) : crop, new Vector2(camera.Pixels.Width, camera.Pixels.Height),
-            tool.Ratio.Aspect, tool.SafeFrames ? SafeAreas(workspace.Document, camera.Pixels) : []);
-    }
-
-    private static Seq<UnitRect> SafeAreas(RhinoDoc doc, System.Drawing.Size pixels) {
-        using RenderSettings settings = doc.RenderSettings;
-        using SafeFrame configured = settings.SafeFrame;
-        using SafeFrame safe = new(configured) { Enabled = true, ActionFrameOn = true, TitleFrameOn = true };
-        return PixelExtent.Validated(pixels.Width, pixels.Height).ToOption().ToSeq().Bind(extent => Seq(RenderRegion.ActionFrame, RenderRegion.TitleFrame)
-            .Choose(region => region.Of(pixels, safe).ToOption()).Map(extent.Area)).Strict();
+            tool.Ratio.Aspect, workspace.Value.Framing.Map(static frame => frame.Guides).IfNone([]));
     }
 
     private static Widget Brackets(WidgetState<Workspace> workspace, GradedFrame frame)
@@ -429,8 +420,8 @@ internal static class ViewportHandles {
                 Sphere dome = new(box.Center, box.Diagonal.Length / 2d);
                 Widget path = Manipulators.SunPath(workspace.Under(static state => state.Sun,
                     static (state, next) => state with { Sun = Some(next) }).Of(static value => value), site, dome);
-                return path + window.Frames.At(workspace.Value.View.Moment).Map<Widget>(at =>
-                    new WidgetPart(new Primitive.Grip(dome.Center + dome.Radius * site.Direction(site.InstantOf(at)))) { Role = WidgetRole.Caught }).IfNone(Widget.Empty);
+                return path + window.Frames.At(workspace.Value.View.Moment).Bind(at => site.Direction(site.InstantOf(at)).ToOption())
+                    .Map<Widget>(direction => new WidgetPart(new Primitive.Grip(dome.Center + dome.Radius * direction)) { Role = WidgetRole.Caught }).IfNone(Widget.Empty);
             });
         }).IfNone(Widget.Empty);
 }

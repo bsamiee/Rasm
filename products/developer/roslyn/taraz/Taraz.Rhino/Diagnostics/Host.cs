@@ -32,9 +32,9 @@ internal static partial class Descriptors {
 
     public static readonly DiagnosticDescriptor ScriptInEventWatcher = Create(
         "TRH0104", HostCategory,
-        "Post scripts after the event watcher returns",
-        "Rhino refuses scripts in `{0}`, post the work to `RhinoApp.Idle` or the UI queue",
-        "`DeleteRhinoObject` sets the event watcher flag while it invokes handlers. Rhino UI dispatch and Eto Invoke can run inline. A worker can start " +
+        "Defer scripts and command input until the handler returns",
+        "Defer command input or scripts until the handler for `{0}` returns",
+        "`RhinoDoc.DeleteRhinoObject` and `CommandLineEvents` set the event watcher flag during delivery. Rhino UI dispatch and Eto Invoke can run inline. A worker can start " +
         "before the handler returns. Idle or asynchronous UI posting defers the script.",
         [WellKnownDiagnosticTags.CompilationEnd]);
 
@@ -56,15 +56,15 @@ internal static partial class Descriptors {
     public static readonly DiagnosticDescriptor LoadedPlugInId = Create(
         "TRH0107", HostCategory,
         "Plug-in ID from a path load used untested, test it first",
-        "`{0}` can be `Guid.Empty` after a successful path load, test it or read the ID with `PlugIn.IdFromPath`",
+        "`{0}` can be `Guid.Empty` after a successful path load, check the ID and any fallback from `PlugIn.IdFromPath`",
         "The path overload initializes its output to `Guid.Empty`. Test the returned ID or resolve the path before returning the ID as proof of a " +
         "successful load. Equality checks can use operators or `Guid.Equals`.");
 
     public static readonly DiagnosticDescriptor ScriptedMember = Create(
         "TRH0108", HostCategory,
         "A direct SDK member can perform the scripted command",
-        "`{0}` scripts `{1}`, call `{2}`",
-        "A script of one command, its file path and Enter performs a document or viewport operation an SDK member supplies. Scripts with other options, " +
+        "`{0}` scripts `{1}`, use `{2}` in this synchronous command",
+        "A direct member runs immediately. A script can queue the same operation for a later turn. Scripts with other options, " +
         "command cancellation, echo or menu history do more than the member.");
 
     public static readonly DiagnosticDescriptor BlockedRelease = Create(
@@ -84,9 +84,8 @@ internal static partial class Descriptors {
     public static readonly DiagnosticDescriptor ConstructedPlugIn = Create(
         "TRH0111", HostCategory,
         "Read the plug-in instance Rhino created",
-        "`{0}` constructs a plug-in, which Rhino alone creates, read the instance Rhino loaded",
-        "The plug-in manager constructs plug-ins during assembly loading. Direct construction, generic construction and `Activator.CreateInstance` all " +
-        "invoke the same guarded constructor.");
+        "`{0}` bypasses normal plug-in loading, read the registered instance instead",
+        "The plug-in manager constructs plug-ins during assembly loading. Direct construction enters a guarded constructor. HostUtils.CreatePlugIn bypasses normal loading.");
 
     public static readonly DiagnosticDescriptor UnusableRegistration = Create(
         "TRH0112", HostCategory,
@@ -102,5 +101,19 @@ internal static partial class Descriptors {
         "`{0}` needs RhinoCommon before `{1}` can resolve it, move the RhinoCommon code to a method called afterwards",
         "Rhino.Inside loads RhinoCommon from the installed Rhino through a handler `Resolver.Initialize` registers. The runtime compiles a whole method body " +
         "before it runs, so a body that initializes the resolver, itself or through a call, cannot use RhinoCommon members.",
+        [WellKnownDiagnosticTags.CompilationEnd]);
+
+    public static readonly DiagnosticDescriptor EarlyPlugInIdentity = Create(
+        "TRH0114", HostCategory,
+        "Read plug-in identity after construction",
+        "Rhino assigns `{0}` after construction, use `OnLoad` or the type's assembly metadata",
+        "During construction the current plug-in's ID is empty and its host metadata references are unset.",
+        [WellKnownDiagnosticTags.CompilationEnd]);
+
+    public static readonly DiagnosticDescriptor PlugInEntry = Create(
+        "TRH0115", HostCategory,
+        "Expose one constructible Rhino plug-in with the declared assembly identity",
+        "Rhino plug-in discovery is unreliable because {0}",
+        "A Rhino entry assembly needs one exported, concrete, closed plug-in with a public parameterless constructor and a matching nonempty assembly GUID.",
         [WellKnownDiagnosticTags.CompilationEnd]);
 }

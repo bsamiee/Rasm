@@ -108,7 +108,7 @@ struct intersector {
 
     template <typename... Structure>
     auto intersect(const ray, const acceleration_structure<Structure...> scene, const auto&...) const -> result_type {
-        return __builtin_bit_cast(result_type, *scene.closest);
+        return scene.closest != nullptr ? __builtin_bit_cast(result_type, *scene.closest) : result_type{};
     }
 };
 

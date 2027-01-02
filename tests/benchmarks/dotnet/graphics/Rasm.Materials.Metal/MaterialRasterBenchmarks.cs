@@ -16,7 +16,7 @@ public abstract class MaterialBenchmarks : MetalBenchmarks<MaterialRaster> {
     public abstract int Texels { get; init; }
 
     protected sealed override IO<MaterialRaster> Open
-        => from library in MetalMaterials.Default
+        => from library in use(MetalMaterials.Default)
            let source = Source(library, PixelExtent.Validated(Texels, Texels).ThrowIfFail())
            from program in use(library.Compile(source.Design))
            from raster in program.Raster(source.Tile)

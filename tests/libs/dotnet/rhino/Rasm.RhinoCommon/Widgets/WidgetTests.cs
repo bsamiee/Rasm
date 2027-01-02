@@ -220,16 +220,14 @@ public sealed class WidgetTests(Fixtures fixtures) {
                 .Show(doc, StateSource.Held(unit))
             from redrawn in IO.lift(view.Redraw)
             from settings in use(() => new ViewCaptureSettings(view, view.ActiveViewport.Size, 72d))
-            from captures in IO.lift(() => Seq(
-                new ViewCapture { Width = view.ActiveViewport.Size.Width, Height = view.ActiveViewport.Size.Height }.CaptureToBitmap(view),
-                ViewCapture.CaptureToBitmap(settings)))
-            select captures.Map(bitmap => {
-                using System.Drawing.Bitmap held = Assert.IsType<System.Drawing.Bitmap>(bitmap);
-                int middle = held.Height / 2;
-                return toSeq(Enumerable.Range(0, held.Width))
-                    .Exists(x => toSeq(Enumerable.Range(middle - 8, 17)).Exists(y => held.GetPixel(x, y) is { R: > 200, G: < 60, B: > 200 }));
-            }).Strict(), RhinoProcess.Native);
+            from screen in Scopes.Acquired(Calls.Of(() => new ViewCapture { Width = view.ActiveViewport.Size.Width, Height = view.ActiveViewport.Size.Height }.CaptureToBitmap(view)))
+            from print in Scopes.Acquired(Calls.Of(() => ViewCapture.CaptureToBitmap(settings)))
+            select Seq(Visible(screen), Visible(print)), RhinoProcess.Native);
         Assert.Equal(Seq(output, output), drawn);
+
+        static bool Visible(System.Drawing.Bitmap image)
+            => Enumerable.Range(image.Height / 2 - 8, 17).Any(y => Enumerable.Range(0, image.Width)
+                .Any(x => image.GetPixel(x, y) is { R: > 200, G: < 60, B: > 200 }));
     }
 
     [Fact]

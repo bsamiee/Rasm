@@ -76,7 +76,8 @@ auto look_of(const mesh_openness& asked) -> Look {
 }
 
 auto valid(const mesh_openness& asked) -> bool {
-    return vector_of(asked.toward).allFinite() && asked.error > 0.0F && asked.spread >= 0.0F && asked.spread <= std::numbers::pi_v<float> && asked.reach >= 0.0F && asked.space <= mesh_space_raster;
+    return vector_of(asked.toward).allFinite() && asked.error > 0.0F && std::isfinite(asked.error) && asked.spread >= 0.0F && asked.spread <= std::numbers::pi_v<float> && asked.reach >= 0.0F
+           && std::isfinite(asked.reach) && asked.space <= mesh_space_raster;
 }
 
 // --- [OPENNESS]
@@ -162,7 +163,8 @@ extern "C" mesh_status mesh_openness_measure(
 extern "C" mesh_status mesh_openness_changes_find(const mesh_atlas* atlas,
     const mesh_scene* before,
     const mesh_scene* after,
-    uint32_t body,
+    uint32_t before_body,
+    uint32_t after_body,
     const mesh_openness* openness,
     const uint32_t* _Nullable cancelled,
     double* _Nullable share,
@@ -171,15 +173,15 @@ extern "C" mesh_status mesh_openness_changes_find(const mesh_atlas* atlas,
     size_t* count) noexcept {
     return boundary({.cancelled = cancelled, .share = share}, [&](const Progress& progress) {
         const auto find = [&] {
-            const auto& now = after->held->bodies[body];
-            const bool still = now.stands_as(before->held->bodies[body]);
+            const auto& now = after->held->bodies[after_body];
+            const bool still = now.stands_as(before->held->bodies[before_body]);
             const auto others = moved(*before->held, *after->held);
             const auto changed = [&](std::span<const std::uint32_t>, const Cell_reach& cell) {
                 return !still || std::ranges::any_of(others, [&](const Eigen::AlignedBox3f& other) { return shelters(cell, now, other, *openness); });
             };
             return changed_windows(*atlas, changed, progress);
         };
-        return require(valid(*openness) && lies_on(*atlas, *before->held, body) && lies_on(*atlas, *after->held, body), mesh_status_invalid)
+        return require(valid(*openness) && lies_on(*atlas, *before->held, before_body) && lies_on(*atlas, *after->held, after_body), mesh_status_invalid)
             .and_then(find)
             .transform([&](const std::vector<mesh_window>& found) { list<mesh_window>(found, borrowed(windows, capacity), *count); });
     });

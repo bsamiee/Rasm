@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using HarfBuzzSharp;
 using Rasm.Unicode;
 using SkiaSharp;
@@ -22,9 +23,10 @@ public enum UnderlineStyle {
 }
 
 public sealed record FontPalette {
-    public static FontPalette Default { get; } = new();
+    public static FontPalette Default { get; } = new() { Index = 0 };
 
     public bool Dark { get; init; }
+    public Option<int> Index { get; init; }
     public HashMap<ushort, SKColor> Colors { get; init; }
 }
 
@@ -37,7 +39,7 @@ public sealed record TextStyle : Monoid<TextStyle> {
     public Option<float> Size { get; init; }
     public Option<int> Weight { get; init; }
     public Option<SKFontStyleWidth> Width { get; init; }
-    public Option<bool> Italic { get; init; }
+    public Option<SKFontStyleSlant> Slant { get; init; }
     public HashMap<Tag, float> Variations { get; init; }
     public Option<float> LetterSpacing { get; init; }
     public Option<int> Tab { get; init; }
@@ -48,11 +50,11 @@ public sealed record TextStyle : Monoid<TextStyle> {
     public Option<TextCase> Case { get; init; }
     public HashMap<Tag, uint> Features { get; init; }
     public Option<FontPalette> Palette { get; init; }
-    public Option<char> Replacement { get; init; }
+    public Option<Rune> Replacement { get; init; }
     public Option<TextDirection> Direction { get; init; }
 
     public bool Masks => Mask.IsSome;
-    internal Option<char> Mask => Replacement.Filter(static mask => mask is not '\0');
+    internal Option<Rune> Mask => Replacement.Filter(static mask => mask.Value is not 0);
 
     public TextStyle Combine(TextStyle rhs)
         => ReferenceEquals(rhs, Empty) ? this
@@ -63,7 +65,7 @@ public sealed record TextStyle : Monoid<TextStyle> {
                 Size = rhs.Size | Size,
                 Weight = rhs.Weight | Weight,
                 Width = rhs.Width | Width,
-                Italic = rhs.Italic | Italic,
+                Slant = rhs.Slant | Slant,
                 Variations = Variations.Union(rhs.Variations, static (_, _, stated) => stated),
                 LetterSpacing = rhs.LetterSpacing | LetterSpacing,
                 Tab = rhs.Tab | Tab,
@@ -91,7 +93,7 @@ internal sealed record ResolvedStyle(TextStyle Stated) {
     internal float FontSize => Stated.Size.Filter(static size => size > 0f).IfNone(16f);
     internal SKFontStyleWeight Weight => (SKFontStyleWeight)Stated.Weight.IfNone((int)SKFontStyleWeight.Normal);
     internal SKFontStyleWidth Width => Stated.Width.IfNone(SKFontStyleWidth.Normal);
-    internal SKFontStyleSlant Slant => Stated.Italic.IfNone(noneValue: false) ? SKFontStyleSlant.Italic : SKFontStyleSlant.Upright;
+    internal SKFontStyleSlant Slant => Stated.Slant.IfNone(SKFontStyleSlant.Upright);
     internal float LineHeight => Stated.LineHeight.IfNone(1f);
     internal TextDirection Direction => Stated.Direction.IfNone(TextDirection.Auto);
     internal TextCase Case => Stated.Masks ? TextCase.Written : Stated.Case.IfNone(TextCase.Written);

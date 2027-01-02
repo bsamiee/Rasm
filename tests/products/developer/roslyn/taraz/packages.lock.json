@@ -2,6 +2,12 @@
   "version": 2,
   "dependencies": {
     "net10.0": {
+      "BitFaster.Caching": {
+        "type": "Direct",
+        "requested": "[2.6.1, )",
+        "resolved": "2.6.1",
+        "contentHash": "wFFvDHne7d0mzh70dnryCyCs2YhBG5xGOlKPtObLF7SmtNEqNz3RXKffOcrjpi0IcqrvRgsL/MtH5rU\u002B\u002BuK17g=="
+      },
       "CommunityToolkit.HighPerformance": {
         "type": "Direct",
         "requested": "[8.4.2, )",
@@ -177,6 +183,16 @@
         "requested": "[2.5.0, )",
         "resolved": "2.5.0",
         "contentHash": "sG\u002BmrPpXwxlXknRK5VqWUGiOmDACa9X\u002B3ftlkQIMgOZUqxVOQSe0\u002BHIU9PTjwqazy0pqSf8MPDXYFGl0GYWcKw=="
+      },
+      "Rhino.Inside": {
+        "type": "Direct",
+        "requested": "[9.0.26322.17400-beta, )",
+        "resolved": "9.0.26322.17400-beta",
+        "contentHash": "meD1saVT1J2gA5NkOIRGxwpTUltsyTwXyD1TT3TmYD3imbEBEzoPyPvGafcHsF6KjvQjKyBXmUPh3PNDVKCYPw==",
+        "dependencies": {
+          "Grasshopper": "9.0.26300.9401",
+          "RhinoCommon": "9.0.26300.9401"
+        }
       },
       "RhinoCommon": {
         "type": "Direct",
@@ -400,6 +416,15 @@
         "requested": "[1.9.0, )",
         "resolved": "1.9.0",
         "contentHash": "Z4IDEH6iOb6d\u002BY2QUjsbq1Fp5I/kwZzNdr/evBTbCGq\u002BShAjE4baLm7lX1tfjV2p34QI3V9kctCQziFuuKqeCA=="
+      },
+      "Grasshopper": {
+        "type": "CentralTransitive",
+        "requested": "[9.4.26361.15291-daily, 10.0.0)",
+        "resolved": "9.4.26361.15291-daily",
+        "contentHash": "TuJ4Im2f961aiKA\u002BK1dbVrhyEMw1xRURV99GEdS9O3biZGozFzGQfrXbZG6WYbAYZqjKaaucITH3dt71lRQuLA==",
+        "dependencies": {
+          "RhinoCommon": "[9.4.26361.15291-daily]"
+        }
       },
       "Humanizer.Core": {
         "type": "CentralTransitive",

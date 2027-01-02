@@ -35,7 +35,7 @@ internal closed partial record Frame {
     internal sealed record Closed(Seq<Refusal> Refusals) : Frame;
     internal sealed record UploadCommitted(long ByteCount) : Frame;
 
-    internal const int Protocol = 7;
+    internal const int Protocol = 8;
 
     internal static MessagePackSerializer Serializer { get; } = new() {
         MaxAsyncBuffer = 0,

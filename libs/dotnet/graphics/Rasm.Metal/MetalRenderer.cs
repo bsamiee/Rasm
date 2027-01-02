@@ -7,6 +7,7 @@ using System.Text.Json;
 using BitFaster.Caching;
 using Foundation;
 using Metal;
+using ObjCRuntime;
 using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Effects;
@@ -36,7 +37,8 @@ public sealed record GpuSupport {
 
     public static Fin<GpuSupport> Of(IMTLDevice device)
         => from runs in Fault.Unless(device.SupportsFamily(MTLGpuFamily.Metal4), MetalReason.Unsupported, device.Name)
-           from largest in PixelExtent.Validated(TexturePool.MaximumExtent, TexturePool.MaximumExtent)
+           let side = TexturePool.Limit(device)
+           from largest in PixelExtent.Validated(side, side)
            let read = Read(device)
            select new GpuSupport {
                Largest = largest, SpatialScaling = Within(read.enlargement), TemporalScaling = Within(read.temporal_enlargement), DenoisedScaling = Within(read.denoised_enlargement),
@@ -104,7 +106,7 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
     private static readonly Histogram<double> s_scheduleDuration = s_metrics.CreateHistogram<double>("metal.schedule.duration", "s");
     private static readonly Counter<long> s_gpuFailures = s_metrics.CreateCounter<long>("metal.gpu.failures");
 
-    private static readonly SingletonCache<ulong, SharedDevice> s_devices = new();
+    private static readonly SingletonCache<NativeHandle, SharedDevice> s_devices = new();
     private static readonly Lock s_opening = new();
 
     private readonly SharedDevice _shared;
@@ -156,7 +158,7 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
     private static IO<MetalRenderer> On(IMTLDevice device, WorkPace pace, PipelineFiles pipelines, Option<Func<IMTLDevice, Fin<IDenoiser>>> denoising)
         => IO.lift(() => GpuSupport.Of(device).Map(support => {
             lock (s_opening)
-                return new MetalRenderer(device, s_devices.Acquire(device.RegistryId, _ => new SharedDevice(device)), support, pace, pipelines, denoising);
+                return new MetalRenderer(device, s_devices.Acquire(device.Handle, _ => new SharedDevice(device)), support, pace, pipelines, denoising);
         }));
 
     public Fin<T> Opened<TKey, T>(TKey key, Func<IMTL4CommandQueue, Fin<T>> open) where TKey : notnull where T : class, IDisposable
@@ -220,13 +222,13 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
     private Fin<Unit> Lent(FrameOrder order, GraphItem root, IMTLCommandBuffer commands) {
         using NSAutoreleasePool pool = new();
         return (from ended in use(() => order, static held => IO.lift(held.Raised))
-                from matched in IO.lift(() => Fault.Unless(commands.Device.RegistryId == Device.RegistryId, MetalReason.Mismatch, commands.Device.Name))
+                from matched in IO.lift(() => Fault.Unless(commands.Device.Handle == Device.Handle, MetalReason.Mismatch, commands.Device.Name))
                 from open in IO.lift(() => Fault.Unless(commands.Status is MTLCommandBufferStatus.NotEnqueued or MTLCommandBufferStatus.Enqueued, MetalReason.Refused, commands.Status))
                 from retains in IO.lift(() => Fault.Unless(commands.RetainedReferences, MetalReason.Unsupported, nameof(commands.RetainedReferences)))
                 from unqueued in IO.lift(() => Fault.Unless(order.Queue.IsNone, MetalReason.Unsupported, nameof(order.Queue)))
                 from recorded in (from stream in Streamed(order.Pace, CommandPurpose.Lent, Some(commands))
                                   from encoded in Encoded(stream, root, Some(order))
-                                  from handed in IO.lift(stream.Handed)
+                                  from handed in IO.liftVAsync(stream.HandedAsync)
                                   select unit).Bracket()
                 select unit).BracketFail().RunSafe();
     }
@@ -340,9 +342,9 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
 
     // --- [CONTENT]
 
-    internal static Fin<UInt128> Contents(PixelSource source)
+    internal Fin<UInt128> Contents(PixelSource source)
         => source switch {
-            PixelSource.Frame held => TexturePool.Bounded(held.Data.Extent).Map(_ => held.Data.Digest),
+            PixelSource.Frame held => Textures.Bounded(held.Data.Extent).Map(_ => held.Data.Digest),
             PixelSource.Held held => held.Resource.Identity,
             PixelSource.Deferred deferred => deferred.Key,
         };

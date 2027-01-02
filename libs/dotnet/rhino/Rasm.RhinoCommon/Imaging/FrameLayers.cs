@@ -47,20 +47,20 @@ public sealed record FrameLayers {
            from size in source.Size
            from window in IO.lift(RenderRegion.Within(size, view.Window))
            from read in IO.lift(Requested(held))
-           from normals in IO.lift(Registered(view.Frame.View, view.Camera with { Pixels = size }, read))
+           from camera in IO.lift(view.Camera.Sized(size))
+           from normals in IO.lift(Registered(view.Frame.View, camera, read))
            from owners in RenderOwnerId.Of(source.Owners, Some(view.Document), Mattes.Filter(matte => read.Exists(channel => channel.Channel == matte)).Strict())
-           from layers in read.MapM(channel => Layered(source, view.Document, channel, window, view.Camera with { Pixels = size }, normals, owners.Filter(row => row.Channel == channel.Channel).Strict()))
+           from layers in read.MapM(channel => Layered(source, view.Document, channel, window, camera, normals, owners.Filter(row => row.Channel == channel.Channel).Strict()))
            select layers.Flatten();
 
     private Fin<Seq<RenderChannel.Standard>> Requested(FrameChannels frame) {
-        static bool Auxiliary(RenderChannel.Standard row) => row.Channel is not (
-            RenderWindow.StandardChannels.None or RenderWindow.StandardChannels.Wireframe or RenderWindow.StandardChannels.RGB or RenderWindow.StandardChannels.RGBA);
+        Seq<RenderChannel.Standard> auxiliary = RenderChannel.Standards.Filter(static row => row.Channel is not (RenderWindow.StandardChannels.RGB or RenderWindow.StandardChannels.RGBA));
 
-        return from supported in Fault.Unless(Channels.ForAll(given => given.ForAll(channel => channel is RenderChannel.Standard row && Auxiliary(row))),
+        return from supported in Fault.Unless(Channels.ForAll(given => given.ForAll(channel => channel is RenderChannel.Standard row && auxiliary.Exists(item => item == row))),
                    RhinoReason.Unsupported, Channels)
                let asked = Channels.Match(
                    Some: static given => given.Choose(static channel => channel is RenderChannel.Standard row ? Some(row) : None),
-                   None: () => RenderChannel.Standards.Filter(row => Auxiliary(row) && frame.Holds(row))
+                   None: () => auxiliary.Filter(row => frame.Holds(row))
                        .Filter(row => frame.Requested.Exists(id => id == row.Id) || row.Wireframe || RenderGuide.Items.Any(role => role.Channel == row)))
                let read = (Position ? asked.Add(RenderGuide.Depth.Channel) : asked).Distinct().Strict()
                let missing = read.Filter(row => !frame.Holds(row))
@@ -76,8 +76,8 @@ public sealed record FrameLayers {
 
     private IO<Seq<FrameLayer>> Layered(IRenderedFrame frame, RhinoDoc doc, RenderChannel.Standard channel, Rectangle window, CameraView full, Option<Camera> normals, Seq<RenderOwnerId> owners) {
         Gamut working = frame.Working.IfNone(Working);
-        PixelContent content = channel.Wireframe || channel == RenderGuide.Albedo.Channel ? FrameImaging.Light(working) : new PixelContent.Values();
         Option<PlaneRole> role = toSeq(RenderGuide.Items).Find(guide => guide.Channel == channel).Map(static guide => guide.Plane);
+        PixelContent content = channel.Wireframe || role.Exists(static guide => guide.IsColor) ? FrameImaging.Light(working) : new PixelContent.Values();
         float meters = (float)LengthUnit.Scale(full.Unit, in LengthUnit.Meters);
         bool depth = channel == RenderGuide.Depth.Channel;
         return from stream in frame.Stream(channel, content)
@@ -105,7 +105,7 @@ public sealed record FrameLayers {
             .IfNone(() => new ExrLayer<Picture>(channel.Channel.ToString(), input, channel.Wireframe ? ExrChannels.Rgba : ExrChannels.V));
 
         Fin<FrameLayer> Streamed<T>(PixelReader plane, FrameLayerKind kind, ExrLayer<T> layer, Func<PixelFrame, Fin<Picture>> picture) where T : notnull {
-            PixelContent output = layer.Pixels is Picture pass ? pass.Content.Encoded(ColorEncoding.Linear(working)) : new PixelContent.Values();
+            PixelContent output = kind is FrameLayerKind.Matte ? FrameImaging.Light(working) : plane.Content;
             PixelReader drawn = layer.Pixels is Picture.Frame ? plane : plane with {
                 Content = output,
                 Read = region => (from part in plane.Read(region)

@@ -145,23 +145,28 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
     }
 
     [Fact]
-    public async Task OmittingDepthFromOneMultipartExrLeavesTheSiblingFilesDepthReadable() {
+    public async Task LayeredExrsKeepFullPrecisionDepthSeparateFromHalfPrecisionMattesAndRespectOmissions() {
         QueuedRender shot = Studio.Shot("Atrium");
         (RhinoDoc doc, _, _) = await studio.PhotographAsync(shot);
         OutputTarget.Exr full = new(OutputDepth.Float32) { Reader = Some(LayerReader.Blender) };
-        (_, OutputCapture capture) = await studio.PlacedAsync(full, full with { Omitted = [new LayerKey.Channel(RenderGuide.Depth.Channel)] });
+        (_, OutputCapture capture) = await studio.PlacedAsync(full, full with { Omitted = [new LayerKey.Channel(RenderGuide.Depth.Channel)] },
+            new OutputTarget.Exr(OutputDepth.Float16) { ExtraLayers = true });
 
-        (Seq<Seq<string>> sheets, PixelFrame depth) = await RhinoHost.RunAsync((
+        (Seq<Seq<string>> sheets, PixelFrame depth, FilePath layered) = await RhinoHost.RunAsync((
             from files in Written(doc, capture, LookLibrary.Empty, EffectChain.Empty, shot)
             from layers in files.MapM(static file => PictureFile.Layers(file.To()))
             from distance in PictureFile.Read(files[0].To(), Some("Depth"))
-            select (layers, distance)).OnMainThread);
+            select (layers, distance, files[2])).OnMainThread);
 
         Assert.NotEmpty(sheets[1]);
         Assert.Single(sheets[0], static name => string.Equals(name, "Depth", StringComparison.Ordinal));
         Assert.Equal(sheets[0].Filter(static name => !string.Equals(name, "Depth", StringComparison.Ordinal)).Order(StringComparer.Ordinal),
             sheets[1].Order(StringComparer.Ordinal), StringComparer.Ordinal);
         Assert.Contains(Enumerable.Range(0, depth.Block.Length / 4), pixel => depth.Block[pixel * 4] is > 0f and < float.PositiveInfinity);
+
+        Header header = await HeaderAsync(layered);
+        Assert.Equal(PixelType.Float, Assert.Single(header.Channels, static channel => string.Equals(channel.Name, "Depth.Z", StringComparison.Ordinal)).PixelType);
+        Assert.Equal(PixelType.Half, Assert.Single(header.Channels, static channel => string.Equals(channel.Name, "ObjectIds.A", StringComparison.Ordinal)).PixelType);
     }
 
     [Fact]

@@ -92,6 +92,18 @@ public sealed class RingSectionTests {
     }
 
     [Fact]
+    public void ASteppedBackKeepsTheSmoothSpringerLengthForItsStiltCourses() {
+        const double Floor = -0.825;
+        ArchRing ring = new(0.1) { CourseHeight = 0.05 };
+        RingSection section = RingSection.Of(ArchShape.First(ArchType.Semicircular), ring, floor: Floor).ThrowIfFail();
+        double length = double.Pi * (0.5 + ring.Crown) / ring.Count;
+        Assert.Equal(length, section.Stones[0].Lengths.Extrados, RingSection.Drawn);
+        Seq<MasonryUnit> jambs = section.Units(RingSection.Drawn, Floor).Filter(static unit => unit.Kind.Is(UnitKind.Jamb));
+        Assert.Equal(12, jambs.Count);
+        Assert.Equal(6, jambs.Map(static unit => unit.Address.Course).Distinct().Count);
+    }
+
+    [Fact]
     public void RingsOfAPointedArchFillItsThicknessUpToThePoint() {
         ArchRing ring = new(0.24) { Count = 21, Orders = [new(), new(), new()] };
         Assert.All(Seq(ring, ring with { CourseHeight = 0.05, Keystone = true, KeySteps = 1 }), static laid => {

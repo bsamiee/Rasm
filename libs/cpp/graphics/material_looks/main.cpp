@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <flat_set>
 #include <format>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
@@ -19,6 +20,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -134,7 +136,7 @@ auto measured(const imaging_appearance_measurement& seen) -> glz::generic {
     return made;
 }
 
-auto look_of(const material_design& design, std::string name, std::string digest, const std::filesystem::path& pictures) {
+auto look_of(const material_design& design, std::string name, std::string digest, const std::filesystem::path& pictures, scheduling_pace pace) {
     const auto formed = [&](material_program& program, const material_domain& domain) {
         std::vector<packed_float4> texels(std::size_t{domain.width} * domain.height);
         shading_texture_memory memory{.first = texels.data(), .width = domain.width, .height = domain.height, .lanes = sizeof(packed_float4) / sizeof(float), .scalar = shading_texture_scalar_float32};
@@ -143,7 +145,7 @@ auto look_of(const material_design& design, std::string name, std::string digest
         const material_window window{.planes = &plane, .plane_count = 1U};
         const auto width = domain.placement.texel * static_cast<float>(domain.width);
         imaging_appearance_measurement seen{};
-        return owned<material_bake, material_bake_destroy>(material_bake_create, &program, nullptr, &domain, nullptr, 0.0F, scheduling_pace{.share = 1.0F})
+        return owned<material_bake, material_bake_destroy>(material_bake_create, &program, nullptr, &domain, nullptr, 0.0F, pace)
             .and_then([&](const auto& bake) { return request(material_bake_write, bake.get(), &window, nullptr, 0U, nullptr, nullptr); })
             .and_then([&] { return request(material_appearance_measure, texels.data(), domain.width, domain.height, width, &seen); })
             .and_then([&] { return stored(texels, domain, pictures / name); })
@@ -214,7 +216,13 @@ auto shader_digests(std::span<const material_stage> stages, std::string_view sha
     };
 }
 
-auto write_looks(const material_library& library, const std::filesystem::path& listed, std::string_view shaders, std::span<const char* const> chosen, std::ptrdiff_t first, std::ptrdiff_t stride) {
+auto write_looks(const material_library& library,
+    const std::filesystem::path& listed,
+    std::string_view shaders,
+    std::span<const char* const> chosen,
+    std::ptrdiff_t first,
+    std::ptrdiff_t stride,
+    scheduling_pace pace) {
     const auto pictures = listed.parent_path() / listed.stem();
     std::filesystem::create_directories(pictures);
     std::string buffer;
@@ -242,7 +250,7 @@ auto write_looks(const material_library& library, const std::filesystem::path& l
             };
             const auto picture = text("picture");
             return text("digest") == digest && picture && std::filesystem::exists(pictures / *picture) ? std::expected<glz::generic, std::string>{std::move(*prior)}
-                                                                                                       : look_of(*design, shown.key + ".webp", std::move(digest), pictures);
+                                                                                                       : look_of(*design, shown.key + ".webp", std::move(digest), pictures, pace);
         });
         auto& group = shown.stage.empty() ? made["chains"] : made["stages"][shown.stage];
         look ? void(group[shown.name] = *std::move(look)) : refused.push_back(std::format("{}: {}", shown.key, look.error()));
@@ -258,7 +266,7 @@ auto write_looks(const material_library& library, const std::filesystem::path& l
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-auto main(int count, char** const words) -> int {
+auto main(int count, char** const words, char** const environment) -> int {
     const auto run = [&] -> std::expected<std::vector<std::string>, graphics::scheduling::Failure> {
         const auto arguments = data::outcomes::borrowed(words, static_cast<std::size_t>(count));
         const bool shared = arguments.size() > 3U && std::string_view{arguments[3]} == "--share";
@@ -267,11 +275,16 @@ auto main(int count, char** const words) -> int {
         const auto [first, stride] = shared ? part : std::array<std::ptrdiff_t, 2U>{0, 1};
         std::string shaders;
         const auto generate = [&] {
+            constexpr std::string_view level = "CMAKE_BUILD_PARALLEL_LEVEL=";
+            const auto settings = std::ranges::subrange{environment, std::unreachable_sentinel} | std::views::take_while([](const char* row) static { return row != nullptr; });
+            const auto budget = std::ranges::find_if(settings, [&](std::string_view row) { return row.starts_with(level); });
+            const auto jobs = budget == settings.end() ? 0U : glz::read_json<unsigned>(std::string_view{*budget}.substr(level.size())).value_or(0U);
+            const scheduling_pace pace{.share = static_cast<float>(jobs) / static_cast<float>(std::max(1U, std::thread::hardware_concurrency()))};
             const auto library = graphics::material_looks::owned<material_library, material_library_destroy>([](material_library** opened, void** error) static {
                 const auto verified = material_interface_verify(materials_interface_digest);
                 return verified == scheduling_status_done ? material_library_open(nullptr, nullptr, 0U, nullptr, opened, error) : verified;
             });
-            return library ? graphics::material_looks::write_looks(**library, arguments[1], shaders, arguments.subspan(shared ? 5UZ : 3UZ), first, stride) : std::vector{library.error()};
+            return library ? graphics::material_looks::write_looks(**library, arguments[1], shaders, arguments.subspan(shared ? 5UZ : 3UZ), first, stride, pace) : std::vector{library.error()};
         };
         return arguments.size() < 3U                                                 ? std::vector<std::string>{"Expected a catalog path and a shader digest file"}
                : !parsed || first < 0 || first >= stride                             ? std::vector<std::string>{"--share expects [index,count] with 0 <= index < count"}

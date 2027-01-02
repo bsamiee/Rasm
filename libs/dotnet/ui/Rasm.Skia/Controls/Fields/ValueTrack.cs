@@ -52,14 +52,13 @@ public sealed record SegmentTrack(Seq<TrackSegment> Segments) : View.Component {
                 },
             };
         })) { Style = StyleRole.Track, Accessibility = group }.Stretched(Along);
-        return Segments.IsEmpty ? Empty : ShowCaptions && Along == PhysicalAxis.Horizontal
-            ? new Flex(PhysicalAxis.Vertical, bar, new Flex(PhysicalAxis.Horizontal, segments.Map(static part =>
-                    (View)new Text(part.Segment.Value.Map(value => $"{part.Segment.Label} {value}").IfNone(part.Segment.Label)) {
+        return Segments.IsEmpty ? Empty : ShowCaptions
+            ? new Flex(Along.Cross, bar, new Flex(Along, (Along == PhysicalAxis.Vertical ? segments.Rev() : segments).Map(part =>
+                    new Text(part.Segment.Value.Map(value => $"{part.Segment.Label} {value}").IfNone(part.Segment.Label)) {
                         Role = TypeRole.Note,
                         MaxLines = 1,
                         Style = new(StyleRole.Caption) { States = part.Segment.States },
-                        Width = new Sizing.Share(part.Share),
-                    })).Stretched(PhysicalAxis.Horizontal)) { Gap = Gap.Row, Width = Sizing.Fill, Accessibility = group }
+                    }.Resized(Along, new Sizing.Share(part.Share)))).Stretched(Along)) { Gap = Gap.Row, Accessibility = group }.Stretched(Along)
             : bar;
     }
 }

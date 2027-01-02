@@ -61,7 +61,7 @@ auto planned(const simulation_shallow_step& frame, const scheduling_request& req
     const auto longest = water.dispersion > 0.0F ? shading_fourier_longest : std::uint32_t{simulation_most_side};
     const auto spectrum = [&](std::uint32_t length, std::uint32_t axis) { return within("cells", length, 1U, water.dispersion <= 0.0F || divisible_side(length) == length ? longest : 0U, axis); };
     return scheduling::every(
-        bounded(frame.domain, cells), scheduling::within_limits(frame), spectrum(cells[0], 0U), spectrum(cells[1], 1U), within("cells[2]", cells[2], 1U, 1U), within("steps", steps, 1.0, 4096.0))
+        bounded(frame.domain, cells), scheduling::within_limits(frame), spectrum(cells[0], 1U), spectrum(cells[1], 2U), within("cells", cells[2], 1U, 1U, 3U), within("steps", steps, 1.0, 4096.0))
         .transform([&] {
             Plan plan{request, simulation_shallow_role_state};
             const auto [bed, raised, walls, moving] =

@@ -34,6 +34,12 @@ internal sealed class MemberDispatch(Compilation compilation) {
             : BaseTypesAndSelf(receiver).SelectMany(type => type.GetMembers(method.Name)).OfType<IMethodSymbol>()
                 .FirstOrDefault(candidate => OverriddenMembersAndSelf(candidate).Any(overridden => IsSame(overridden, method)));
 
+    internal static bool UsesImplementation(IInvocationOperation call, DataFlow flow, IMethodSymbol contract, bool exact = false)
+        => (IsSame(call.TargetMethod, contract) && !call.IsVirtual)
+            || (call.Instance is { } receiver && flow.ReachingDefinitions(receiver) is { IsEmpty: false } origins
+                && origins.All(origin => origin.Type is INamedTypeSymbol type && (!exact || type.IsSealed || origin is IObjectCreationOperation)
+                    && IsSame(Implementation(type, contract), contract)));
+
     internal AnalyzerAction.Operation Bind(IEnumerable<AnalyzerAction.MemberReference> actions) {
         ILookup<ISymbol, Func<IOperation, OperationAnalysisContext, IEnumerable<Diagnostic>>> members = actions
             .SelectMany(static action => action.Members.Distinct(DeclarationComparer.s_shared).Select(member => (Member: member, action.Find)))

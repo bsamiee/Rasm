@@ -1,3 +1,4 @@
+using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.Storage.Files;
 using Rhino;
@@ -29,33 +30,53 @@ public closed record PlannedMember {
                 .Map(static made => made.Map<GeometryBase>(static reference => reference)),
         };
 
-    internal IO<(GeometryBase Geometry, ObjectAttributes Attributes)> In(RhinoDoc doc, int index, Vector3d offset, Option<RhinoObject> origin)
+    internal IO<(GeometryBase Geometry, ObjectAttributes Attributes)> In(RhinoDoc doc, int index, (Transform Local, Transform Model) frame, Option<RhinoObject> origin)
         => from shaped in Shaped(doc)
            from geometry in IO.lift(() => Conversions.Required(shaped, index, this))
-           from attributes in Dressed(doc, offset, origin)
+           from attributes in Dressed(doc, frame, origin)
            select (geometry, attributes);
 
-    internal IO<bool> Wears(RhinoDoc doc, Vector3d offset, RhinoObject stored)
-        => Dressed(doc, offset, Some(stored)).Bind(dressed => IO.lift(() => {
-            _ = dressed.Transform(Transform.Translation(offset));
+    internal IO<bool> Wears(RhinoDoc doc, (Transform Local, Transform Model) frame, RhinoObject stored)
+        => Dressed(doc, frame, Some(stored)).Bind(dressed => IO.lift(() => {
             dressed.Mode = stored.Attributes.Mode;
             return ComponentContent.Same(stored.Attributes, dressed);
         })).Bracket();
 
-    private IO<ObjectAttributes> Dressed(RhinoDoc doc, Vector3d offset, Option<RhinoObject> origin)
+    private IO<ObjectAttributes> Dressed(RhinoDoc doc, (Transform Local, Transform Model) frame, Option<RhinoObject> origin)
         => from held in use(doc.CreateDefaultAttributes)
            from kept in IO.lift(() => origin.Iter(stored => {
                UserData.Copy(stored.Attributes, held);
-               _ = held.Transform(Transform.Translation(-offset));
                held.ObjectId = stored.Id;
            }))
+           let prior = origin.Map(static stored => stored.Attributes)
+           from opened in held.HasUserData ? Moved(held, frame.Model, frame.Local, None) : unitIO
            from dressed in Scopes.Retained(held, EditStage.InPlace<ObjectAttributes>().Apply(held, Attributes))
-           select dressed;
+           from closed in Moved(dressed, frame.Local, frame.Model, prior)
+           from restored in prior.Filter(stored => !Native.Available && !frame.Local.IsIdentity && stored.HasUserData)
+               .Traverse(stored => use(stored.Duplicate).Bind(projected =>
+                   Calls.Accepted(() => projected.Transform(frame.Model) && projected.Transform(frame.Local)).Bind(_ => {
+                       projected.Mode = dressed.Mode;
+                       return ComponentContent.Same(projected, dressed) ? use(stored.Duplicate) : IO.pure(dressed);
+                   }))).As()
+           select restored.IfNone(dressed);
+
+    private static IO<Unit> Moved(ObjectAttributes attributes, Transform change, Transform reverse, Option<ObjectAttributes> origin)
+        => change.IsIdentity ? unitIO : Calls.Accepted(() => attributes.Transform(change))
+            .Bind(_ => Native.Available && attributes.HasUserData ? IO.lift(() => Restored(attributes, change, reverse, origin)) : unitIO);
+
+    private static unsafe Fin<Unit> Restored(ObjectAttributes attributes, Transform change, Transform reverse, Option<ObjectAttributes> origin) {
+        rhino_attribute_frames frames = new() { origin = (ON_3dmObjectAttributes*)origin.Map(Native.ConstPointer).IfNone(nint.Zero), outward = reverse, inward = change };
+        return Objects.Attributes.Edit(attributes, origin.IfNone(attributes), new() { kind = rhino_attributes_edit_kind.restore_frames, data = new() { frames = &frames } })
+            .Map(static _ => unit);
+    }
 }
 
 public closed record PlannedDefinition(DefinitionMetadata Metadata) {
-    public sealed record Embedded(DefinitionMetadata Metadata, Point3d BasePoint, Seq<PlannedMember> Members) : PlannedDefinition(Metadata) {
-        internal Vector3d Offset => Point3d.Origin - BasePoint;
+    public sealed record Embedded(DefinitionMetadata Metadata, Plane Insertion, Seq<PlannedMember> Members) : PlannedDefinition(Metadata) {
+        internal (Transform Local, Transform Model) Frame => (Transform.PlaneToPlane(Insertion, Plane.WorldXY), Transform.PlaneToPlane(Plane.WorldXY, Insertion));
+
+        public Embedded(DefinitionMetadata metadata, Point3d basePoint, Seq<PlannedMember> members)
+            : this(metadata, Plane.WorldXY with { Origin = basePoint }, members) { }
     }
 
     public sealed record FromFile(DefinitionMetadata Metadata, FilePath Path) : PlannedDefinition(Metadata) {

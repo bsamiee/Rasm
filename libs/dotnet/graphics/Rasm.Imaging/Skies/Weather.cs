@@ -29,10 +29,7 @@ public sealed partial record WeatherWind {
             gustiness = Gustiness, gust_length = (float)GustLength.Meters, gust_life = (float)GustLife.TotalSeconds, seed = Seed,
         };
 
-    public Vector3 Velocity(UnitsNet.Length height) {
-        Vector3 blown = ShadingTypes.shading_weather_wind_at(Parameters(), (float)height.Meters);
-        return new Vector3(blown.X, -blown.Z, blown.Y);
-    }
+    public Vector3 Velocity(UnitsNet.Length height) => ShadingTypes.shading_weather_wind_at(Parameters(), (float)height.Meters);
 }
 
 public sealed partial record WeatherSpell {
@@ -54,13 +51,13 @@ public sealed partial record WeatherPrecipitation {
 }
 
 public sealed partial record WeatherStorm {
-    public Vector3 FallsFrom(NodaTime.Duration time)
+    public Vector3 FallsFrom(NodaTime.Duration time, UnitsNet.Length height)
         => Spells.FoldWhile((Begun: NodaTime.Duration.Zero, Spell: Option<WeatherSpell>.None),
                 static (held, spell) => (held.Begun + spell.Seconds, Some(spell)), step => step.State.Begun <= NodaTime.Duration.Max(time, NodaTime.Duration.Zero))
-            .Spell.Map(static spell => ShadingTypes.shading_weather_slant(spell.Wind.Parameters(), spell.Fall.Parameters(), height: 2f).slant)
+            .Spell.Map(spell => ShadingTypes.shading_weather_slant(spell.Wind.Parameters(), spell.Fall.Parameters(), (float)height.Meters).slant)
             .Map(static slant => Vector3.Normalize(new Vector3(-slant.X, slant.Y, 1f))).IfNone(Vector3.UnitZ);
 
-    internal SceneSight Sight(NodaTime.Duration time) => new(new Vector4(FallsFrom(time), 0f));
+    internal SceneSight Sight(NodaTime.Duration time) => new(new Vector4(FallsFrom(time, UnitsNet.Length.FromMeters(2)), 0f));
 }
 
 public sealed record Weather : IEffect<Weather> {

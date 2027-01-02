@@ -23,7 +23,7 @@ public sealed record MeasuredSurface(PixelFrame Coverage, UnitsNet.Length Texel,
 
     public MeasuredSurface After(MeasuredSurface earlier, Func<MaterialProperty, float> error)
         => this with {
-            Planes = (earlier.Planes.Filter(plane => !Planes.Exists(again => again.Property == plane.Property)) + Planes.Map(plane => plane with {
+            Planes = (earlier.Planes.Filter(plane => Plane(plane.Property, plane.Radius).IsNone) + Planes.Map(plane => plane with {
                 Values = earlier.Plane(plane.Property, plane.Radius).Filter(held => held.Size == plane.Values.Size).Map(held => {
                     Vector4 most = new(2f * error(plane.Property));
                     return plane.Values.Sampled(plane.Values.Content, index =>

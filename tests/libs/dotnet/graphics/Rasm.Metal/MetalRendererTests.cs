@@ -13,6 +13,7 @@ using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Shading;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Frames;
 using Rasm.Metal.Textures;
@@ -77,7 +78,7 @@ public sealed class MetalRendererTests(TestHost host) {
         using IMTLTexture input = host.Texture(extent);
         using IMTLTexture output = host.Texture(extent);
         using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
-        await host.HeldAsync(pending, input, async held => {
+        await TestHost.HeldAsync(pending, input, async held => {
             using Submission submission = await TestHost.Renderer.Submit(new Picture.Frame().Exposed(1f), new FrameTextures(input, output, [])).RunTestAsync();
             Task<OperationCanceledException> first = Assert.ThrowsAnyAsync<OperationCanceledException>(() => submission.Completed.RunAsync(stop.Token).AsTask());
             await stop.CancelAsync();
@@ -98,7 +99,7 @@ public sealed class MetalRendererTests(TestHost host) {
         Vector4[] source = Samples(extent, 1f);
         using IMTLTexture pending = TextureSamples.Texture(host.Device, extent, source);
         using IMTLTexture output = host.Texture(extent);
-        await host.HeldAsync(pending, output, async held => {
+        await TestHost.HeldAsync(pending, output, async held => {
             using Submission submission = await Submission.Of(held.Command).RunAsync(token);
             held.Release();
             _ = await submission.Completed.RunAsync(token);
@@ -245,7 +246,7 @@ public sealed class MetalRendererTests(TestHost host) {
         using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         Picture pass = new Picture.Filtered(new Picture.Frame().Exposed(1f), new ImageFilter.Gaussian(8d, WrapMode.Clamp)).Exposed(1f);
         WorkPace resting = WorkPace.Validated(NodaTime.Duration.FromNanoseconds(1), 0.5d).ThrowIfFail();
-        await host.HeldAsync(pending, input, async held => {
+        await TestHost.HeldAsync(pending, input, async held => {
             Task<OperationCanceledException> export = Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
                 TestHost.Renderer.Submit(pass, new FrameTextures(input, output, []) { Pace = resting }).RunAsync(stop.Token).AsTask());
             using Submission frame = await TestHost.Renderer.Submit(new Picture.Frame().Exposed(1f), new FrameTextures(input, shown, [])).RunTestAsync();
@@ -282,7 +283,7 @@ public sealed class MetalRendererTests(TestHost host) {
     public static TheoryData<Picture, PixelExtent, MetalReason> RefusedPictures { get; } = new() {
         {
             new Picture.Filtered(new Picture.Filtered(new Picture.Filtered(new Picture.Frame(), new ImageFilter.Gaussian(1.5d, WrapMode.Clamp)),
-                new ImageFilter.Scale(PixelExtent.Validated(TexturePool.MaximumExtent + 1, 4).ThrowIfFail(), Resampling.Linear)), new ImageFilter.Crop(new(0, 0, 8, 4))),
+                new ImageFilter.Scale(PixelExtent.Validated(ShadingTypes.shading_grid_longest_side + 1, 4).ThrowIfFail(), Resampling.Linear)), new ImageFilter.Crop(new(0, 0, 8, 4))),
             PixelExtent.Validated(8, 4).ThrowIfFail(), MetalReason.Oversize
         },
         { new Picture.Frame().Exposed(1f), PixelExtent.Validated(4, 8).ThrowIfFail(), MetalReason.Mismatch },
@@ -396,7 +397,7 @@ public sealed class RendererOwnershipTests(TestHost host) {
         using IMTLTexture staying = host.Texture(PixelExtent.Single);
         using MetalRenderer closed = await MetalRenderer.For(host.Device).RunAsync(token);
         using MetalRenderer open = await closed.With(pace: WorkPace.Frame).RunAsync(token);
-        await host.HeldAsync(pending, input, async held => {
+        await TestHost.HeldAsync(pending, input, async held => {
             using Submission submitted = await closed.Submit(new Picture.Frame().Exposed(1f), new FrameTextures(input, closing, [])).RunAsync(token);
 
             closed.Dispose();

@@ -127,8 +127,8 @@ static inline auto coast(const metal::texture3d<float> sea, const Grid grid, con
     const uint index = grid_index().x;
     const Grid grid = box(frame);
     const simulation_particle point = points[index];
-    const float3 uv = grid.coordinate(grid.place(placed(point, frame.before)));
-    const int3 cell = metal::min(int3(metal::fract(uv) * float3(grid.cells)), grid.cells - 1);
+    const float3 place = grid.place(placed(point, frame.before));
+    const int3 cell = metal::clamp(grid.wrapped(int3(metal::floor(place))), int3(0), grid.cells - 1);
     pairs[index] = uint2(point.radius > 0.0F ? bucket(cell, grid.cells) : bucket(int3(0, 0, grid.cells.z), grid.cells), index);
 }
 

@@ -21,6 +21,27 @@ public sealed class MetalTextureTests : IDisposable {
     private readonly MetalMaterials _library = MetalMaterials.Open(Some(Assert.IsType<IMTLDevice>(MTLDevice.SystemDefault, exactMatch: false))).Run();
 
     [Fact]
+    public async Task ClosingTheDefaultLeavesOtherCallersAndTheRetainedDesignOnTheSameDevice() {
+        using MetalMaterials original = await MetalMaterials.Default.RunTestAsync();
+        using MetalMaterials sibling = await MetalMaterials.Default.RunTestAsync();
+        MaterialDesign design = MaterialDesign.Of(MaterialEdit.Empty, original).ThrowIfFail();
+        MetalRenderer renderer = await original.Renderer.RunTestAsync();
+
+        original.Dispose();
+
+        using MetalMaterials replacement = await MetalMaterials.Default.RunTestAsync();
+        using MetalMaterials owner = await MetalMaterials.For(design).RunTestAsync();
+        using MetalRenderer retained = await renderer.With().RunTestAsync();
+        Assert.All([sibling, replacement, owner], library => {
+            Assert.False(library.IsClosed);
+            Assert.NotSame(original.Scenes, library.Scenes);
+            Assert.Equal(design, library.Design(design.To()).ThrowIfFail());
+        });
+        Assert.Same(renderer.Textures, retained.Textures);
+        Assert.True(design.Library.ThrowIfFail().IsClosed);
+    }
+
+    [Fact]
     public async Task ARasterKeepsTheHeightsItWasGivenOnceTheirOwnerLetsGoAndLeasesAgain() {
         using MaterialProgram program = await _library.Compile(MaterialDesign.Of(MaterialEdit.Empty, _library).ThrowIfFail()).RunTestAsync();
         using SurfaceTexture heights = await _library.Texture(s_extent, lanes: 1).RunTestAsync();

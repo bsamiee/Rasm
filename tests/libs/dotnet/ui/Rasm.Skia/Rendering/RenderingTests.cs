@@ -200,6 +200,36 @@ public sealed class RenderingTests(RasterFixture raster) {
     }
 
     [Fact]
+    public void ZeroContrastFindsPerceptualMidGrayOnALinearSurface() {
+        SKRect bounds = SKRect.Create(32f, 24f);
+        using SKColorSpace linear = SKColorSpace.CreateSrgbLinear();
+        SKImageInfo info = new(32, 24, SKColorType.RgbaF16, SKAlphaType.Premul, linear);
+        using ImageSource.Still source = raster.Solid(bounds, SKColors.Red);
+        FilterEffect filter = FilterEffect.Css.Validated(FilterFunction.Contrast, 0f).ThrowIfFail();
+        View view = new View.Image(source) { Style = RasterFixture.Styled(ViewStyle.Unpainted with { Filters = Seq(filter) }) }.Grown();
+        using PaneRenderer renderer = raster.Renderer(info);
+        using SKImage image = Snapshots.Draw(info, canvas => renderer.Render(canvas, raster.Still(view, bounds).Panes, bounds).Run().Dispose());
+        using SKPixmap pixels = image.PeekPixels();
+        SKColorF shown = pixels.GetPixelColorF(16, 12);
+
+        Expect.Close(new Vector3(SKColorSpaceTransferFn.Srgb.Transform(0.5f)), new Vector3(shown.Red, shown.Green, shown.Blue), 0.002d);
+    }
+
+    [Fact]
+    public void AnSvgStrokeClassKeepsTheInteriorUnfilled() {
+        using SKData svg = SKData.CreateCopy("""
+            <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32">
+              <rect width="32" height="32" fill="blue"/>
+              <rect x="4" y="4" width="24" height="24" stroke-width="4" stroke="black" fill="none" class="edge"/>
+            </svg>
+            """u8);
+        Paint.Art fill = new(new Icon.Art(nameof(fill), svg) { Classes = [(("edge", SKPaintStyle.Stroke), new ColorValue.Fixed(Css.Red))] });
+        View box = new View.Layers { Style = RasterFixture.Styled(ViewStyle.Unpainted with { Fills = Seq<Paint>(fill) }) }.Grown();
+
+        Assert.Equal((SKColors.Red, SKColors.Blue), raster.Read(box, SKRect.Create(32f, 32f), static pixels => (pixels.GetPixelColor(4, 16), pixels.GetPixelColor(16, 16))));
+    }
+
+    [Fact]
     public void TwoFillsOfTheSameHalfOpaqueArtAccumulateThreeQuartersCoverage() {
         using SKData svg = SKData.CreateCopy("<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32'><rect width='32' height='32' fill='red' fill-opacity='.5'/></svg>"u8);
         Paint.Art fill = new(new Icon.Art(nameof(fill), svg));

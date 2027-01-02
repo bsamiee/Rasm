@@ -1,13 +1,9 @@
 using System.Drawing;
 using System.Numerics;
-using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance;
 using Rasm.Editing.Values;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Filters;
-using Rasm.Imaging.Masks;
-using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal;
 using Rasm.RhinoCommon.Display.Cameras;
@@ -67,7 +63,7 @@ public sealed record FrameSample(Unicolour Color, float Stops, Option<UnitsNet.L
                 from shown in CameraView.Read(doc, row)
                 let view = camera.In(Viewports.Units(doc, Some(row.Viewport)))
                 let size = row.Viewport.Size
-                let client = from matched in Conversions.Present(view.StandsWith(shown, tolerances), view)
+                let client = from matched in Conversions.Present(view.Aligned(shown, tolerances), view)
                              let at = row.Viewport.WorldToClient(matched.Sheet.PointAt((float)point.X, 1d - (float)point.Y))
                              where at.IsValid && at.X >= 0d && at.X < size.Width && at.Y >= 0d && at.Y < size.Height
                              select new System.Drawing.Point((int)at.X, (int)at.Y)
@@ -187,7 +183,7 @@ public sealed class FrameSource : IRenderedFrame {
     private Option<float> Depth(System.Drawing.Point pixel, double far)
         => Planes.Find(PlaneRole.Depth).Map(frame => frame.View.Span[pixel.Y, pixel.X].X).Filter(distance => IsDepth(distance, far));
 
-    internal static bool IsDepth(float distance, double far) => distance is > 0f and < 1e9f && distance <= far;
+    internal static bool IsDepth(float distance, double far) => distance > 0f && float.IsFinite(distance) && distance <= far;
 
     // --- [SIZING]
 
@@ -218,31 +214,29 @@ public sealed class FrameSource : IRenderedFrame {
            from complete in IO.lift(Fault.Unless(missing.IsEmpty, RhinoReason.Missing, missing))
            from pixels in Read(held, Light.Content, Captured, Conversions.Present(size != region.Size, region))
            from sized in IO.lift(Fault.Unless(pixels.Light.Window.Size == region.Size, RhinoReason.Mismatched, (region, pixels.Light.Window)))
-           from mask in IO.lift(Conversions.Present(feather > 0, feather).Traverse(width => Feathered(pixels.Light.Size, width)).As())
-           from blended in Spliced(Light, pixels.Light, region, mask)
-           from guides in pixels.Guides.MapM(guide => Spliced(Planes[guide.Role.Plane], guide.Frame, region, guide.Role == RenderGuide.Albedo ? mask : None)
-               .Map(frame => (guide.Role, frame)))
+           let weights = Enumerable.Range(0, int.Min(feather, (pixels.Light.Size.ShortSide + 1) / 2)).Select(inset => (1f - float.CosPi((float)inset / feather)) / 2f).ToArray()
+           let blended = Spliced(Light, pixels.Light, region, weights)
+           let guides = pixels.Guides.Map(guide => (guide.Role, Spliced(Planes[guide.Role.Plane], guide.Frame, region, guide.Role.Plane.IsColor ? weights : []))).Strict()
            from owners in RenderOwnerId.Of(held.Owners, document, Captured.Map(static role => role.Channel.Channel))
            select new FrameSource(blended, guides, Window, toSeq((Owners + owners).GroupBy(static row => (row.Channel, row.Id), static row => row.Owners)
                .Select(static rows => new RenderOwnerId(rows.Key.Channel, rows.Key.Id, toSeq(rows.SelectMany(static held => held).Distinct()).Strict()))).Strict());
 
-    private static Fin<Mask> Feathered(PixelExtent size, int feather) {
-        Vector2 half = (new Vector2(size.Width, size.Height) - Vector2.One) / (2f * size.ShortSide);
-        return new DistanceField.Inverted(DistanceField.Shape.Box(half)).Drawn(FieldPlacement.Default, size).Map(inside => new Mask(
-            MaskOperation.Multiply, MaskKey.Value,
-            Some<Picture>(inside.Through(static share => (1f - float.CosPi(share)) / 2f, (float)feather / size.ShortSide).Measured(size)), Inverted: false));
-    }
+    private static PixelFrame Spliced(PixelFrame prior, PixelFrame patch, Rectangle area, float[] weights)
+        => new(prior.Origin, prior.Size, prior.Extent, prior.Content, (row, _, pixels) => {
+            int y = row - prior.Origin.Y;
+            prior.View.Span.GetRowSpan(y).CopyTo(pixels);
+            if (y < area.Top || y >= area.Bottom) return;
+            Span<Vector4> target = pixels.Slice(area.Left, area.Width);
+            ReadOnlySpan<Vector4> incoming = patch.View.Span.GetRowSpan(y - area.Top);
+            if (weights.Length is 0) {
+                incoming.CopyTo(target);
+                return;
+            }
 
-    private static IO<PixelFrame> Spliced(PixelFrame prior, PixelFrame patch, Rectangle area, Option<Mask> mask)
-        => from tile in mask.Traverse(matte => {
-            Picture incoming = Picture.Of(patch.As(prior.Content));
-            Picture original = new Picture.Filtered(Picture.Of(prior), new ImageFilter.Crop(area));
-            return Scopes.Acquired(MetalRenderer.Default).Bind(renderer =>
-                renderer.Rendered(BlendingMode.Normal.Mixed(original, incoming, 1f, [matte]).IfNone(incoming), patch.Size)).Bracket();
-        }).As()
-           select new PixelFrame(prior.Origin, prior.Size, prior.Extent, prior.Content, pixels => {
-               prior.Block.CopyTo(pixels);
-               tile.IfNone(patch).View.Span.CopyTo(MemoryMarshal.Cast<float, Vector4>(pixels).AsSpan2D(prior.Size.Height, prior.Size.Width)
-                   .Slice(area.Y, area.X, area.Height, area.Width));
-           });
+            int vertical = int.Min(y - area.Top, area.Bottom - y - 1);
+            for (int x = 0; x < target.Length; x++) {
+                int inset = int.Min(vertical, int.Min(x, target.Length - x - 1));
+                target[x] = inset < weights.Length ? Vector4.Lerp(target[x], incoming[x], weights[inset]) : incoming[x];
+            }
+        });
 }

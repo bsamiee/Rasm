@@ -97,7 +97,7 @@ internal static class DesignGraph {
             let width = (float)finish.Formed.Meters
             let point = new Vector3((float)at.X, (float)(1d - at.Y), 0f) * width
             from design in DesignMaterial.Resolve(finish.Design, Some(state.Document))
-            from library in MaterialLibrary.For(design)
+            from library in use(MaterialLibrary.For(design))
             from program in use(library.Compile(design)).OffMainThread
             from sample in program.Sample(MaterialProperty.Stage, new[] { point }, finish.Formed / finish.Texels).OffMainThread
             from stage in IO.lift(design.Steps.At((int)sample[0].X - 1).ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialStep))))
@@ -124,8 +124,8 @@ internal static class DesignGraph {
     private static StateScope<StudioState, Graph> Scoped { get; } = new(static state => state.Finish.Map(finish => s_read(finish.Design) with { Collapsed = state.Bench.Graph.Collapsed })) {
         Write = Some<Func<StudioState, Graph, Fin<StudioState>>>(static (state, graph) => StudioState.Designed.Changed(state, design => graph.Since(s_read(design)) switch {
             ([], [], [], []) => design,
-            var (added, removed, _, _) => added.Traverse(node => Listed(design, node).ToFin(Fault.Of(GraphReason.Missing, node.Title))
-                    .Bind(material => design.Library.Bind(library => material.Open(library))).Map(part => (Name: Named(node.Key), Part: part))).As()
+            var (added, removed, _, _) => added.Traverse(node => Listed(design, node).Bind(static material => material.Design).ToFin(Fault.Of(GraphReason.Missing, node.Title))
+                    .Bind(text => design.Read(text)).Map(part => (Name: Named(node.Key), Part: part))).As()
                 .Bind(parts => design.Linked(graph.Wires.Map(static wire => (From: Named(wire.From.Node), To: Named(wire.To.Node), Input: Named(wire.To.Port))).Strict(), parts, removed.Map(static node => Named(node.Key)).Strict())),
         }).Map(next => next.With(bench => bench with { Graph = bench.Graph with { Collapsed = graph.Collapsed } }))),
     };
@@ -187,7 +187,7 @@ internal static class DesignGraph {
             }).IfNone(() => new Item<GraphNode>(node.Title)),
             Copied = Some<Func<Seq<Key>, IO<DataTransfer>>>(keys => Written(design, keys)),
             Pasted = Some<Func<DataTransfer, Option<Key>, Fin<IO<Unit>>>>((transfer, at) => transfer switch {
-                string text => design.Library.Bind(library => library.Design(text)).Map(part => StudioState.Designed.In(snapshot).Edited(
+                string text => design.Read(text).Map(part => StudioState.Designed.In(snapshot).Edited(
                     new Property<MaterialDesign, Unit>(new Key.Named(nameof(NodeGraph.Pasted)), "Lay copied stages", static _ => None), new Edit<MaterialDesign>(EditPhase.Commit, held => Laid(held, part, at)))),
                 _ => Fault.Of(SkiaReason.Unfit, transfer),
             }),

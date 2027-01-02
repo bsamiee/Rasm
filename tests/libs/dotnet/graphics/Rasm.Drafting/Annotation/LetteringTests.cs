@@ -45,6 +45,24 @@ public sealed class LetteringTests {
     }
 
     [Fact]
+    public void VerticalDimensionsRotateTheirMeasuredWidthAndMoveLongTextPastTheArrow() {
+        StyleMetrics style = new(SheetSize.A3, DrawingScale.Full, DraftingConvention.Iso);
+        UnitsNet.Length zero = UnitsNet.Length.Zero;
+        UnitsNet.Length span = UnitsNet.Length.FromMillimeters(50);
+        UnitsNet.Length width = UnitsNet.Length.FromMillimeters(12);
+        DrawingLabel aligned = Assert.Single(style.Dimension((zero, zero), (zero, span), zero, "50", width).Labels);
+        DrawingLabel beyond = Assert.Single(style.Dimension((zero, zero), (zero, width), zero, "12", span).Labels);
+        DrawingLabel level = Assert.Single(style.Dimension((zero, zero), (zero, span), zero, "50", width, ReadingDirection.Unidirectional).Labels);
+        SheetBounds bounds = Assert.Single(new DrawingMarks(Labels: [aligned]).Bounds.ToSeq());
+
+        Assert.Equal(90d, aligned.Angle.Degrees.ToDouble(), 1e-10);
+        Assert.Equal(style.Height.Millimeters.ToDouble(), bounds.Width.Millimeters.ToDouble(), 1e-10);
+        Assert.Equal(width.Millimeters.ToDouble(), bounds.Height.Millimeters.ToDouble(), 1e-10);
+        Assert.True(beyond.At.Y > width + span / 2);
+        Assert.Equal((Angle.Zero, (zero, span / 2)), (level.Angle, level.At));
+    }
+
+    [Fact]
     public void TextAlongALineReadsFromTheBottomOrTheRightOfTheSheet()
         => Gen.Int[-720, 720].Sample(static line => {
             double readable = StyleMetrics.ReadableAngle(Angle.FromDegrees(line)).Degrees.ToDouble();

@@ -87,7 +87,7 @@ public class Field {
         => Record == typeof(field_value) && Parts.IsEmpty && Lane is FieldLane.Each && Response.IsNone ? Some(MemoryMarshal.Read<field_value>(Bytes.Span).value) : None;
 
     public Seq<Picture> Pictures
-        => Ordered(this).Bind(static step => step.Parts.Choose(static part => part is FieldPart.Showing shown ? shown.Picture : None)).Distinct().Strict();
+        => Resources(Ordered(this)).Choose(static source => source is Picture picture ? Some(picture) : None).Distinct().Strict();
 
     public Seq<FieldPart.Following> Follows => toSeq(Parts.OfType<FieldPart.Following>());
 
@@ -268,6 +268,9 @@ public class Field {
         TRecord record = default;
         return (int)Unsafe.ByteOffset(ref Unsafe.As<TRecord, byte>(ref record), ref Unsafe.As<TMember, byte>(ref member(ref record)));
     }
+
+    public static Seq<KernelResource> Resources(Seq<Field> fields)
+        => fields.Bind(static field => field.Parts.Choose(static part => part is FieldPart.Showing shown ? shown.Resource : None));
 
     public static Seq<Field> Ordered(params Seq<Field> fields) {
         return fields.Fold((Seen: ImmutableHashSet.Create<Field>(ReferenceEqualityComparer.Instance), Steps: Seq<Field>()), Visited).Steps;

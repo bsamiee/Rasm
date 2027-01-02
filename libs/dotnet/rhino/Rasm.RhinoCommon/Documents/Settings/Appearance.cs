@@ -80,6 +80,9 @@ public static class Appearance {
 
     // --- [PROMPT]
 
+    public static Preference<CommandPromptPosition> PromptPosition { get; } = AppSettings.Setting(static () => AppearanceSettings.CommandPromptPosition);
+    public static Preference<int> PromptFontSize { get; } = AppSettings.Setting(static () => AppearanceSettings.CommandPromptFontSize);
+
     public static Preference<CommandPromptLocation> PromptLocation { get; } = Prompt(
         s_presentationStyle.Call(static _ => { },
             static args => args.TryGetInt("mode", out int mode) && CommandPromptLocation.TryGet(mode, out CommandPromptLocation? location) ? Some(location) : None)

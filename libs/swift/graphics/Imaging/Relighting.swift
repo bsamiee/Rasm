@@ -35,12 +35,14 @@ extension imaging_relighting_lamp {
 extension shading_light_rig {
     public func picture(by daylight: shading_light_daylight = .measured, into target: any MTLTexture) -> Pass.Plan {
         let own = unsafe listed(lamps.first, lamps.count)
+        let reflectors = unsafe listed(cards.first, cards.count)
         var plain = unsafe self
         unsafe (plain.lamps, plain.cards) = (.init(), .init())
         nonisolated(unsafe) let stated = unsafe plain
         return unsafe Pass.Plan(imaging_rig_picture_plan, writing: [imaging_relighting_role.picture: target]) { arena in
             var rig = unsafe stated
             unsafe (rig.lamps.first, rig.lamps.count) = (arena.buffer(own), UInt32(own.count))
+            unsafe (rig.cards.first, rig.cards.count) = (arena.buffer(reflectors), UInt32(reflectors.count))
             return unsafe imaging_rig_picture(rig: arena.value(rig), daylight: arena.value(daylight))
         }
     }

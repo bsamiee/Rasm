@@ -141,11 +141,11 @@ internal sealed class FolderInterpreter : StoreInterpreter {
                .Bind(actual => IO.lift(Fault.Unless(actual.Digest == held.Digest && actual.ByteCount == held.ByteCount, StorageReason.Conflict, (Key: key, Revision: revision))))
            from within in IO.lift(Fault.Unless(!read.IsPart || read.Offset < held.ByteCount, StorageReason.RangeNotSatisfiable, (Key: key, read.Offset, held.ByteCount)))
            from positioned in IO.lift(() => content.Position = read.Offset)
-           select (Meta: held.Describe(key), Content: read.Length.Fold<Stream>(content, static (opened, count) => new DigestStream(opened, DigestKind.Xxh128, limit: Some(count))));
+           select (Meta: held.Describe(key), Content: read.Length.Fold<Stream>(content, static (opened, count) => new DigestStream(opened, None, Some(count))));
 
     protected internal override Fin<Execution<WriteOutcome<FileReceipt>>> WriteBlob(BlobTarget target, BlobSource source, BlobHeaders headers, Option<Precondition> when)
         => from destination in target switch {
-            BlobTarget.Named named => _address.ResolvedFile(named.Key).Map(path => new BlobDestination(named.Key, path.Folder, Some(path), DigestKind.Xxh128)),
+            BlobTarget.Named named => _address.ResolvedFile(named.Key).Map(path => new BlobDestination(named.Key, path.Folder, Some(path), named.Digest)),
             BlobTarget.ContentAddressed addressed => _address.ResolvedFolder(addressed.Prefix).Map(folder => new BlobDestination(addressed.Prefix, folder, None, addressed.Digest)),
         }
            from write in PlanWrite(destination, source, headers, when)

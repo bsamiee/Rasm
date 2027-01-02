@@ -587,8 +587,10 @@ auto shown_instances(const CRhinoDisplayPipeline& pipeline, const Scene& scene, 
         const auto listed = [&] {
             const auto first = shown.masks.size();
             shown.masks.append_range(std::views::indices(cutters.size()) | std::views::stride(planes_per_mask) | std::views::transform(mask));
-            const auto row = std::span{shown.masks}.subspan(first);
-            return std::ranges::any_of(row, [](std::uint32_t bits) static { return bits != 0U; }) ? static_cast<std::uint32_t>(shown.masks.size() / row.size()) : 0U;
+            const auto words = shown.masks.size() - first;
+            const bool cut = std::ranges::any_of(std::span{shown.masks}.subspan(first), [](std::uint32_t bits) static { return bits != 0U; });
+            shown.masks.resize(cut ? shown.masks.size() : first);
+            return cut ? static_cast<std::uint32_t>(shown.masks.size() / words) : 0U;
         };
         const auto visible = [&] {
             members.assign_range(surface.path | std::views::drop(1) | std::views::transform(object_of));

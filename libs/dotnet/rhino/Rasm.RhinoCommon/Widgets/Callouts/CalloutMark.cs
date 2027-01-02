@@ -247,7 +247,8 @@ public sealed record CalloutDimensionStyle(
 
     private static readonly Lazy<HashMap<DimensionStyle.ArrowType, TerminatorShape>> s_arrows = new(static () => toHashMap(toSeq(Enum.GetValues<DimensionStyle.ArrowType>())
         .Choose(static type => Arrowhead.GetPoints(type) is { Length: > 0 } points
-            ? Some((type, (TerminatorShape)new TerminatorShape.Path(toSeq(points).Map(static point => (Along: -point.X, Across: point.Y)).Strict(), Filled: type is not DimensionStyle.ArrowType.OpenArrow)))
+            ? Some((type, (TerminatorShape)new TerminatorShape.Path(toSeq(points).Map(static point => (Along: -point.X, Across: point.Y)).Strict(),
+                Filled: points.Length > 2 && type is not DimensionStyle.ArrowType.OpenArrow)))
             : None)));
 
     public bool SuppressExtension1 { get; init; }

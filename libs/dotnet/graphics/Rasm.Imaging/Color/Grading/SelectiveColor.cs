@@ -80,7 +80,7 @@ public sealed record SelectiveColor(
     public bool Isolated { get; init; }
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
-        ColorTransform.HueRange held = new(Range, GradingStyle.Linear, context.Working);
+        ColorTransform.HueRange held = new(Range, context.Grading, context.Working);
         ColorTransform.HueRange graded = held with {
             Shift = (float)Shift.Revolutions,
             Saturation = Saturation,

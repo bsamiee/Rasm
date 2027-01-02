@@ -115,11 +115,12 @@ public import VectorLayout
         public var grouping: material_grouping? = nil
         public var outline: Outline? = nil
         public var finest: Float = 0
+        public var reach: Float = 0
 
         @unsafe func record(in library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> material_environment {
             let passes = try unsafe material_passes(
                 cycles: arena.stored(cycles), exposure: arena.stored(exposure), weathering: arena.stored(weathering), wash: arena.stored(wash), grouping: arena.stored(grouping),
-                outline: arena.lowered(outline, in: library), finest: finest, reserved: 0)
+                outline: arena.lowered(outline, in: library), finest: finest, reach: reach)
             let stated = try unsafe arena.lowered(supplies, in: library)
             return unsafe material_environment(supplies: stated.first, supply_count: stated.count, passes: passes)
         }
@@ -276,8 +277,8 @@ extension MaterialProgram.Outline: Equatable { public static func == (one: Self,
 
 extension MaterialProgram.Environment: Equatable {
     public static func == (one: Self, other: Self) -> Bool {
-        one.cycles == other.cycles && one.finest == other.finest && same(one.exposure, other.exposure) && same(one.weathering, other.weathering) && same(one.wash, other.wash)
-            && same(one.grouping, other.grouping) && one.supplies == other.supplies && one.outline == other.outline
+        one.cycles == other.cycles && one.finest == other.finest && one.reach == other.reach && same(one.exposure, other.exposure) && same(one.weathering, other.weathering)
+            && same(one.wash, other.wash) && same(one.grouping, other.grouping) && one.supplies == other.supplies && one.outline == other.outline
     }
 
     private static func same<Record: BitwiseCopyable>(_ one: Record?, _ other: Record?) -> Bool {

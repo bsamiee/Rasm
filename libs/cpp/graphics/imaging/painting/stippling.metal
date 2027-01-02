@@ -128,7 +128,8 @@ inline auto gathered(const device uint* const links, const Site_table table, con
         const bool stays = held.x >= 0.0F && moved.confidence > 0.5F && graphics::shading::inside_extent(place, extent) && !movement.cut(place, -elapsed);
         return stays ? float4(place, held.zw) : started();
     };
-    sites.write(dot < stipple.dots ? (metal::is_null_texture(before) ? started() : carried()) : float4(-1.0F, -1.0F, 0.0F, 0.0F), at);
+    const auto initial = [&] { return metal::is_null_texture(before) ? started() : metal::is_null_texture(motion) ? before.read(at) : carried(); };
+    sites.write(dot < stipple.dots ? initial() : float4(-1.0F, -1.0F, 0.0F, 0.0F), at);
 }
 
 [[kernel]] void imaging_stipple_claim(metal::texture2d<float, metal::access::read> sites [[texture(0)]],

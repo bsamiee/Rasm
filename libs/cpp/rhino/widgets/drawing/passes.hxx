@@ -7,7 +7,6 @@
 #include <expected>
 #include <functional>
 #include <memory>
-#include <optional>
 #include <span>
 #include <vector>
 
@@ -91,7 +90,7 @@ private:
 
     Stroke_buffers strokes_{};
     std::array<id<MTLFunction>, magic_enum::enum_count<Entry>()> functions_;
-    std::optional<viewport::Pass::Format> prepared_{};
+    std::vector<viewport::Pass::Format> prepared_{};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

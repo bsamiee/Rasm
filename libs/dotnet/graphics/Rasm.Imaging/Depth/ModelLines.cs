@@ -25,6 +25,7 @@ public sealed record ModelPen(ModelLineKinds Kinds) {
     public Option<VectorStroke> Visible { get; init; }
     public Option<VectorStroke> Hidden { get; init; }
     public Option<VectorStroke> Within { get; init; }
+    public Option<VectorStroke> Beneath { get; init; }
 }
 
 public closed record ModelLevel {
@@ -53,6 +54,9 @@ public sealed record ModelLines(params Seq<ModelPen> Pens) {
     public float Bias { get; init; } = 0.002f;
     public float Spacing { get; init; } = 1f;
     public int Steadied { get; init; } = 2;
+    public uint Stations { get; init; }
+    public UnitsNet.Length Reach { get; init; }
+    public UnitsNet.Length Pixel { get; init; } = VectorDrawing.UserUnit;
 
     private static VectorStroke Stroke(decimal millimeters) => new(Css.Black, UnitsNet.Length.FromMillimeters(millimeters)) { Unit = VectorUnit.Pixels };
 }

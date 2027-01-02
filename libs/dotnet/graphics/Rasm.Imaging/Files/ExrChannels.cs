@@ -29,7 +29,11 @@ public sealed record ExrLayer<TPixels>(Option<string> Name, TPixels Pixels, ExrC
     public ExrLayer<TNext> Map<TNext>(Func<TPixels, TNext> map) where TNext : notnull => new(Name, map(Pixels), Channels) { Depth = Depth };
 }
 
-public sealed record ExrTiles(int Edge = 64, bool Levels = false);
+public sealed record ExrTiles(int Width, int Height, bool Levels = false) {
+    public TileRoundingMode Rounding { get; init; }
+
+    public ExrTiles(int edge = 64, bool levels = false) : this(edge, edge, levels) { }
+}
 
 public sealed record ExrPlane(int Part, Option<string> PartName, Option<string> Layer, Seq<string> Channels, bool Deep, PixelContent Content) {
     public Option<PixelExtent> DisplayExtent { get; init; }
@@ -45,6 +49,7 @@ public sealed record ExrPlane(int Part, Option<string> PartName, Option<string> 
     internal static string Component(string name) => LocalName(name).ToUpperInvariant();
 
     internal static string LocalName(string name) => name[(name.LastIndexOf('.') + 1)..];
+    internal static Option<string> Prefix(string name) => name.LastIndexOf('.') is > 0 and var dot ? Some(name[..dot]) : None;
 }
 
 [SmartEnum<string>(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
@@ -175,7 +180,7 @@ internal static class ExrHeader {
         Header header = new(file.Tiles.IsSome ? PartType.Tiled : PartType.Scanline, Window(shape.Window, file.DisplayOrigin), channels, compression,
             file.Tiles.Exists(static tiles => tiles.Levels) ? LineOrder.RandomY : LineOrder.IncreasingY,
             displayWindow: Window(new Rectangle(Point.Empty, new Size(shape.Extent.Width, shape.Extent.Height)), file.DisplayOrigin),
-            tiles: file.Tiles.Map(static tiles => new TileDescription((uint)tiles.Edge, (uint)tiles.Edge, tiles.Levels ? TileLevelMode.MipmapLevels : TileLevelMode.OneLevel)).ValueUnsafe(),
+            tiles: file.Tiles.Map(static tiles => new TileDescription((uint)tiles.Width, (uint)tiles.Height, tiles.Levels ? TileLevelMode.MipmapLevels : TileLevelMode.OneLevel, tiles.Rounding)).ValueUnsafe(),
             name: partName.ValueUnsafe(),
             chromaticities: encoding.Map(static held => held.Gamut.Coordinates.Map(static at => (float)at).Strict())
                 .Map(static at => new Chromaticities(at[0], at[1], at[2], at[3], at[4], at[5], at[6], at[7])).ToNullable(),

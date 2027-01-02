@@ -11,6 +11,8 @@ public sealed class SettingOutTests {
 
     [Theory]
     [InlineData(0.3, 0.8, 0d, 0.3, 5)]
+    [InlineData(1000.3, 1000.8, 1000d, 1000.3, 5)]
+    [InlineData(1000.2999999999997, 1000.8, 1000d, 1000.2, 6)]
     [InlineData(-0.3, 0.3, 0d, -0.3, 6)]
     [InlineData(-0.26, 0.33, 0.05, -0.35, 7)]
     public void TheCoursesCoverTheWallWithoutRepeatingAnEndJoint(double bottom, double top, double datum, double start, int count) {
@@ -19,6 +21,7 @@ public sealed class SettingOutTests {
         Assert.Equal(count, courses.Count);
         Seq<double> levels = courses.Levels(first, 0.1);
         Assert.Equal(count + 1, levels.Count);
+        Assert.All(levels, (level, index) => Assert.Equal(count - index, WallCourses.Between((level, levels[^1]), 0.1, datum).Courses.Count));
         Assert.All(courses.Levels(levels[^1], -0.1), (level, index) => Assert.Equal(levels[count - index], level, 12));
     }
 

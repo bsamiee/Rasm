@@ -39,6 +39,7 @@ public sealed class EtoPaneHost : OverlayHost {
 
         internal Seat Seat { get; } = seat;
         public PresentedPane Pane { get; private set; } = initial;
+        public float Scale => Seat.Surface.ParentWindow?.LogicalPixelSize ?? host.Scale;
         private PlacedControls<NativeSlot> Slots => field ??= new((key, at, node) => host.Native(key, node).Bind(control =>
             IO.lift(() => new NativeSlot(new Panel(), new PixelLayout(), control)).Transferring(slot => IO.lift(() => {
                 slot.Clip.Content = slot.Inner;
@@ -221,7 +222,7 @@ public sealed class EtoPaneHost : OverlayHost {
 
     protected override Option<SKPoint> Origin(Key region) => Regions.Find(held => held.Covered.Key == region).Map(held => Cornered(held) - Corner);
 
-    protected override float Scale
+    private float Scale
         => (_window.Map(static window => window.LogicalPixelSize) || (OperatingSystem.IsWindows() ? Rooted(None).Map(CoveredWindows.Scale) : None))
             .IfNone(static () => Screen.PrimaryScreen.LogicalPixelSize);
 
@@ -561,8 +562,8 @@ public sealed class EtoPaneHost : OverlayHost {
             args.Handled = Sent(seat.Pane, new InputEvent.Hover(None) { Modifiers = args.Modifiers.KeyModifiers });
         };
         surface.MouseWheel += (_, args) => args.Handled = Sent(seat.Pane,
-            new InputEvent.Scroll(EditPhase.Step, At(seat, args.Location), new Vector2(-args.Delta.Width, -args.Delta.Height)
-                * (EtoAppearance.Wpf(surface) ? Notched(surface.Height) : SystemFonts.Default().LineHeight)) {
+            new InputEvent.Scroll(EditPhase.Step, At(seat, args.Location), new Vector2(-args.Delta.Width, -args.Delta.Height)) {
+                LinesPerNotch = EtoAppearance.Wpf(surface) ? Some(System.Windows.SystemParameters.WheelScrollLines).Filter(static lines => lines >= 0) : Some(1),
                 Modifiers = args.Modifiers.KeyModifiers,
                 IsDirectionInvertedFromDevice = args.IsDirectionInverted,
             });
@@ -594,7 +595,7 @@ public sealed class EtoPaneHost : OverlayHost {
         _pointed = (seat, args.Location);
         SKPoint at = At(seat, args.Location);
         bool taken = Sent(seat.Pane, (captured || button).Match<InputEvent>(
-            Some: pressed => new InputEvent.Pointer(phase, at, pressed, clicks) { Stylus = EtoAppearance.Wpf(Docked) ? Pen(args) : None },
+            Some: pressed => new InputEvent.Pointer(phase, at, pressed, clicks) { Stylus = EtoAppearance.Wpf(seat.Surface) ? Pen(seat.Surface, args) : None },
             None: () => new InputEvent.Hover(at)) with { Modifiers = args.Modifiers.KeyModifiers });
         if (phase == EditPhase.Commit) Uncapture(seat);
         else if (phase == EditPhase.Begin && button.IsSome && taken && !Disposed && !seat.Surface.IsDisposed && seat.Pane.ForAll(Panes.ContainsKey)) {
@@ -618,8 +619,22 @@ public sealed class EtoPaneHost : OverlayHost {
         });
 
     [SupportedOSPlatform("windows")]
-    private static Option<Stylus> Pen(MouseEventArgs args)
-        => System.Windows.Input.Stylus.CurrentStylusDevice is { } stylus ? Some(new Stylus(Fraction.Clamped(args.Pressure), Vector2.Zero, stylus.Inverted)) : None;
+    private static Option<Stylus> Pen(Drawable surface, MouseEventArgs args)
+        => Optional(System.Windows.Input.Stylus.CurrentStylusDevice).Map(stylus =>
+            surface.ControlObject is System.Windows.UIElement element && stylus.GetStylusPoints(element) is [.., var point]
+                ? new Stylus(Fraction.Clamped(point.PressureFactor), new Vector2(Tilt(point, System.Windows.Input.StylusPointProperties.XTiltOrientation),
+                    Tilt(point, System.Windows.Input.StylusPointProperties.YTiltOrientation)), stylus.Inverted)
+                : new Stylus(Fraction.Clamped(args.Pressure), Vector2.Zero, stylus.Inverted));
+
+    [SupportedOSPlatform("windows")]
+    private static float Tilt(System.Windows.Input.StylusPoint point, System.Windows.Input.StylusPointProperty axis)
+        => point.HasProperty(axis) && point.Description.GetPropertyInfo(axis) is { Resolution: > 0f and var scale, Unit: var unit }
+            ? unit switch {
+                System.Windows.Input.StylusPointPropertyUnit.Degrees => point.GetPropertyValue(axis) / scale / 90f,
+                System.Windows.Input.StylusPointPropertyUnit.Radians => point.GetPropertyValue(axis) / scale / (float.Pi / 2f),
+                _ => 0f,
+            }
+            : 0f;
 
     [SupportedOSPlatform("windows")]
     private void ObserveNative(Seat seat, Action<int> count) {
@@ -629,13 +644,6 @@ public sealed class EtoPaneHost : OverlayHost {
         };
         native.PreviewMouseDown += (_, args) => count(args.ClickCount);
     }
-
-    [SupportedOSPlatform("windows")]
-    private static float Notched(float page)
-        => System.Windows.SystemParameters.WheelScrollLines switch {
-            < 0 => page,
-            var lines => lines * SystemFonts.Default().LineHeight,
-        };
 
     private DragEffects Dropped(Seat seat, EditPhase phase, DragEventArgs args) {
         Option<DataTransfer> transfer = _dropping.Filter(held => ReferenceEquals(held.Seat, seat)).Map(static held => held.Transfer) || (phase == EditPhase.Cancel ? None : EtoTransfer.Read(args.Data));

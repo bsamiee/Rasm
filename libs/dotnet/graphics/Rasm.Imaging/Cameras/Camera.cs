@@ -66,7 +66,11 @@ public sealed partial record LensFocus {
     }
 
     public LensFocus On(LensProjection view)
-        => this with { SensorHeight = UnitsNet.Length.FromMeters((double)FocalLength.Meters * (view is LensProjection.Rectilinear flat ? flat.Window.Size.Y : 1d)) };
+        => view is LensProjection.Orthographic ? this : this with { SensorHeight = UnitsNet.Length.FromMeters((double)FocalLength.Meters * view.Parameters().size.Y) };
+
+    internal Fin<LensProjection> Projected(PixelExtent extent)
+        => ViewWindow.Centered((float)(SensorHeight / FocalLength) * extent.Width / extent.Height, extent)
+            .Map(LensProjection (window) => new LensProjection.Rectilinear(extent, window));
 
     public LensFocus Facing(Vector3 normal)
         => this with {
@@ -116,6 +120,9 @@ public sealed partial class LensDistortion {
     public double P2 { get; }
     public double K3 { get; }
 
+    internal shading_camera_distortion Parameters()
+        => ShadingTypes.shading_camera_folding(new shading_camera_distortion { k1 = (float)K1, k2 = (float)K2, p1 = (float)P1, p2 = (float)P2, k3 = (float)K3 });
+
     [MethodShape]
     public static Fin<LensDistortion> Validated(double k1, double k2, double p1, double p2, double k3)
         => TryCreate(k1, k2, p1, p2, k3, out LensDistortion? lens, out Fault<ImagingReason>? fault) ? lens : fault;
@@ -140,21 +147,15 @@ public sealed record Camera(Matrix4x4 ViewToWorld, LensProjection Lens, Option<L
         => from held in Focus.ToFin(Fault.Of(ImagingReason.Missing, this))
            let pulled = held.Pulled(to, share)
            let scale = pulled.Breathing(squeeze) / held.Breathing(squeeze) * (float)((double)held.FocalLength.Meters / (double)pulled.FocalLength.Meters)
-           select this with { Lens = Rectilinear.Map(LensProjection (flat) => flat with { Window = flat.Window.Scaled(scale) }).IfNone(Lens), Focus = pulled };
+           let lens = Lens.Parameters()
+           from window in ViewWindow.Validated(lens.center * scale, lens.size * scale)
+           select this with { Lens = Lens is LensProjection.Orthographic ? Lens : Lens.Framed(Lens.Extent, window), Focus = pulled };
 
     internal Fin<Camera> Around(PixelExtent whole, Point origin) {
-        return Lens switch {
-            LensProjection.Rectilinear flat => Placed(flat.Window).Map(window => this with { Lens = new LensProjection.Rectilinear(whole, window, flat.Distortion) }),
-            LensProjection.Orthographic flat => Placed(flat.Window).Map(window => this with { Lens = new LensProjection.Orthographic(whole, window) }),
-            _ => Fault.Of(ImagingReason.Unsupported, Lens),
-        };
-
-        Fin<ViewWindow> Placed(ViewWindow part) {
-            shading_camera_lens shown = new() { width = (uint)Lens.Extent.Width, height = (uint)Lens.Extent.Height, center = part.Center, size = part.Size };
-            shading_camera_lens entire = ShadingTypes.shading_camera_part(
-                new shading_camera_view { camera = new shading_camera_pose { lens = shown } }, new Vector4(-origin.X, -origin.Y, whole.Width, whole.Height), (uint)whole.Width, (uint)whole.Height).camera.lens;
-            return ViewWindow.Validated(entire.center, entire.size);
-        }
+        shading_camera_lens entire = ShadingTypes.shading_camera_part(
+            new shading_camera_view { camera = new shading_camera_pose { lens = Lens.Parameters() } },
+            new Vector4(-origin.X, -origin.Y, whole.Width, whole.Height), (uint)whole.Width, (uint)whole.Height).camera.lens;
+        return ViewWindow.Validated(entire.center, entire.size).Map(window => this with { Lens = Lens.Framed(whole, window) });
     }
 }
 

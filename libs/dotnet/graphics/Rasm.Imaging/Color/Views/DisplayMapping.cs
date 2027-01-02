@@ -65,12 +65,13 @@ public closed record DisplayMapping {
 
     // --- [PREVIEW]
 
-    public IO<Picture> Preview(PixelFrame frame, PixelExtent bound, Option<PixelExtent> sampleGrid = default, Option<Fraction> trim = default) {
+    public IO<Picture> Preview(PixelFrame frame, PixelExtent bound, Option<PixelExtent> sampleGrid = default, Option<Fraction> trim = default, Option<ColorEncoding> target = default) {
         PixelExtent extent = frame.Extent.Fitted(bound);
+        ColorEncoding output = target.IfNone(ColorEncoding.Srgb);
         PixelExtent grid = sampleGrid.IfNone(s_sampleGrid);
         double tail = trim.Map(static fraction => (double)(float)fraction / 2d).IfNone(0.02d);
         return this switch {
-            Color image => IO.pure(Displayed(image, frame, extent)),
+            Color image => IO.pure(Displayed(image, frame, extent, output)),
             Distance distance => Rasterized(frame.View, Depth(distance)),
             Normal => Rasterized(frame.View, static sample => NormalSignal(sample.AsVector3())),
             Coordinates coordinates => Rasterized(frame.View, PositionSignal(coordinates, frame, grid, tail)),
@@ -103,18 +104,18 @@ public closed record DisplayMapping {
                 long x = (long)PixelExtent.Center(column, extent.Width, frame.Extent.Width) - frame.Origin.X;
                 long y = (long)PixelExtent.Center(row, extent.Height, frame.Extent.Height) - frame.Origin.Y;
                 return x >= 0 && x < frame.Size.Width && y >= 0 && y < frame.Size.Height ? map(source.Span[(int)y, (int)x]) : Vector4.Zero;
-            })));
+            }), output));
     }
 
-    private static Picture Displayed(Color image, PixelFrame frame, PixelExtent extent) {
+    private static Picture Displayed(Color image, PixelFrame frame, PixelExtent extent, ColorEncoding output) {
         ColorEncoding source = (frame.Content.Encoding || image.Unstated).IfNone(ColorEncoding.Srgb);
         ColorEncoding linear = ColorEncoding.Linear(source.Gamut);
         bool same = frame.Extent == extent && image.Exposure is 0f && image.Formation.IsNone;
         Picture pixels = Picture.Of(frame);
-        return same ? pixels.Converted(source, ColorEncoding.Srgb)
+        return same ? pixels.Converted(source, output)
             : pixels.Converted(source, linear).Scaled(frame.Extent, extent, Resampling.Lanczos)
                 .Exposed(image.Exposure).Graded(image.Formation
-                .Map(view => view.Formed(linear, ColorEncoding.Srgb)).IfNone(() => linear.To(ColorEncoding.Srgb)));
+                .Map(view => view.Formed(linear, output)).IfNone(() => linear.To(output)));
     }
 
     private static Vector4 NormalSignal(Vector3 normal)

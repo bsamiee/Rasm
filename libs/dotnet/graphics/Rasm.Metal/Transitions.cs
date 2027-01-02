@@ -22,7 +22,7 @@ public enum TransitionReading {
 
 public static class Transitions {
     extension(Transition transition) {
-        public NodaTime.Duration Duration(PixelExtent extent) => NodaTime.Duration.FromSeconds(Seconds(transition.Record(0f).scene, extent).ThrowIfFail());
+        public Fin<NodaTime.Duration> Duration(PixelExtent extent) => Seconds(transition.Record(0f).scene, extent).Map(static seconds => NodaTime.Duration.FromSeconds(seconds));
 
         private effect_transition Record(TransitionMoment moment) {
             shading_color_pixel light = new() { alpha = shading_color_alpha.premultiplied };
@@ -34,9 +34,9 @@ public static class Transitions {
 
     private static unsafe Fin<float> Seconds(effect_transition_scene scene, PixelExtent extent)
         => scene.wipe.speed > 0f
-            ? GraphicsSession.Export(nameof(Planners.effect_transition_duration)).Map(address => {
+            ? GraphicsSession.Interface.Run<float>(() => {
                 effect_transition_scene wipe = scene;
-                return ((delegate* unmanaged[Cdecl]<effect_transition_scene*, float, float, float>)address)(&wipe, extent.Width, extent.Height);
+                return Planners.effect_transition_duration(&wipe, extent.Width, extent.Height);
             })
             : scene.timing.seconds;
 

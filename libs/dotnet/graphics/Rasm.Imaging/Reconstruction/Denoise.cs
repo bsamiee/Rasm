@@ -37,7 +37,8 @@ public sealed record Denoise(DenoiseQuality Quality = DenoiseQuality.High) : IEf
     }
 
     private static IO<float> Scale(PixelReader picture)
-        => from blocks in IO.lift(picture.Reduced(picture.Extent.Reduced(16)))
+        => from blocks in IO.lift(picture.Content.Encoding.Fold(picture, static (source, encoding) => source.Converted(ColorEncoding.Linear(encoding.Gamut)))
+               .Reduced(picture.Extent.Reduced(16)))
            from means in blocks.Read(blocks.Window)
            let luminance = picture.Content.Encoding.Map(static stated => stated.Gamut).IfNone(Gamut.StandardRgb).Luminance
            select (float)double.Exp2(-Enumerable.Range(0, (int)means.View.Length).Select(index => Vector3.Dot(luminance, means[index].AsVector3()))

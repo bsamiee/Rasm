@@ -35,12 +35,10 @@ public sealed record FrustumWindow(double Left, double Right, double Bottom, dou
         return acrossAlone ? across : double.Min(across, double.Max(Top, -Bottom));
     }
 
-    internal FrustumWindow Sized(double width, double height) => this with {
-        Left = CenterX - width / 2d,
-        Right = CenterX + width / 2d,
-        Bottom = CenterY - height / 2d,
-        Top = CenterY + height / 2d,
-    };
+    internal FrustumWindow Sized(double width, double height, Option<Point2d> center = default) {
+        Point2d at = center.IfNone(new Point2d(CenterX, CenterY));
+        return this with { Left = at.X - width / 2d, Right = at.X + width / 2d, Bottom = at.Y - height / 2d, Top = at.Y + height / 2d };
+    }
 
     internal FrustumWindow Expanded(double scale) => Sized(Width * scale, Height * scale);
     internal FrustumWindow Scaled(double scale) => this with { Left = Left * scale, Right = Right * scale, Bottom = Bottom * scale, Top = Top * scale };
@@ -150,7 +148,7 @@ public sealed record CameraView(Plane Frame, Point3d Target, CameraLens Lens, Fr
     public bool StandsWith(CameraView other, Tolerances tolerances)
         => Aligned(other, tolerances) && double.Abs(Lens.Size - other.Lens.Size) <= (Lens is CameraLens.Parallel ? tolerances.Absolute : tolerances.Angle);
 
-    private bool Aligned(CameraView other, Tolerances tolerances)
+    public bool Aligned(CameraView other, Tolerances tolerances)
         => tolerances.Matches(Frame, other.Frame) && Target.DistanceTo(other.Target) <= tolerances.Absolute && Lens.Alike(other.Lens);
 
     private bool MatchingWindow(CameraView other, Func<double, double, bool> close) {
@@ -310,7 +308,7 @@ public sealed record CameraView(Plane Frame, Point3d Target, CameraLens Lens, Fr
         CameraView current = viewer.In(Unit);
         (Interval x, Interval y) = WindowAt(1d);
         (Interval across, Interval up) = current.WindowAt(1d);
-        return StandsWith(current, tolerances) && Window.IsValid && current.Window.IsValid
+        return Aligned(current, tolerances) && Window.IsValid && current.Window.IsValid
             ? from low in Point(across.T0, up.T1)
               from high in Point(across.T1, up.T0)
               where low.X < high.X && low.Y < high.Y
@@ -397,18 +395,18 @@ public sealed record CameraView(Plane Frame, Point3d Target, CameraLens Lens, Fr
     public Fin<CameraView> Conformed(CameraView format) => In(format.Unit).Sized(format.Pixels);
 
     public Fin<CameraView> Cropped(Rectangle area)
-        => from valid in Fault.Unless(Viewports.Fits(area, Pixels), RhinoReason.OutOfRange, (area, Pixels))
-           let window = area.Size == Pixels ? Window : Subwindow(area)
-           from measured in Fault.Unless(window.IsValid, RhinoReason.Invalid, window)
-           select this with { Pixels = area.Size, Window = window };
+        => Fault.Unless(Viewports.Fits(area, Pixels), RhinoReason.OutOfRange, (area, Pixels)).Bind(_ => Subwindow(area));
 
-    private FrustumWindow Subwindow(Rectangle area) {
-        (Interval x, Interval y) = WindowAt(Window.Near);
-        double centerX = double.Lerp(x.T0, x.T1, (area.Left + area.Width / 2d) / Pixels.Width);
-        double centerY = double.Lerp(y.T0, y.T1, 1d - (area.Top + area.Height / 2d) / Pixels.Height);
-        double width = Window.Width * ((double)area.Width / Pixels.Width) / 2d;
-        double height = Window.Height * ((double)area.Height / Pixels.Height) / 2d;
-        return Window with { Left = centerX - width, Right = centerX + width, Bottom = centerY - height, Top = centerY + height };
+    private Fin<CameraView> Subwindow(Rectangle area) {
+        FrustumWindow window = area.Size == Pixels ? Window : Cut();
+        return window.IsValid ? this with { Pixels = area.Size, Window = window } : Fault.Of(RhinoReason.Invalid, window);
+
+        FrustumWindow Cut() {
+            (Interval x, Interval y) = WindowAt(Window.Near);
+            double centerX = double.Lerp(x.T0, x.T1, (area.Left + area.Width / 2d) / Pixels.Width);
+            double centerY = double.Lerp(y.T0, y.T1, 1d - (area.Top + area.Height / 2d) / Pixels.Height);
+            return Window.Sized(Window.Width * ((double)area.Width / Pixels.Width), Window.Height * ((double)area.Height / Pixels.Height), new Point2d(centerX, centerY));
+        }
     }
 
     public Fin<(CameraView Padded, Rectangle DataWindow)> Overscanned(double share)
@@ -418,9 +416,8 @@ public sealed record CameraView(Plane Frame, Point3d Target, CameraLens Lens, Fr
            from fits in Fault.Unless(horizontal <= (int.MaxValue - Pixels.Width) / 2 && vertical <= (int.MaxValue - Pixels.Height) / 2,
                RhinoReason.OutOfRange, (Pixels, share))
            let size = new Size(Pixels.Width + 2 * (int)horizontal, Pixels.Height + 2 * (int)vertical)
-           let padded = size == Pixels ? Window : Subwindow(new Rectangle(-(int)horizontal, -(int)vertical, size.Width, size.Height))
-           from measured in Fault.Unless(padded.IsValid, RhinoReason.Invalid, padded)
-           select (this with { Pixels = size, Window = padded }, new Rectangle((int)horizontal, (int)vertical, Pixels.Width, Pixels.Height));
+           from padded in Subwindow(new Rectangle(-(int)horizontal, -(int)vertical, size.Width, size.Height))
+           select (padded, new Rectangle((int)horizontal, (int)vertical, Pixels.Width, Pixels.Height));
 
     // --- [HOST_VALUES]
 

@@ -201,30 +201,29 @@ internal sealed class PictureCache : IDisposable {
             if (cache.ScopedTryGet(key, out Lifetime<T>? cached)) return Received(cached, ended);
             using Lifetime<Demand> demand = _wanted.Acquire((cache, key, ended), static entry => new Demand(entry.Ended));
             CancellationToken wanted = demand.Value.Value.Token;
+            using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(caller.Token, wanted);
+            CancellationToken waiting = linked.Token;
             bool made = false;
-            return await HeldAsync().ConfigureAwait(false);
-
-            async Task<Lifetime<T>> HeldAsync() {
-                caller.Token.ThrowIfCancellationRequested();
-                Ready(wanted);
+            while (true) {
+                Ready(waiting);
                 TaskCompletionSource<Lifetime<T>> result = new(TaskCreationOptions.RunContinuationsAsynchronously);
-                await using ConfiguredAsyncDisposable cancelled = caller.Token.Register(() => result.TrySetCanceled(caller.Token)).ConfigureAwait(false);
+                await using ConfiguredAsyncDisposable cancelled = waiting.Register(() => result.TrySetCanceled(waiting)).ConfigureAwait(false);
                 _ = LoadAsync();
                 Lifetime<T> held;
                 try {
                     held = await result.Task.ConfigureAwait(false);
-                } catch (Exception left) when (!made && !caller.Token.IsCancellationRequested && !wanted.IsCancellationRequested && Error.New(left).IsCancellation) {
-                    return await HeldAsync().ConfigureAwait(false);
+                } catch (Exception left) when (!made && !waiting.IsCancellationRequested && Error.New(left).IsCancellation) {
+                    continue;
                 }
 
-                return Received(held, wanted);
+                return Received(held, waiting);
 
                 async Task LoadAsync() {
                     try {
                         Lifetime<T> lease = await cache.ScopedGetOrAddAsync(key, MadeAsync).ConfigureAwait(false);
                         if (!result.TrySetResult(lease)) lease.Dispose();
-                    } catch (Exception error) when (result.TrySetException(error) || result.Task.IsCanceled) {
-                        _ = result.Task.IsCanceled && !Error.New(error).IsCancellation ? Session.Failed(error) : unit;
+                    } catch (Exception error) when (!result.Task.IsCompletedSuccessfully) {
+                        if (!result.TrySetException(error) && !Error.New(error).IsCancellation) _ = Session.Failed(error);
                     }
                 }
             }

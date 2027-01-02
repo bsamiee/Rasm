@@ -36,7 +36,7 @@ public sealed class LightingTests(Fixtures fixtures) {
             }
             from enabled in conduit.Enable(new Redraw.Silent())
             from rendered in IO.lift(() => {
-                using Bitmap image = view.CaptureToBitmap(port.Size, grid: false, worldAxes: false, cplaneAxes: false);
+                using Bitmap image = Assert.IsType<Bitmap>(view.CaptureToBitmap(port.Size, grid: false, worldAxes: false, cplaneAxes: false));
                 double[] contrast = [.. new[] { -6d, 0d, 6d }.Select(center => {
                     float[] light = [.. Enumerable.Range(-4, 9)
                         .Select(step => port.WorldToClient(new Point3d(center + step * 0.45, step * 0.2, 0)))

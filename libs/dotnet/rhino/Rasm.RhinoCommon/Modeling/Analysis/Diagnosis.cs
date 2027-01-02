@@ -101,7 +101,7 @@ public sealed record Diagnosis(Option<string> Log, Seq<Defect> Defects) {
             Found(DefectKind.UnusedVertices, counts.UnusedVertexCount, static () => [MeshEdit.CullUnusedVertices],
                 () => Components(ComponentIndexType.MeshVertex, toSeq(Range(0, mesh.Vertices.Count)).Filter(index => mesh.Vertices.GetVertexFaces(index) is null or []))),
             Found(DefectKind.RandomNormals, counts.RandomFaceNormalCount, static () => [MeshEdit.UnifyNormals, MeshEdit.FaceOutward]),
-            Found(DefectKind.InwardSolid, mesh.SolidOrientation() < 0 ? 1 : 0, static () => [MeshEdit.FaceOutward]),
+            Found(DefectKind.InwardSolid, Conversions.SignedVolume(mesh) < 0d ? 1 : 0, static () => [MeshEdit.FaceOutward]),
             Found(DefectKind.BadNormals, counts.NonUnitVectorNormalCount + counts.ZeroLengthNormalCount + counts.VertexFaceNormalsDifferCount, static () => [MeshEdit.ComputeNormals])
         ).Somes().Strict());
 

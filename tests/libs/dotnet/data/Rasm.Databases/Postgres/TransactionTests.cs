@@ -41,6 +41,7 @@ public sealed class TransactionTests(PostgresCluster cluster) {
             StreamIdentity = StreamIdentity.AsGuid,
             EventTypes = [typeof(Posted)],
             Projections = [.. projection.ToSeq().Select(static lifecycle => (new StatementProjection(), lifecycle))],
+            Daemon = address.Daemon || Some(DaemonMode.ExternallyManaged).Filter(_ => projection == Some(ProjectionLifecycle.Async)),
         });
     }
 

@@ -113,6 +113,7 @@ static inline bool field_chain_fits(const field_chain_header header, const ReadS
 
 constant uint fields_form [[function_constant(field_form_constant)]];
 constant uint fields_kinds [[function_constant(field_kinds_constant)]];
+constant uint fields_noise [[function_constant(field_noise_constant)]];
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -256,7 +257,11 @@ struct Field_reading {
                 const uint width = row.lanes * parameter_scalar_size(parameter_scalar(row.scalar));
                 row.offset < sizeof(Type) && width <= sizeof(Type) - row.offset ? apply(row, reinterpret_cast<thread uchar*>(&taken)) : void();
             });
-            return taken(at, *this);
+            if constexpr (metal::is_same_v<Type, field_noise>) {
+                return taken(at, *this, is_function_constant_defined(fields_noise) ? fields_noise : ~0U);
+            } else {
+                return taken(at, *this);
+            }
         };
         return offset <= step().stride && sizeof(Type) <= step().stride - offset ? found() : Field_sample();
     }

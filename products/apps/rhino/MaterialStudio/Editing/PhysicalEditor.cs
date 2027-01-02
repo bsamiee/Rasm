@@ -39,14 +39,14 @@ internal static class PhysicalEditor {
 
     // --- [MAPS]
 
-    private static Seq<Row<T>> Axes<T>(Expression<Func<T, Vector3d>> read, Func<T, Scale>? scale = null, string? name = null) where T : TextureProjection {
-        Property<T, Vector3d> member = Property.Of(read);
-        return Seq("U", "V", "W").Map<Row<T>>((axis, index) => Row.Of(Row.Of<Vector3d, double>($"{name ?? member.Name} {axis}",
+    private static Seq<Row<T>> Axes<T>(Property<T, Vector3d> member, Func<T, Scale>? scale = null, string? name = null) where T : TextureProjection
+        => Seq("U", "V", "W").Map<Row<T>>((axis, index) => Row.Of(Row.Of<Vector3d, double>($"{name ?? member.Name} {axis}",
             vector => Some(vector[index]), (vector, value) => {
                 vector[index] = value;
                 return vector;
             }).Member.Under(member) with { Domain = state => new Domain<double>.Measured(scale?.Invoke(state) ?? Scale.Free) }));
-    }
+
+    private static UnitsNet.Angle FromRadians(double value) => UnitsNet.Angle.FromRadians(Quantities.Exact(value));
 
     private static Group<MaterialTexture> Mapping<T>(Seq<Row<T>> fields) where T : TextureProjection
         => new Group<T>(fields).Under<MaterialTexture>(static map => map.Projection.Bind(static pose => Optional(pose as T)),
@@ -66,25 +66,27 @@ internal static class PhysicalEditor {
             Row.Of(Property.Of(static (MaterialTexture map) => map.UseAlpha).Inside()) with { Name = "Use alpha", Shown = static map => map.UseAlpha.IsSome }),
         Mapping([
             Row.Of(Property.Of(static (TextureProjection.Mapped map) => map.Channel) with { Domain = static _ => new Domain<int>.Measured(Scale.Count.Above(1d)) }),
-            .. Axes(static (TextureProjection.Mapped map) => map.Repeat),
-            .. Axes(static (TextureProjection.Mapped map) => map.Offset),
+            .. Axes(Property.Of(static (TextureProjection.Mapped map) => map.Repeat)),
+            .. Axes(Property.Of(static (TextureProjection.Mapped map) => map.Offset)),
         ]),
         Mapping([
             Distance<TextureProjection.Boxed>(static map => map.Width, Scale.Length.Above(double.Epsilon)),
             Distance<TextureProjection.Boxed>(static map => map.Height, Scale.Length.Above(double.Epsilon)),
             Distance<TextureProjection.Boxed>(static map => map.Depth, Scale.Length.Above(double.Epsilon)),
-            .. Axes(static (TextureProjection.Boxed box) => box.OffsetMeters, static _ => Scale.Length, nameof(TextureProjection.Mapped.Offset)),
+            .. Axes(Property.Of(static (TextureProjection.Boxed box) => box.OffsetMeters), static _ => Scale.Length, nameof(TextureProjection.Mapped.Offset)),
         ]),
         Mapping([
             Row.Of<TextureProjection.Projected, TextureProjectionMode>("Projection", static view => Some(view.Mode)),
             Row.Of(Property.Of(static (TextureProjection.Projected view) => view.Environment).Inside()) with { Shown = static view => view.Environment.IsSome },
-            .. Axes(static (TextureProjection.Projected view) => view.Repeat),
-            .. Axes(static (TextureProjection.Projected view) => view.Offset,
+            .. Axes(Property.Of(static (TextureProjection.Projected view) => view.Repeat)),
+            .. Axes(Property.Of(static (TextureProjection.Projected view) => view.Offset),
                 static view => view.Mode is TextureProjectionMode.Wcs or TextureProjectionMode.WcsBox ? Scale.Length : Scale.Free),
         ]),
         Mapping([
             Row.Of(static (TextureProjection pose) => pose.Wrap),
-            .. Axes(static (TextureProjection pose) => pose.Rotation, static _ => Scale.Angle),
+            .. Axes(Property.Of(static (TextureProjection pose) => pose.Rotation).Mapped(
+                static angles => new Vector3d(angles.U.Radians.ToDouble(), angles.V.Radians.ToDouble(), angles.W.Radians.ToDouble()),
+                static radians => (FromRadians(radians.X), FromRadians(radians.Y), FromRadians(radians.Z))), static _ => Scale.Angle),
         ]),
     ];
 
@@ -144,7 +146,7 @@ internal static class PhysicalEditor {
                 Level(static material => material.SpecularTint),
                 Level(static material => material.Anisotropic) with { Name = "Anisotropy" },
                 Row.Of(Property.Of(static (PhysicalMaterial material) => material.AnisotropicRotation).Mapped(
-                    static angle => angle.Radians.ToDouble(), static radians => UnitsNet.Angle.FromRadians(Quantities.Exact(radians))) with {
+                    static angle => angle.Radians.ToDouble(), static radians => FromRadians(radians)) with {
                     Domain = static _ => new Domain<double>.Measured(Scale.Angle),
                 }) with { Name = "Direction" }) { Name = "Reflection" },
             new Group<PhysicalMaterial>(

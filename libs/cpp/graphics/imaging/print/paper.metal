@@ -423,10 +423,10 @@ template <typename Reached>
             const float3 relief(radius * (1.0F - side * rise), side * metal::min(ratio / metal::max(rise, FLT_EPSILON), steepest) * outward);
             return Curled_place{moved(radius * turned), relief, outward, side / metal::max(rise, 1.0F / steepest), side};
         };
-        const bool returns = curl.turn > M_PI_2_F;
-        const bool over = returns && past <= radius;
+        const bool lifted = curl.turn >= M_PI_2_F;
+        const bool over = curl.turn > M_PI_2_F && past <= radius;
         const Curled_place upper = over ? past > radius * end.y ? rolled(-1.0F) : flap() : held;
-        const Curled_place lower = past <= 0.0F ? held : past <= radius * (returns ? 1.0F : end.y) ? rolled(1.0F) : returns ? with<&Curled_place::face>(held, 0.0F) : flap();
+        const Curled_place lower = past <= 0.0F ? held : past <= radius * (lifted ? 1.0F : end.y) ? rolled(1.0F) : lifted ? with<&Curled_place::face>(held, 0.0F) : flap();
         return over && reached(upper.point) ? upper : lower;
     };
     return fold(Steps<imaging_paper_limit_curls>(rows.sheet().curls.count), Curled_place{point}, bent);

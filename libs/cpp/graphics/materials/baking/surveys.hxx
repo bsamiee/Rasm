@@ -94,7 +94,7 @@ struct Relief_forming {
 struct Relief_requests {
     imaging_relief_sky_view search{};
     bool opens{};
-    std::optional<imaging_relief_erosion> weathering{};
+    std::optional<imaging_erosion> weathering{};
     std::optional<material_wash> wash{};
     std::optional<material_grouping> grouping{};
     float finest{};

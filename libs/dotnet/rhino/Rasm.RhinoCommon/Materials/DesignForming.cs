@@ -37,7 +37,7 @@ public class DesignForming {
     public virtual Option<IO<ISurfacePainter>> Painter(RhinoDoc document) => None;
 
     public virtual IO<PixelFrame> Picture(MaterialDesign design, DesignPicture asked)
-        => (from library in Library(design)
+        => (from library in use(Library(design))
             from program in use(library.Compile(design))
             from maps in program.Bake(new MaterialDomain.Tile(asked.Extent) { Width = Some(asked.Width), Edges = (WrapMode.Clamp, WrapMode.Clamp) }, [MaterialProperty.Color, MaterialProperty.CoatSlope])
             from lit in IO.lift(() => Lit(maps, asked.Lighting))

@@ -139,7 +139,7 @@ struct Stages::Tile_run {
 
     auto surveyed(std::optional<std::size_t> Stage_surveys::* part, std::size_t surface) const -> std::optional<const Relief_survey&> {
         const auto& found = stages.surveys;
-        const auto measured = [&](const Relief_survey& survey) { return survey.around && !stages.bare ? std::optional<const Relief_survey&>{survey} : std::nullopt; };
+        const auto measured = [&](const Relief_survey& survey) { return survey.around && !tile.bare ? std::optional<const Relief_survey&>{survey} : std::nullopt; };
         return found.at(found.sites[surface].*part).and_then(measured);
     }
 
@@ -472,7 +472,6 @@ auto Stages::forget() -> void {
     scratch = {};
     placement.reset();
     evaluations.forget(true);
-    bare = false;
     side = 0U;
 }
 

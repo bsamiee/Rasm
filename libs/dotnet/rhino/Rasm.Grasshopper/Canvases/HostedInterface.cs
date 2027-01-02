@@ -80,7 +80,7 @@ internal sealed class HostedInterface<TState>(TimeProvider clock, IDocumentObjec
         } finally {
             (_pressed, _canvas, _openedAt, _error, _dirty) = (None, null, null, None, true);
             _disposed |= disposing;
-            Interlocked.Exchange(ref _opened, value: null)?.Scope.Dispose();
+            Scopes.Close(Interlocked.Exchange(ref _opened, value: null)?.Scope);
         }
 
         return unit;
@@ -91,35 +91,36 @@ internal sealed class HostedInterface<TState>(TimeProvider clock, IDocumentObjec
         (_canvas, _openedAt) = (canvas, owner.State);
         _ = Session.Run(Scopes.Transfer(
             static () => EnvIO.New(token: CancellationToken.None),
-            scope => (
+            scope => Scopes.Retained(
                 from state in IO.lift(source)
                 from fonts in CanvasAppearance.Fonts
                 from appearance in Styled(canvas, fonts, ShadeState.Of(owner, canvas))
                 from host in Scopes.Acquired(IO.lift(() => new CanvasHost(appearance, clock) {
-                    Invalidated = Redraw,
-                    Presented = _ => _text?.Follow(),
+                    Invalidated = () => Active(scope).Iter(Redraw),
+                    Presented = _ => Active(scope).Iter(_ => _text?.Follow()),
                     Requested = request => Requested(request, scope),
                 }))
                 from sized in host.Send(stage)
                 let start = declaration.Start.IfNone(() => new Key.Named(owner.Nomen.Name))
-                from session in Scopes.Acquired(declaration.Open(host, state, clock, StateSource.Held(new SessionLayout(start))))
+                from session in declaration.Open(host, state, clock, StateSource.Held(new SessionLayout(start)))
+                select (Session: session, Host: host, Fonts: fonts), static held => held.Session.Close()).Bind(held =>
                 from raster in Scopes.Acquired(IO.lift(static () => new RasterSurface()))
-                from watched in Watch(canvas, host, fonts)
-                select new Opened(scope, host, session, raster)).Scoped(Some(scope))))
+                from watched in Watch(canvas, held.Host, held.Fonts)
+                select new Opened(scope, held.Host, held.Session, raster)).Scoped(Some(scope))))
             .Match(Succ: opened => ignore(_opened = opened), Fail: error => ignore(_error = Some(error)));
         return unit;
     }
 
-    private IO<Unit> Requested(HostRequest request, EnvIO scope) {
-        bool Active() => Attached && ReferenceEquals(_opened?.Scope, scope);
-        return request switch {
+    private Option<Canvas> Active(EnvIO scope) => Optional(_canvas).Filter(_ => Attached && ReferenceEquals(_opened?.Scope, scope));
+
+    private IO<Unit> Requested(HostRequest request, EnvIO scope)
+        => request switch {
             HostRequest.Copy copy => IO.lift(() => EtoTransfer.Copy(copy.Transfer)),
             HostRequest.Paste paste => IO.lift(static () => EtoTransfer.Copied).Bind(read => read.Map(paste.Answer).IfNone(unitIO)),
-            HostRequest.Browse browse => IO.lift(() => Application.Instance.AsyncInvoke(() => Optional(_canvas).Filter(_ => Active())
-                .Bind(canvas => canvas.Browse(browse.Rules, browse.Current)).Filter(_ => Active()).Iter(path => ignore(Session.Run(browse.Answer(path)))))),
+            HostRequest.Browse browse => IO.lift(() => Application.Instance.AsyncInvoke(() => Active(scope)
+                .Bind(canvas => canvas.Browse(browse.Rules, browse.Current)).Filter(_ => Active(scope).IsSome).Iter(path => ignore(Session.Run(browse.Answer(path)))))),
             HostRequest.Drag or HostRequest.Announce or HostRequest.Haptic => unitIO,
         };
-    }
 
     private void Ended() => Interlocked.Exchange(ref _text, value: null)?.Dispose();
 
@@ -183,10 +184,10 @@ internal sealed class HostedInterface<TState>(TimeProvider clock, IDocumentObjec
             from drawn in IO.lift(() => raster.Drawn(graphics, picture, box))
             select drawn).Bracket();
 
-    private void Redraw() {
+    private void Redraw(Canvas canvas) {
         _dirty = true;
         if (_drawing is { } context) context.Invalidate();
-        else _canvas?.ScheduleRedraw();
+        else canvas.ScheduleRedraw();
     }
 
     private static Unit DrawError(Graphics graphics, Skin skin, Shade shade, RectangleF box, Error error) {

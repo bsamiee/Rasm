@@ -298,9 +298,8 @@ struct Film_strip {
 // --- [BURN]
 
 auto accepted(const imaging_film_burning& burning) -> std::expected<void, scheduling_refusal> {
-    const auto& lamp = burning.burn.lamp;
-    return every(
-        within_limits(burning, burning.frame.pixel, lamp.beam, lamp.pace, lamp.heating, lamp.soaking, lamp.unevenness_size, burning.burn.blisters.size, burning.burn.support.shards, burning.seconds),
+    const auto& burn = burning.burn;
+    return every(within_limits(burning, burning.frame.pixel, burn.lamp, burn.blisters, burn.support, burn.dyes.cooking, burning.seconds),
         within("frame.gauge.picture", double{std::max(burning.frame.gauge.picture.x, burning.frame.gauge.picture.y)}, least_normal, greatest_finite));
 }
 
@@ -438,12 +437,13 @@ auto planned(const imaging_film_photograph& photograph, const scheduling_request
                                 : leaks.empty()                       ? Resource::none
                                                                       : leaked(plan, leaks, camera.frame, taking.gate.marking.frame, as_role(imaging_film_role_exposed, image), Resource::none);
             const bool spectral = plan.holds(imaging_film_role_spectrum);
+            const bool stained = spectral && taking.wear.mark_count > 0U;
             const auto spectral_reach = spectral ? taking.reach() : std::vector{Reach{}};
             const auto light = plan.run({.function = "imaging_film_exposure"},
                 as_role(imaging_film_role_light, image),
-                {.resources = {taken, spectrum, fogged, table},
-                    .records = spectral ? std::vector{Record{exposure}, Record{taking.gate.marking.frame}} : std::vector{Record{exposure}},
-                    .constants = {constant(imaging_film_constant_moved, spectral)},
+                {.resources = {taken, spectrum, fogged, table, stained ? marks.drawings : Resource::none, stained ? marks.guide : Resource::none},
+                    .records = spectral ? std::vector{Record{exposure}, marked(taking.gate, taking.wear, lens_frame)} : std::vector{Record{exposure}},
+                    .constants = {constant(imaging_film_constant_moved, spectral), constant(imaging_film_gate_constant_marked, stained)},
                     .reach = spectral_reach.empty() ? std::vector<Reach>{} : std::vector{Reach{}, spectral_reach.front()}});
             const auto negative = camera.process(plan, imaging_film_role_negative, light);
             const auto last = prints ? strip(photograph.print, process.print, printed_frame(camera.frame), imaging_film_role_print_returned) : camera;

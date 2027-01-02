@@ -212,7 +212,7 @@ extension Workload {
         maps.map { name, map in
             Self(ViewportSurfaces.self, "textured-with-\(name)") { stage in
                 let tile = try await stage.normalMap(SIMD2(256, 256))
-                let (surface, texture) = (try await stage.surface(), viewport_texture.repeated(every: 0.5, as: map, turn: 0.26, shifting: 0.8))
+                let (surface, texture) = (try await stage.surface(), viewport_texture.repeated(every: SIMD2(repeating: 0.5), as: map, turn: 0.26, shifting: 0.8))
                 let revision = UInt64(map.rawValue) + 1
                 return { _, graph throws(RenderingError) in try graph.encode(.plan(surface.textured(with: tile, version: revision, as: texture, graph: &graph).toned(.captured, into: stage.output))) }
             }.shows(light: 0.1...3, detail: 1e-4...3, changed: 0.9...1)

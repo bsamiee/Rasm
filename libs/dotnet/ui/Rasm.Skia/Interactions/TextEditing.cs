@@ -1,4 +1,3 @@
-using System.Globalization;
 using Rasm.Editing;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
@@ -138,7 +137,7 @@ internal sealed record FlowSelection(Interaction.Select Select, HitTarget Aim, L
         }
 
         TextSelection Crossed() {
-            int next = forward ? high + StringInfo.GetNextTextElementLength(Flow.Text.AsSpan(high..)) : low - 1;
+            int next = forward ? high + TextBoundaries.Next(Flow.Text.AsSpan(high..)) : low - 1;
             return forward && granularity is not TextGranularity.Word
                 ? Reached(next, high == Flow.Length ? CaretAffinity.Trailing : CaretAffinity.Leading)
                 : Adjacent(TextBoundaries.ParagraphAt(Flow.Text, next));

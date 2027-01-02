@@ -106,7 +106,7 @@ const plugin = Plugin({
                                 restore(file, configurations, [...inputs, ...members], projects),
                                 context.upgrade({
                                     weight: context.cores,
-                                    options: { cwd: root, commands: [{ executor: context.executor('upgrade'), options: { solution: file, ...(rollbackFile !== undefined && { workloads: rollbackFile }) } }, { apply: ['dotnet', 'restore', solution, '--force-evaluate'] }] },
+                                    options: { cwd: root, commands: [{ executor: context.executor('upgrade'), options: { solution: file, ...(rollbackFile !== undefined && { workloads: rollbackFile }) } }, { apply: [...analyzer.cli, 'restore', solution, '--force-evaluate'] }] },
                                     inputs: Array.dedupe([...declared, ...[...upgrade, ...Array.fromNullishOr(rollbackFile)].map((path) => NxWorkspace.fileset(path))]),
                                     description: `Moves central package versions of ${solution} to the newest releases their ranges and consuming frameworks allow${rollbackFile === undefined ? '' : ` and the workload manifests ${rollbackFile} pins to the newest releases of their feature bands`}, then restores the moved versions and updates lock files`,
                                 }),
@@ -143,7 +143,7 @@ const plugin = Plugin({
                         Filter.fromPredicate((item) => item.embedded),
                     );
                     const embedded = produced(resources.map(({ path }) => literal(path)));
-                    const archives = evaluation.archives([node]);
+                    const archives = evaluation.archives([node]).projects;
                     const packers = Array.intersection(['darwin', 'linux'] as const, node.nativeRuntimes).slice(0, 1);
                     const compiles = direct.some(({ linked, copied }) => linked && !copied) ? reachable([node], Struct.get('linked'), true) : runtimeProjects.slice(1);
                     const compileInputs = [
@@ -165,7 +165,6 @@ const plugin = Plugin({
                             ? builds([...direct.map(({ target }) => ({ name: target.name, configuration: '' })), ...node.implicit.filter(({ native }) => !native), ...resources, ...natives])
                             : [`^${buildName}`, ...builds(natives)];
                     const hosted = node.testHost !== null;
-                    const guest = platform === 'darwin' && node.testHost === 'rhino' && node.platforms.includes('win32') && 'headless' in node.configurations;
                     const containers = node.packages.includes('Testcontainers');
                     const runtimeHost = node.testHost ?? node.benchHost;
                     const compilerDependencies = Record.keys(Record.filter(Array.groupBy(node.references, Struct.get('root')), (links) => links.every((reference) => !reference.linked && reference.namedOutput))).toSorted();
@@ -273,7 +272,7 @@ const plugin = Plugin({
                                             cache: true,
                                             dependsOn: [buildName],
                                             inputs: [...formatInputs, ...(node.checks.length > 0 ? ['^default', context.platformInput] : hostInputs)],
-                                            ...configure(({ configuration }) => ({ commands: node.checks.map(({ target }) => ({ command: ['dotnet', 'msbuild', node.file, '-restore', `-t:${target}`, `-p:Configuration=${configuration}`] as const, env: analyzer.environment })) })),
+                                            ...configure(({ configuration }) => ({ env: analyzer.environment, commands: node.checks.map(({ target }) => [...analyzer.cli, 'msbuild', node.file, '-restore', `-t:${target}`, `-p:Configuration=${configuration}`]) })),
                                             metadata: { description: `Reports ${node.name} build diagnostics${node.checks.length === 0 ? '' : ` and runs ${node.checks.map(Struct.get('target')).join(', ')}`}` },
                                         },
                                     },
@@ -285,7 +284,7 @@ const plugin = Plugin({
                                         target: {
                                             executor: context.executor('test'),
                                             weight: context.cores,
-                                            ...configure(({ configuration, platforms }) => ({ project: node.file, configuration, resultsDirectory: posix.join(node.testResults, configuration), ...(guest && { windows: platforms.length === 0 || platforms.includes('win32') ? 'auto' : 'off' }) })),
+                                            ...configure(({ configuration }) => ({ project: node.file, configuration, resultsDirectory: posix.join(node.testResults, configuration) })),
                                             dependsOn: [buildName, ...(node.testPackages.length > 0 ? [{ projects: [...node.testPackages], target: packName }] : [])],
                                             cache: !hosted,
                                             parallelism: !hosted,
@@ -329,7 +328,7 @@ const plugin = Plugin({
                                         },
                                     },
                                     node.released && {
-                                        ...context.publish({ dependsOn: [packName], files: ['**/[!.]*.nupkg'], options: { commands: [['dotnet', 'nuget', 'push', '{args.file}', '--skip-duplicate']], credentials: ['NUGET_API_KEY'] }, description: `Publishes ${node.name} NuGet packages` }),
+                                        ...context.publish({ dependsOn: [packName], files: ['**/[!.]*.nupkg'], options: { commands: [[...analyzer.cli, 'nuget', 'push', '{args.file}', '--skip-duplicate']], credentials: ['NUGET_API_KEY'] }, description: `Publishes ${node.name} NuGet packages` }),
                                         platforms: packers,
                                     },
                                 ]

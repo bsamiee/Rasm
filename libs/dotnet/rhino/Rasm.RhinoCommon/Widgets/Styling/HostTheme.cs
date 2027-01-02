@@ -53,7 +53,7 @@ public static class HostTheme {
         => IO.lift(() => Fonts.GetUiFont(style, size)).OnMainThread.Map(static font => (new TextStyle {
             Family = font.Name,
             Weight = (int)(font.Bold ? SKFontStyleWeight.Bold : SKFontStyleWeight.Normal),
-            Italic = font.Italic,
+            Slant = font.Italic ? SKFontStyleSlant.Italic : SKFontStyleSlant.Upright,
         }, font.SizeInPoints));
 
     public static IO<HostAppearance> Read(FontCatalog fonts, Option<RhinoDoc> doc = default)

@@ -64,7 +64,7 @@ internal sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double R
         .Id(typeof(MaterialBake).Assembly.ManifestModule.ModuleVersionId)
         .Id(typeof(MaterialMaps).Assembly.ManifestModule.ModuleVersionId);
 
-    private static UInt128 Key(UInt128 maps, PixelExtent extent) => ContentKeys.Of("MaterialBake", hash => hash.Integer(maps).Integer(extent.Width).Integer(extent.Height));
+    private static UInt128 Key(UInt128 maps, PixelExtent extent) => ContentKeys.Of(nameof(MaterialBake), hash => hash.Integer(maps).Integer(extent.Width).Integer(extent.Height));
 
     internal Option<MaterialBake> Answering(FinishMaps maps, PixelExtent extent)
         => Conversions.Present(IsAvailable && maps.Identity.Cons(maps.Earlier).Exists(identity => Identity == Key(identity, extent)), this with { Identity = Key(maps.Identity, extent) });
@@ -99,7 +99,7 @@ internal sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double R
         UInt128 key = Digest().Integer(asked.Identity).Integer(asked.Build).Single(asked.Gamma).Single(asked.TextureGamma).GetCurrentHashAsUInt128();
         IO<MaterialBake> source = Stored(asked, key, maps);
         IO<MaterialBake> read = IO.liftAsync(env => s_bakes.GetOrAddAsync(key, static (_, producer) =>
-            producer.Source.RunAsync(producer.Token).AsTask(), (Source: source, env.Token)).AsTask().WaitAsync(env.Token));
+            IO.liftAsync(() => Session.StartAsync(producer)).Bind(static result => IO.lift(result)).RunAsync(CancellationToken.None).AsTask(), source).AsTask().WaitAsync(env.Token));
         return read.Bind(bake => bake.IsAvailable ? IO.pure(bake) : IO.lift(() => ignore(s_bakes.TryRemove(key))) >> read).OffMainThread;
     }
 
@@ -143,21 +143,11 @@ internal sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double R
     // --- [SLOTS]
 
     private IO<MaterialBake> Formed(MaterialMaps maps)
-        => from measured in IO.lift(() => Measured(maps))
+        => from spans in IO.lift(() => MaterialSampling.Measured(maps))
+           let measured = this with { Relief = spans.Relief, Emission = spans.Emission, ScatteringRadius = spans.Radius }
            from slots in MaterialTexture.Roles.MapM(role => measured.Slotted(role, () => MaterialSampling.Evaluated(maps, role, measured.Spans, compact: true)))
            from lying in measured.Slotted(TextureType.Bump, () => MaterialSampling.OverDisplacement(maps))
            select measured with { Slots = [.. slots, lying with { OverDisplacement = true }] };
-
-    private MaterialBake Measured(MaterialMaps maps) {
-        Vector4 radius = Peak(MaterialProperty.SubsurfaceRadius);
-        return this with {
-            Relief = 2d * Peak(MaterialProperty.CoatHeight).X,
-            Emission = double.Max(Peak(MaterialProperty.Emission).W, 1d),
-            ScatteringRadius = double.Max(radius.X, double.Max(radius.Y, radius.Z)),
-        };
-
-        Vector4 Peak(MaterialProperty property) => maps.Range(property) switch { var range => Vector4.Max(Vector4.Abs(range.Least), Vector4.Abs(range.Most)) };
-    }
 
     private IO<MaterialSlot> Slotted(TextureType role, Func<Fin<PixelFrame>> sampled)
         => from light in IO.lift(sampled)

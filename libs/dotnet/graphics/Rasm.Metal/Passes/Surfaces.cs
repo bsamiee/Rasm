@@ -29,11 +29,11 @@ internal static class Surfaces {
             SurfaceReading.Fitted fit => PlannedOperation.Of(nameof(Planners.viewport_normal_plan),
                 new viewport_normal_fit { camera = view.Camera.Metric(), reach = (float)fit.Reach.Meters, samples = (uint)fit.Samples }, viewport_normal_role.picture, Seen<viewport_normal_role>(view)),
             SurfaceReading.Exposure exposure => textures(exposure.Ground.Heights).Map(cells => PlannedOperation.Of(nameof(Planners.viewport_terrain_plan), pins => Models.Exposed(view, exposure, cells, pins),
-                viewport_terrain_role.exposure, [
-                    (viewport_terrain_role.positions, view.Points), (viewport_terrain_role.normals, view.Normals), (viewport_terrain_role.heights, exposure.Ground.Heights),
+                exposure.Total ? viewport_terrain_role.total : viewport_terrain_role.exposure, [
+                    .. Seen<viewport_terrain_role>(view), (viewport_terrain_role.heights, exposure.Ground.Heights), (viewport_terrain_role.before, exposure.Before),
                 ])),
-            SurfaceReading.Hidden hidden => Measured(hidden, hidden.Scene),
-            SurfaceReading reading => Measured(reading, None),
+            SurfaceReading.Visibility visibility => Measured(visibility, visibility.Positions, visibility.Depths),
+            SurfaceReading reading => Measured(reading),
             SunShadow shadow => shadow.Direction.ToFin(Fault.Of(ImagingReason.Missing, nameof(SunShadow.Direction))).Map(sun => PlannedOperation.Of(nameof(Planners.viewport_shadow_plan), Cast(view, shadow, sun),
                 viewport_shadow_role.picture, [.. Seen<viewport_shadow_role>(view), (viewport_shadow_role.scene, drawn.Scene)])),
             SurfaceReflection mirror => PlannedOperation.Of(nameof(Planners.viewport_reflection_plan), Mirrored(view, mirror), viewport_reflection_role.picture,
@@ -78,9 +78,9 @@ internal static class Surfaces {
             ModelLayers => Fault.Of(ImagingReason.Unsupported, nameof(ModelLayers)),
         };
 
-        PlannedOperation Measured(SurfaceReading reading, Option<Picture> scene)
+        PlannedOperation Measured(SurfaceReading reading, Option<Picture> scene = default, Option<Picture> depths = default)
             => PlannedOperation.Of(nameof(Planners.viewport_measure_plan), pins => Read(view, reading, pins), viewport_measure_role.picture, [
-                .. Seen<viewport_measure_role>(view), (viewport_measure_role.scene, scene),
+                .. Seen<viewport_measure_role>(view), (viewport_measure_role.scene, scene), (viewport_measure_role.scene_depths, depths),
             ]);
 
         PlannedOperation Occluded(AmbientOcclusion search, viewport_occlusion_role wanted, params Seq<(viewport_occlusion_role Role, PlannedSource Source)> beside)
@@ -104,6 +104,38 @@ internal static class Surfaces {
             .Map(static row => (Unsafe.BitCast<viewport_surface_role, TRole>(row.Role), new PlannedSource(row.Picture)));
 
     // --- [LIGHTING]
+
+    internal static SurfacePicture Combined(SurfacePicture drawn, AmbientOcclusion search) {
+        ViewSurface view = drawn.View;
+        Seq<(viewport_occlusion_role Role, SurfacePicture Field)> fields = Seq(
+            Channel(view.Hidden, viewport_occlusion_role.picture, work => work is AmbientOcclusion hidden && hidden == search),
+            Channel(view.Open, viewport_occlusion_role.open, work => work is SurfaceReading.Openness open && open.Search == search),
+            Channel(view.Bounced, viewport_occlusion_role.bounced, work => work is SurfaceReading.Bounce bounce && bounce.Search == search)).Somes().Strict();
+        if (fields.Count < 2 || !fields.ForAll(row => row.Field.View == fields[0].Field.View))
+            return drawn;
+        ViewSurface surface = fields[0].Field.View;
+        Seq<viewport_occlusion_role> roles = fields.Map(static row => row.Role);
+        Option<Picture> light = fields.Choose(static row => row.Field.Work is SurfaceReading.Bounce bounce ? Some(bounce.Light) : None).Head;
+        KernelRun run = PlannedOperation.Of(nameof(Planners.viewport_occlusion_plan), _ => Searched(surface, search), roles,
+            [.. Seen<viewport_occlusion_role>(surface), (viewport_occlusion_role.light, light)])
+            .Run(surface.Camera.Lens.Extent, None, roles.Map(static KernelOutput (_) => new KernelOutput.Picture()));
+        HashMap<viewport_occlusion_role, Picture> results = toHashMap(roles.Map((role, index) => (role, run.Values(index))));
+        return drawn with {
+            View = view with {
+                Hidden = Result(view.Hidden, viewport_occlusion_role.picture),
+                Open = Result(view.Open, viewport_occlusion_role.open),
+                Bounced = Result(view.Bounced, viewport_occlusion_role.bounced),
+            }
+        };
+
+        static Option<(viewport_occlusion_role Role, SurfacePicture Field)> Channel(Option<Picture> given, viewport_occlusion_role role, Func<SurfaceWork, bool> accepts)
+            => given.Map(static picture => picture is Picture.Reconstructed previous ? previous.Input : picture)
+                .Bind(picture => picture is Picture.Generated { Generator: SurfacePicture { Scene.IsNone: true } field } && accepts(field.Work) ? Some((role, field)) : None);
+
+        Option<Picture> Result(Option<Picture> given, viewport_occlusion_role role)
+            => given.Map(picture => results.Find(role).Map(result =>
+                picture is Picture.Reconstructed previous ? new Picture.Reconstructed(result, previous.Extent, previous.Method) : result).IfNone(picture));
+    }
 
     private static viewport_occlusion Searched(ViewSurface view, AmbientOcclusion search)
         => new() {
@@ -152,14 +184,19 @@ internal static class Surfaces {
         };
 
     private static Fin<imaging_relighting_lamp> Shining(ViewSurface view, RelightLamp lamp) {
-        return from place in lamp.Place.From(view.Camera).ToFin(Fault.Of(ImagingReason.Missing, lamp.Place))
-               let light = view.Working.Linear(lamp.Color).AsVector3() * lamp.Intensity
-               select new imaging_relighting_lamp {
-                   light = lamp.Place is LampPlace.Shaped { Lamp: var shaped } ? Tinted(shaped.Parameters(), light) : EffectLamp.Facing(place, light, lamp.AngularRadius).Parameters(),
-                   range = (float)lamp.Range.Meters, shadow_distance = (float)lamp.ShadowDistance.Meters, rim = lamp.Rim,
-               };
+        Vector3 tint = view.Working.Linear(lamp.Color).AsVector3() * lamp.Intensity;
+        Option<shading_light> source = lamp.Place switch {
+            LampPlace.Sun or LampPlace.Light => None,
+            LampPlace.At(var center) => Some(EffectLamp.Facing(center, tint, lamp.Radius).Parameters()),
+            LampPlace.Toward or LampPlace.Headlight or LampPlace.Seen => lamp.Place.From(view.Camera)
+                .Map(place => EffectLamp.Facing(place.AsVector3(), tint, lamp.AngularRadius).Parameters()),
+            LampPlace.Shaped(var shaped) => lamp.Place.From(view.Camera).Map(_ => Tinted(shaped.Parameters())),
+        };
+        return source.ToFin(Fault.Of(ImagingReason.Missing, lamp.Place)).Map(light => new imaging_relighting_lamp {
+            light = light, range = (float)lamp.Range.Meters, shadow_distance = (float)lamp.ShadowDistance.Meters, rim = lamp.Rim,
+        });
 
-        shading_light Tinted(shading_light source, Vector3 tint) => source with { radiance = Vector3.Transform(source.radiance, Gamut.StandardRgb.MatrixTo(view.Working)) * tint };
+        shading_light Tinted(shading_light light) => light with { radiance = Vector3.Transform(light.radiance, Gamut.StandardRgb.MatrixTo(view.Working)) * tint };
     }
 
     // --- [TONES]
@@ -175,7 +212,7 @@ internal static class Surfaces {
     private static viewport_texturing Textured(ViewSurface view, TriplanarTexture texture, uint columns, uint rows) {
         viewport_texturing laid = new() {
             texture = new viewport_texture {
-                camera = view.Camera.Metric(), tile = (float)texture.Tile.Meters, turn = (float)texture.Turn.Radians, sharpness = texture.Sharpness,
+                camera = view.Camera.Metric(), tile = new Vector2((float)texture.Width.Meters, (float)texture.Height.Meters), turn = (float)texture.Turn.Radians, sharpness = texture.Sharpness,
                 shifting = texture.Shifting, turning = texture.Turning, blend = texture.Blend, relief = texture.Relief.IfNone(0f),
                 material = texture.Material.IfNone(InternalMetalTypes.viewport_every_surface), seed = unchecked((uint)texture.Seed),
                 map = (texture.Relief.IsSome, texture.Signed) switch {
@@ -208,7 +245,7 @@ internal static class Surfaces {
             }),
             SurfaceReading.Height(var up, var start) => Alone(measure with { reading = viewport_reading.height, axis = Vector3.Normalize(up), origin = start }),
             SurfaceReading.Distance => Alone(measure with { reading = viewport_reading.depth }),
-            SurfaceReading.Hidden { Tolerance: var tolerance } => Alone(measure with { reading = viewport_reading.hidden, tolerance = (float)tolerance.Meters }),
+            SurfaceReading.Visibility(var tolerance, var hidden) => Alone(measure with { reading = hidden ? viewport_reading.hidden : viewport_reading.seen, tolerance = (float)tolerance.Meters }),
             SurfaceReading.Bend(var reach) => Alone(measure with { reading = viewport_reading.curvature, reach = (float)reach.Meters }),
             SurfaceReading.Lit lit => new() {
                 measure = measure with {

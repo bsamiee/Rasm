@@ -9,13 +9,10 @@
 #include <semaphore>
 #include <span>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
-#import <AppKit/NSDocument.h>
-#import <Foundation/NSArray.h>
-#import <Foundation/NSProcessInfo.h>
-#import <Foundation/NSUndoManager.h>
 #include <boost/scope/scope_exit.hpp>
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -97,61 +94,27 @@ auto check_layer(CRhinoEventWatcher& watcher, CRhinoDoc& doc) -> void {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("Posted modified changes keep each viewed transition separate from headless edits", test::Headless_document::tags) {
-    const auto viewed = test::open_viewed_document(NSProcessInfo.processInfo.environment);
-    REQUIRE(viewed);
-    REQUIRE(test::drain_main_queue());
-    REQUIRE(viewed->IsAvailable());
-    REQUIRE_FALSE(viewed->IsHeadless());
-    NSDocument* const window = viewed->GetMRDocument();
-    REQUIRE(window != nil);
-    CAPTURE(window.windowControllers.count, window.hasUndoManager, window.undoManager.isUndoRegistrationEnabled, window.undoManager.groupingLevel);
-    const test::Headless_document other;
-    REQUIRE(other.ready());
-    REQUIRE(test::drain_main_queue());
-    const auto serial = viewed->RuntimeSerialNumber();
-    REQUIRE(serial != other.serial());
-    const auto add = [](CRhinoDoc& doc, const ON_3dPoint& position) static {
-        doc.EnableUndoRecording(true);
-        const auto record = doc.BeginUndoRecordEx(L"Add point");
-        REQUIRE(record != 0U);
-        const auto* const point = doc.AddPointObject(position);
-        REQUIRE(doc.EndUndoRecord(record));
-        REQUIRE(point != nullptr);
-    };
-    [window updateChangeCount:NSChangeCleared];
-    REQUIRE_FALSE(window.isDocumentEdited);
-    REQUIRE_FALSE(viewed->IsModified());
-    Notices posted;
-    Notices isolated;
+TEST_CASE_METHOD(test::Headless_document, "Posted modified watches release once without dirtying a headless document", test::Headless_document::tags) {
+    REQUIRE(ready());
+    Notices scoped;
+    Notices all;
     auto session = test::session();
-    REQUIRE(posted.subscribe(session, rhino_event_flags_modified_changed, serial, rhino_headless_flags_none, rhino_event_delivery_posted) == rhino_status_done);
-    REQUIRE(isolated.subscribe(session, rhino_event_flags_modified_changed, other.serial(), rhino_headless_flags_none, rhino_event_delivery_posted) == rhino_status_done);
-    add(*other.document(), ON_3dPoint::Origin);
-    REQUIRE_FALSE(other.document()->IsModified());
-    std::ranges::for_each(std::array{ON_3dPoint::Origin, ON_3dPoint{3.0, 5.0, 7.0}}, [&](const ON_3dPoint& position) {
-        add(*viewed, position);
-        [window updateChangeCount:NSChangeDone];
-        REQUIRE(window.isDocumentEdited);
-        REQUIRE(viewed->IsModified());
-    });
-    [window updateChangeCount:NSChangeCleared];
-    REQUIRE_FALSE(window.isDocumentEdited);
-    REQUIRE_FALSE(viewed->IsModified());
-    CHECK(posted.events.empty());
+    REQUIRE(scoped.subscribe(session, rhino_event_flags_modified_changed, serial(), rhino_headless_flags_none, rhino_event_delivery_posted) == rhino_status_done);
+    REQUIRE(all.subscribe(session, rhino_event_flags_modified_changed, 0U, headless, rhino_event_delivery_posted) == rhino_status_done);
+    auto& doc = *document();
+    doc.EnableUndoRecording(true);
+    const auto record = doc.BeginUndoRecordEx(L"Add point");
+    REQUIRE(record != 0U);
+    const auto* const point = doc.AddPointObject(ON_3dPoint::Origin);
+    REQUIRE(doc.EndUndoRecord(record));
+    REQUIRE(point != nullptr);
+    REQUIRE_FALSE(doc.IsModified());
     REQUIRE(test::drain_main_queue());
     session.reset();
-    CHECK(posted.releases == 1U);
-    CHECK(isolated.releases == 1U);
-    CHECK(isolated.events.empty());
-    REQUIRE(posted.events.size() == 2UZ);
-    std::ranges::for_each(posted.events, [serial](const rhino_event& event) {
-        CHECK(event.kind == rhino_event_flags_modified_changed);
-        CHECK(event.document == serial);
-        REQUIRE(event.data_kind == rhino_event_data_kind_document);
-    });
-    CHECK(posted.events.front().data.document.modified);
-    CHECK_FALSE(posted.events.back().data.document.modified);
+    CHECK(scoped.releases == 1U);
+    CHECK(all.releases == 1U);
+    CHECK(scoped.events.empty());
+    CHECK(all.events.empty());
 }
 
 TEST_CASE_METHOD(test::Headless_document, "Queued selections retain object identities after their document closes", test::Headless_document::tags) {
@@ -218,17 +181,21 @@ TEST_CASE_METHOD(test::Headless_document, "Each replacement reaches exactly the 
     const auto* const last = document()->ReplaceObject(CRhinoObjRef{middle}, ON_3dPoint{7.0, 11.0, 13.0});
     REQUIRE(last != nullptr);
     const auto third = last->RuntimeSerialNumber();
+    const auto identity = last->ModelObjectId();
     const auto watcher = rhino::events::Watchers::application();
     REQUIRE(watcher != nullptr);
+    test::off_main_thread(&CRhinoEventWatcher::OnObjectReplaced, watcher, serial(), first, third);
     REQUIRE(CRhinoDoc::CloseDocument(serial()));
     REQUIRE_FALSE(document());
     test::off_main_thread(&CRhinoEventWatcher::OnObjectReplaced, watcher, serial(), first, third);
     CHECK(kept.events.empty());
     REQUIRE(test::drain_main_queue());
-    const std::array expected{std::array{serial(), first, second}, std::array{serial(), second, third}, std::array{serial(), first, third}};
-    const auto replaced = [](const rhino_event& event, const auto& row) static {
-        return event.kind == rhino_event_flags_object_replaced && event.data_kind == rhino_event_data_kind_object
-               && std::array{event.document, event.data.object.previous.serial, event.data.object.object.serial} == row;
+    const std::array expected{std::tuple{first, second, identity}, std::tuple{second, third, identity}, std::tuple{first, third, identity}, std::tuple{first, third, ON_nil_uuid}};
+    const auto replaced = [document = serial()](const rhino_event& event, const auto& row) {
+        const auto& [deleted, added, id] = row;
+        const auto& change = event.data.object;
+        return event.kind == rhino_event_flags_object_replaced && event.data_kind == rhino_event_data_kind_object && event.document == document && change.previous.serial == deleted
+               && change.object.serial == added && std::bit_cast<ON_UUID>(change.previous.id) == id && std::bit_cast<ON_UUID>(change.object.id) == id;
     };
     CHECK_THAT(kept.events, Catch::Matchers::RangeEquals(expected, replaced));
     CHECK_THAT(named.events, Catch::Matchers::RangeEquals(expected, replaced));

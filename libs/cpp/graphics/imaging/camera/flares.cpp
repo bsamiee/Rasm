@@ -7,6 +7,7 @@
 #include <functional>
 #include <ranges>
 #include <span>
+#include <utility>
 
 #include "data/outcomes/borrowed.hxx"
 #include "graphics/imaging/filters/downsampling.h"
@@ -77,16 +78,19 @@ auto focal_length(const imaging_lens_prescription& glass, float stated) -> float
 
 auto accepted(const imaging_flare_scene& scene, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     const auto element = [](const imaging_flare_element& stated, std::uint32_t row) static {
-        return entry_within_limits<&imaging_flare_scene::elements>(stated, row, stated.copies, stated.spacing).and_then([&] {
-            return within("elements.color_count", stated.color_count, 0.0, imaging_flare_color_limit, row);
-        });
+        return every(entry_within_limits<&imaging_flare_scene::elements>(stated, row, stated.copies, stated.spacing),
+            within("elements.shape", std::to_underlying(stated.shape), 0U, imaging_flare_shape_opening, row),
+            within("elements.color_count", stated.color_count, 0.0, imaging_flare_color_limit, row));
     };
     const auto traced = [&] {
         const auto& focus = scene.flare.lens.focus;
         return every(within("glass.count", scene.glass.count, 2.0, imaging_lens_face_limit), within_limits(scene, focus.focal_length, focus.f_number, focus.sensor_height));
     };
     const auto shaded = [&] { return every(within_limits(scene, scene.shafts.samples, scene.shafts.falloff), within("shafts.lamp.radius", scene.shafts.lamp.radius, 0.0, widest_lamp)); };
-    return every(within("lamps.count", scene.lamps.count, scene.ghosts.count > 0U || casts(scene.shafts) ? 0.0 : 1.0, imaging_lamp_limit),
+    const bool samples = scene.ghosts.count > 0U || casts(scene.shafts);
+    return every(scheduling::sized(request),
+        scheduling::supplies(request, imaging_flare_role_scene, "scene", samples && !scheduling::includes(request.held, imaging_flare_role_source)),
+        within("lamps.count", scene.lamps.count, samples ? 0.0 : 1.0, imaging_lamp_limit),
         within("elements.count", scene.elements.count, 0.0, imaging_flare_element_limit),
         within("halvings", scene.halvings, 0.0, imaging_glare_halving_limit),
         inside_whole(scene, request),
@@ -172,12 +176,16 @@ auto planned(const imaging_flare_scene& scene, const scheduling_request& request
         const auto reflections = scene.glass.count > 0U ? reflections_of(plan, scene.glass, cylindrical) : Resource::none;
         const auto opening = shaped ? prepared_opening(plan, flare.lens, imaging_flare_role_aperture, imaging_flare_role_opening) : Resource::none;
         const auto weight = std::ranges::fold_left(drawn | std::views::transform(&imaging_flare_element::copies), 1U + scene.glass.count, std::plus{});
+        const auto shapes = std::ranges::fold_left(drawn, 0U, [](std::uint32_t mask, const imaging_flare_element& element) static { return mask | 1U << std::to_underlying(element.shape); });
         const auto flared = [&](Resource before, std::uint32_t lamp) {
             return plan.run({.function = "imaging_flare_draw", .weight = static_cast<float>(weight)},
                 light,
                 {.resources = {before, measured, reflections, opening},
                     .records = {lens_flare, rows, Record{lamp}, elements, seen.part},
-                    .constants = {constant(imaging_flare_constant_cylindrical, cylindrical), constant(imaging_flare_constant_reflections, reflections != Resource::none && flare.reflected > 0.0F)},
+                    .constants =
+                        {constant(imaging_flare_constant_cylindrical, cylindrical),
+                            constant(imaging_flare_constant_reflections, reflections != Resource::none && flare.reflected > 0.0F),
+                            constant(imaging_flare_constant_shapes, shapes)},
                     .reach = {Reach{}}});
         };
         const auto barred = [&](Resource before, std::uint32_t lamp) {

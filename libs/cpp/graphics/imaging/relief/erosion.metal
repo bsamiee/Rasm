@@ -19,6 +19,7 @@ enum { plane_state, plane_matter, plane_crust, plane_stance, plane_share, plane_
 enum { plane_runoff = plane_stance, plane_airborne, made_planes };
 
 constant bool crossings_stated [[function_constant(imaging_erosion_constant_crossings)]];
+constant bool ending_stated [[function_constant(imaging_erosion_constant_ending)]];
 constant bool arrivals_stated [[function_constant(imaging_erosion_constant_arrivals)]];
 
 constant float brim_falling = -1.0F;
@@ -26,7 +27,7 @@ constant float brim_unmet = -2.0F;
 
 constant imaging_relief_erosion* constant process [[buffer(0)]];
 constant imaging_relief_domain* constant domain [[buffer(1)]];
-constant float2* constant doses [[buffer(2)]];
+constant float4* constant doses [[buffer(2)]];
 const device uint* constant pasts [[buffer(3), function_constant(crossings_stated)]];
 const device imaging_continuation* constant rows [[buffer(4), function_constant(crossings_stated)]];
 
@@ -416,11 +417,14 @@ inline auto Level::exchanged(const uint2 pixel, const Layers& center, const imag
 
 [[kernel]] void imaging_erosion_begin(metal::array<metal::texture2d<float, metal::access::write>, plane_runoff> made [[texture(0)]],
     metal::texture2d<float, metal::access::write> brims [[texture(3)]],
-    metal::texture2d<float, metal::access::sample> coarse [[texture(4)]],
-    metal::texture2d<float, metal::access::sample> coarse_matter [[texture(5)]],
-    metal::texture2d<float, metal::access::sample> coarse_brim [[texture(6)]],
-    metal::array<metal::texture2d<float, metal::access::sample>, imaging_erosion_role_positions> given [[texture(7)]],
-    metal::texture2d<uint, metal::access::read> charts [[texture(18)]]) {
+    metal::texture2d<float, metal::access::write> runoff [[texture(4)]],
+    metal::texture2d<float, metal::access::sample> coarse [[texture(5)]],
+    metal::texture2d<float, metal::access::sample> coarse_matter [[texture(6)]],
+    metal::texture2d<float, metal::access::sample> coarse_brim [[texture(7)]],
+    metal::texture2d<float, metal::access::sample> coarse_crust [[texture(8)]],
+    metal::texture2d<float, metal::access::sample> coarse_runoff [[texture(9)]],
+    metal::array<metal::texture2d<float, metal::access::sample>, imaging_erosion_role_positions> given [[texture(10)]],
+    metal::texture2d<uint, metal::access::read> charts [[texture(21)]]) {
     constexpr float deepest = 0.25F;
     constexpr float spare = 0.05F;
     const uint2 pixel = grid_position();
@@ -432,7 +436,8 @@ inline auto Level::exchanged(const uint2 pixel, const Layers& center, const imag
         return float4(averaged(given[imaging_erosion_role_levels], place, across, float4(0.0F)).r - lying, lying, 0.0F, 0.0F);
     };
     const auto change = [&](const float2 place, const float weight) { return weight * (domain_sample(coarse, continued(), place, 0.0F) - before(place, size)); };
-    const float4 changed = metal::is_null_texture(coarse) ? float4(0.0F) : cubic_bspline_taps(change, at * float2(size) / float2(extent) - 0.5F, bool2(true));
+    const float2 grid = at * float2(size) / float2(extent) - 0.5F;
+    const float4 changed = metal::is_null_texture(coarse) ? float4(0.0F) : cubic_bspline_taps(change, grid, bool2(true));
     const float4 state = before(at, extent) + changed;
     const float4 grains(
         averaged(given[imaging_erosion_role_grains], at, extent, float4(float3(process->storm.dust), 0.0F)).rgb, averaged(given[imaging_erosion_role_damp], at, extent, float4(0.0F)).r);
@@ -456,7 +461,9 @@ inline auto Level::exchanged(const uint2 pixel, const Layers& center, const imag
         brims.write(float4(metal::max(over, state.x + state.y), brim_unmet, 0.0F, 0.0F), pixel);
     };
     metal::is_null_texture(brims) ? void() : started();
-    write_bound(made[plane_crust], float4(0.0F), pixel);
+    const auto dried = [&](const float2 place, const float weight) { return weight * domain_sample(coarse_crust, continued(), place, 0.0F); };
+    write_bound(made[plane_crust], metal::is_null_texture(coarse_crust) ? float4(0.0F) : cubic_bspline_taps(dried, grid, bool2(true)), pixel);
+    write_bound(runoff, averaged(coarse_runoff, at, extent, float4(0.0F)), pixel);
 }
 
 // --- [WATER]
@@ -516,14 +523,14 @@ inline auto Level::exchanged(const uint2 pixel, const Layers& center, const imag
     const float4 salts = read_or(held[plane_crust], pixel, float4(0.0F));
     const Exchange exchange = level.exchanged(pixel, center, arrivals_stated ? arrived[pixel.y * level.borders.extent.x + pixel.x] : imaging_relief_crossing{});
     const auto control = [&](const imaging_erosion_role role, const float4 absent) { return averaged(given[role], graphics::shading::sample_position(pixel), level.borders.extent, absent); };
-    const float2 dose = *doses / stance.w;
+    const float2 dose = doses->xy / stance.w;
     const float travel = step_length() * stance.w;
     const float limit = 0.5F * stable_share();
     const float struck = dose.x * travel;
     const float yielding = bed.yielding(control(imaging_erosion_role_hardness, float4(0.0F)).r);
     const bool stands = metal::all(float3(storm.up) == 0.0F) && !metal::is_null_texture(given[imaging_erosion_role_facing]);
     const float fallen = storm.rain * (stands ? landed(stance.z < 0.0F ? float3(0.0F, 1.0F, 0.0F) : stance.xyz).y : 1.0F);
-    const float2 arriving = arrival.xy * float2(storm.rain, storm.fall);
+    const float2 arriving = storm.storms > 0.0F ? arrival.xy * float2(storm.rain, storm.fall) : float2(0.0F);
     const float dusted = struck * arriving.y;
     const float3 brought = state.yzw + float3(exchange.gain.depths) + float3(dusted, arriving.x * travel, 0.0F);
 
@@ -567,20 +574,23 @@ inline auto Level::exchanged(const uint2 pixel, const Layers& center, const imag
         return float4(sum.a > FLT_MIN ? sum.rgb / sum.a : loose.rgb, loose.a + (1.0F - loose.a) * wet * absorbed);
     };
     const auto crusted = [&] {
-        const float storms = dose.y * travel;
-        const float2 taken = metal::min(float2(bed.dissolving) * wet, safe_div(salts.zw, float2(storms))) * float2(bed.redissolving);
-        const float2 dissolved = (float2(bed.dissolving) * control(imaging_erosion_role_sources, float4(0.0F)).xy * wet + taken) * travel;
+        const float2 reach = doses->zw;
+        const bool2 coverage = reach > 0.0F;
+        const float2 supply = metal::select(float2(bed.dissolving) * storm.storms, float2(1.0F), coverage) * wet;
+        const float share = dose.y * travel;
+        const float2 taken = metal::min(supply, safe_div(salts.zw, float2(share))) * float2(bed.redissolving);
+        const float2 dissolved = (supply * control(imaging_erosion_role_sources, float4(0.0F)).xy + taken) * travel;
         const float2 hung = (metal::max(salts.xy + float2(exchange.gain.dissolved), 0.0F) + dissolved) * staying;
-        const float2 carrying = left > 0.0F ? hung * (passing * (1.0F - absorbed)) * metal::exp(-float2(bed.fixing) * travel) : float2(0.0F);
-        return float4(carrying, metal::max(salts.zw - storms * taken, 0.0F) + dose.y * (hung - carrying));
+        const float2 decay = metal::select(float2(bed.fixing) * travel, travel / metal::select(float2(1.0F), reach, coverage), coverage);
+        const float2 carrying = left > 0.0F ? hung * (passing * (1.0F - absorbed)) * metal::exp(-decay) : float2(0.0F);
+        return float4(carrying, metal::max(salts.zw - share * taken, 0.0F) + dose.y * (hung - carrying));
     };
-    const bool ending = !metal::is_null_texture(made[plane_runoff]);
     const float4 salted = metal::is_null_texture(held[plane_crust]) ? float4(0.0F) : crusted();
     const float2 dried = salted.zw + dose.y * salted.xy;
-    const float3 lasting = ending ? float3(bedded + kept, storm.film * left + standing / travel, dried.x) : float3(bedded, left, safe_div(kept, dose.x));
+    const float3 lasting = ending_stated ? float3(bedded + kept, storm.film * left + standing / travel, dried.x) : float3(bedded, left, safe_div(kept, dose.x));
     made[plane_state].write(float4(state.x - worn - crumbled, level.borders.covers(pixel) ? lasting : float3(0.0F)), texel);
     metal::is_null_texture(made[plane_matter]) ? void() : made[plane_matter].write(recolored(), texel);
-    write_bound(made[plane_crust], ending ? float4(dried, 0.0F, 0.0F) : salted, texel);
+    write_bound(made[plane_crust], ending_stated ? float4(dried, 0.0F, 0.0F) : salted, texel);
     write_bound(made[plane_runoff], float4(Chart_turn::of(float2(place.right), float2(place.down)).vector(exchange.runoff.xy), lying - left, 1.0F), texel);
     write_bound(made[plane_airborne], float4(airborne + safe_div(blown, dose.x)), texel);
 }

@@ -33,7 +33,7 @@ public sealed class SummaryTests(Fixtures fixtures) {
         byte[] bytes = await File.ReadAllBytesAsync(damaged.To(), TestContext.Current.CancellationToken);
         bytes.AsSpan(bytes.AsSpan().IndexOf("Notes.txt"u8) + "Notes.txt"u8.Length, 4).Fill(byte.MaxValue);
         await File.WriteAllBytesAsync(damaged.To(), bytes, TestContext.Current.CancellationToken);
-        PluginRequirement ghost = new(Guid.NewGuid(), "Weaver", new Version(3, 2), core: false, [Guid.NewGuid()]);
+        PluginRequirement ghost = new(Guid.NewGuid(), "Weaver", new(3, 2, 0, 0), core: false, [Guid.NewGuid()]);
 
         await RhinoHost.RunOnMainThreadAsync(
             from inner in GrasshopperHost.Inert
@@ -56,7 +56,8 @@ public sealed class SummaryTests(Fixtures fixtures) {
                 Assert.Equal([complete, damaged], rows.Map(static row => row.File));
                 Assert.Equal(damaged.To(), Expect.FailedReason(rows[1].Summary, RhinoReason.Unreadable).Subject);
                 DefinitionSummary summary = rows[0].Summary.ThrowIfFail();
-                Assert.Equal(ghost.Id, Assert.Single(summary.Requirements.Missing).Id);
+                PluginRequirement missing = Assert.Single(summary.Requirements.Missing);
+                Assert.Equal((ghost.Id, ghost.Version), (missing.Id, missing.Version));
                 Assert.Contains(summary.Requirements.All, requirement => requirement.IsLoaded && requirement.Id == PluginServer.FindPluginForObject(image).Id);
                 Assert.Equal((note.InstanceId, "Ask the mason"), Assert.Single(summary.Scribbles));
                 Assert.Equal(

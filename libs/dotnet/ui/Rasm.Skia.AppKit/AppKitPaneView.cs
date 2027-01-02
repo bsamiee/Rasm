@@ -72,6 +72,7 @@ internal sealed class AppKitPaneView : NSView, INSServicesMenuRequestor, ICAMeta
 
     public PresentedPane Pane => Current.Pane;
     public Option<PaneRenderer> Renderer => _held.Bind(held => held.Host.Renderer(this));
+    public float Scale => Current.Host.ScaleOf(this);
     public override bool IsFlipped => true;
     public override bool WantsUpdateLayer => true;
     internal Seq<NSView> Glass => _glass.Map(static held => held.View);

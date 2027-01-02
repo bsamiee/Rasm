@@ -9,11 +9,11 @@
 #include <functional>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <type_traits>
 #include <utility>
-#include <vector>
 
 #include "data/outcomes/overloaded.hxx"
 #include "data/outcomes/requirements.hxx"
@@ -121,6 +121,10 @@ auto simple_array_of(const Range& range, Decode decode, Place place = {}) -> std
 // --- [CHECKS]
 
 inline auto valid(double value) noexcept -> std::expected<double, Rhino_error> { return ON_IsValid(value) ? std::expected<double, Rhino_error>{value} : std::unexpected{Rhino_error::invalid}; }
+
+inline auto nonnegative(double value) noexcept -> std::expected<double, Rhino_error> {
+    return valid(value).and_then([](double held) static { return held >= 0.0 ? std::expected<double, Rhino_error>{held} : std::unexpected{Rhino_error::out_of_range}; });
+}
 
 inline auto positive(double value) noexcept -> std::expected<double, Rhino_error> {
     return valid(value).and_then([](double held) static { return held > 0.0 ? std::expected<double, Rhino_error>{held} : std::unexpected{Rhino_error::out_of_range}; });
@@ -244,8 +248,13 @@ auto modify(std::unique_ptr<Geometry> geometry, Modify modification) -> std::exp
     });
 }
 
-inline auto light_list_of(std::span<const ON_Light* _Nonnull const> lights) -> std::expected<std::vector<std::reference_wrapper<const ON_Light>>, Rhino_error> {
-    return data::outcomes::traverse(lights, [](const ON_Light* light) static { return data::outcomes::present(light, Rhino_error::invalid); });
+inline auto light_list_of(const auto& source [[clang::lifetimebound]]) {
+    return bounded_count<int>(source.light_count).and_then([&](int) { return elements_of(source.lights, source.light_count); }).and_then([&](auto lights) {
+        return data::outcomes::require(!std::ranges::contains(lights, nullptr), Rhino_error::invalid).transform([&] {
+            const auto decoded = lights | std::views::transform([](const ON_Light* light) static -> const ON_Light& { return *light; });
+            return source.lights != nullptr ? std::optional{decoded} : std::nullopt;
+        });
+    });
 }
 
 // --- [ARCHIVES]

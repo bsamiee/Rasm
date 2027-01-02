@@ -22,6 +22,7 @@
 #include "rhino/pixels.h"
 #include "rhino/viewport/depth.h"
 #include "rhino/viewport/frames.h"
+#include "rhino_host/library_session.hxx"
 #include "rhino_host/top_view.hxx"
 #include "testing/string_makers.hxx"
 
@@ -252,6 +253,22 @@ TEST_CASE_METHOD(Frame, "A failed depth transfer delivers nothing", "[rhino][vie
 
 // --- [SCOPES]
 
+TEST_CASE_METHOD(Frame, "Omitting lights preserves the rig and an empty replacement clears it only within the frame", "[rhino][viewport]") {
+    const bool replace = GENERATE(false, true);
+    change.lights = replace ? lights.data() : nullptr;
+    change.light_count = 0U;
+    auto prior = push(rhino_status_done);
+    CHECK(pipeline.driver.light_elevations() == (replace ? std::vector<double>{} : std::vector{prior_elevation}));
+    prior.reset();
+    CHECK(pipeline.driver.light_elevations() == std::vector{prior_elevation});
+}
+
+TEST_CASE_METHOD(Frame, "A nonempty light replacement needs storage before any buffer is saved", "[rhino][viewport]") {
+    change.lights = nullptr;
+    CHECK(push(rhino_status_invalid) == nullptr);
+    CHECK(pipeline.driver.calls == 0U);
+}
+
 TEST_CASE_METHOD(Frame, "Failure saving a frame unwinds only resources already acquired", "[rhino][viewport]") {
     auto& driver = pipeline.driver;
     driver.fault = GENERATE(Frame_fault::back_unsaved, Frame_fault::depth_unsavable, Frame_fault::depth_unsaved);
@@ -260,6 +277,19 @@ TEST_CASE_METHOD(Frame, "Failure saving a frame unwinds only resources already a
     CHECK(push(rhino_status_unsupported) == nullptr);
     CHECK(driver.balanced());
     CHECK(driver.contents == contents);
+}
+
+TEST_CASE_METHOD(Frame, "A missing clipping subject restores the projection, lights and buffers", "[rhino][viewport]") {
+    const auto missing = test::new_uuid();
+    change.stands_for_outermost_first = &missing;
+    change.stands_for_count = 1U;
+    const auto contents = pipeline.driver.contents;
+    const auto camera = pipeline.VP().ViewProjectionContentHash();
+    CHECK(push(rhino_status_missing) == nullptr);
+    CHECK(pipeline.driver.balanced());
+    CHECK(pipeline.driver.contents == contents);
+    CHECK(pipeline.driver.light_elevations() == std::vector{prior_elevation});
+    CHECK(pipeline.VP().ViewProjectionContentHash() == camera);
 }
 
 TEST_CASE_METHOD(Frame, "A nested frame returns to its owner and restores the enclosing buffers even after a depth restore failure", "[rhino][viewport]") {

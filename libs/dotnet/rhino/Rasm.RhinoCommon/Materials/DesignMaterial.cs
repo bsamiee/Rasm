@@ -60,7 +60,7 @@ public abstract class BakedMaterial<TSelf, TState> : DefinedMaterial<TSelf, TSta
     // --- [MAPS]
 
     internal Option<MaterialBake> Shown
-        => Conversions.Present(Fields.TryGetValue(Maps, out string held) && held.Length > 0, held).Bind(static text => MaterialBake.Read(text).ToOption());
+        => Conversions.Present(Fields.GetField(Maps)?.GetValue<string>()).Bind(static text => MaterialBake.Read(text).ToOption());
 
     internal Option<MaterialBake> Standing(TState state, FinishMaps maps, PixelExtent extent)
         => Shown.Bind(bake => bake.Answering(maps, extent)).Match(
@@ -143,6 +143,8 @@ public sealed class DesignMaterial : BakedMaterial<DesignMaterial, MaterialFinis
     private const string Ready = "ready";
 
     private static readonly DesignForming s_processor = new();
+    private static readonly Lens<MaterialFinish, double> s_radians = Lens<MaterialFinish, double>.New(
+        static finish => finish.Rotation.Radians.ToDouble(), static radians => finish => finish with { Rotation = UnitsNet.Angle.FromRadians(Quantities.Exact(radians)) });
     private static readonly Atom<Option<(TimeProvider Clock, Option<DesignForming> Forming, Option<IconResource> Icon)>> s_host = Atom(Option<(TimeProvider Clock, Option<DesignForming> Forming, Option<IconResource> Icon)>.None);
 
     public static Field<MaterialFinish, double> RepeatWidth { get; } = Row.Of<MaterialFinish, double>(
@@ -154,7 +156,7 @@ public sealed class DesignMaterial : BakedMaterial<DesignMaterial, MaterialFinis
     };
 
     public static Field<MaterialFinish, double> Rotation { get; } = Row.Of<MaterialFinish, double>(
-        "Rotation", static finish => Some(finish.Rotation), static (finish, value) => finish with { Rotation = value },
+        nameof(Rotation), static finish => Some(s_radians.Get(finish)), static (finish, value) => s_radians.Set(value, finish),
         static _ => new Domain<double>.Measured(Scale.Angle));
 
     public static Group<MaterialFinish> Mapping { get; } = new(
@@ -209,7 +211,7 @@ public sealed class DesignMaterial : BakedMaterial<DesignMaterial, MaterialFinis
             ContentField.Of<MaterialFinish, double>("mapped-scale", static finish => finish.MappedScale, static (finish, value) => finish with { MappedScale = value }),
             ContentField.Of<MaterialFinish, double>("across", static finish => finish.Across, static (finish, value) => finish with { Across = value }),
             ContentField.Of<MaterialFinish, double>("up", static finish => finish.Up, static (finish, value) => finish with { Up = value }),
-            ContentField.Of<MaterialFinish, double>("rotation", static finish => finish.Rotation, static (finish, value) => finish with { Rotation = value }),
+            ContentField.Of("rotation", s_radians),
             ContentField.Of<MaterialFinish, int>("mapping-channel", static finish => finish.MappingChannel, static (finish, value) => finish with { MappingChannel = value }),
             ContentField.Of<MaterialFinish, bool>("displacement", static finish => finish.Displacement, static (finish, value) => finish with { Displacement = value }),
             ContentField.Of<MaterialFinish, int>("texels", static finish => finish.Texels, static (finish, value) => finish with { Texels = value }),
@@ -224,7 +226,8 @@ public sealed class DesignMaterial : BakedMaterial<DesignMaterial, MaterialFinis
     private readonly Atom<Option<(MaterialDesign Design, UnitsNet.Length Width, int Texels)>> _settled = Atom(Option<(MaterialDesign Design, UnitsNet.Length Width, int Texels)>.None);
 
     public static Fin<DesignForming> Forming
-        => s_host.Value.Bind(static host => host.Forming).Match(Some: static forming => forming, None: static () => MaterialLibrary.Default.RunSafe().Map(static _ => s_processor));
+        => s_host.Value.Bind(static host => host.Forming).Match(Some: static forming => forming,
+            None: static () => use(MaterialLibrary.Default).Map(s_processor).Bracket().RunSafe());
 
     public bool HasMaps => Shown.IsSome;
 
@@ -257,26 +260,27 @@ public sealed class DesignMaterial : BakedMaterial<DesignMaterial, MaterialFinis
     internal static Atom<long> PicturesChanged(RhinoDoc doc) => doc.RuntimeData.GetValue(typeof(DesignMaterial), static _ => Atom(0L));
 
     private static IO<Unit> Linked(RhinoDoc doc, TimeProvider clock) {
-        return from links in IO.lift(static () => Atom(Seq<(Guid Design, string Path)>()))
-               from stamps in IO.lift(static () => Ref(HashMap<string, Option<FileStamp>>()))
-               from listed in (Contents.Changes.In(doc).Choose(static change => Conversions.Present(change.Kind is RenderContentKind.Material, unit))
-                   + new HostEvent<Unit>(nameof(Linked), static deliver => IO.lift(() => deliver(unit)))).Signal(perTurn: true).Within(_ =>
-                       IO.lift(() => Contents.Listed<DesignMaterial>(doc).Bind(material => material.Finish.ToOption().ToSeq().Bind(finish =>
-                           (finish.Design.Images + finish.Design.Whole().Images).Filter(static image => image.Picture.IsNone && image.Path.Length > 0)
-                               .Map(image => (Design: material.Id, image.Path)))).Distinct().Strict()).OnMainThread.Bind(rows => links.SwapIO(_ => rows)).Map(unit))
-               let poll = (from files in links.ValueIO
-                           from times in files.Map(static row => row.Path).Distinct().MapM(Stamped)
-                           let next = toHashMap(times)
-                           from previous in stamps.Exchange(_ => next)
-                           let moved = files.Filter(row => previous.Find(row.Path).Exists(earlier => next.Find(row.Path).Exists(current => earlier != current))).Map(static row => row.Design).Distinct().Strict()
-                           from changed in unless(moved.IsEmpty, (from designs in Contents.Rows<DesignMaterial>(doc)
-                                                                  from renewed in designs.Filter(material => moved.Exists(id => id == material.Id)).Strict().IterM(static material => material.Renew)
-                                                                  from signaled in PicturesChanged(doc).SwapIO(static tick => tick + 1)
-                                                                  select unit).OnMainThread).As()
-                           select unit) | @catch(RhinoResults.NotCancelled, static error => IO.lift(() => Session.Failed(error, nameof(Linked))))
+        return from stamps in IO.lift(static () => Ref(HashMap<string, Option<FileStamp>>()))
                let delay = IO.liftAsync(env => Task.Delay(TimeSpan.FromSeconds(1), clock, env.Token).ToUnit())
-               from watching in Scopes.Forked((poll >> delay).Repeat())
+               from listed in (Contents.Changes.In(doc).Choose(static change => Conversions.Present(change.Kind is RenderContentKind.Material, unit))
+                   + new HostEvent<Unit>(nameof(Linked), static deliver => IO.lift(() => deliver(unit)))).Signal(perTurn: true)
+                   .Choose(_ => Some(Contents.Listed<DesignMaterial>(doc).Bind(material => material.Finish.ToOption().ToSeq().Bind(finish =>
+                       (finish.Design.Images + finish.Design.Whole().Images).Filter(static image => image.Picture.IsNone && image.Path.Length > 0)
+                           .Map(image => (Design: material.Id, image.Path)))).Distinct().Strict()))
+                   .Distinct(static _ => unit, identity)
+                   .Within(files => files.IsEmpty ? stamps.Exchange(static _ => []).Map(unit) : (Poll(files, stamps) >> delay).Repeat(), Delivery.Latest)
                select unit;
+
+        IO<Unit> Poll(Seq<(Guid Design, string Path)> files, Ref<HashMap<string, Option<FileStamp>>> stamps)
+            => (from times in files.Map(static row => row.Path).Distinct().MapM(Stamped)
+                let next = toHashMap(times)
+                from previous in stamps.Exchange(_ => next)
+                let moved = files.Filter(row => previous.Find(row.Path).Exists(earlier => earlier != next[row.Path])).Map(static row => row.Design).ToFrozenSet()
+                from changed in unless(moved.Count is 0, (from designs in Contents.Rows<DesignMaterial>(doc)
+                                                          from renewed in designs.Filter(material => moved.Contains(material.Id)).Strict().IterM(static material => material.Renew)
+                                                          from signaled in PicturesChanged(doc).SwapIO(static tick => tick + 1)
+                                                          select unit).OnMainThread).As()
+                select unit) | @catch(RhinoResults.NotCancelled, static error => IO.lift(() => Session.Failed(error, nameof(Linked))));
 
         IO<(string Path, Option<FileStamp> Stamp)> Stamped(string path)
             => from original in IO.lift(() => FileStamp.At(path)).OffMainThread
@@ -319,9 +323,7 @@ public sealed class DesignMaterial : BakedMaterial<DesignMaterial, MaterialFinis
                select design;
 
         Fin<MaterialDesign> Read(MaterialDesign design)
-            => string.Equals(design.To(), text, StringComparison.Ordinal) && design.Origin == origin ? design
-                : design.Library.Match(Succ: library => library.Design(text, origin),
-                    Fail: _ => MaterialDesign.From(text).Map(read => origin.Map(read.At).IfNone(read)));
+            => string.Equals(design.To(), text, StringComparison.Ordinal) && design.Origin == origin ? design : design.Read(text, origin);
     }
 
     public static string FindAsset(RhinoDoc doc, string original)

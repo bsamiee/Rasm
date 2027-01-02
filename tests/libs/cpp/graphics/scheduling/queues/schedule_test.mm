@@ -18,6 +18,8 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/generators/catch_generators_range.hpp>
 
+#include "data/outcomes/overloaded.hxx"
+#include "graphics/scheduling/encoding.hxx"
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/pace.h"
 #include "graphics/scheduling/plan.h"
@@ -190,6 +192,29 @@ TEST_CASE("a shader library built from headers with a moved field is refused and
 }
 
 // --- [QUEUES]
+
+TEST_CASE("a lent render pass keeps the draw's blend, write mask and available depth state", "[scheduling]") {
+    const bool earlier = GENERATE(false, true);
+    const bool depth = GENERATE(false, true);
+    const bool written = GENERATE(false, true);
+    const Raster raster{.vertex = "position", .targets = {{.blend = scheduling_blend_over, .written = written}, {}}, .comparison = scheduling_comparison_less, .deepens = true};
+    const Step step = Drawing{.draws = {{.pass = {.kernel = {.name = "shade", .raster = raster}}}}};
+    const scheduling_attachments pass{
+        .color_formats = {MTLPixelFormatRGBA16Float, MTLPixelFormatR32Uint}, .depth_format = static_cast<std::uint32_t>(depth ? MTLPixelFormatDepth32Float : MTLPixelFormatInvalid), .sample_count = 4U
+    };
+    const auto steps = fitted(std::span{&step, 1UZ}, pass, earlier);
+    const auto drawing = data::outcomes::alternative<Drawing>(steps.front());
+    REQUIRE(drawing.has_value());
+    const auto& state = *drawing->draws.front().pass.kernel.raster;
+    CHECK(state.targets.front().format == MTLPixelFormatRGBA16Float);
+    CHECK(state.targets.front().blend == scheduling_blend_over);
+    CHECK(state.targets.front().written == written);
+    CHECK_FALSE(state.targets[1].written);
+    CHECK(state.comparison == (depth ? scheduling_comparison_less : scheduling_comparison_always));
+    CHECK(state.deepens == depth);
+    CHECK(state.earlier.has_value() == earlier);
+    CHECK(state.samples == pass.sample_count);
+}
 
 TEST_CASE("draw demand rejects color or depth textures reserved for shader access", "[scheduling]") {
     @autoreleasepool {

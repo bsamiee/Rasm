@@ -24,7 +24,7 @@ internal sealed record Sidecar(SidecarEntry Current, Option<SidecarEntry> Prior)
 
     internal IO<Option<SidecarEntry>> Match(FileStream stream, FileStamp stamp) {
         Seq<SidecarEntry> matches = Current.Cons(Prior.ToSeq()).Filter(entry => entry.ByteCount == stamp.Length && entry.Written == stamp.Written.Ticks);
-        return matches.Find(entry => NativeFiles.Same(entry.FileId, stamp.Identity)).Match(
+        return matches.Find(entry => entry.FileId.IsSome && entry.FileId == stamp.Identity).Match(
             Some: static entry => IO.pure(Some(entry)),
             None: () => matches.Map(static entry => entry.Digest.Kind).Distinct().PickM(kind => FolderEntries.HashedStream(stream, kind)
                 .Map(hash => matches.Find(entry => entry.ByteCount == hash.ByteCount && entry.Digest == hash.Digest))));
@@ -128,7 +128,7 @@ internal sealed class FolderEntries(FolderAddress address, IO<Instant> now, Opti
     internal IO<bool> Landed(FileReceipt receipt, FilePath destination)
         => Address.Owner switch {
             FolderOwner.Store => IO.lift(Beside(destination, FolderAddress.Meta)).Bind(Recorded).Map(sidecar =>
-                sidecar.Exists(meta => receipt.Revision == Some(meta.Current.Revision) && NativeFiles.Same(receipt.FileId, meta.Current.FileId))),
+                sidecar.Exists(meta => receipt.Revision == Some(meta.Current.Revision) && receipt.SameNumber(meta.Current.FileId))),
             FolderOwner.Caller => IO.pure(value: true),
         };
 
@@ -157,7 +157,7 @@ internal sealed class FolderEntries(FolderAddress address, IO<Instant> now, Opti
             from tested in IO.lift(Tested(when, prior, target))
             from written in IO.lift(() => File.GetLastWriteTimeUtc(staged.Path).Ticks)
             from fileId in FilePublication.Identity(staged.Path)
-            from valid in IO.lift(Fault.Unless(seal.ForAll(receipt => NativeFiles.Same(receipt.FileId, fileId)), StorageReason.Corrupt, staged.Path))
+            from valid in IO.lift(Fault.Unless(seal.ForAll(receipt => receipt.SameNumber(fileId)), StorageReason.Corrupt, staged.Path))
             from stamp in Now
             let revision = seal.Bind(static receipt => receipt.Revision).IfNone(() => Revised(staged.Digest, stamp))
             let entry = new SidecarEntry(revision, schemaVersion, stamp, staged.ByteCount, written, staged.Digest, headers) { FileId = fileId }

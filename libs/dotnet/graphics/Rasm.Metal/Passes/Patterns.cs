@@ -41,11 +41,11 @@ internal static class Patterns {
             layer.Window, BoundRecord.Stacked(layer.Points.Map(static point => BoundRecord.Of(new effect_background_point { position = point.At }))).Bytes);
 
     internal static unsafe Work Encode(ReferencePicture reference, PixelExtent extent)
-        => Work.Operation(reference.Lighting, extent, static (setup, _, _) => PlannedOperation.Of(nameof(Planners.imaging_rig_picture_plan), pins => new imaging_rig_picture {
-            rig = pins.Of<shading_light_rig>(setup.Parameters(Gamut.StandardRgb, pins)), daylight = pins.Of<shading_light_daylight>(LightDaylight.Measured.Parameters()),
+        => Work.Operation(reference, extent, static (held, _, _) => PlannedOperation.Of(nameof(Planners.imaging_rig_picture_plan), pins => new imaging_rig_picture {
+            rig = pins.Of<shading_light_rig>(held.Lighting.Parameters(Gamut.StandardRgb, pins)), daylight = pins.Of<shading_light_daylight>(held.Daylight.Parameters()),
         }, imaging_relighting_role.picture));
 
-    internal static Work Encode(DensityLayer layer, PixelExtent extent) {
+    internal static Fin<Work> Encode(DensityLayer layer, PixelExtent extent) {
         NoiseTexture look = layer.Settings;
         VortexField vortex = look.VortexShape.IfNone(static () => VortexField.Default with { Radius = ShortSideLength.Create(0f) });
         (double sine, double cosine) = double.SinCos(look.Lighting.Radians);
@@ -63,11 +63,11 @@ internal static class Patterns {
             },
             frame = layer.Frame, sun = layer.Sun.Bind(place => look.Sun.Map(sun => new Vector3(place, sun.Distance))).IfNone(Vector3.Zero),
         };
-        return Work.Operation((
-            Picture: picture, Colors: layer.Encoding.Table(layer.Colors.Samples.AsSpan()).ThrowIfFail(),
-            Glow: layer.Glow.Map(ramp => layer.Encoding.Table(ramp.Samples.AsSpan()).ThrowIfFail())), extent, static (held, _, _) =>
-                PlannedOperation.Of(nameof(Planners.imaging_density_plan), new imaging_density { picture = held.Picture }, imaging_density_role.shown,
-                    [(imaging_density_role.colors, held.Colors), (imaging_density_role.glow, held.Glow)]));
+        return from colors in layer.Encoding.Table(layer.Colors.Samples.AsSpan())
+               from glow in layer.Glow.Traverse(ramp => layer.Encoding.Table(ramp.Samples.AsSpan())).As()
+               select Work.Operation((Picture: picture, Colors: colors, Glow: glow), extent, static (held, _, _) =>
+                   PlannedOperation.Of(nameof(Planners.imaging_density_plan), new imaging_density { picture = held.Picture }, imaging_density_role.shown,
+                       [(imaging_density_role.colors, held.Colors), (imaging_density_role.glow, held.Glow)]));
     }
 
     private static unsafe PlannedOperation Stated(imaging_field_picture picture, FieldChain chain)

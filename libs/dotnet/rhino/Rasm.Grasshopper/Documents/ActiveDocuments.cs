@@ -28,6 +28,7 @@ public sealed record ActiveDocuments(Option<RhinoDoc> Rhino, Option<Document> Gr
         .Distinct(static _ => unit, static open => (open.Rhino.Map(static doc => doc.RuntimeSerialNumber), open.Grasshopper, open.Visibility));
 
     public static IO<ActiveDocuments> Current => IO.lift(static () => Read(default)).OnMainThread;
+    internal static Option<RhinoDoc> InteractiveModel => Optional(RhinoDoc.ActiveDoc).Filter(static model => !model.IsHeadless && !model.IsClosing);
 
     private static IO<Unit> Observe(Action<ActiveDocuments> deliver)
         => Scopes.Owned(

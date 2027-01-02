@@ -16,7 +16,7 @@ enum memory_order {
     memory_order_seq_cst = __ATOMIC_SEQ_CST
 };
 
-template <typename T>
+template <typename T, thread_scope Scope = thread_scope_device>
 struct atomic {
     T value;
 };
@@ -31,35 +31,35 @@ using atomic_bool = atomic<bool>;
 
 inline auto atomic_thread_fence(const mem_flags, const memory_order order, const auto...) -> void { __atomic_thread_fence(int(order)); }
 
-template <typename T>
-auto atomic_load_explicit(const volatile atomic<T>* const held, const memory_order order, const auto...) -> T {
+template <typename T, thread_scope Scope>
+auto atomic_load_explicit(const volatile atomic<T, Scope>* const held, const memory_order order, const auto...) -> T {
     return emulation::Atomic{&held->value, int(order)}.load();
 }
 
-template <typename T>
-auto atomic_load(const volatile atomic<T>* const held) -> T {
+template <typename T, thread_scope Scope>
+auto atomic_load(const volatile atomic<T, Scope>* const held) -> T {
     return atomic_load_explicit(held, memory_order_seq_cst);
 }
 
-template <typename T>
+template <typename T, thread_scope Scope>
 auto atomic_compare_exchange_weak_explicit(
-    volatile atomic<T>* const held, T* const expected, const std::type_identity_t<T> value, const memory_order order, const memory_order failure = memory_order_relaxed, const auto...) -> bool {
+    volatile atomic<T, Scope>* const held, T* const expected, const std::type_identity_t<T> value, const memory_order order, const memory_order failure = memory_order_relaxed, const auto...) -> bool {
     T next = value;
     return __atomic_compare_exchange(&held->value, expected, &next, false, int(order), int(failure));
 }
 
-template <typename T>
-auto atomic_compare_exchange_weak(volatile atomic<T>* const held, T* const expected, const std::type_identity_t<T> value) -> bool {
+template <typename T, thread_scope Scope>
+auto atomic_compare_exchange_weak(volatile atomic<T, Scope>* const held, T* const expected, const std::type_identity_t<T> value) -> bool {
     return atomic_compare_exchange_weak_explicit(held, expected, value, memory_order_seq_cst, memory_order_seq_cst);
 }
 
 #define ATOMIC_UPDATE(name) \
-    template <typename T> \
-    auto atomic_##name##_explicit(volatile atomic<T>* const held, const std::type_identity_t<T> value, const memory_order order, const auto...) { \
+    template <typename T, thread_scope Scope> \
+    auto atomic_##name##_explicit(volatile atomic<T, Scope>* const held, const std::type_identity_t<T> value, const memory_order order, const auto...) { \
         return emulation::Atomic{&held->value, int(order)}.name(value); \
     } \
-    template <typename T> \
-    auto atomic_##name(volatile atomic<T>* const held, const std::type_identity_t<T> value) { \
+    template <typename T, thread_scope Scope> \
+    auto atomic_##name(volatile atomic<T, Scope>* const held, const std::type_identity_t<T> value) { \
         return atomic_##name##_explicit(held, value, memory_order_seq_cst); \
     }
 
@@ -75,13 +75,13 @@ ATOMIC_UPDATE(fetch_xor)
 
 #undef ATOMIC_UPDATE
 
-template <typename T>
-auto atomic_min_explicit(volatile atomic<T>* const held, const std::type_identity_t<T> value, const memory_order order, const auto...) -> void {
+template <typename T, thread_scope Scope>
+auto atomic_min_explicit(volatile atomic<T, Scope>* const held, const std::type_identity_t<T> value, const memory_order order, const auto...) -> void {
     atomic_fetch_min_explicit(held, value, order);
 }
 
-template <typename T>
-auto atomic_max_explicit(volatile atomic<T>* const held, const std::type_identity_t<T> value, const memory_order order, const auto...) -> void {
+template <typename T, thread_scope Scope>
+auto atomic_max_explicit(volatile atomic<T, Scope>* const held, const std::type_identity_t<T> value, const memory_order order, const auto...) -> void {
     atomic_fetch_max_explicit(held, value, order);
 }
 

@@ -7,6 +7,10 @@ using Rhino.DocObjects;
 using Xunit;
 #if !WINDOWS
 using System.Runtime.Versioning;
+using AppKit;
+using CoreFoundation;
+using Rasm.RhinoCommon.Bindings;
+using Rasm.RhinoCommon.Documents;
 #endif
 
 namespace Rasm.RhinoCommon.Tests.Documents.Events;
@@ -20,6 +24,71 @@ public sealed class DocumentEventsTests(Fixtures fixtures) {
         => RhinoHost.InDocumentAsync(fixtures, Modified).WaitAsync(TestContext.Current.CancellationToken);
 
 #if !WINDOWS
+    [Fact(Timeout = 30000)]
+    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
+    [SupportedOSPlatform("macos")]
+    public unsafe Task PostedNativeChangesKeepBothEdgesOfOneTurnAndIgnoreTheHeadlessDocument()
+        => RhinoHost.InDocumentAsync(fixtures, static viewed => RhinoHost.Headless(other => {
+            static IO<Unit> Drain() => Session.Waited(static token => {
+                TaskCompletionSource drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                DispatchQueue.MainQueue.DispatchAsync(drained.SetResult);
+                return drained.Task.WaitAsync(token).ToUnit();
+            });
+
+            static IO<Atom<Seq<(uint Serial, bool Modified)>>> Watch(uint serial)
+                => from events in atomIO(Seq<(uint Serial, bool Modified)>())
+                   from registered in NativeEvents.Watched(nameof(PostedNativeChangesKeepBothEdgesOfOneTurnAndIgnoreTheHeadlessDocument),
+                       rhino_event_flags.modified_changed, HeadlessSources.None, Some(serial), rhino_event_delivery.posted, raised => {
+                           Assert.Equal(rhino_event_flags.modified_changed, raised->kind);
+                           Assert.Equal(rhino_event_data_kind.document, raised->data_kind);
+                           _ = events.Swap(prior => prior.Add((raised->document, raised->data.document.modified)));
+                           return rhino_status.done;
+                       })
+                   select events;
+
+            static void Add(RhinoDoc doc, Point3d at) {
+                doc.UndoRecordingEnabled = true;
+                uint record = doc.BeginUndoRecord(nameof(Add));
+                try {
+                    Assert.NotEqual(0U, record);
+                    Assert.NotEqual(Guid.Empty, doc.Objects.AddPoint(at));
+                } finally {
+                    Assert.True(doc.EndUndoRecord(record));
+                }
+            }
+
+            return from ready in Drain()
+                   let serial = viewed.RuntimeSerialNumber
+                   from posted in Watch(serial)
+                   from isolated in Watch(other.RuntimeSerialNumber)
+                   from edited in IO.lift(() => {
+                       Assert.False(viewed.IsHeadless);
+                       Assert.True(other.IsHeadless);
+                       Assert.NotEqual(serial, other.RuntimeSerialNumber);
+                       NSDocument window = Assert.Single(DocumentSource.AppKitDocument(viewed).ToSeq());
+                       Assert.False(window.IsDocumentEdited);
+                       Assert.False(viewed.Modified);
+                       Add(other, Point3d.Origin);
+                       Assert.False(other.Modified);
+                       Seq(Point3d.Origin, new Point3d(3, 5, 7)).Iter(at => {
+                           Add(viewed, at);
+                           window.UpdateChangeCount(NSDocumentChangeType.Done);
+                           Assert.True(window.IsDocumentEdited);
+                           Assert.True(viewed.Modified);
+                       });
+                       window.UpdateChangeCount(NSDocumentChangeType.Cleared);
+                       Assert.False(window.IsDocumentEdited);
+                       Assert.False(viewed.Modified);
+                       Assert.Empty(posted.Value);
+                   }).OnMainThread
+                   from drained in Drain()
+                   from verified in IO.lift(() => {
+                       Assert.Empty(isolated.Value);
+                       Assert.Equal(Seq((serial, true), (serial, false)), posted.Value);
+                   })
+                   select unit;
+        }), RhinoProcess.Native).WaitAsync(TestContext.Current.CancellationToken);
+
     [Fact(Timeout = 30000)]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     [SupportedOSPlatform("macos")]

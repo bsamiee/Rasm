@@ -25,13 +25,19 @@ target_link_libraries(
 
 if(CMAKE_BUILD_TYPE STREQUAL "Release")
     get_target_property(shaders rasm-materials-processor LOWERED_SHADERS)
+    get_property(units TARGET rasm-materials-processor PROPERTY SOURCES)
+    get_property(host TARGET rasm-materials-processor PROPERTY SOURCE_SET_metal_host)
+    list(FILTER units INCLUDE REGEX "[.]cpp$")
+    list(APPEND units ${host} "${CMAKE_CURRENT_SOURCE_DIR}/main.cpp")
+    included_headers(headers ${units})
+    set(inputs ${shaders} ${units} ${headers})
     set(looks "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${PROJECT_NAME}.json")
     set(sources "${CMAKE_CURRENT_BINARY_DIR}/sources.sha256")
     add_custom_command(
         OUTPUT "${looks}"
-        COMMAND "${CMAKE_COMMAND}" -E sha256sum ${shaders} "${CMAKE_CURRENT_SOURCE_DIR}/main.cpp" > "${sources}"
+        COMMAND "${CMAKE_COMMAND}" -E sha256sum ${inputs} > "${sources}"
         COMMAND ${PROJECT_NAME} "${looks}" "${sources}" ${PICTURE_SHARE}
-        DEPENDS ${shaders} main.cpp ${PROJECT_NAME}
+        DEPENDS ${inputs} ${PROJECT_NAME}
         USES_TERMINAL
         VERBATIM
     )

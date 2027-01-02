@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using AppKit;
@@ -206,7 +205,7 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
             (int first, int last) = selection.Caret.Map(at => {
                 (int start, int end) = TextBoundaries.ParagraphAt(selection.Text, at);
                 return direction is CaretDirection.Backward ? (start, int.Min(at, end))
-                    : at < end ? (at, end) : (end, end + StringInfo.GetNextTextElementLength(selection.Text, end));
+                    : at < end ? (at, end) : (end, end + TextBoundaries.Next(selection.Text.AsSpan(end)));
             }).IfNone(selection.Range);
             return last > first && Edit(new InputEvent.Inserted("") { Replaced = Some((first, last)) });
         }

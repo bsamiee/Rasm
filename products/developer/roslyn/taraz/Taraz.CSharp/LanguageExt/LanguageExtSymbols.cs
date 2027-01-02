@@ -64,12 +64,15 @@ internal sealed class LanguageExtSymbols(CompilationStart host, INamedTypeSymbol
         = [.. Resolve(host, prelude, "T:LanguageExt.HashMap`2", "T:LanguageExt.HashMap`3", "T:LanguageExt.Map`2", "T:LanguageExt.Map`3").OfType<INamedTypeSymbol>()];
 
     internal ImmutableArray<ISymbol> ErrorFactories { get; } = Resolve(host, prelude, "O:LanguageExt.Common.Error.New");
-    internal ImmutableArray<ISymbol> Lifts { get; } = Resolve(host, prelude, "O:LanguageExt.IO.lift", "O:LanguageExt.IO.liftAsync", "O:LanguageExt.IO.liftVAsync");
+    internal ImmutableArray<ISymbol> AsyncLifts { get; } = Resolve(host, prelude, "O:LanguageExt.IO.liftAsync", "O:LanguageExt.IO.liftVAsync");
+    internal ImmutableArray<ISymbol> Lifts => field.IsDefault ? field = [.. AsyncLifts, .. Resolve(host, Prelude, "O:LanguageExt.IO.lift")] : field;
 
-    internal ImmutableArray<ISymbol> Runs { get; } = Resolve(host, prelude,
-        "O:LanguageExt.IO`1.Run", "O:LanguageExt.IO`1.RunAsync", "O:LanguageExt.IOExtensions.Run", "O:LanguageExt.IOExtensions.RunAsync",
-        "O:LanguageExt.IOExtensions.RunSafe", "O:LanguageExt.IOExtensions.RunSafeAsync",
-        "O:LanguageExt.EffExtensions.Run", "O:LanguageExt.EffExtensions.RunAsync", "O:LanguageExt.EffExtensions.RunUnsafe", "O:LanguageExt.EffExtensions.RunUnsafeAsync");
+    internal ImmutableArray<ISymbol> BlockingRuns { get; } = Resolve(host, prelude, "O:LanguageExt.IO`1.Run", "O:LanguageExt.IOExtensions.Run", "O:LanguageExt.IOExtensions.RunSafe");
+    internal ImmutableArray<ISymbol> Runs => field.IsDefault ? field = [
+        .. BlockingRuns,
+        .. Resolve(host, Prelude, "O:LanguageExt.IO`1.RunAsync", "O:LanguageExt.IOExtensions.RunAsync", "O:LanguageExt.IOExtensions.RunSafeAsync",
+            "O:LanguageExt.EffExtensions.Run", "O:LanguageExt.EffExtensions.RunAsync", "O:LanguageExt.EffExtensions.RunUnsafe", "O:LanguageExt.EffExtensions.RunUnsafeAsync"),
+    ] : field;
 
     internal ImmutableArray<ISymbol> EnvIOFactories { get; } = Resolve(host, prelude, "O:LanguageExt.EnvIO.New");
 

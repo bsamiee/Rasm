@@ -13,6 +13,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -343,11 +344,11 @@ extern "C" rhino_status rhino_render_window_read(rhino_uuid session, rhino_rende
     return values::boundary(
         [&session](rhino_render_window& target) {
             return window_of(session).and_then([&](const IRhRdkRenderWindow& shown) {
-                target.shown_channel = std::bit_cast<rhino_uuid>(shown.ShowingChannel());
+                const auto channel = std::bit_cast<rhino_uuid>(shown.ShowingChannel());
                 return each(borrowed(target.view), [&](ON_3dmView& view) {
                     const auto camera = shown.View();
                     return require(magic_enum::enum_contains(camera.FocalBlurMode()), values::Rhino_error::unsupported).transform([&] { view = camera; });
-                });
+                }).transform([&] { target.shown_channel = channel; });
             });
         },
         borrowed(window));
@@ -360,9 +361,8 @@ extern "C" rhino_status rhino_render_window_channel_set(rhino_uuid session, cons
             return require(!ON_UuidIsNil(id) || stated.pixel_size == 0U, values::Rhino_error::invalid).and_then([&] { return window_of(session); }).and_then([&](IRhRdkRenderWindow& window) {
                 const auto matches = [&](const IRhRdkRenderWindow::IChannelEx& held) { return require(held.PixelSize() == stated.pixel_size, values::Rhino_error::mismatched); };
                 const auto add = [&] {
-                    return (window.IsChannelAvailable(id) ? use_channel(window, id, matches) : require(window.AddChannel(id, stated.pixel_size), values::Rhino_error::declined)).and_then([&] {
-                        return require(window.PreAllocateChannel(id), values::Rhino_error::declined);
-                    });
+                    return window.IsChannelAvailable(id) ? use_channel(window, id, matches)
+                                                         : require(window.AddChannel(id, stated.pixel_size) && window.PreAllocateChannel(id), values::Rhino_error::declined);
                 };
                 return (stated.pixel_size != 0U ? add() : all<values::Rhino_error>()).and_then([&] { return require(!stated.shows || window.ShowChannel(id), values::Rhino_error::declined); });
             });
@@ -386,30 +386,62 @@ extern "C" rhino_status rhino_render_window_save(rhino_uuid session, const rhino
 
 // --- [CHANNELS]
 
-namespace {
-
-auto pixel_order(const ON_UUID& channel) -> ComponentOrder {
-    const bool rgb = channel == IRhRdkRenderWindow::chanRGB || channel == IRhRdkRenderWindow::chanAlbedoRGB || channel == IRhRdkRenderWindow::chanNormalXYZ;
-    return channel == IRhRdkRenderWindow::chanRGBA ? ComponentOrder::RGBA : rgb ? ComponentOrder::RGB : ComponentOrder::Irrelevant;
+extern "C" rhino_status rhino_render_channels_read(uint32_t document, rhino_rows channels) noexcept {
+    return values::boundary(channels, [document] {
+        return require_rdk(values::Rhino_error::missing).and_then([&] { return values::open_document(document); }).and_then([](const CRhinoDoc& doc) static {
+            const auto camera = borrowed(doc.ActiveView()).transform([](const CRhinoView& view) static { return view.ActiveViewport().View(); });
+            const std::unique_ptr<IRhRdkRenderWindow> window{IRhRdkRenderWindow::New(doc, camera.value_or(ON_3dmView{}))};
+            return present(window.get(), values::Rhino_error::declined).and_then([](const IRhRdkRenderWindow& held) static {
+                return data::outcomes::filled(ON_SimpleArray<ON_UUID>{}, values::Rhino_error::declined, std::bind_front(&IRhRdkRenderWindow::GetRenderChannels, std::cref(held)));
+            });
+        });
+    });
 }
 
-auto transfer_pixels(One_of<IRhRdkRenderWindow::IChannelEx> auto& channel, const rhino_pixels& block, std::optional<values::Pixel_buffer> decoded = std::nullopt)
-    -> std::expected<void, values::Rhino_error> {
-    return all(
-        require(block.pixel_size == channel.PixelSize(), values::Rhino_error::mismatched), require(values::fits(block.region, {channel.Width(), channel.Height()}), values::Rhino_error::out_of_range))
+namespace {
+
+auto pixel_order(const ON_UUID& channel, std::uint32_t bytes) -> ComponentOrder {
+    const bool color = channel == IRhRdkRenderWindow::chanRGB || channel == IRhRdkRenderWindow::chanRGBA;
+    const bool triple = channel == IRhRdkRenderWindow::chanAlbedoRGB || channel == IRhRdkRenderWindow::chanNormalXYZ;
+    return color && bytes == 4U * sizeof(float) ? ComponentOrder::RGBA : color || triple ? ComponentOrder::RGB : ComponentOrder::Irrelevant;
+}
+
+template <One_of<IRhRdkRenderWindow::IChannelEx> Channel>
+auto transfer_pixels(Channel& channel, const rhino_pixels& block, std::optional<values::Pixel_buffer> decoded = std::nullopt) -> std::expected<void, values::Rhino_error> {
+    const auto [x, y, width, height] = block.region;
+    const auto order = pixel_order(channel.Id(), block.pixel_size);
+    const auto stored = channel.PixelSize();
+    const bool packed = stored != block.pixel_size;
+    const bool rgb = order == ComponentOrder::RGB && stored == 4U * sizeof(float) && block.pixel_size == 3U * sizeof(float);
+    const bool narrow = order == ComponentOrder::Irrelevant && stored == sizeof(float) && block.pixel_size < stored;
+    const auto exchange = Overloaded{
+        [](const IRhRdkRenderWindow::IChannelEx& source, auto... destination) static { return source.GetValueRect(destination...); },
+        [](IRhRdkRenderWindow::IChannelEx& target, auto... source) static { return target.SetValueRect(source...); }
+    };
+    return all(require(!packed || rgb || narrow, values::Rhino_error::mismatched), require(values::fits(block.region, {channel.Width(), channel.Height()}), values::Rhino_error::out_of_range))
         .and_then([&] { return present(decoded, [&] { return values::pixel_buffer(block); }); })
         .and_then([&](const values::Pixel_buffer& buffer) {
-            return values::bounded_count<int>(buffer.stride).and_then([&](int stride) {
-                const auto exchange = Overloaded{
-                    [](const IRhRdkRenderWindow::IChannelEx& source, auto... destination) static { return source.GetValueRect(destination...); },
-                    [](IRhRdkRenderWindow::IChannelEx& target, auto... source) static { return target.SetValueRect(source...); }
-                };
-                const auto [x, y, width, height] = block.region;
-                const auto transfer = [&, order = pixel_order(channel.Id())](int top, int rows, std::span<std::byte> pixels) {
+            const auto pitch = packed ? static_cast<std::size_t>(width) * stored : buffer.stride;
+            return values::bounded_count<int>(pitch).and_then([&](int stride) {
+                const auto transfer = [&](int top, int rows, std::span<std::byte> pixels) {
                     return require(exchange(channel, x, top, width, rows, stride, order, pixels.data()), values::Rhino_error::declined);
                 };
-                const auto by_row = [&](int top, std::span<std::byte> pixels) { return transfer(top, 1, pixels); };
-                return buffer.bottom_up ? each(std::views::zip_transform(by_row, std::views::iota(y), buffer.rows())) : transfer(y, height, buffer.bytes);
+                std::vector<std::byte> row(packed ? pitch : 0UZ);
+                const auto copy = [&](std::span<const std::byte> source, std::span<std::byte> target) {
+                    const auto columns = static_cast<std::size_t>(width);
+                    const auto from = source.size() / columns;
+                    const auto into = target.size() / columns;
+                    std::ranges::for_each(std::views::indices(columns),
+                        [&](std::size_t column) { std::ranges::copy(source.subspan(column * from, block.pixel_size), target.subspan(column * into, block.pixel_size).begin()); });
+                };
+                const auto by_row = [&](int top, std::span<std::byte> pixels) {
+                    const auto write = [&] {
+                        copy(pixels, row);
+                        return transfer(top, 1, row);
+                    };
+                    return !packed ? transfer(top, 1, pixels) : std::is_const_v<Channel> ? transfer(top, 1, row).transform([&] { copy(row, pixels); }) : write();
+                };
+                return packed || buffer.bottom_up ? each(std::views::zip_transform(by_row, std::views::iota(y), buffer.rows())) : transfer(y, height, buffer.bytes);
             });
         });
 }

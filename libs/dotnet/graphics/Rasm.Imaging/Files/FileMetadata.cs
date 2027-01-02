@@ -21,7 +21,14 @@ public sealed record FileMetadata(Option<string> Software, Option<DateTimeOffset
     public Option<UnitsNet.Luminance> Peak { get; init; }
     public Option<UnitsNet.Luminance> Average { get; init; }
     public Option<DisplayDevice> Mastered { get; init; }
-    internal Option<ushort> FocalLengthIn35mmFilm { get; init; }
+    public Option<double> VerticalDensity {
+        get => field || Density;
+        init => field = value.Filter(dots => dots is > 0d and < double.PositiveInfinity && Density != Some(dots));
+    }
+    public Option<ushort> FocalLengthIn35mmFilm { get; init; }
+    public Option<UnitsNet.Length> LensFocalLength { get; init; }
+    public Option<float> Aperture { get; init; }
+    public Option<float> BaselineExposure { get; init; }
 
     public Option<string> Stamp => Created.Map(static created => created.ToString(StampForm, CultureInfo.InvariantCulture));
     public Option<string> Zone => Created.Map(static created => created.ToString(ZoneForm, CultureInfo.InvariantCulture));
@@ -37,7 +44,7 @@ public sealed record FileMetadata(Option<string> Software, Option<DateTimeOffset
 
     internal ImageFacts Facts
         => (Software.IsSome ? ImageFacts.Software : ImageFacts.None) | (Created.IsSome ? ImageFacts.Created : ImageFacts.None)
-            | (Density.IsSome ? ImageFacts.Density : ImageFacts.None) | (Fields.IsEmpty ? ImageFacts.None : ImageFacts.Fields)
+            | (VerticalDensity.IsSome ? ImageFacts.Density : ImageFacts.None) | (Fields.IsEmpty ? ImageFacts.None : ImageFacts.Fields)
             | (Peak.IsSome || Average.IsSome ? ImageFacts.LightLevels : ImageFacts.None) | (Mastered.IsSome ? ImageFacts.Mastering : ImageFacts.None);
 
     internal FileMetadata Levelled(UnitsNet.Luminance peak, UnitsNet.Luminance average) => this with { Peak = Peak | Some(peak), Average = Average | Some(average) };

@@ -18,33 +18,41 @@ namespace Rasm.Materials.Metal;
 
 [SupportedOSPlatform("macos27.0")]
 public sealed unsafe class MetalMaterials : MaterialLibrary {
-    private static readonly Lazy<nint> s_interface = new(static () => Matched(MetalInterface.InterfaceDigest, MetalInterface.material_interface_verify, static () => (nint)MetalInterface.material_interface_read()));
-    private static readonly ConcurrentDictionary<Option<ulong>, AsyncLazy<Fin<MetalMaterials>>> s_defaults = new();
+    private static readonly Lazy<nint> s_interface = Matched(MetalInterface.InterfaceDigest, MetalInterface.material_interface_verify, static () => (nint)MetalInterface.material_interface_read());
+    private static readonly ConcurrentDictionary<Option<NativeHandle>, AsyncLazy<Fin<MetalMaterials>>> s_defaults = new();
 
     private readonly Option<MetalRenderer> _renderer;
 
     public Option<IMTLDevice> Device { get; }
     public SceneRenderer Scenes { get; }
 
-    private MetalMaterials(NativeResource native, Option<MetalRenderer> renderer, ShaderSources sources) : base(Interface, native, sources) {
+    private MetalMaterials(NativeResource native, Option<MetalRenderer> renderer, ShaderSources sources, bool retained = false, SceneRenderer? shared = null)
+        : base(Interface, native, sources, retained) {
         _renderer = renderer;
         Device = renderer.Map(static held => held.Device);
-        Scenes = new SceneRenderer(this);
+        Scenes = shared is null ? new(this) : new(this, shared);
     }
 
     internal static material_interface* Interface => (material_interface*)s_interface.Value;
 
     // --- [OPENING]
 
+    internal MetalMaterials(MetalMaterials source, bool shared)
+        : this(source.Native, source._renderer, source.Sources, retained: true, shared ? source.Scenes : null) { }
+
+    internal override MetalMaterials Retained() => new(this, shared: true);
+
     public static new IO<MetalMaterials> Default
         => IO.liftAsync(static environment => {
             Option<IMTLDevice> device = Optional(MTLDevice.SystemDefault);
-            return s_defaults.GetOrAdd(device.Map(static held => held.RegistryId), static (id, source) =>
-                new AsyncLazy<Fin<MetalMaterials>>(() => Open(source).MapFail(error => ignore(s_defaults.TryRemove(id, out _)).Return(error)).RunSafeAsync().AsTask(),
+            return s_defaults.GetOrAdd(device.Map(static held => held.Handle), static (key, source) =>
+                new AsyncLazy<Fin<MetalMaterials>>(() => Open(source).MapFail(error => ignore(s_defaults.TryRemove(key, out _)).Return(error)).RunSafeAsync().AsTask(),
                     joinableTaskFactory: null), device).GetValueAsync(environment.Token);
-        }).Bind(static outcome => IO.lift(outcome));
+        }).Bind(IO.lift).Map(static root => root.Retained());
 
-    public static new IO<MetalMaterials> For(MaterialDesign design) => design.Library.ToOption().Bind(static library => Optional(library as MetalMaterials)).Match(Some: IO.pure, None: static () => Default);
+    public static new IO<MetalMaterials> For(MaterialDesign design)
+        => IO.lift(() => design.Library.ToOption().Bind(static library => Optional(library as MetalMaterials)).Map(static library => library.Retained()))
+            .Bind(static library => library.Match(Some: IO.pure, None: static () => Default));
 
     public static IO<MetalMaterials> Open(Option<IMTLDevice> device, PipelineFiles? pipelines = null, Seq<string> shaderLibraries = default) {
         PipelineFiles kept = pipelines ?? new();
@@ -58,7 +66,7 @@ public sealed unsafe class MetalMaterials : MaterialLibrary {
             => (from renderer in device.Match(Some: held => use(MetalRenderer.For(held)).Map(Some), None: static () => IO.pure(Option<MetalRenderer>.None))
                 from native in use(Apart(_ => renderer.Match(
                     Some: held => held.Opened((Shaders: sources.Digest, Pipelines: kept), queue => Compiled(pins, sources, queue, held.Textures))
-                        .Map(static cached => new NativeResource(cached.DangerousGetHandle(), static _ => { }, cached)),
+                        .Map(cached => new NativeResource(cached.DangerousGetHandle(), _ => held.Dispose(), cached)),
                     None: () => Compiled(pins, sources))))
                 select new MetalMaterials(native, renderer, sources)).BracketFail();
 
@@ -83,7 +91,7 @@ public sealed unsafe class MetalMaterials : MaterialLibrary {
 
     internal override Fin<SurfaceTexture> Taken(void* texture)
         => Optional(Runtime.GetINativeObject<IMTLTexture>((nint)texture, owns: false)).ToFin(Fault.Of(MaterialReason.Failed, nameof(IMTLTexture)))
-            .Map<SurfaceTexture>(static made => MetalTexture.Lent(made));
+            .Map<SurfaceTexture>(static made => new MetalTexture(TextureLease.Lent(made, owner: made)));
 
     internal override void* Address(SurfaceTexture texture, PinnedMemory pins)
         => texture is MetalTexture { Lease.Texture: var held } && Compatible(held.Device).IsSucc ? (void*)(nint)held.Handle : throw Foreign(texture);
@@ -122,7 +130,5 @@ public sealed unsafe class MetalMaterials : MaterialLibrary {
         if (disposing)
             Scenes.Dispose();
         base.Dispose(disposing);
-        if (disposing)
-            _ = _renderer.Iter(static held => held.Dispose());
     }
 }

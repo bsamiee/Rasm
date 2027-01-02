@@ -29,22 +29,23 @@ def facts($read): ($read | .digest = $ARGS.named.interface) as $told | [looks($t
 
 # --- [LOOKS_AS_CODE]
 
-def member_at($book; $record): reduce (.[] | strings) as $step ({part: $record}; $book.fields[.part][$step]);
+def member_at($book; $record): reduce (.[] | strings) as $step ({part: $record}; .part as $owner | $book.fields[$owner][$step] + {$owner});
 
 def shipped(eligible; made): (.symbolic = true) as $book
     | def fixed($record): .follows == null and .responses == null and .pictures == null
-          and all(.rows // {} | to_entries[]; (.key | steps | member_at($book; $record)) as $member
-              | $member.pointer != true and (.value | type == "array" and all(.[]; fixed($member.part))));
+          and all(.rows // {} | to_entries[]; (.key | steps) as $path | ($path | member_at($book; $record)) as $member
+              | ($member.pointer != true or ($member.count == 1 and any($book.records[$member.owner].fields[]; .name == $path[-1] and (.clang | startswith("const ")))))
+              and (.value | type == "array" and all(.[]; fixed($member.part))));
       [looks($book; .record as $record | eligible and (.name | IN($book.chosen[$record][]?)))]
     | accepted($book.own; $book.faults[], (.[].refused | values)) | .[] | select(.preset) | .record as $record
     | "\($record | ascii_downcase)_\(.name)" as $symbol | .preset | if fixed($record) then . + {$book, $record, $symbol} | made
-        else "\($symbol) follows a field, or holds a picture, a pointer or a path, so no constant states it\n" | stderr | empty end;
+        else "\($symbol) follows a field or holds a response, picture, dynamic pointer or path, so no constant states it\n" | stderr | empty end;
 
 def assigned($book; $record; literal):
     (.values | to_entries[] | (.key | steps) as $path | ($path | member_at($book; $record)) as $member | .value
         | if type == "array" then {$path, held: .} elif .choice then {$path, held: .choice} elif .counted then .counted as $lanes | range(0; $lanes | length; $member.lanes) | {path: ($path + [. / $member.lanes]), held: $lanes[.:. + $member.lanes]} else {$path, text: .constant} end
         | if .text == null then .text = ({$member, held} | literal) else . end),
-    (.rows // {} | to_entries[] | (.key | steps) as $path | {$path, name: ($path | map(tostring) | join("_")), part: ($path | member_at($book; $record).part), looks: .value});
+    (.rows // {} | to_entries[] | (.key | steps) as $path | {$path, name: ($path | map(tostring) | join("_")), looks: .value} + ($path | member_at($book; $record) | {part, pointer}));
 
 # --- [C]
 
@@ -62,7 +63,8 @@ def in_order($book; $record): if type != "object" then . else . as $held | [$boo
 def declared($book; $record; $symbol): reduce assigned($book; $record; literal) as $part ({lists: [], held: null};
         if $part.looks == null then .held |= setpath($part.path; $part.text)
         else "\($symbol)_\($part.name)" as $name | [$part.looks | to_entries[] | "\($name)_\(.key)" as $entry | .value | declared($book; $part.part; $entry)] as $entries
-            | if $entries == [] then .held |= setpath($part.path; "{}") else .lists += [$entries[].lists[], "static const \($part.part) \($name)[] = {\($entries | map(.text) | join(", "))};"] | .held |= setpath($part.path; "{.first = \($name), .count = \($entries | length)}") end end)
+            | if $entries == [] then .held |= setpath($part.path; "{}") else .lists += [$entries[].lists[], "static const \($part.part) \($name)[] = {\($entries | map(.text) | join(", "))};"]
+              | .held |= setpath($part.path; if $part.pointer then $name else "{.first = \($name), .count = \($entries | length)}" end) end end)
     | {lists, text: (.held | in_order($book; $record) | braced)};
 
 def headers(first): . as $book | first, (.included[] | select(owned($book.own)) | "#include \"\(relative)\"");
@@ -190,11 +192,11 @@ def swift_lines($book; $record; $at): ($record | marked($book)) as $mark
             | {place: "\(.place).\($field.imported // $step)", type: $field.type, dimensions: $field.dimensions} end)) as $address
     | $address.place as $place
     | if .looks != null then .part as $part | .looks as $looks | ($place | gsub("\\W+"; "_")) as $rows
-        | if $looks == [] then {text: "unsafe \($place) = .init(first: nil, count: 0, offset: 0)"}
+        | if $looks == [] then {text: "unsafe \($place) = \(if .pointer then "nil" else ".init(first: nil, count: 0, offset: 0)" end)"}
           else [$looks | to_entries[] | .key as $entry | .value | swift_lines($book; $part; "\($rows)[\($entry)]")] as $lines
             | ($book.records[$part].imported // $part) as $element
             | {use: $book.homes[$part], text: "\(if $lines == [] then "let" else "var" end) \($rows) = \($part | marked($book))[\($element)](repeating: \($element)(), count: \($looks | length))"},
-              $lines[], {backing: true, text: "unsafe \($place) = .init(first: kept(\($rows)), count: \($looks | length), offset: 0)"} end
+              $lines[], {backing: true, text: "unsafe \($place) = \(if .pointer then "kept(\($rows))" else ".init(first: kept(\($rows)), count: \($looks | length), offset: 0)" end)"} end
       elif has("held") then {use: (if $book.enumerations[$address.type] != null then $book.homes[$address.type] else null end), text: "\($mark)\($place) = \(.text)"}
       else (.text | split(".")) as $parts | $book.symbols[$parts[0]] as $constant
         | (reduce $parts[1:][] as $name ($constant; . as $base | first($book.records[.type].fields[] | select(.name == $name))

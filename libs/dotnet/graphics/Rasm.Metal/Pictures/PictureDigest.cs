@@ -7,6 +7,7 @@ using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Storage.Digests;
 using Wacton.Unicolour;
@@ -15,8 +16,10 @@ namespace Rasm.Metal.Pictures;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+internal readonly union GraphInput(UInt128, IGpuResource, PixelSource);
+
 internal sealed record PictureDigest(
-    object Self, Func<(XxHash128 Digest, Seq<UInt128> Edges), KernelResource, Fin<(XxHash128 Digest, Seq<UInt128> Edges)>> Resource, Func<PixelSource, Fin<UInt128>> Content) {
+    object Self, Func<(XxHash128 Digest, Seq<GraphInput> Edges), KernelResource, Fin<(XxHash128 Digest, Seq<GraphInput> Edges)>> Resource, Func<PixelSource, Fin<UInt128>> Content) {
     private sealed class Shape(Type type) {
         private static readonly Func<Type, bool> s_plain = memoUnsafe<Type, bool>(static type =>
             type.IsPointer || (type.IsValueType && !Specialized(RuntimeHelpers.IsReferenceOrContainsReferences<int>, type)()));
@@ -65,7 +68,8 @@ internal sealed record PictureDigest(
         => value switch {
             null => [],
             KernelResource resource when !ReferenceEquals(resource, self) => [resource],
-            PixelSource or Assembly or string or Unicolour or Delegate or Enum or ReadOnlyMemory<byte> or ReadOnlyMemory2D<float> or IConvertible<string> or IConvertible<int> => [],
+            Field field => Field.Resources(Field.Ordered(field)),
+            PixelSource or Type or Assembly or string or Unicolour or Delegate or Enum or ReadOnlyMemory<byte> or ReadOnlyMemory2D<float> or IConvertible<string> or IConvertible<int> => [],
             _ when s_settled.TryGetValue(value, out _) => [],
             _ => s_shapes(value.GetType()) switch { { Plain: true } => [], { Unordered: true } or { Enumerated: true } =>
                 toSeq(((IEnumerable)value).Cast<object?>()).Bind(item => Read(self, item)),
@@ -75,17 +79,19 @@ internal sealed record PictureDigest(
 
     private static Seq<KernelResource> Within(Picture self, object value, Shape shape) => shape.Fields.Bind(field => Read(self, field.GetValue(value)));
 
-    internal Fin<(XxHash128 Digest, Seq<UInt128> Edges)> Appended((XxHash128 Digest, Seq<UInt128> Edges) held, object? value)
+    internal Fin<(XxHash128 Digest, Seq<GraphInput> Edges)> Appended((XxHash128 Digest, Seq<GraphInput> Edges) held, object? value)
         => value is null
             ? (held.Digest.Integer((byte)0), held.Edges)
             : Typed(held, value, s_shapes(value.GetType()));
 
-    private Fin<(XxHash128 Digest, Seq<UInt128> Edges)> Typed((XxHash128 Digest, Seq<UInt128> Edges) held, object value, Shape shape) {
-        (XxHash128 digest, Seq<UInt128> edges) = (held.Digest.Integer(shape.Key), held.Edges);
+    private Fin<(XxHash128 Digest, Seq<GraphInput> Edges)> Typed((XxHash128 Digest, Seq<GraphInput> Edges) held, object value, Shape shape) {
+        (XxHash128 digest, Seq<GraphInput> edges) = (held.Digest.Integer(shape.Key), held.Edges);
         return value switch {
             KernelResource resource when !ReferenceEquals(resource, Self) => Resource((digest, edges), resource),
             KernelResource => Fields((digest, edges), value, shape),
-            PixelSource source => Content(source).Map(identified => (digest.Integer(identified), edges)),
+            PixelSource source => Content(source).Map(identified => (digest.Integer(identified), edges.Add(source))),
+            Field field => Appended((digest, edges), (field.Record, field.Bytes, field.Parts, field.Lane, field.Response)),
+            Type type => (digest.Integer(s_shapes(type).Key), edges),
             Assembly library => (digest.Integer(s_library(library)), edges),
             string text => (digest.Text(text), edges),
             Unicolour color => (Written(color), edges),
@@ -112,13 +118,13 @@ internal sealed record PictureDigest(
         }
     }
 
-    private Fin<(XxHash128 Digest, Seq<UInt128> Edges)> Listed((XxHash128 Digest, Seq<UInt128> Edges) held, Seq<object?> items)
+    private Fin<(XxHash128 Digest, Seq<GraphInput> Edges)> Listed((XxHash128 Digest, Seq<GraphInput> Edges) held, Seq<object?> items)
         => items.FoldM((held.Digest.Integer(items.Count), held.Edges), Appended).As();
 
-    private Fin<(XxHash128 Digest, Seq<UInt128> Edges)> Fields((XxHash128 Digest, Seq<UInt128> Edges) held, object value, Shape shape)
+    private Fin<(XxHash128 Digest, Seq<GraphInput> Edges)> Fields((XxHash128 Digest, Seq<GraphInput> Edges) held, object value, Shape shape)
         => shape.Fields.FoldM(held, (written, field) => Appended(written, field.GetValue(value))).As();
 
-    private Fin<(XxHash128 Digest, Seq<UInt128> Edges)> Ordered((XxHash128 Digest, Seq<UInt128> Edges) held, IEnumerable items)
+    private Fin<(XxHash128 Digest, Seq<GraphInput> Edges)> Ordered((XxHash128 Digest, Seq<GraphInput> Edges) held, IEnumerable items)
         => toSeq(items.Cast<object?>()).TraverseM(item => Appended((new XxHash128(), []), item)
                 .Map(static read => (Digest: read.Digest.GetCurrentHashAsUInt128(), read.Edges))).As()
             .Map(entries => entries.OrderBy(static entry => entry.Digest)

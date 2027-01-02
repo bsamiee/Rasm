@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -160,10 +161,20 @@ auto formed(imaging_print_proof proof, const material_print_job& job) -> std::ex
 
 }
 
-auto material_print_sheet(const material_print_job* job, void* _Nullable* _Nullable error) noexcept -> scheduling_status {
+auto material_print_sheet(const material_print_job* _Nullable job, void* _Nullable* _Nullable error) noexcept -> scheduling_status {
     return graphics::materials::answer(error, [&] -> std::expected<void, Failure> {
-        const auto press = data::outcomes::find(presses, std::string_view{job->press}, &Press::name).and_then(&Press::proof);
-        return press ? formed(*press, *job) : failure(Cause::missing, std::format("No press named {}", job->press));
+        const auto stated = borrowed(job);
+        const auto name = data::outcomes::text_of(stated ? stated->press : nullptr);
+        const auto press = data::outcomes::find(presses, name, &Press::name).and_then(&Press::proof);
+        const auto print = [&](const material_print_job& sheet, const imaging_print_proof& proof) {
+            const std::array planes{sheet.picture, sheet.reflectance, sheet.stock, sheet.relief, sheet.specular, sheet.transmission, sheet.emission};
+            const auto positive = [](packed_float2 size) static { return size.x > 0.0F && size.y > 0.0F && std::isfinite(size.x) && std::isfinite(size.y); };
+            return graphics::scheduling::valid({{.holds = !std::ranges::contains(planes, nullptr), .reason = "a print needs the picture and six output planes"},
+                                                   {.holds = std::min({sheet.width, sheet.height, sheet.columns, sheet.rows}) != 0U, .reason = "the picture and output need nonempty rasters"},
+                                                   {.holds = positive(sheet.paper) && positive(proof.sheet.paper.size), .reason = "the sheet and press need finite positive sizes"}})
+                .and_then([&] { return formed(proof, sheet); });
+        };
+        return name.empty() ? failure(Cause::invalid, "a print job needs a press") : press ? print(*stated, *press) : failure(Cause::missing, std::format("No press named {}", name));
     });
 }
 

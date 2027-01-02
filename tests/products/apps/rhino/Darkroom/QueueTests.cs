@@ -1,14 +1,19 @@
 using System.Drawing;
 using System.Globalization;
 using Darkroom.Output;
+using Darkroom.Output.Proofs;
 using Darkroom.Queue;
 using NodaTime;
 using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon;
+using Rasm.RhinoCommon.Display.Cameras;
 using Rasm.RhinoCommon.Documents.Events;
+using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Queues;
+using Rasm.Storage.Files;
 using Rasm.Storage.Records;
+using Rhino;
 using Xunit;
 
 namespace Darkroom.Tests;
@@ -17,6 +22,8 @@ namespace Darkroom.Tests;
 
 public sealed class QueueTests {
     private static readonly Instant s_at = Instant.FromUnixTimeSeconds(60);
+    private static readonly CameraView s_camera = new(Plane.WorldXY, new Point3d(0, 0, -10), new CameraLens.Parallel(2),
+        new FrustumWindow(-1, 1, -1, 1, 1, 50), Studio.Print.Size, LengthUnit.Meters);
 
     [Fact]
     public void DuplicatingAMiddleViewSkipsReservedNamesAndOnlyTheCopyGetsANewIdentity()
@@ -49,13 +56,41 @@ public sealed class QueueTests {
         DocumentStamp model = new([], [(SceneInvalidation.Light, 1u)]);
         ViewWork work = new(Guid.CreateVersion7(), roof, ViewWork.Effects.Encode(EffectCatalog.Standard.Initial).ThrowIfFail(), OutputCapture.Default) { Date = Some(new LocalDate(2026, 12, 27)) };
 
-        Assert.Equal(work.Key(model), (work with { Run = Guid.CreateVersion7(), Date = Some(new LocalDate(2026, 12, 28)) }).Key(model));
+        Assert.Equal(Key(work), Key(work with { Run = Guid.CreateVersion7(), Date = Some(new LocalDate(2026, 12, 28)) }));
+        Assert.Equal(Key(work), Key(work with { Entry = roof with { Name = Some("Terrace") } }));
         Assert.Distinct(Seq(
-            work.Key(model),
-            work.Key(new DocumentStamp([], [(SceneInvalidation.Light, 2u)])),
-            (work with { Entry = roof with { Look = Some(Guid.NewGuid()) } }).Key(model),
-            (work with { Grade = ViewWork.Effects.Encode(EffectChain.Empty).ThrowIfFail() }).Key(model),
-            (work with { Output = work.Output with { Delivers = true } }).Key(model)).Map(static key => key.ThrowIfFail()), StringComparer.Ordinal);
+            Key(work),
+            work.Key(new DocumentStamp([], [(SceneInvalidation.Light, 2u)]), s_camera, None, []).ThrowIfFail(),
+            Key(work with { Entry = roof with { Look = Some(Guid.NewGuid()) } }),
+            Key(work with { Grade = ViewWork.Effects.Encode(EffectChain.Empty).ThrowIfFail() }),
+            Key(work with { Output = work.Output with { Delivers = true } })), StringComparer.Ordinal);
+
+        string Key(ViewWork view) => view.Key(model, s_camera, None, []).ThrowIfFail();
+    }
+
+    [Fact]
+    public void RetryRequiresTheSameCameraOutputPathAndProofCaption() {
+        QueuedRender roof = Studio.Shot("Roof");
+        DocumentStamp model = new([], []);
+        OutputCapture delivery = OutputCapture.Default with { Delivers = true, Proof = Some(new ProofPaper()), Naming = [NameField.View, NameField.Look, NameField.Date] };
+        ViewWork work = new(Guid.CreateVersion7(), roof, ViewWork.Effects.Encode(EffectCatalog.Standard.Initial).ThrowIfFail(), delivery);
+        FileOutput files = delivery.Output with { Stem = new Stem.Literal(NamePart.Create(roof.Label)), Scope = [NamePart.Create("Evening"), NamePart.Create("2026-12-27")] };
+        Seq<string> caption = [roof.Label, "Evening"];
+        QueuedJob job = ViewRendering.Program.Job(roof.Label, roof.Frames, work).ThrowIfFail() with {
+            Key = work.Key(model, s_camera, files, caption).ThrowIfFail(),
+            State = new JobState.Cancelled(s_at),
+        };
+        ViewJob stopped = new(job, work, ViewFrames.Empty);
+
+        Assert.True(Resumes(s_camera, files, caption));
+        Assert.False(Resumes(s_camera with { Frame = Plane.WorldYZ }, files, caption));
+        Assert.False(Resumes(s_camera, files with { Stem = new Stem.Literal(NamePart.Create("Terrace")) }, caption));
+        Assert.False(Resumes(s_camera, files with { Scope = [NamePart.Create("Dusk"), files.Scope[1]] }, caption));
+        Assert.False(Resumes(s_camera, files with { Scope = [files.Scope[0], NamePart.Create("2026-12-28")] }, caption));
+        Assert.False(Resumes(s_camera, files, [roof.Label, "Dusk"]));
+        Assert.False(stopped.CanResume(None));
+
+        bool Resumes(CameraView camera, FileOutput output, Seq<string> printed) => stopped.CanResume(work.Key(model, camera, output, printed).ThrowIfFail());
     }
 
     [Fact]

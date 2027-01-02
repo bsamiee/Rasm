@@ -222,9 +222,10 @@ file sealed class SpecReader<T>(PostgresSources sources, EntityDescriptor entity
             Seq<string> keys = _keys.Map(Name);
             _ = keys.Iter(key => table.ModifyColumn(key).AsPrimaryKey());
             table.SetPrimaryKeyOrder(keys);
+            PostgresLimits limits = sources.Address.Limits;
             _ = toSeq(specs.OfType<SchemaSpec<T>.Traffic>()).Iter(spec => ignore(spec.Workload switch {
-                Workload.Hot => table.WithFillFactor(70).WithAutovacuum(vacuumThreshold: 1000, vacuumScaleFactor: 0d),
-                Workload.AppendOnly => table.WithAutovacuum(insertThreshold: 100_000, insertScaleFactor: 0d),
+                Workload.Hot => table.WithFillFactor(limits.HotFillFactor).WithAutovacuum(vacuumThreshold: limits.HotVacuumThreshold, vacuumScaleFactor: 0d),
+                Workload.AppendOnly => table.WithAutovacuum(insertThreshold: limits.AppendVacuumThreshold, insertScaleFactor: 0d),
             }));
             _ = window.Iter(range => table.Partitioning = new TimeWindow(Name(range.Key)));
             return table;

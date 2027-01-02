@@ -130,11 +130,11 @@ struct Piece {
 
 struct Queue::State {
     id<MTL4CommandQueue> queue;
-    id<MTLFence> _Nullable fence;
     std::unique_ptr<Pipelines> pipelines;
     std::shared_ptr<scheduling_clock> clock;
     Memory memory;
-    Stopwatch stopwatch;
+    std::optional<Stopwatch> stopwatch{};
+    std::once_flag counters{};
     std::shared_ptr<Timing> transfers{std::make_shared<Timing>()};
     dispatch_queue_t submissions{dispatch_queue_create(nullptr, DISPATCH_QUEUE_SERIAL)};
     std::unique_ptr<Command_slot> slots{};
@@ -149,13 +149,14 @@ struct Queue::State {
                                                }}};
 
     State(id<MTL4CommandQueue> owner, std::unique_ptr<Pipelines> available, scheduling_memory host)
-        : queue{owner}, fence{[owner.device newFence]}, pipelines{std::move(available)}, clock{scheduling_clock_of(owner), [owner](scheduling_clock*) { static_cast<void>(owner); }}, memory {
+        : queue{owner}, pipelines{std::move(available)}, clock{scheduling_clock_of(owner), [owner](scheduling_clock*) { static_cast<void>(owner); }}, memory {
         .device = owner.device, .host = host, .caches = scheduling_associated(owner, @selector(schedulingCachesV3), ^{
             return [NSMutableArray new];
         })
     }
 
-    , stopwatch{owner.device} {}
+    {
+    }
 
     auto works(const auto& steps, double timeout = 0.0, std::size_t first = 0U) const -> std::expected<std::vector<Work>, Failure> {
         const auto admit = [&](Work work) {
@@ -228,9 +229,9 @@ auto slot_of(const std::shared_ptr<Queue::State>& state) -> std::expected<std::s
     }();
     const auto returned = [state](Command_slot* slot) {
         std::ranges::for_each(slot->span, [&](NSUInteger first) {
-            const auto elapsed = slot->completed ? state->stopwatch.elapsed(first, slot->into) : std::nullopt;
+            const auto elapsed = slot->completed ? state->stopwatch->elapsed(first, slot->into) : std::nullopt;
             std::ranges::for_each(elapsed, [&](double seconds) { slot->workloads.learn(seconds); });
-            state->stopwatch.give(first);
+            state->stopwatch->give(first);
         });
         slot->retire();
         slot->clear();
@@ -604,21 +605,23 @@ auto Queue::encode(std::span<const Step> steps, scheduling_commands& commands, s
     const bool earlier_pass = conforms(@protocol(MTLRenderCommandEncoder));
     const bool drawn_into = earlier_pass || conforms(@protocol(MTL4RenderCommandEncoder));
     NSMutableArray<id<NSObject>>* const objects = buffered ? nil : [NSMutableArray new];
-    const auto write = [&](Commands into, std::span<const Piece> pieces) {
+    const auto write = [&](Commands into, std::span<const Piece> pieces, id<MTLFence> _Nullable fence) {
         return slot_of(state_).and_then([&](std::shared_ptr<Command_slot> slot) {
-            slot->fence = state_->fence;
+            slot->fence = fence;
             const auto buffer = buffered ? static_cast<id<MTLCommandBuffer>>(commands.current) : nil;
             slot->plans.push_back(backing);
-            slot->span = state_->stopwatch.take(into);
+            std::call_once(state_->counters, [&] { state_->stopwatch.emplace(device()); });
+            slot->span = state_->stopwatch->take(into);
             const auto encode = [&](const Piece& piece) {
                 const auto& work = piece.work.get();
                 return work.record(*slot, piece.first, piece.part).transform([&] { slot->workloads.add(work.timing, piece.amount, piece.seconds.value_or(std::numeric_limits<double>::infinity())); });
             };
             const auto outcome = contain([&] { return slot->begin(std::move(into)).and_then([&] { return each(pieces, encode); }); });
             slot->end(true);
-            slot->completed = !buffered;
+            const bool recorded = outcome.has_value();
+            slot->completed = !buffered && recorded;
             buffered ? [buffer addCompletedHandler:^(id<MTLCommandBuffer> done) {
-                slot->completed = done.status == MTLCommandBufferStatusCompleted;
+                slot->completed = recorded && done.status == MTLCommandBufferStatusCompleted;
             }]
                      : [objects addObject:static_cast<id<NSObject>>([^{
                            static_cast<void>(slot);
@@ -626,23 +629,24 @@ auto Queue::encode(std::span<const Step> steps, scheduling_commands& commands, s
             return outcome;
         });
     };
-    const auto renew = [&](const Lending& lending, Commands& into) {
-        const auto fences = lending.kind == @protocol(MTLComputeCommandEncoder) ? filled(state_->fence) : std::nullopt;
-        std::ranges::for_each(fences, [&](id<MTLFence> fence) { [static_cast<id<MTLComputeCommandEncoder>>(commands.current) updateFence:fence]; });
+    const auto renew = [&](const Lending& lending, Commands& into, id<MTLFence> _Nullable fence) {
+        const auto fences = lending.kind == @protocol(MTLComputeCommandEncoder) ? filled(fence) : std::nullopt;
+        std::ranges::for_each(fences, [&](id<MTLFence> held) { [static_cast<id<MTLComputeCommandEncoder>>(commands.current) updateFence:held]; });
         const id<NSObject> next = (__bridge id<NSObject>)commands.next(commands.context, std::exchange(commands.seconds, 0.0));
         return required<id<NSObject>>(next, "the caller lent no further command buffer", Cause::cancelled)
             .and_then([&](id<NSObject> given) { return lending.open(given, device()); })
             .transform([&](Commands opened) {
-                std::ranges::for_each(fences, [&](id<MTLFence> fence) { [static_cast<id<MTLComputeCommandEncoder>>(next) waitForFence:fence]; });
+                std::ranges::for_each(fences, [&](id<MTLFence> held) { [static_cast<id<MTLComputeCommandEncoder>>(next) waitForFence:held]; });
+                std::ranges::for_each(data::outcomes::alternative<Earlier>(opened), [&](Earlier& model) { model.continued = buffered; });
                 commands.current = next;
                 into = std::move(opened);
             });
     };
-    const auto entered = [&](const Lending& lending, Commands into, std::span<const Piece> pieces) {
+    const auto entered = [&](const Lending& lending, Commands into, std::span<const Piece> pieces, id<MTLFence> _Nullable fence) {
         std::size_t first{};
         const auto send = [&](std::size_t last) {
             const auto count = last - first;
-            return write(std::move(into), pieces.subspan(std::exchange(first, last), count));
+            return write(std::move(into), pieces.subspan(std::exchange(first, last), count), fence);
         };
         const auto exceeds = [&] {
             const auto seconds = std::exchange(commands.seconds, 0.0);
@@ -651,7 +655,7 @@ auto Queue::encode(std::span<const Step> steps, scheduling_commands& commands, s
         return each(std::views::indices(pieces.size()), [&](std::size_t index) {
             const auto seconds = pieces[index].seconds.value_or(0.0);
             const bool full = commands.next != nullptr && index > first && commands.seconds + seconds > limit;
-            return require(!full, [&] { return send(index).and_then([&] { return renew(lending, into); }); }).transform([&] { commands.seconds += seconds; });
+            return require(!full, [&] { return send(index).and_then([&] { return renew(lending, into, fence); }); }).transform([&] { commands.seconds += seconds; });
         }).and_then([&] {
               return require(drawn_into || commands.next != nullptr || commands.seconds <= limit, exceeds);
           }).and_then([&] { return send(pieces.size()); });
@@ -672,7 +676,11 @@ auto Queue::encode(std::span<const Step> steps, scheduling_commands& commands, s
                     const auto refit = drawn_into ? fitted(steps, *commands.attachments, earlier_pass) : std::vector<Step>{};
                     const auto stated = drawn_into ? std::span<const Step>{refit} : steps;
                     return compiled(kernels_of(stated)).and_then([&] { return state_->works(stated); }).and_then([&](const std::vector<Work>& works) {
-                        return pieces_of(works, limit, commands).and_then([&](const std::vector<Piece>& pieces) { return entered(lending, std::move(into), pieces); });
+                        return pieces_of(works, limit, commands).and_then([&](const std::vector<Piece>& pieces) {
+                            const bool ordered = buffered || (lending.kind == @protocol(MTLComputeCommandEncoder) && commands.next != nullptr);
+                            const auto record = [&](id<MTLFence> _Nullable fence) { return entered(lending, std::move(into), pieces, fence); };
+                            return ordered ? required([device() newFence], "no fence for command encoders", Cause::out_of_memory).and_then(record) : record(nil);
+                        });
                     });
                 });
             });

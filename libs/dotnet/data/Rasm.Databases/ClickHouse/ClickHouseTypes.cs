@@ -159,6 +159,7 @@ internal static partial class ClickHouseTypes {
                 ? StringLiteral(name)
                 : ordinal.ToString(CultureInfo.InvariantCulture),
             NodaTime.Duration span => Render(span, Nanoseconds),
+            null => Fault.Of(StorageReason.Invalid, column.MemberName),
         };
 
     private static string Render<T>(T value, Action<StringBuilder, T> write) {

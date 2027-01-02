@@ -47,11 +47,11 @@ public sealed record TransitionMoment(float Progress) {
             Played = None,
         };
 
-    public TransitionMoment ThroughTape(Picture first, PixelExtent extent, VideoPath path, NodaTime.Duration seconds, Option<DamagedSignal> glitch = default) {
+    public TransitionMoment ThroughTape(Picture first, ColorEncoding encoding, PixelExtent extent, VideoPath path, NodaTime.Duration seconds, Option<DamagedSignal> glitch = default) {
         Picture signal = glitch.Map(damage => new Picture.Generated(extent, damage with {
-            Codes = first.Converted(ColorEncoding.LinearSrgb, ColorEncoding.Srgb),
+            Codes = first.Converted(encoding, ColorEncoding.Srgb),
             Moves = false,
-        }).Converted(ColorEncoding.Srgb, ColorEncoding.LinearSrgb)).IfNone(first);
+        }).Converted(ColorEncoding.Srgb, ColorEncoding.LinearSrgb)).IfNone(() => first.Converted(encoding, ColorEncoding.LinearSrgb));
         PlayedVideo video = new() { Path = path with { Receiver = path.Receiver with { OpenLines = true } } };
         return this with { Transmitted = None, Played = new Picture.Generated(extent, new PlayedFrame(video, signal) { Held = seconds, Time = seconds }) };
     }

@@ -399,14 +399,19 @@ internal sealed record StudioState {
     internal static IO<Unit> Bring(RhinoDoc doc, Func<Workbench, Workbench> change) => Mounted(doc).Bench.SwapIO(change).Map(unit);
     internal IO<Unit> Bring(Func<Workbench, Workbench> change) => Bring(Document, change);
 
-    internal IO<Unit> SetOut(string label, Func<Workbench, Workbench> change)
-        => Current.Bench.ValueIO.Bind(bench => {
-            (Option<SettingOut> prior, Option<SettingOut> next) = (bench.SettingOut, change(bench).SettingOut);
-            return (prior.Map(static held => held.Stated) == next.Map(static held => held.Stated) ? unitIO
-                : UndoRecords.Register(Document, label, Restore(prior.Map(static held => held.Rested())), Restore(next))) >> Bring(change);
+    internal IO<Unit> SetOut(string label, Func<Workbench, Fin<Workbench>> change) {
+        return (from bench in Current.Bench.ValueIO
+                from proposed in IO.lift(change(bench))
+                let prior = bench.SettingOut
+                let next = proposed.SettingOut
+                from applied in Current.Bench.SwapMaybeIO(now => Conversions.Present(now == bench, proposed))
+                from written in IO.lift(Fault.Unless(applied == proposed, RhinoReason.Mismatched, Identity))
+                from registered in prior.Map(static held => held.Stated) == next.Map(static held => held.Stated) ? unitIO
+                    : UndoRecords.Register(Document, label, Restore(prior.Map(static held => held.Rested())), Restore(next))
+                select registered).OnMainThread;
 
-            IO<Unit> Restore(Option<SettingOut> held) => Bring(now => now with { SettingOut = held });
-        }).OnMainThread;
+        IO<Unit> Restore(Option<SettingOut> held) => Bring(now => now with { SettingOut = held });
+    }
 
     internal Widget Brought<T>(object identity, IO<T> read, Func<Workbench, T, Workbench> kept) where T : notnull
         => Widget.Deferred((Bench.Subject, identity), read.Bind(held => Current.Bench.SwapMaybeIO(bench =>
@@ -451,7 +456,7 @@ internal sealed record StudioState {
             (false, _) => IO.fail<Unit>(Fault.Of(RhinoReason.Mismatched, Identity)),
             (true, true) => unitIO,
             (true, false) when Bench.Subject != next.Bench.Subject => Take(Document, label, next.Bench.Subject, next.Bench.Compared),
-            (true, false) => SetOut(label, now => now == Bench ? next.Bench : (this with { Bench = now }).Changed(commit).ThrowIfFail().Bench),
+            (true, false) => SetOut(label, now => now == Bench ? next.Bench : (this with { Bench = now }).Changed(commit).Map(static changed => changed.Bench)),
         })
             >> when(Site != next.Site, Building.Place(Document, label, next.Site)).As()
             >> when(Appearance != next.Appearance || Name != next.Name, next.Appearance.Traverse(appearance => Stored.Match(

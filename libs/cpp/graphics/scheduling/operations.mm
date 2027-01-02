@@ -326,6 +326,8 @@ private:
 
     static auto bound(const Operation& operation, std::uint32_t role) -> std::optional<Bound&> { return data::outcomes::at(operation.resources, role); }
 
+    static auto format_of(const Operation& operation, const scheduling_resource& content) -> scheduling_format;
+
     static auto lost(const scheduling_plan& plan, const std::vector<Stream::Pair>& pairs) -> std::uint64_t;
     static auto served(const Operation& operation, const scheduling_plan& plan, const scheduling_resource& content) -> std::optional<Bound&>;
 
@@ -525,11 +527,16 @@ auto part_of(id<MTLTexture> _Nullable whole, const scheduling_argument& argument
 
 auto place_of(const Section& section, std::uint32_t place) -> Placed { return place != 0U ? section.placed[place - 1U] : Placed{}; }
 
+auto selected_format(scheduling_format stated, MTLPixelFormat texture, scheduling_format fallback) -> scheduling_format {
+    const auto code = stated != scheduling_format_any ? std::to_underlying(stated) : texture != MTLPixelFormatInvalid ? std::to_underlying(texture) : std::to_underlying(fallback);
+    return static_cast<scheduling_format>(code);
+}
+
 auto concrete(scheduling_resource content, const Bound& given, const scheduling_request& request) -> scheduling_resource {
     const auto picture = texture_of(given.resource);
     const auto stored = buffer_of(given.resource);
     const auto kept = [](auto stated, std::unsigned_integral auto held, auto other) { return stated != 0U ? stated : held != 0U ? static_cast<decltype(stated)>(held) : other; };
-    content.format = static_cast<scheduling_format>(kept(std::to_underlying(content.format), std::to_underlying(picture.pixelFormat), std::to_underlying(given.format)));
+    content.format = selected_format(content.format, picture.pixelFormat, given.format);
     content.format = content.format != scheduling_format_any ? content.format : scheduling_format_rgba16_float;
     content.extent[0] = kept(content.extent[0], picture.width, request.width);
     content.extent[1] = kept(content.extent[1], picture.height, request.height);
@@ -688,11 +695,29 @@ auto Queue::Lowering::placed(const Operation& operation, std::size_t index, cons
     const auto prepare = [&](const Preparation& group) { return prepared(operation, index, resources, group, sets); };
     const auto resolved = [&](const auto& row) -> std::expected<Placed, Failure> {
         const auto& [content, use, set] = row;
+        const auto scratch = [&] -> std::expected<Placed, Failure> {
+            const auto retained = [&] {
+                return content.region_count != 0U && use.first ? sparse(content, use.usage).transform([](id<MTLResource> resource) static { return Placed{.resource = resource}; })
+                                                               : std::expected<Placed, Failure>{Placed{}};
+            };
+#ifdef __OBJC__
+            const bool local = content.region_count == 0U && content.kind == scheduling_resource_kind_plane && content.levels <= 1U && content.format != scheduling_format_any
+                               && use.usage == MTLTextureUsageRenderTarget && !use.consumes && use.first == use.last;
+            const auto target = [&] {
+                const auto descriptor = describe(shape_of(content, use.usage), MTLResourceStorageModeMemoryless);
+                return required<id<MTLTexture>>([memory_.device newTextureWithDescriptor:descriptor], "a pass-local render target", Cause::out_of_memory).transform([](id<MTLTexture> texture) static {
+                    return Placed{.resource = texture};
+                });
+            };
+            return local ? target() : retained();
+#else
+            return retained();
+#endif
+        };
         const bool blank = ahead_ && made.empty() && content.source != scheduling_source_prepared;
         switch (blank ? scheduling_source_scratch : content.source) {
         case scheduling_source_scratch:
-            return !blank && content.region_count != 0U && use.first ? sparse(content, use.usage).transform([](id<MTLResource> resource) static { return Placed{.resource = resource}; })
-                                                                     : std::expected<Placed, Failure>{Placed{}};
+            return blank ? std::expected<Placed, Failure>{Placed{}} : scratch();
         case scheduling_source_caller: {
             const auto output = data::outcomes::find(made, content.role, &Made::role);
             return output ? std::expected<Placed, Failure>{Placed{.resource = output->resource}} : supplied(operation, content, use);
@@ -862,11 +887,19 @@ auto Queue::Lowering::serve(Section& section) -> std::expected<void, Failure> {
     });
 }
 
+auto Queue::Lowering::format_of(const Operation& operation, const scheduling_resource& content) -> scheduling_format {
+    const auto supplied = [&](const Bound& given) {
+        const auto texture = content.source == scheduling_source_scratch ? texture_of(given.resource) : nil;
+        return texture != nil ? selected_format(content.format, texture.pixelFormat, scheduling_format_any) : given.format;
+    };
+    return content.format == scheduling_format_any && !is_buffer(content) ? bound(operation, content.role).transform(supplied).value_or(scheduling_format_any) : content.format;
+}
+
 auto Queue::Lowering::share() -> std::expected<void, Failure> {
     std::vector<Need> needs{};
     std::map<std::uint32_t, std::size_t> numbers{};
     const auto demand = [&](Section& section, const scheduling_resource& content, const Use& use, Placed& place, std::uint32_t number) {
-        const auto format = content.format == scheduling_format_any ? bound(section.operation, content.role).transform(&Bound::format).value_or(scheduling_format_any) : content.format;
+        const auto format = format_of(section.operation, content);
         const auto [entry, added] = number != 0U ? numbers.try_emplace(number, needs.size()) : std::pair{numbers.end(), true};
         auto& need = added ? needs.emplace_back(Need{.content = content, .alive = {.first = std::numeric_limits<std::size_t>::max(), .last = 0U}}) : needs[entry->second];
         const auto known = need.content.format;
@@ -1071,8 +1104,19 @@ auto Queue::Lowering::timed(const Queue& queue, const Submission& trial, const S
         return each(touched, [&](const auto& row) {
             const auto& [place, usage] = row;
             const auto& content = resources_of(section.plan)[place - 1U];
-            const auto given = content.source == scheduling_source_caller ? bound(section.operation, content.role).value_or(Bound{}) : Bound{};
-            return allocated(memory_, concrete(content, given, section.operation.get().request), usage).transform([&](id<MTLResource> made) { spared.placed[place - 1U].resource = made; });
+            const auto given = [&] -> Bound {
+                switch (content.source) {
+                case scheduling_source_caller:
+                    return bound(section.operation, content.role).value_or(Bound{});
+                case scheduling_source_scratch:
+                    return {.format = format_of(section.operation, content)};
+                case scheduling_source_prepared:
+                case scheduling_source_previous:
+                case scheduling_source_next:
+                    return {};
+                }
+            };
+            return allocated(memory_, concrete(content, given(), section.operation.get().request), usage).transform([&](id<MTLResource> made) { spared.placed[place - 1U].resource = made; });
         }).and_then([&] {
               return step_of(spared, direct);
           }).and_then([&](const Step& step) { return queue.prepare(std::span{&step, 1UZ}, trial); });

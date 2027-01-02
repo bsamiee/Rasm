@@ -58,7 +58,7 @@ internal sealed class PaintCache(PaintDevice backend, SKImageInfo target, SKSurf
 
     internal ResourceCache<(LayoutNode Layout, Option<Marker> Marker, float Diameter, float Density, double Sample), Option<SKImage>> Sprites { get; } =
         new(Release, pool, static (_, sprite) => sprite.Map(Bytes).IfNone(0L));
-    internal ResourceCache<(TextLayout Set, MarkKey Mark, float Offset), Option<SKTextBlob>> Labels { get; } = new(Release, pool, static (key, blob) =>
+    internal ResourceCache<(TextLayout Set, MarkKey Mark, float Offset, float Normal), Option<SKTextBlob>> Labels { get; } = new(Release, pool, static (key, blob) =>
         blob.IsSome ? key.Set.Glyphs.Sum(static held => (long)held.Run.Glyphs.Length) * (sizeof(ushort) + Unsafe.SizeOf<SKRotationScaleMatrix>()) : 0L);
 
     internal ResourceCache<(OutlineKey Outline, float Density, float Sigma), Option<Paint.Image>> Slopes { get; } = new(
@@ -67,8 +67,7 @@ internal sealed class PaintCache(PaintDevice backend, SKImageInfo target, SKSurf
     internal ResourceCache<(FillKey Fill, Option<(Backdrop Backdrop, Option<uint> SlopeId)> Behind), Option<SKImageFilter>> Filters { get; } = new(Release, pool);
     internal ResourceCache<(FillKey Fill, Paint Source, Option<StrokeLine> Line, float Alpha), Option<SKPaint>> Brushes { get; } = new(Release, pool);
 
-    internal ResourceCache<(ColorRamp Scale, uint ImageId, SKRect Crop, SKRect Target, SKSamplingOptions Sampling, bool Extended),
-        Option<SKPaint>> Valued { get; } = new(Release, pool);
+    internal ResourceCache<(ColorRamp Scale, uint ImageId, SKRect Crop, SKRect Target, SKSamplingOptions Sampling), Option<SKPaint>> Valued { get; } = new(Release, pool);
 
     internal ResourceCache<MarkPicture, Option<SKPicture>> Marks { get; } = new(Release, pool, static (key, picture) =>
         picture.Map(held => held.ApproximateBytesUsed + (key.Mark is { Figure: Figure.Field field, Frame.Plane.Separable: true }

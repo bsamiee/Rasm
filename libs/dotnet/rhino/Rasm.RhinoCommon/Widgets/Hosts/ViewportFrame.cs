@@ -168,17 +168,18 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
     private static bool Visible(WidgetPart part, ScalarScope scope) => part.Shown.ForAll(shown => shown.Value(scope) > 0d);
 
     private BoundingBox BoundsOf(WidgetPart part, Transform model, ScalarScope scope)
-        => part.Frame is PartFrame.Model ? new BoundingBox(part.Primitives.Bind(primitive => primitive switch {
+        => new(part.Primitives.Bind(primitive => primitive switch {
             Primitive.Object { Id: var id } => Optional(_document.Objects.FindId(id)?.Geometry).Map(static value => toSeq(value.GetBoundingBox(accurate: false).GetCorners())).IfNone([]),
             Primitive.Shape shape => toSeq(s_unit.GetCorners()).Map(at => shape.Unit * at),
             CameraPicture picture => picture.OutlineIn(_document.ModelUnits),
             Primitive.Geometry or Primitive.Built or Primitive.Sector or Primitive.Path or Primitive.Ruler or Primitive.Label or Primitive.Field
                 or Primitive.Burst or Primitive.Inset or Primitive.Painting or Primitive.Image or Primitive.Grip => primitive.Positions(scope),
-        }).Map(place => model * place)) : new BoundingBox(model * Point3d.Origin, model * Point3d.Origin);
+        }).Map(place => model * place) + Conversions.Present(part.Frame is not PartFrame.Model, model * Point3d.Origin).ToSeq());
 
     internal BoundingBox Bounds
         => !Presence.Visible ? BoundingBox.Empty : Shown.Parts.Filter(part => Visible(part, Scope))
-            .Choose(part => part.Placed(Scope).ToOption().Map(model => BoundsOf(part, model, Scope))).Filter(static box => box.IsValid)
+            .Choose(part => part.Placed(Scope).ToOption().Map(model => part.Frame is PartFrame.Model
+                ? BoundsOf(part, model, Scope) : new BoundingBox(model * Point3d.Origin, model * Point3d.Origin))).Filter(static box => box.IsValid)
             .Fold(BoundingBox.Empty, BoundingBox.Union);
 
     internal Option<BoundingBox> BoundsIn(RhinoViewport viewport)
@@ -186,7 +187,7 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
            where Presence.Visible && pipeline.DpiScale > 0f
            let dpi = pipeline.DpiScale
            let evaluated = In(viewport, dpi, Pointing(viewport), pipeline.DisplayPipelineAttributes.PointRadius, pipeline: null)
-           let bounds = Placed(viewport, dpi, evaluated, part => part.Placed(Scope).Exists(static model => (model * Point3d.Origin).IsValid)).Map(row => BoundsOf(row.Part, row.Model, row.Appearance.Scope))
+           let bounds = Placed(viewport, dpi, evaluated).Map(row => BoundsOf(row.Part, row.Model, row.Appearance.Scope))
                .Filter(box => box.IsValid && viewport.IsVisible(box)).Fold(BoundingBox.Empty, BoundingBox.Union)
            where bounds.IsValid
            select bounds;

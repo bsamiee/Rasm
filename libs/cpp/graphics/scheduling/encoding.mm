@@ -16,6 +16,7 @@
 #include <mach/vm_page_size.h>
 #import <objc/runtime.h>
 
+#include "data/outcomes/lookup.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "graphics/shading/kernel.h"
@@ -419,8 +420,9 @@ template <std::convertible_to<id> Encoder>
 auto reopened(const Command_slot& frame, Earlier& model, Encoder _Nullable current, std::invocable auto make) -> std::expected<Encoder, Failure> {
     const auto fresh = [&] {
         close(frame, model);
+        const auto fences = model.begun || model.continued ? filled(frame.fence) : std::nullopt;
         const Encoder made = std::invoke(make);
-        std::ranges::for_each(filled(frame.fence), [&](id<MTLFence> held) { [made waitForFence:held]; });
+        std::ranges::for_each(fences, [&](id<MTLFence> held) { [made waitForFence:held]; });
         model.encoder = made;
         return required<Encoder>(made, nil, "the command buffer opened no encoder");
     };
@@ -648,12 +650,13 @@ auto compute_work(const Pass& pass, const Pipeline& pipeline, id<MTLComputePipel
 
 auto attach(MTLRenderPassAttachmentDescriptor* into, const Target& target) -> void {
     const bool solid = target.texture.textureType == MTLTextureType3D;
+    const bool memoryless = target.texture.storageMode == MTLStorageModeMemoryless;
     into.texture = target.texture;
     into.level = target.level;
     into.slice = solid ? 0U : target.plane;
     into.depthPlane = solid ? target.plane : 0U;
-    into.loadAction = target.cleared ? MTLLoadActionClear : MTLLoadActionLoad;
-    into.storeAction = MTLStoreActionStore;
+    into.loadAction = target.cleared ? MTLLoadActionClear : memoryless ? MTLLoadActionDontCare : MTLLoadActionLoad;
+    into.storeAction = memoryless ? MTLStoreActionDontCare : MTLStoreActionStore;
 }
 
 template <std::convertible_to<id> Descriptor>
@@ -679,10 +682,9 @@ auto drawn(Command_slot& frame, const Drawing& drawing, std::span<const std::ref
         const simd_ulong3 first = (whole - part) / 2U;
         const auto size = simd_double(whole);
         const MTLScissorRect clip{.x = first.x, .y = first.y, .width = part.x, .height = part.y};
-        [own ? encoder : nil setScissorRect:clip];
-        [encoder setViewport:MTLViewport{.originX = 0.0, .originY = 0.0, .width = size.x, .height = size.y, .znear = 0.0, .zfar = 1.0}];
-        [encoder setCullMode:MTLCullModeNone];
-        [encoder setTriangleFillMode:MTLTriangleFillModeFill];
+        const auto local = own ? encoder : nil;
+        [local setScissorRect:clip];
+        [local setViewport:MTLViewport{.originX = 0.0, .originY = 0.0, .width = size.x, .height = size.y, .znear = 0.0, .zfar = 1.0}];
         const auto active = [&](std::size_t index) { return nonempty(drawing.draws[index].pass); };
         return data::outcomes::each(std::views::indices(drawing.draws.size()) | std::views::filter(active), [&](std::size_t index) {
             const auto& draw = drawing.draws[index];
@@ -776,7 +778,7 @@ auto drawn(Command_slot& frame, const Drawing& drawing, std::span<const std::ref
                 return owned([model.commands renderCommandEncoderWithDescriptor:descriptor], [&](id<MTLRenderCommandEncoder> encoder, bool holds) {
                     const auto starts = std::ranges::any_of(drawing.draws, is_mesh) ? MTLRenderStageObject | MTLRenderStageMesh | MTLRenderStageVertex : MTLRenderStageVertex;
                     const auto fences = filled(frame.fence);
-                    std::ranges::for_each(fences, [&](id<MTLFence> held) { [encoder waitForFence:held beforeStages:starts]; });
+                    std::ranges::for_each(fences, [&](id<MTLFence> held) { [begun || model.continued ? encoder : nil waitForFence:held beforeStages:starts]; });
                     const auto outcome = earlier(encoder, holds);
                     std::ranges::for_each(fences, [&](id<MTLFence> held) { [encoder updateFence:held afterStages:MTLRenderStageFragment]; });
                     return outcome;
@@ -868,9 +870,23 @@ extern "C" auto scheduling_placement_heap(id<MTLTexture> texture) noexcept -> id
 auto Mapping::open(const Memory& memory, const Shape& shape, std::span<const scheduling_region> boxes) -> std::expected<Mapping, Failure> {
     const auto device = memory.device;
     const auto descriptor = describe(shape, MTLResourceStorageModePrivate);
-    constexpr auto page = MTLSparsePageSize16;
+    const auto dimensions = [&](MTLSparsePageSize page) {
+        const auto tile = [device sparseTileSizeWithTextureType:descriptor.textureType pixelFormat:descriptor.pixelFormat sampleCount:descriptor.sampleCount sparsePageSize:page];
+        return std::array{tile.width, tile.height, tile.depth};
+    };
+    const auto covers = [&](MTLSparsePageSize page) {
+        const auto tile = dimensions(page);
+        return !std::ranges::contains(tile, 0UZ) && std::ranges::all_of(boxes, [&](const scheduling_region& box) {
+            return std::ranges::all_of(std::views::zip(box.origin, box.extent, tile), [](const auto& axis) static {
+                const auto& [first, extent, side] = axis;
+                return first % side == 0U && extent % side == 0U;
+            });
+        });
+    };
+    constexpr std::array larger{MTLSparsePageSize256, MTLSparsePageSize64};
+    const auto page = data::outcomes::find(larger, covers).value_or(MTLSparsePageSize16);
     descriptor.placementSparsePageSize = page;
-    const auto tile = [device sparseTileSizeWithTextureType:descriptor.textureType pixelFormat:descriptor.pixelFormat sampleCount:1 sparsePageSize:page];
+    const auto tile = dimensions(page);
     const auto bytes = [device sparseTileSizeInBytesForSparsePageSize:page];
     std::vector<MTL4UpdateSparseTextureMappingOperation> tiles{};
     const auto append = [&](std::size_t x, std::size_t y, std::size_t z, std::size_t width, std::size_t offset) {
@@ -879,9 +895,9 @@ auto Mapping::open(const Memory& memory, const Shape& shape, std::span<const sch
         operation.textureRegion = MTLRegionMake3D(x, y, z, width, 1U, 1U);
         operation.heapOffset = offset;
     };
-    const auto count = tile_rows(boxes, {tile.width, tile.height, tile.depth}, append);
+    const auto count = tile_rows(boxes, tile, append);
     std::size_t size{};
-    return valid({{.holds = tile.width != 0U && tile.height != 0U && tile.depth != 0U && bytes != 0U, .cause = Cause::unsupported, .reason = "the device has no tiles of this shape and format"},
+    return valid({{.holds = !std::ranges::contains(tile, 0UZ) && bytes != 0U, .cause = Cause::unsupported, .reason = "the device has no tiles of this shape and format"},
                      {.holds = count != 0U && !__builtin_mul_overflow(count, bytes, &size), .cause = Cause::out_of_memory, .reason = "the pages of a sparse volume exceed the memory left"}})
         .and_then([&] { return required([device newTextureWithDescriptor:descriptor], "a placement sparse volume"); })
         .and_then([&](id<MTLTexture> texture) {
@@ -1020,7 +1036,8 @@ auto Command_slot::order(std::span<const Storage> accesses) -> void {
             retain(pages);
             [resources addObject:storage.root];
         });
-        [resident addAllocation:storage.allocation];
+        const id<MTLResource> root = [storage.root conformsToProtocol:@protocol(MTLResource)] ? static_cast<id<MTLResource>>(storage.root) : nil;
+        [root.storageMode != MTLStorageModeMemoryless ? resident : nil addAllocation:storage.allocation];
         [storage.resource != storage.root ? resident : nil addAllocation:storage.resource];
         [resources addObject:storage.resource];
         own.add(storage);
@@ -1232,17 +1249,18 @@ auto lent(id<NSObject> commands, std::span<const Step> steps) -> std::expected<L
 }
 
 auto fitted(std::span<const Step> steps, const scheduling_attachments& pass, bool earlier) -> std::vector<Step> {
-    const auto formats = std::span{pass.color_formats} | std::views::transform([](std::uint32_t format) static { return static_cast<MTLPixelFormat>(format); });
-    const auto targets =
-        std::views::zip_transform(
-            [](MTLPixelFormat format, std::size_t index) static { return Color_target{.format = format, .written = index == 0U}; }, formats, std::views::indices(std::size_t{scheduling_color_limit}))
-        | std::ranges::to<std::vector>();
+    const auto targets = std::span{pass.color_formats}
+                         | std::views::transform([](std::uint32_t format) static { return Color_target{.format = static_cast<MTLPixelFormat>(format), .written = false}; })
+                         | std::ranges::to<std::vector>();
+    const auto depth = static_cast<MTLPixelFormat>(pass.depth_format);
     const auto refit = [&](Raster& raster) {
+        const auto first = raster.targets.empty() ? targets.front() : raster.targets.front();
         raster.targets = targets;
-        raster.comparison = scheduling_comparison_always;
-        raster.deepens = false;
+        raster.targets.front() = {.format = targets.front().format, .blend = first.blend, .written = first.written};
+        raster.comparison = depth == MTLPixelFormatInvalid ? scheduling_comparison_always : raster.comparison;
+        raster.deepens = depth != MTLPixelFormatInvalid && raster.deepens;
         raster.samples = std::max(pass.sample_count, 1U);
-        raster.earlier = earlier ? std::optional{std::array{static_cast<MTLPixelFormat>(pass.depth_format), static_cast<MTLPixelFormat>(pass.stencil_format)}} : std::nullopt;
+        raster.earlier = earlier ? std::optional{std::array{depth, static_cast<MTLPixelFormat>(pass.stencil_format)}} : std::nullopt;
     };
     return steps | std::views::transform([&](Step step) {
         std::ranges::for_each(data::outcomes::alternative<Drawing>(step), [&](Drawing& drawing) {

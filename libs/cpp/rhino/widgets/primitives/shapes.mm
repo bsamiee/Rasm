@@ -225,17 +225,18 @@ auto source_of(const rhino_picture& picture, const ON_Xform& screen, const ON_Bo
 auto is_among(MTLPixelFormat format, std::same_as<MTLPixelFormat> auto... formats) -> bool { return ((format == formats) || ...); }
 
 auto color_of(const rhino_picture_frame& frame, MTLPixelFormat source, MTLPixelFormat target) -> imaging_present_color {
-    const auto encoding = [](MTLPixelFormat format, shading_color_primaries primaries, bool linear) static {
-        const bool decoded = linear || imaging_pixel_format_layout(format, MTLBlitOptionNone).srgb;
-        return shading_color_pixel{.encoding = {.primaries = primaries, .transfer = decoded ? shading_color_transfer_linear : shading_color_transfer_srgb}, .alpha = shading_color_alpha_premultiplied};
+    const auto encoding = [](shading_color_primaries primaries, bool linear) static {
+        return shading_color_pixel{.encoding = {.primaries = primaries, .transfer = linear ? shading_color_transfer_linear : shading_color_transfer_srgb}, .alpha = shading_color_alpha_premultiplied};
     };
     const bool wide = frame.primaries == rhino_picture_primaries_display_p3;
     const auto converted = [&] {
+        const auto layout = imaging_pixel_format_layout(target, MTLBlitOptionNone);
+        const bool hdr = layout.component == MTLDataTypeHalf || layout.component == MTLDataTypeFloat;
         return imaging_present_color{
-            .source = encoding(source, wide ? shading_color_primaries_display_p3 : shading_color_primaries_rec709, frame.linear),
-            .destination = encoding(target, shading_color_primaries_rec709, false),
+            .source = encoding(wide ? shading_color_primaries_display_p3 : shading_color_primaries_rec709, frame.linear || imaging_pixel_format_layout(source, MTLBlitOptionNone).srgb),
+            .destination = encoding(shading_color_primaries_rec709, hdr || layout.srgb),
             .source_peak = frame.headroom,
-            .destination_peak = frame.headroom > 1.0F ? 1.0F : 0.0F,
+            .destination_peak = !hdr && frame.headroom > 1.0F ? 1.0F : 0.0F,
             .levels = is_among(target, MTLPixelFormatRGBA8Unorm, MTLPixelFormatBGRA8Unorm)       ? 255.0F
                       : is_among(target, MTLPixelFormatRGB10A2Unorm, MTLPixelFormatBGR10A2Unorm) ? 1023.0F
                                                                                                  : 0.0F,

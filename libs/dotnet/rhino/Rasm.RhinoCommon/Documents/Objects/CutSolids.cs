@@ -97,17 +97,21 @@ public sealed class CutSolids<T>(CustomObjectDefinition<T> cutters, string name,
 
     // --- [EDITS]
 
+    private IO<TResult> Commit<TResult>(RhinoDoc doc, IO<TResult> edit)
+        => Commits.Commit(doc, Title, edit, new Redraw.Silent());
+
     public IO<int> Open(RhinoDoc doc, Guid solid, Seq<Guid> objects)
-        => from found in Found(doc, solid)
-           from owners in objects.Distinct().MapM(id => Found(doc, id).Bind(member => IO.lift(() => cutters.OwnerOf(member).ToFin(Fault.Of(RhinoReason.Unsupported, id)))))
-           from fresh in IO.lift(() => toSeq(owners.DistinctBy(static owner => owner.Id)).Traverse(owner => cutters.State(owner).Map(state =>
-               Conversions.Present(!CutBy(doc, owner.Id, state).Exists(held => held.Id == solid) && Meets(found, state), owner))).As().Map(static rows => rows.Somes().Strict()))
-           from linked in fresh.IterM(owner => Link(doc, owner, held => held.Add(solid)))
-           from cut in unless(fresh.IsEmpty, Update(doc, [solid])).As()
-           select fresh.Count;
+        => Commit(doc,
+            from found in Found(doc, solid)
+            from owners in objects.Distinct().MapM(id => Found(doc, id).Bind(member => IO.lift(() => cutters.OwnerOf(member).ToFin(Fault.Of(RhinoReason.Unsupported, id)))))
+            from fresh in IO.lift(() => toSeq(owners.DistinctBy(static owner => owner.Id)).Traverse(owner => cutters.State(owner).Map(state =>
+                Conversions.Present(!CutBy(doc, owner.Id, state).Exists(held => held.Id == solid) && Meets(found, state), owner))).As().Map(static rows => rows.Somes().Strict()))
+            from linked in fresh.IterM(owner => Link(doc, owner, held => held.Add(solid)))
+            from cut in unless(fresh.IsEmpty, Update(doc, [solid])).As()
+            select fresh.Count);
 
     public IO<Unit> Close(RhinoDoc doc, Guid target)
-        => Found(doc, target).Bind(found => cutters.OwnerOf(found).Match(
+        => Commit(doc, Found(doc, target).Bind(found => cutters.OwnerOf(found).Match(
                Some: owner =>
                    from state in IO.lift(() => cutters.State(owner))
                    from cut in IO.lift(() => Fault.Unless(!CutBy(doc, owner.Id, state).IsEmpty, RhinoReason.Missing, owner.Id))
@@ -118,10 +122,10 @@ public sealed class CutSolids<T>(CustomObjectDefinition<T> cutters, string name,
                            from rows in Linked(doc, target)
                            from freed in rows.IterM(row => Link(doc, row.Owner, ids => ids.Filter(id => id != target)))
                            from whole in Written(doc, found, _ => held.Whole, None)
-                           select whole));
+                           select whole)));
 
     public IO<Unit> Update(RhinoDoc doc, Seq<Guid> solids, bool again = false)
-        => Commits.Commit(doc, Title,
+        => Commit(doc,
             from resolved in IO.lift(() => solids.Distinct().Map(id => (Id: id, Solid: Live(doc, id))).Strict())
             let present = resolved.Choose(static row => row.Solid).Strict()
             from read in IO.lift(() => present.Traverse(Read).As())
@@ -130,7 +134,7 @@ public sealed class CutSolids<T>(CustomObjectDefinition<T> cutters, string name,
             from left in Followed(doc, present)
             from cut in present.MapM(solid => Recut(doc, solid, again))
             from told in (lost.Flatten() + left + cut.Flatten()).Distinct().IterM(Told)
-            select told, new Redraw.Silent()).OnMainThread;
+            select told);
 
     private IO<Unit> Claimed(RhinoDoc doc, RhinoObject solid)
         => Held(solid).Filter(held => held.Cuts.Solid != solid.Id).Match(
@@ -190,7 +194,7 @@ public sealed class CutSolids<T>(CustomObjectDefinition<T> cutters, string name,
 
     private IO<Unit> Renewed(RhinoDoc doc, RhinoObject solid, Option<CutSolid<T>> stored, Seq<SolidCutter<T>> cutting, bool again)
         => (from tolerances in Tolerances.Read(doc, Space.Model)
-            from bare in Calls.Copied(stored.Map(static held => held.Whole).IfNone(() => solid.Geometry), static copy => copy.UserData.Purge())
+            from bare in Scopes.Acquired(Calls.Copied(stored.Map(static held => held.Whole).IfNone(() => solid.Geometry), static copy => copy.UserData.Purge()))
             let known = stored.ToSeq().Bind(static held => held.Cuts.Cutters).Strict()
             let gone = known.Filter(cutter => !stored.Bind(held => Carried(held, cutter).ToOption()).Exists(next => cutting.Exists(one => Coincides(one.State, next, tolerances.Absolute))))
                 .Map(static cutter => cutter.State).Strict()

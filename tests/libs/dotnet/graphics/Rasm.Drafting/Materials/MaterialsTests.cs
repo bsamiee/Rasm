@@ -2,6 +2,8 @@ using Rasm.Drafting.Annotation;
 using Rasm.Drafting.Linework;
 using Rasm.Drafting.Materials;
 using Rasm.Drafting.Sheets;
+using Rasm.Testing;
+using UnitsNet;
 using Xunit;
 
 namespace Rasm.Drafting.Tests.Materials;
@@ -9,6 +11,20 @@ namespace Rasm.Drafting.Tests.Materials;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class MaterialsTests {
+    [Fact]
+    public void CrosshatchingKeepsTheSpecifiedPenAndRejectsIncompatibleScalesOrPens() {
+        UnitsNet.Length spacing = UnitsNet.Length.FromMillimeters(5);
+        HatchFill.Lined bare = HatchFill.Lined.Parallel(Angle.Zero, spacing).ThrowIfFail();
+        HatchFill.Lined ruled = HatchFill.Lined.Validated(bare.Families, spacing, pen: LineWidth.Width025).ThrowIfFail();
+        HatchFill.Lined wide = HatchFill.Lined.Validated(bare.Families, spacing, pen: LineWidth.Width035).ThrowIfFail();
+        HatchFill.Lined model = HatchFill.Lined.Parallel(Angle.Zero, spacing, trueSize: true).ThrowIfFail();
+
+        Assert.Equal(ruled.Pen, bare.Combine(ruled).ThrowIfFail().Pen);
+        Assert.Equal(ruled.Pen, ruled.Combine(bare).ThrowIfFail().Pen);
+        _ = Expect.FailedReason(ruled.Combine(wide), DraftingReason.Incompatible);
+        _ = Expect.FailedReason(model.Combine(bare), DraftingReason.Incompatible);
+    }
+
     [Fact]
     public void AnUnhatchedCutTakesTheExtraWideOutlineAndAThinOneIsBlackened() {
         DrawingMarks bare = SectionMaterial.NcsBoardInsulation.Cut(Rectangle(1d, 1d), Style(100));

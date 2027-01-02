@@ -123,8 +123,7 @@
     <ItemGroup Label="Package Assets">
         <PackageReference Update="HyperJet" ExcludeAssets="build;buildTransitive" />
         <PackageReference Update="linq2db;Nerdbank.MessagePack" PrivateAssets="analyzers" /> <!-- Analyzers of the library that names their types, kept from its consumers -->
-        <PackageReference Update="Microsoft.macOS.Ref.net10.0_26.0" IncludeAssets="contentfiles" PrivateAssets="none" GeneratePathProperty="true" /> <!-- Consumers of a package compile against the AppKit and Metal types its signatures name, and NuGet refuses the compile asset of a reference pack (NU1213) -->
-        <PackageReference Update="Microsoft.WindowsDesktop.App.Ref" ExcludeAssets="all" PrivateAssets="all" GeneratePathProperty="true" />
+        <PackageReference Update="Microsoft.macOS.Ref.net10.0_26.0;Microsoft.WindowsDesktop.App.Ref" ExcludeAssets="all" PrivateAssets="all" GeneratePathProperty="true" />
     </ItemGroup>
 
     <ItemGroup Label="Native Assets">
@@ -133,6 +132,7 @@
         <NativeLibrary Update="@(NativeLibrary->HasMetadata('MethodClassName'))" BindingDigest="$(_BindingOutputDir)%(MethodClassName).digest" />
         <NxOutput Include="@(NativeLibrary->HasMetadata('BindingDigest')->'%(BindingDigest)'->Distinct())" />
         <NativeLibrary Update="$(MetalLibrary)" Condition="'$(MetalLibrary)' != ''" PipelineArchive="$(MetalLibrary).mtl4archive" />
+        <AssemblyMetadata Include="pipeline archive" Value="@(NativeLibrary->Metadata('PipelineArchive'))" Condition="'$(MetalLibrary)' != ''" />
         <NativeLibrary Update="@(NativeLibrary)" LibraryName="%(Identity)" NxImplicitDependency="$([MSBuild]::ValueOrDefault('%(NxImplicitDependency)', '%(Identity)'))" />
         <_NativeRuntime Include="@(NativeLibrary->Metadata('RuntimeIdentifiers'))" RuntimeIdentifier="%(Identity)" Folder="%(Identity)" />
         <_NativeRuntime Update="$(NETCoreSdkRuntimeIdentifier)" Folder="$(NativePreset)" />

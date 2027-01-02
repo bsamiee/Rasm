@@ -436,11 +436,15 @@ extern "C" rhino_status rhino_preview_draw(CRhinoDisplayPipeline* pipeline, cons
                 },
                 [&](magic_enum::enum_constant<rhino_preview_kind_draft_angle>) {
                     const auto& settings = described.data.draft_angle;
-                    auto draft = CRhinoDraftAngleAnalysisSettings::Default;
-                    draft.SetAngleRangeDegrees(std::bit_cast<ON_Interval>(settings.degrees));
-                    draft.m_up = std::bit_cast<ON_3dVector>(settings.up);
-                    draft.m_show_isoparms = settings.isocurves;
-                    return draw_preview(target, described, draft);
+                    const auto angles = std::bit_cast<ON_Interval>(settings.degrees);
+                    const auto up = std::bit_cast<ON_3dVector>(settings.up);
+                    return require(angles.IsValid() && up.IsValid() && !up.IsZero(), values::Rhino_error::invalid).and_then([&] {
+                        auto draft = CRhinoDraftAngleAnalysisSettings::Default;
+                        draft.SetAngleRangeDegrees(angles);
+                        draft.m_up = up;
+                        draft.m_show_isoparms = settings.isocurves;
+                        return draw_preview(target, described, draft);
+                    });
                 },
                 [&](magic_enum::enum_constant<rhino_preview_kind_silhouette>) {
                     const rhino_silhouette_preview& settings = described.data.silhouette;

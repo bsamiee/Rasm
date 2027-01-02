@@ -221,7 +221,8 @@ file sealed record ShownSurface(Mesh Shape, Guid Front, Guid Back, Func<WornMap,
                }).As());
 
         Fin<Option<(Guid Material, double Height, Transform Frame)>> Level(GroundPlane ground) {
-            SceneGround level = new(ground.Enabled, ground.Altitude, ground.ShadowOnly, ground.ShowUnderside, None, ground.TextureSize, ground.TextureOffset, ground.TextureRotation);
+            SceneGround level = new(ground.Enabled, ground.Altitude, ground.ShadowOnly, ground.ShowUnderside, None,
+                ground.TextureSize, ground.TextureOffset, UnitsNet.Angle.FromDegrees(Quantities.Exact(ground.TextureRotation)));
             return Conversions.Present(level.Shows(projection.CameraLocation, projection.CameraZ, projection.IsParallelProjection),
                 (Material: ground.MaterialInstanceId, Height: level.Altitude, Frame: level.Laid));
         }

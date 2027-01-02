@@ -21,9 +21,20 @@ namespace Arches.Viewport;
 internal sealed record ProfileMenu(ArchFamily Family, Option<Guid> Viewport = default, int Row = 0);
 internal sealed record ArchesShown(Seq<(Guid Owner, Arch Arch)> All, double Metres, HashMap<Guid, (Arch Arch, Seq<Guid> Parts)> Selected, Option<Guid> Primary);
 
+internal sealed record BayPiers(Arch Owner, int Index, bool Every) {
+    internal RingEnds At(double crown) {
+        Arch Sized(Arch bay) => bay with { Ring = bay.Ring.Map(ring => ring with { Crown = crown }) };
+        Arch row = Sized(Owner) with {
+            Row = Every ? Owner.Row with { Own = Owner.Row.Own.Map(bay => bay.Map(Sized)).Strict() } : Owner.Row,
+        };
+        return row.EndsAt(Index);
+    }
+}
+
 internal sealed record ArchState(Arch Placed, Seq<(Key Id, Arch Bay)> Beside, double Metres) {
     private Option<Arch> Stored { get; init; }
     private Option<Arch> Edited { get; init; }
+    private bool IncludesAltered { get; init; }
     public Arch Arch { get => Edited.IfNone(Placed); init => Edited = value == Placed ? None : Some(value); }
     public Guid Owner { get; private init; }
     public Seq<Guid> Parts { get; private init; }
@@ -134,10 +145,18 @@ internal sealed record ArchState(Arch Placed, Seq<(Key Id, Arch Bay)> Beside, do
             commit => row.Write(new Commit<ArchState>(commit.Name, (target, state) => state.Touched ? state.Within(target, commit, [bay]) : state))) { Atomic = row.Atomic };
 
     public static StateSource<ArchState> EveryBay(StateSource<ArchState> row)
-        => row with {
+        => row.Displayed(static state => IO.pure(state with { IncludesAltered = state.Touched })) with {
             Write = commit => row.Write(new Commit<ArchState>(commit.Name, (target, state) => commit.Change(target, state)
                 .Bind(next => next.Touched ? next.Within(target, commit, next.Arch.Row.Altered) : next))),
         };
+
+    internal Seq<(ArchState Bay, Option<BayPiers> Piers)> EditableBays(Arch row) {
+        Arch Ringed(Arch arch) => arch with { Ring = Bay(arch).Stone };
+        Option<Arch> owner = Some(row).Filter(static arch => arch.Row.Rail.IsNone && !arch.Row.Piers.IsEmpty)
+            .Map(arch => Ringed(arch) with { Row = IncludesAltered ? arch.Row with { Own = arch.Row.Own.Map(bay => bay.Map(Ringed)).Strict() } : arch.Row });
+        return row.Stood.Choose((index, bay) => IncludesAltered || row.Row.OwnAt(index).IsNone
+            ? Some((Bay(bay), owner.Map(arch => new BayPiers(arch, index, IncludesAltered)))) : None).Strict();
+    }
 
     private ArchState Bay(Arch one) => this with { Placed = one, Edited = None, Stored = None };
 

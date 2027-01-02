@@ -95,10 +95,12 @@ auto step_of(std::span<const std::byte> bytes, std::size_t start, const imaging_
     const bool follows = grades && loaded<imaging_selective_grade>(record).fields != 0U;
     const auto payload = record.subspan(std::min(record.size(), body));
     const auto chain = follows ? loaded<field_chain_header>(payload) : field_chain_header{};
+    const scheduling::Field_view fields{.header = chain, .bytes = payload.first(std::min(payload.size(), std::size_t{chain.bytes}))};
     const auto trailing = follows ? std::max(sizeof(chain), std::size_t{chain.bytes}) + chain.pictures * sizeof(shading_texture_table) : 0UZ;
     return every(within("steps.stride", stride, sizeof(imaging_color_step) + body + trailing, bytes.size(), row),
         within("steps.code", name ? 0U : std::to_underlying(code), 0.0, imaging_color_step_code_present_step, row),
-        within("functions.constants", name && function.constants == nullptr ? function.constant_count : 0UZ, 0UZ, 0UZ, row))
+        within("functions.constants", name && function.constants == nullptr ? function.constant_count : 0UZ, 0UZ, 0UZ, row),
+        fields.fits(imaging_color_role_textures, "steps.fields"))
         .transform([&] {
             const auto table = start + sizeof(imaging_color_step) + offsetof(imaging_aces, tables);
             const bool turns = !name && (code == imaging_color_step_code_premultiplied || code == imaging_color_step_code_unpremultiplied);
@@ -110,7 +112,7 @@ auto step_of(std::span<const std::byte> bytes, std::size_t start, const imaging_
             const scheduling_function called{.name = operation.name, .constants = name ? function.constants : nullptr, .constant_count = name ? function.constant_count : 0UZ};
             return Step{
                 .function = turns ? std::nullopt : std::optional{called},
-                .kinds = grades ? std::optional{scheduling::Field_view{.header = chain, .bytes = payload.first(chain.bytes)}.kinds()} : std::nullopt,
+                .kinds = grades ? std::optional{fields.kinds()} : std::nullopt,
                 .forms = presents ? shown() : Forms{.takes = operation.alpha, .leaves = operation.alpha},
                 .bytes = bytes,
                 .presents = presents,

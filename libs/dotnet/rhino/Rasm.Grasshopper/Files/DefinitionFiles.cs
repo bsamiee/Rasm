@@ -92,7 +92,7 @@ public static class DefinitionFiles {
                 let owned = Owned(child.Parent?.ParentObject switch {
                     Cluster cluster when child.Parent != cluster && accept && child.Modified => child.Cons(toSeq(cluster.EntangledClusters).Map(static peer => peer.InnerDocument)),
                     Cluster cluster when child.Parent != cluster => Seq(child),
-                    _ when stack.Root == child => Seq(child),
+                    _ when child.Parent is null || stack.Root == child => Seq(child),
                     _ => [],
                 })
                 from hidden in Scopes.Changed(

@@ -1,4 +1,3 @@
-using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Arches.Viewport;
 using Arches.Viewport.Drawing;
@@ -8,6 +7,8 @@ using Rasm.Drafting.Annotation;
 using Rasm.Drafting.Linework;
 using Rasm.Drafting.Sheets;
 using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
 using Rasm.Masonry;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Display.Pages;
@@ -27,7 +28,7 @@ namespace Arches;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record DrawingOutput([property: Display(Name = "Scale 1 to")][property: Range(1, 1_000)] int Scale = 50);
+internal sealed record DrawingOutput(int Scale = 50);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -41,7 +42,11 @@ internal static class ArchDrawing {
         from units in DocumentUnits.Read(run.Document)
         from sheets in run.Commit("Draw arches on a sheet", ids.MapM(id => Drawn(run.Document, units, scale, id)))
         from told in Notice.Tell(LocalText.Of("On the layout {0} at {1}. Run the command again after a change", string.Join(", ", sheets.Map(static name => (string)name)), scale).Local)
-        select unit) with {
+        select unit, options: [Property.Of(static (DrawingOutput output) => output.Scale) with {
+            Name = "Scale 1 to",
+            Domain = static _ => new Domain<int>.Measured(Scale.Count.Within(DrawingScale.Full.ModelPerPaper,
+                DraftingConvention.Published.Max(static practice => practice.Scales.Smallest.ModelPerPaper))),
+        }]) with {
         Presentation = new(nameof(ArchDrawing)) {
             Caption = "Drawing", Help = "Put arches on a sheet to scale, with centers, radii and course heights", Icon = ArchesPlugIn.Icon("Drawing"),
         },
@@ -65,15 +70,21 @@ internal static class ArchDrawing {
                select name;
     }
 
+    internal static Seq<(Arch Bay, Seq<ArchStone> Stones, int Count)> Elevations(Arch arch, double tolerance)
+        => toSeq(ArchGeometry.Shown(arch).GroupBy(row => (row.Bay.Shape, row.Bay.Ring, row.Bay.Stilt, row.Bay.Ends,
+            Span: double.Round(row.Bay.Length / tolerance, MidpointRounding.ToEven),
+            Springer: row.Stones.Find(static stone => stone.Unit.Kind.Is(UnitKind.Springer)).Map(static stone => stone.Unit.Face)))
+            .Select(static alike => {
+                (Arch bay, Seq<ArchStone> stones) = alike.First();
+                return (bay, stones, alike.Count());
+            })).Strict();
+
     private static Fin<(Sheet Sheet, DrawingMarks Marks)> Laid(DocumentUnits units, DrawingScale scale, Arch arch) {
-        DraftingConvention practice = units.Length.IsKnownUnitSystem(out UnitSystem system) && system is UnitSystem.Inches or UnitSystem.Feet ? DraftingConvention.Ncs : DraftingConvention.Iso;
-        Seq<((Arch Bay, Seq<ArchStone> Stones) First, int Count)> elevations = toSeq(ArchGeometry.Shown(arch)
-            .GroupBy(row => (row.Bay.Shape, row.Bay.Ring, row.Bay.Stilt, row.Bay.Ends, Span: units.Format(row.Bay.Length),
-                Springer: row.Stones.Find(static stone => stone.Unit.Kind.Is(UnitKind.Springer)).Map(static stone => stone.Unit.Face)))
-            .Select(static alike => (alike.First(), alike.Count()))).Strict();
+        DraftingConvention practice = units.Length.IsCustomary.IfNone(noneValue: false) ? DraftingConvention.Ncs : DraftingConvention.Iso;
+        Seq<(Arch Bay, Seq<ArchStone> Stones, int Count)> elevations = Elevations(arch, units.Tolerances.Absolute);
         return toSeq(practice.Sizes.OrderBy(static size => size.Area)).Choose(size => {
             StyleMetrics style = new(size, scale, practice);
-            DrawingMarks marks = elevations.Map(row => Elevation(units, style, row.First.Bay, row.First.Stones, row.Count))
+            DrawingMarks marks = elevations.Map(row => Elevation(units, style, row.Bay, row.Stones, row.Count))
                 .Fold(DrawingMarks.Empty, (row, next) => (from before in row.Bounds
                                                           from own in next.Bounds
                                                           select row + next.Moved(before.Right - own.Left + 4 * style.TitleHeight, UnitsNet.Length.Zero)).IfNone(next));

@@ -75,7 +75,7 @@ public sealed record DisplayDevice(ColorEncoding Encoding, Luminance Peak, Gamut
     public Luminance Black { get => _black.IfNone(() => Luminance.FromNits(Encoding.Transfer.Range.MinLuminance)); init => _black = value; }
 
     public static DisplayDevice Default => Srgb;
-    public float Headroom => (float)(Peak.Nits.ToDouble() / DynamicRange.Standard.WhiteLuminance);
+    public float Headroom => (float)(Peak.Nits.ToDouble() / Encoding.Transfer.Range.WhiteLuminance);
 
     static Option<string> INamedValues<DisplayDevice>.Described(DisplayDevice value)
         => NamedValues.Exists(named => named.Value == value) ? None : Some(value.Encoding.Gamut.Configuration.Rgb.Name);

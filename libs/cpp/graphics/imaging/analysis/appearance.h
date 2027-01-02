@@ -396,7 +396,10 @@ static inline float imaging_appearance_regularity(const float* _Nonnull const ba
 
 // --- [MEASUREMENT]
 
-static inline uint32_t imaging_appearance_workspace(const uint32_t columns, const uint32_t rows) { return 7U * columns * rows + 4U * (imaging_appearance_bins + 2U * imaging_appearance_most_colors); }
+static inline uint64_t imaging_appearance_workspace(const uint32_t columns, const uint32_t rows) {
+    const uint64_t color = STATIC_CAST(uint64_t, sizeof(imaging_appearance_color) / sizeof(float));
+    return STATIC_CAST(uint64_t, 7U) * columns * rows + color * (imaging_appearance_bins + 2U * imaging_appearance_most_colors);
+}
 
 static inline packed_float4 imaging_appearance_leveled(const packed_float4* _Nonnull const pixels, float* _Nonnull const planes, const ptrdiff_t count) {
     packed_float4 sum = {0.0F, 0.0F, 0.0F, 0.0F};
@@ -431,6 +434,10 @@ static inline void imaging_appearance_centered(float* _Nonnull const planes, con
 
 static inline imaging_appearance_measurement imaging_appearance_measured(
     const packed_float4* _Nonnull const pixels, const uint32_t columns, const uint32_t rows, const float width, float* _Nonnull const workspace) {
+    imaging_appearance_measurement measured = {};
+    if (columns == 0U || rows == 0U) {
+        return measured;
+    }
     const ptrdiff_t count = STATIC_CAST(ptrdiff_t, columns) * STATIC_CAST(ptrdiff_t, rows);
     float* const planes = workspace;
     float* const across = planes + 4 * count;
@@ -438,7 +445,6 @@ static inline imaging_appearance_measurement imaging_appearance_measured(
     void* const room = shared;
     imaging_appearance_color* const colors = STATIC_CAST(imaging_appearance_color*, room);
     imaging_appearance_color* const bins = colors + 2 * STATIC_CAST(ptrdiff_t, imaging_appearance_most_colors);
-    imaging_appearance_measurement measured = {};
     measured.finest = 4.0F / STATIC_CAST(float, columns);
     measured.width = width;
     const packed_float4 mean = imaging_appearance_leveled(pixels, planes, count);
@@ -765,12 +771,15 @@ static inline imaging_appearance_texture_difference imaging_appearance_aligned(
 
 static inline imaging_appearance_texture_difference imaging_appearance_retextured(
     const imaging_appearance_measurement* _Nonnull const first, const imaging_appearance_measurement* _Nonnull const second, const uint32_t turning) {
+    imaging_appearance_texture_difference found = {};
+    if (first->octave_count == 0U || second->octave_count == 0U || !(first->finest > 0.0F && second->finest > 0.0F)) {
+        return found;
+    }
     const float octave = 0.33F;
     const int32_t steps = 4;
     const float width = first->width > 0.0F && second->width > 0.0F ? first->width : 0.0F;
     const float offset = __builtin_log2f(second->finest / first->finest * (width > 0.0F ? second->width / width : 1.0F));
-    const int32_t reach = first->octave_count > 0U && second->octave_count > 0U ? steps * (imaging_appearance_most_octaves - 1) : -1;
-    imaging_appearance_texture_difference found = {};
+    const int32_t reach = steps * (imaging_appearance_most_octaves - 1);
     for (int32_t at = -reach; at <= reach; at++) {
         const float shift = STATIC_CAST(float, at) / STATIC_CAST(float, steps);
         imaging_appearance_texture_difference tried = imaging_appearance_aligned(first, second, shift - offset, turning);

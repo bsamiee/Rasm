@@ -86,16 +86,12 @@ public static class Annotations {
         RhinoDoc doc, AnnotationBase annotation, Option<Guid> viewport = default, Option<ObjectAttributes> attributes = default,
         Option<HistoryRecord> history = default, bool reference = false)
         => (from held in use(() => attributes.Match(Some: static source => source.Duplicate(), None: doc.CreateDefaultAttributes))
-            from target in IO.lift(() => viewport.Traverse(id => Viewports.Read(doc, id, static row => Conversions.Present(row.View is RhinoPageView, row.Id))
+            from target in IO.lift(() => viewport.Traverse(id => Viewports.Read(doc, id, static row => Some((Space: Viewports.SpaceIn(Some(row.Viewport)), row.Id)))
                 .ToFin(Fault.Of(RhinoReason.Missing, id))).As())
             from layer in iff(attributes.IsNone && Native.Available, DimensionLayer(doc), IO.pure(Option<Guid>.None)).As()
             from row in layer.Traverse(id => Layers.Table.Find(doc, id)).As()
             from placed in IO.lift(() => {
-                target.Match(
-                    Some: id => (held.Space, held.ViewportId) = (ActiveSpace.PageSpace, id),
-                    None: () => {
-                        if (attributes.IsNone) (held.Space, held.ViewportId) = (ActiveSpace.ModelSpace, Guid.Empty);
-                    });
+                target.Iter(view => (held.Space, held.ViewportId) = (view.Space.Key, view.Id));
                 row.Iter(found => held.LayerIndex = found.Index);
             })
             from ids in ObjectEdits.Add(doc, [new GeometryPair(annotation, Some(held))], history, reference)
@@ -116,13 +112,16 @@ public static class Annotations {
             select id).Bracket().OnMainThread;
 
     public static IO<Guid> Measured(
-        RhinoDoc doc, DetailViewObject detail, Line span, Point3d through, Option<ComponentRef<DimensionStyle>> style = default, Seq<Step<DimensionStyle>> overrides = default)
+        RhinoDoc doc, DetailViewObject detail, Line span, Point3d through, Option<ComponentRef<DimensionStyle>> style = default, Seq<Step<DimensionStyle>> overrides = default,
+        Option<ObjectAttributes> attributes = default, Option<UnitsNet.Angle> rotation = default)
         => Measured(doc, detail, (parent, xform) => {
             (Point3d start, Point3d end, Point3d line) = (xform * span.From, xform * span.To, xform * through);
+            (double sine, double cosine) = double.SinCos(rotation.Map(static angle => angle.Radians.ToDouble()).IfNone(() => double.Atan2(end.Y - start.Y, end.X - start.X)));
             return start.IsValid && end.IsValid && line.IsValid && start != end
-                ? LinearDimension.Create(AnnotationType.Rotated, parent, Plane.WorldXY, Vector3d.XAxis, start, end, line, Math.Atan2(end.Y - start.Y, end.X - start.X))
+                ? LinearDimension.Create(rotation.IsSome ? AnnotationType.Rotated : AnnotationType.Aligned, parent,
+                    new Plane(Point3d.Origin, new Vector3d(cosine, sine, 0d), new Vector3d(-sine, cosine, 0d)), Vector3d.XAxis, start, end, line, 0d)
                 : null;
-        }, style, overrides);
+        }, style, overrides, attributes);
 
     // --- [EDITS]
 
@@ -149,19 +148,17 @@ public static class Annotations {
 
     // --- [TEXT]
 
-    public static IO<string> DisplayText(RhinoDoc doc, AnnotationBase geometry, ActiveSpace space = ActiveSpace.ModelSpace)
+    public static IO<string> DisplayText(AnnotationObjectBase annotation) => IO.lift(() => annotation.DisplayText).OnMainThread;
+
+    public static IO<string> DisplayText(RhinoDoc doc, AnnotationBase geometry, Space space)
         => (from style in DimensionStyles.Effective(doc, geometry, None)
-            let units = geometry is Dimension { DetailMeasured: var detail } && detail != Guid.Empty
-                ? doc.ModelUnits
-                : space is ActiveSpace.PageSpace ? doc.PageUnits : doc.ModelUnits
+            let units = space == Space.Model || (geometry is Dimension { DetailMeasured: var detail } && detail != Guid.Empty) ? doc.ModelUnits : doc.PageUnits
             from text in IO.lift(Fin<string> () => geometry switch {
                 LinearDimension linear => linear.GetDistanceDisplayText(units, style),
                 AngularDimension angular => angular.GetAngleDisplayText(style),
                 RadialDimension radial => radial.GetDistanceDisplayText(units, style),
                 OrdinateDimension ordinate => ordinate.GetDistanceDisplayText(units, style),
-                Centermark mark => Conversions.Unset(Optional(mark.PlainText)),
-                TextEntity note => Conversions.Unset(Optional(note.PlainText)),
-                Leader leader => Conversions.Unset(Optional(leader.PlainText)),
+                Centermark or TextEntity or Leader => Conversions.Unset(Optional(geometry.PlainText)),
                 var other => Fault.Of(RhinoReason.Unsupported, other.AnnotationType),
             })
             select text).Bracket().OnMainThread;
@@ -177,7 +174,8 @@ public static class Annotations {
             select xform).Bracket().OnMainThread;
 
     public static IO<Seq<Seq<T>>> Outlines<T>(
-        RhinoDoc doc, TextEntity text, Func<TextEntity, DimensionStyle, System.Collections.Generic.List<T[]>?> create, Option<Transform> placement = default,
+        RhinoDoc doc, TextEntity text, Func<TextEntity, DimensionStyle, System.Collections.Generic.List<T[]>?> create,
+        Option<Transform> placement = default, Option<bool> drawForward = default,
         [CallerArgumentExpression(nameof(create))] string expression = "") where T : GeometryBase
         => (from copy in use(Calls.Copied(text))
             from transformed in placement.Traverse(xform =>
@@ -186,7 +184,7 @@ public static class Annotations {
                 from released in release(placing)
                 select released).As()
             from style in DimensionStyles.Effective(doc, copy, None)
-            from backward in IO.lift(() => { style.DrawForward = false; })
+            from oriented in IO.lift(() => drawForward.Iter(value => style.DrawForward = value))
             from groups in IO.lift(() => Conversions.Required(create(copy, style), expression: expression))
             select toSeq(groups).Map(static glyph => Conversions.Rows(glyph)).Strict()).Bracket().OnMainThread;
 
@@ -307,7 +305,8 @@ public static class Annotations {
     private static Seq<string> Candidates(Seq<string> names) => toSeq(names.Filter(static name => !string.IsNullOrWhiteSpace(name)).Distinct(StringComparer.OrdinalIgnoreCase)).Strict();
 
     public static unsafe IO<(Mesh Geometry, double BoundaryArea, double TriangleArea, uint Errors, uint Warnings)> TextMesh(
-        Font font, string text, double height, Tolerances tolerances, bool shaped = true, bool kerning = true, double lineSpaceScale = 1d, Option<uint> managedFontSerial = default)
+        Font font, string text, double height, Tolerances tolerances, bool shaped = true, bool kerning = true, double lineSpaceScale = 1d,
+        Option<uint> managedFontSerial = default, double tracking = 0d, bool tabular = false)
         => IO.lift(() => Native.Sent(text, sent => Native.GeometryRows<rhino_glyph_mesh_metrics, (Mesh Geometry, double BoundaryArea, double TriangleArea, uint Errors, uint Warnings)>(
                 text,
                 (row, made) => Conversions.Required(made, subject: text).Bind(value => Conversions.Cast<Mesh>(value, text))
@@ -317,9 +316,11 @@ public static class Annotations {
                         height = height,
                         tolerance = tolerances.Absolute,
                         line_space_scale = lineSpaceScale,
+                        tracking = tracking,
                         layout = shaped ? rhino_text_layout.shaped : rhino_text_layout.code_points,
                         managed_font_serial = Conversions.Unset(managedFontSerial),
                         kerning = kerning,
+                        tabular = tabular,
                     };
                     return NativeMethods.rhino_text_mesh_create((ON_Font*)font.ConstPointer(), sent, &parameters, *rows);
                 },

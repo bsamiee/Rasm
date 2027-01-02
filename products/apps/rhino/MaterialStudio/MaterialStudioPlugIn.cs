@@ -16,9 +16,9 @@ internal abstract class MaterialStudioPlugIn : IDefined<PlugInDefinition> {
     public static PlugInDefinition Definition { get; } = new() {
         Logger = PlugInTelemetry.Logger(),
         Views = [StudioPanel.Definition],
-        Registered = FormedView.Available
-            ? DesignMaterial.Registered(TimeProvider.System, Some(FormedView.Renderer.Forming), Some<IconResource>(new IconResource.Embedded(typeof(MaterialStudioPlugIn).Assembly, "material.svg"))).Add(RenderRegistrations.Viewport<FormedView.Renderer>())
-            : DesignMaterial.Registered(TimeProvider.System, icon: Some<IconResource>(new IconResource.Embedded(typeof(MaterialStudioPlugIn).Assembly, "material.svg"))),
+        Registered = DesignMaterial.Registered(TimeProvider.System, FormedView.Available ? Some(FormedView.Renderer.Forming) : None,
+            Some<IconResource>(new IconResource.Embedded(typeof(MaterialStudioPlugIn).Assembly, "material.svg")))
+            + (FormedView.Available ? Seq(RenderRegistrations.Viewport<FormedView.Renderer>()) : []),
         Commands = [StudioPanel.Command, Building.ApplyDesign],
         Startup = FormedView.Available ? [FormedView.Renderer.Register] : [],
         Stored = [Building.Stored],

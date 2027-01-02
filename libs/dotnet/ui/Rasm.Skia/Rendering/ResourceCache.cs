@@ -16,11 +16,15 @@ public sealed class ResourceLease : IDisposable {
 
     internal T Pin<T>(T value, IDisposable? lease = null) where T : class, IDisposable {
         IDisposable resource = lease ?? value;
-        lock (_gate)
+        bool disposed;
+        lock (_gate) {
+            disposed = _held is null;
             if (_held is { } held && (held.TryAdd(value, resource) || ReferenceEquals(held[value], resource)))
                 return value;
+        }
 
         resource.Dispose();
+        ObjectDisposedException.ThrowIf(disposed, this);
         return value;
     }
 

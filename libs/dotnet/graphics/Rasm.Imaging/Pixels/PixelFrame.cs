@@ -31,6 +31,11 @@ public sealed partial class PixelExtent {
 
     public int ShortSide => int.Min(Width, Height);
     public PixelExtent Transposed => new(Height, Width);
+    internal Rectangle Turned(Rectangle area, int orientation) {
+        int left = orientation is 2 or 3 or 7 or 8 ? Width - area.Right : area.Left;
+        int top = orientation is 3 or 4 or 6 or 7 ? Height - area.Bottom : area.Top;
+        return orientation is >= 5 and <= 8 ? new(top, left, area.Height, area.Width) : new(left, top, area.Width, area.Height);
+    }
     internal long Count => (long)Width * Height;
     public Fin<int> FrameLength => Count <= MaximumPixels ? (int)Count : Fault.Of(ImagingReason.Oversize, (Width, Height));
     internal static int MaximumPixels => System.Array.MaxLength / (Unsafe.SizeOf<Vector4>() / sizeof(float));
@@ -318,7 +323,7 @@ public sealed class PixelFrame {
 
     public static Fin<PixelFrame> Integers(ReadOnlyMemory2D<uint> samples, PixelExtent extent, Point origin = default)
         => PixelExtent.Validated(samples.Width, samples.Height).Bind(size => Try.lift(() => {
-            PixelFrame frame = new(origin, size, extent, new PixelContent.Values(), Some(samples));
+            PixelFrame frame = new(origin, size, extent, new PixelContent.Values { Whole = true }, Some(samples));
             for (int y = 0; y < size.Height; y++)
                 samples.Span.GetRowSpan(y).Into(frame._pixels.AsSpan(y * size.Width, size.Width), default(Replicating));
             return frame;
@@ -345,8 +350,9 @@ public sealed class PixelFrame {
         if (orientation is < 2 or > 8) return this;
         (bool transposed, bool mirrored, bool inverted) = (orientation >= 5, orientation is 2 or 3 or 7 or 8, orientation is 3 or 4 or 6 or 7);
         PixelExtent size = transposed ? Size.Transposed : Size;
-        return new(default, size, size, Content, Upright(View), UInt32Samples.Map(samples => new ReadOnlyMemory2D<uint>(Upright(samples), size.Height, size.Width))) {
-            Damage = Damage.Map(held => held with { Area = new Rectangle(0, 0, size.Width, size.Height) }).Strict(),
+        return new(Extent.Turned(Window, orientation).Location, size, transposed ? Extent.Transposed : Extent, Content, Upright(View),
+            UInt32Samples.Map(samples => new ReadOnlyMemory2D<uint>(Upright(samples), size.Height, size.Width))) {
+            Damage = Damage.Map(held => held with { Area = Extent.Turned(held.Area, orientation) }).Strict(),
         };
 
         T[] Upright<T>(ReadOnlyMemory2D<T> source) where T : unmanaged {
@@ -519,16 +525,27 @@ public sealed class PixelFrame {
         return rows.Aggregate((Most: 0f, Sum: 0d), static (held, row) => (float.Max(held.Most, row.Most), held.Sum + row.Sum));
     }
 
-    internal void Samples(int y, Span<float> samples) {
+    internal void Samples(int y, Span<float> samples, AlphaConvention? alpha = null) {
         if (samples.Length == 4 * Extent.Width) {
-            Scanline(y, MemoryMarshal.Cast<float, Vector4>(samples), AlphaConvention.Straight);
+            Scanline(y, MemoryMarshal.Cast<float, Vector4>(samples), alpha ?? AlphaConvention.Straight);
             return;
         }
 
-        ArgumentOutOfRangeException.ThrowIfNotEqual(samples.Length, 3 * Extent.Width, nameof(samples));
         using SpanOwner<Vector4> storage = SpanOwner<Vector4>.Allocate(Extent.Width);
-        Flatten(y, storage.Span, new Flattening(Response));
-        MemoryMarshal.Cast<Vector4, float>(storage.Span).AsSpan2D(Extent.Width, 4)[.., ..3].CopyTo(samples.AsSpan2D(Extent.Width, 3));
+        int channels = samples.Length / Extent.Width;
+        if (channels is 2) _ = Scanline(y, storage.Span, alpha ?? AlphaConvention.Straight);
+        else Flatten(y, storage.Span, new Flattening(Response));
+        Span2D<float> row = samples.AsSpan2D(Extent.Width, channels);
+        if (channels is 3) {
+            MemoryMarshal.Cast<Vector4, float>(storage.Span).AsSpan2D(Extent.Width, 4)[.., ..3].CopyTo(row);
+            return;
+        }
+
+        Vector3 weights = Content is PixelContent.Colors colored ? colored.Stated.IfNone(ColorEncoding.Srgb).Gamut.Luminance : Vector3.UnitX;
+        for (int x = 0; x < Extent.Width; x++) {
+            row[x, 0] = Vector3.Dot(storage.Span[x].AsVector3(), weights);
+            if (channels is 2) row[x, 1] = storage.Span[x].W;
+        }
     }
 
     private void Flatten(int y, Span<Vector4> line, Flattening flattening) {

@@ -174,7 +174,7 @@ public sealed record PrintedSheet(Picture Picture, PixelExtent Pixels, Vector2 S
     private IO<Seq<PixelFrame>> Dots(Rectangle region, PixelExtent plate, PlateSetter setter, IRenderer renderer, Seq<Picture> labels) {
         int count = Print.Plates.Count;
         (int first, int skip) = int.DivRem(region.X, 8);
-        int bytes = (plate.Width - 1) / 8 + 1 - first;
+        int bytes = (region.Right - 1) / 8 + 1 - first;
         int rows = renderer.Largest.Height / count;
         return from size in IO.lift(PixelExtent.Validated(region.Width, region.Height))
                let plates = toSeq(Range(0, count)).Map(_ => PixelFrame.Blank(region.Location, size, plate, s_values)).Strict()

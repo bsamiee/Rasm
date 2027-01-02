@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Globalization;
 using System.IO.Hashing;
 using System.Text;
@@ -12,6 +11,7 @@ using LinqToDB.Internal.SqlProvider;
 using LinqToDB.Mapping;
 using NodaTime;
 using NodaTime.Text;
+using Rasm.Storage.Digests;
 using SuperLinq;
 
 namespace Rasm.Storage.Records;
@@ -141,7 +141,7 @@ public sealed record SqlDialect(IDataProvider Provider, Func<Error, Error> MapFa
                 => Postgres
                     ? string.Create(CultureInfo.InvariantCulture, $"interval '{(long)units} microseconds'")
                     : ((long)units).ToString(CultureInfo.InvariantCulture),
-            double or NodaTime.Duration => Fault.Of(StorageReason.Invalid, (Column: column.MemberName, Value: value)),
+            double or NodaTime.Duration or null => Fault.Of(StorageReason.Invalid, (Column: column.MemberName, Value: value)),
         };
 
     private string Boolean(bool value) => Postgres ? value ? "true" : "false" : value ? "1" : "0";
@@ -180,20 +180,10 @@ public sealed record SqlDialect(IDataProvider Provider, Func<Error, Error> MapFa
             });
     }
 
-    private static long LockKey(Option<string> schema, string prefix, string queue, Option<string> partition) {
-        XxHash64 hasher = new();
-        AppendPart(hasher, schema.Match(Some: static value => $"s:{value}", None: static () => "n"));
-        AppendPart(hasher, prefix);
-        AppendPart(hasher, queue);
-        AppendPart(hasher, partition.Match(Some: static value => $"p:{value}", None: static () => "q"));
-        return unchecked((long)hasher.GetCurrentHashAsUInt64());
-    }
-
-    private static void AppendPart(XxHash64 hasher, string value) {
-        Span<byte> length = stackalloc byte[sizeof(int)];
-        byte[] bytes = Encoding.UTF8.GetBytes(value);
-        BinaryPrimitives.WriteInt32LittleEndian(length, bytes.Length);
-        hasher.Append(length);
-        hasher.Append(bytes);
-    }
+    private static long LockKey(Option<string> schema, string prefix, string queue, Option<string> partition)
+        => unchecked((long)new XxHash64()
+            .Text(schema.Match(Some: static value => $"s:{value}", None: static () => "n"))
+            .Text(prefix).Text(queue)
+            .Text(partition.Match(Some: static value => $"p:{value}", None: static () => "q"))
+            .GetCurrentHashAsUInt64());
 }

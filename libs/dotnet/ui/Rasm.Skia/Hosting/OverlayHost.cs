@@ -16,6 +16,7 @@ namespace Rasm.Skia.Hosting;
 
 public interface IPaneView {
     public PresentedPane Pane { get; }
+    public float Scale { get; }
     public Option<PaneRenderer> Renderer { get; }
     public IO<Unit> Closed { get; }
 
@@ -44,7 +45,6 @@ public abstract class OverlayHost(HostThread thread) : IPaneHost {
     public IO<Stage> Stage => IO.lift(() => thread.Run(Measured));
     public abstract IO<HostAppearance> Appearance { get; }
 
-    protected abstract float Scale { get; }
     protected abstract Seq<IO<Unit>> Ended { get; }
 
     protected Unit Observed(Fin<Unit> result, [CallerMemberName] string operation = "") => HostFaults.Observed(result, operation, Faulted);
@@ -181,7 +181,7 @@ public abstract class OverlayHost(HostThread thread) : IPaneHost {
 
     private void Prefetch(IPaneView view) {
         PresentedPane pane = view.Pane;
-        view.Renderer.Iter(renderer => renderer.Prefetch(pane.Painting, Scale, () => thread.Post(() => {
+        view.Renderer.Iter(renderer => renderer.Prefetch(pane.Painting, view.Scale, () => thread.Post(() => {
             if (!Disposed && Panes.Find(pane.Key).Exists(held => ReferenceEquals(held, view))) view.Invalidate();
         }), error => ignore(HostFaults.Recorded(nameof(Prefetch), error, Faulted)), _prefetching.Token));
     }

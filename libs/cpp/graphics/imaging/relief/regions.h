@@ -53,7 +53,7 @@ typedef struct imaging_region {
 } imaging_region;
 
 typedef struct imaging_region_stock {
-    packed_float3 spread MEANING("Standard deviation in meters of where each region was cut from");
+    packed_float3 spread PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Standard deviation in meters of where each region was cut from");
     float turn PARAMETER(parameter_unit_radian, 0.0F, 3.1415927F, "Standard deviation of each region's turn in the stock");
     float tilt PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the slope each region was laid with") USUAL(0.0F, 0.03F);
     float rise PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Standard deviation of how far each region stands proud") USUAL(0.0F, 0.003F);

@@ -121,7 +121,7 @@ auto counter(device Value& value) -> device metal::atomic_uint* {
     const uint2 counts = metal::simd_sum(uint2(marked, covered));
     const uint2 low = metal::simd_min(marked ? texel.pixel : uint2(~0U));
     const uint2 high = metal::simd_max(marked ? texel.pixel + 1U : uint2(0U));
-    const uint greatest = as_type<uint>(metal::simd_max(steps));
+    const uint greatest = as_type<uint>(metal::abs(metal::simd_max(steps)));
     const auto gathered = [&] {
         metal::atomic_fetch_max_explicit(counter(found.greatest), greatest, metal::memory_order_relaxed);
         metal::atomic_fetch_add_explicit(counter(found.marked), counts.x, metal::memory_order_relaxed);
