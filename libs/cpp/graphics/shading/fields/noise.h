@@ -144,7 +144,8 @@ typedef struct LANES("level", "rank", "phase", "draw") SUBJECT(pattern) field_no
     template <typename Read>
     auto operator()(const Field_site& at, const Read& read) const -> Field_sample;
     MEANING("Way of a level of one standard deviation from the middle of a share, 0 for a basis that answers from 0 to 1") auto swing() const -> float;
-    MEANING("Level from 0 to 1 with its middle at one half, read at a place of its own outside a chain, for a noise another record holds") auto share(const Field_site& at) const -> Dual<2>;
+    MEANING("Level from 0 to 1 with its middle at one half, read at a place of its own outside a chain, for a noise another record holds") template <typename Select = void>
+    auto share(const Field_site& at) const -> Dual<2>;
 #endif
 } field_noise;
 
@@ -1183,6 +1184,7 @@ inline auto field_noise::swing() const -> float {
     }
 }
 
+template <typename Select>
 inline auto field_noise::share(const Field_site& at) const -> Dual<2> {
     struct Alone {
         [[gnu::always_inline]] auto timed(const Field_site& site, const uint) const -> const Field_site& { return site; }
@@ -1190,8 +1192,16 @@ inline auto field_noise::share(const Field_site& at) const -> Dual<2> {
         [[gnu::always_inline]] auto placed(const Field_site& site, const field_basis) const -> const Field_site& { return site; }
     };
 
-    const Dual<2> level = (*this)(at, Alone{}).lane(field_lane_x);
-    const float scale = swing();
+    const auto selected = [&]() __attribute__((always_inline)) {
+        if constexpr (metal::is_same_v<Select, void>) {
+            return *this;
+        } else {
+            return with<&field_noise::basis>(*this, Select::basis(basis));
+        }
+    };
+    const field_noise noise = selected();
+    const Dual<2> level = noise(at, Alone{}).lane(field_lane_x);
+    const float scale = noise.swing();
     return scale > 0.0F ? 0.5F + level * scale : level;
 }
 

@@ -48,6 +48,40 @@ public sealed class CommitsTests {
     }
 
     [Fact]
+    public async Task ACallbackFromAClosedRecordStillRollsBackItsOwnUnrecordedEdit() {
+        Error refusal = Error.New(nameof(ACallbackFromAClosedRecordStillRollsBackItsOwnUnrecordedEdit));
+        (Fin<Unit> result, int left) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            from prior in Commits.Write(doc, IO.lift(static () => Assert.IsType<ExecutionContext>(ExecutionContext.Capture())))
+            from disabled in IO.lift(() => { doc.UndoRecordingEnabled = false; })
+            from result in IO.liftAsync(() => {
+                Task<Fin<Unit>>? pending = null;
+                ExecutionContext.Run(prior, _ => pending = RhinoHost.RunSafeAsync(Commits.Write(doc,
+                    IO.lift(() => Assert.NotEqual(Guid.Empty, doc.Objects.AddPoint(Point3d.Origin))) >> IO.fail<Unit>(refusal))), state: null);
+                Assert.NotNull(pending);
+                return pending;
+            })
+            select (result, doc.Objects.ObjectCount(new ObjectEnumeratorSettings()))));
+
+        Assert.Same(refusal, result.RequireFailure());
+        Assert.Equal(0, left);
+    }
+
+    [Fact]
+    public async Task ACompensatingWriteDoesNotPreventUndoOfTheRestOfTheRecord() {
+        (Fin<Unit> result, int left) = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
+            from result in Commits.Write(doc,
+                from first in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
+                from second in EditTransaction.Run(edit => edit.Apply(IO.lift(() => doc.Objects.AddPoint(new Point3d(2, 3, 5))),
+                    added => Commits.Write(doc, Calls.Accepted(() => doc.Objects.Delete(added, quiet: true)))))
+                from refused in IO.fail<Unit>(Errors.Closed)
+                select refused).Try().Run().As()
+            select (result, doc.Objects.ObjectCount(new ObjectEnumeratorSettings()))));
+
+        Assert.Equal(Errors.Closed, result.RequireFailure());
+        Assert.Equal(0, left);
+    }
+
+    [Fact]
     public async Task ARefusedJoinedEditTakesBackEveryKindOfWriteAndKeepsTheCallersEarlierOne() {
         Error refusal = Error.New(nameof(ARefusedJoinedEditTakesBackEveryKindOfWriteAndKeepsTheCallersEarlierOne));
         using Point original = new(new Point3d(2, 3, 5));

@@ -9,7 +9,9 @@ using Grasshopper2.UI.Flex;
 using Grasshopper2.UI.Skinning;
 using Grasshopper2.Undo;
 using Rasm.Grasshopper.Documents;
+using Rasm.Grasshopper.Files;
 using Rasm.Grasshopper.Tests.Components;
+using Rasm.RhinoCommon;
 using Xunit;
 
 namespace Rasm.Grasshopper.Tests.Documents;
@@ -17,6 +19,35 @@ namespace Rasm.Grasshopper.Tests.Documents;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class QueryTests {
+    [Fact]
+    public Task OnlyAnExplicitIdCanAddressTheLocalCopyOfAForeignObject()
+        => RhinoHost.RunOnMainThreadAsync(
+            from graph in RelayGraph.Of(1)
+            from copy in DefinitionFiles.Snapshot(graph.Document)
+            let local = graph[0]
+            let foreign = Assert.IsType<Relay>(copy.Objects.Find(local.InstanceId))
+            let callback = new ObjectQuery(_ => Seq<IDocumentObject>(foreign))
+            let filtered = new ObjectQuery(foreign).Where(static _ => true)
+            let ids = new ObjectQuery(Seq(foreign.InstanceId, Guid.Empty))
+            let rename = fun((ObjectQuery target) => graph.Document.Edit(("Rename", nameof(Relay)), DocumentEdit.Rename(target, "changed")).Try().Run().As())
+            from included in callback.Select(graph.Document, SelectionMode.Include).Try().Run().As()
+            from renamed in rename(filtered)
+            from selected in ids.Select(graph.Document, SelectionMode.Include)
+            from stale in rename(ids & ObjectQuery.Everything)
+            from promoted in (new ObjectQuery(local) - callback).Select(graph.Document, SelectionMode.Promote).Try().Run().As()
+            from observed in IO.lift(() => {
+                _ = Expect.FailedReason(included, RhinoReason.Invalid);
+                _ = Expect.FailedReason(renamed, RhinoReason.Invalid);
+                Assert.Equal(Guid.Empty, Expect.FailedReason(stale, RhinoReason.Missing).Subject);
+                _ = Expect.FailedReason(promoted, RhinoReason.Invalid);
+                Assert.Empty(filtered.Find(graph.Document));
+                Assert.Empty(graph.Document.Undo.CentralUndoSequence);
+                Assert.Equal(1, selected);
+                Assert.True(local.Selected);
+                Assert.False(foreign.Selected);
+            })
+            select unit);
+
     [Fact]
     public Task TraversalFromAPortStopsAtTheRequestedDepthAndCannotCrossAFilteredRelayOrReturnToItsOwner()
         => RhinoHost.RunOnMainThreadAsync(

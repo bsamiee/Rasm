@@ -7,6 +7,7 @@
 #include <functional>
 #include <ranges>
 #include <span>
+#include <utility>
 
 #include "data/outcomes/borrowed.hxx"
 #include "graphics/imaging/filters/downsampling.h"
@@ -172,12 +173,16 @@ auto planned(const imaging_flare_scene& scene, const scheduling_request& request
         const auto reflections = scene.glass.count > 0U ? reflections_of(plan, scene.glass, cylindrical) : Resource::none;
         const auto opening = shaped ? prepared_opening(plan, flare.lens, imaging_flare_role_aperture, imaging_flare_role_opening) : Resource::none;
         const auto weight = std::ranges::fold_left(drawn | std::views::transform(&imaging_flare_element::copies), 1U + scene.glass.count, std::plus{});
+        const auto shapes = std::ranges::fold_left(drawn, 0U, [](std::uint32_t mask, const imaging_flare_element& element) static { return mask | 1U << std::to_underlying(element.shape); });
         const auto flared = [&](Resource before, std::uint32_t lamp) {
             return plan.run({.function = "imaging_flare_draw", .weight = static_cast<float>(weight)},
                 light,
                 {.resources = {before, measured, reflections, opening},
                     .records = {lens_flare, rows, Record{lamp}, elements, seen.part},
-                    .constants = {constant(imaging_flare_constant_cylindrical, cylindrical), constant(imaging_flare_constant_reflections, reflections != Resource::none && flare.reflected > 0.0F)},
+                    .constants =
+                        {constant(imaging_flare_constant_cylindrical, cylindrical),
+                            constant(imaging_flare_constant_reflections, reflections != Resource::none && flare.reflected > 0.0F),
+                            constant(imaging_flare_constant_shapes, shapes)},
                     .reach = {Reach{}}});
         };
         const auto barred = [&](Resource before, std::uint32_t lamp) {

@@ -154,11 +154,11 @@ public sealed class MaterialEdit {
 
     public static unsafe IO<MaterialEdit> Add(string name, PixelFrame picture, Preset<PrintProof> press, Vector2 size, Vector2 paper, SheetView view,
         Vector2 place = default, uint impression = 0, StageList? list = null, Option<string> on = default, Option<string> with = default)
-        => MaterialLibrary.Default.Bind(library => MaterialLibrary.Apart(_ => picture.Read(AlphaConvention.Associated, pixels => {
+        => use(MaterialLibrary.Default).Bind(library => MaterialLibrary.Apart(_ => picture.Read(AlphaConvention.Associated, pixels => {
             fixed (Vector4* first = pixels)
                 return Pressed(library, picture.Extent, (float*)first, press.Key, size, paper, place, view, impression);
         }, ColorEncoding.LinearSrgb).Bind(static result => result)
-               .Map(planes => Printed(name, press.Value, planes, list, on, with))));
+               .Map(planes => Printed(name, press.Value, planes, list, on, with)))).Bracket();
 
     private sealed record SheetField(string Control, field_picture Read);
 

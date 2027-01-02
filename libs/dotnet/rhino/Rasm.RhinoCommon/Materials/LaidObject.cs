@@ -115,7 +115,7 @@ internal sealed record LaidObject {
 
     private IO<(MaterialProgram Program, MeshShape Shape, MeshAtlas Atlas, Seq<MeasuredPlane> Known, UnitsNet.Length Pitch)> Prepared(PixelExtent extent, int finer)
         => from forming in IO.lift(static () => DesignMaterial.Forming)
-           from library in forming.Library(Finish.Design)
+           from library in use(forming.Library(Finish.Design))
            from program in use(library.Compile(Finish.Design))
            from shapes in Scopes.Acquired(MeshShape.Prepared([_body]))
            from atlas in Scopes.Acquired(shapes[0].Atlas(new Size(extent.Width, extent.Height), finer * Margin))

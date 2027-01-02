@@ -10,6 +10,7 @@
 #include <expected>
 #include <limits>
 #include <numbers>
+#include <numeric>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -132,8 +133,9 @@ struct Kind {
 struct Maps {
     std::uint32_t kinds{};
     std::uint32_t fields{};
-    bool follows;
+    std::uint32_t basis{};
     std::uint32_t count{};
+    bool follows{};
 };
 
 template <typename Rows, typename Row>
@@ -147,9 +149,9 @@ auto chains_of(const Steps<imaging_warp_most_moments>& moments [[clang::lifetime
     return moments.bodies() | std::views::transform([](std::span<const std::byte> bytes [[clang::lifetimebound]]) static { return Steps<imaging_warp_most_maps + 1UZ>{bytes}; });
 }
 
-auto field_kinds(std::span<const std::byte> record, std::size_t offset) -> std::uint32_t {
+auto fields_at(std::span<const std::byte> record [[clang::lifetimebound]], std::size_t offset) -> scheduling::Field_view {
     const auto bytes = record.subspan(std::min(offset, record.size()));
-    return offset == 0UZ ? 0U : scheduling::Field_view{.header = loaded<field_chain_header>(bytes), .bytes = bytes}.kinds().value;
+    return offset == 0UZ ? scheduling::Field_view{} : scheduling::Field_view{.header = loaded<field_chain_header>(bytes), .bytes = bytes};
 }
 
 template <typename Row>
@@ -433,8 +435,17 @@ auto accepted(const imaging_warp& warp, const scheduling_request& request, const
                     kind.code == imaging_warp_map_kind_motion ? motion() : std::expected<void, scheduling_refusal>{});
             })
             .transform([&] {
+                const auto kind = 1U << std::to_underlying(map.kind);
+                const auto basis = [&] {
+                    const auto stated = std::to_underlying(loaded<imaging_warp_turbulence>(bytes).noise.basis) + 1U;
+                    return map.fields == 0U && ((held.kinds & kind) == 0U || stated == held.basis) ? stated : 0U;
+                };
                 return Maps{
-                    .kinds = held.kinds | 1U << std::to_underlying(map.kind), .fields = held.fields | field_kinds(bytes, map.fields), .follows = held.follows || map.fields != 0U, .count = row
+                    .kinds = held.kinds | kind,
+                    .fields = held.fields | fields_at(bytes, map.fields).kinds().value,
+                    .basis = map.kind == imaging_warp_map_kind_turbulence ? basis() : held.basis,
+                    .count = row,
+                    .follows = held.follows || map.fields != 0U
                 };
             });
     };
@@ -459,7 +470,7 @@ auto accepted(const imaging_warp& warp, const scheduling_request& request, const
             [](const auto& chain, std::uint32_t row) static {
                 return every(within("moments.maps", chain.bodies().size(), 0, imaging_warp_most_maps, row), within("moments.bytes", chain.starts().back(), chain.bytes(), chain.bytes(), row));
             }))
-        .and_then([&] { return data::outcomes::fold(chains, Maps{.follows = sampling.fields != 0U}, [&](Maps held, const auto& chain) { return data::outcomes::fold(chain.bodies(), held, fits); }); })
+        .and_then([&] { return data::outcomes::fold(chains, Maps{}, [&](Maps held, const auto& chain) { return data::outcomes::fold(chain.bodies(), held, fits); }); })
         .and_then(placed);
 }
 
@@ -505,22 +516,24 @@ auto planned(const imaging_warp& warp, const scheduling_request& request) -> std
         const auto known = sampling.region.right > sampling.region.left && sampling.region.bottom > sampling.region.top;
         const auto frames = borrowed(warp.frames, warp.frame_count);
         const auto recalled = sampling.frames > 1U && std::ranges::any_of(frames, [](const imaging_warp_frame& frame) static { return frame.motion.handle != 0U; });
-        const auto reach = known && !recalled && !maps.follows ? reach_of(sampling, chains, request) : scheduling::everywhere;
+        const auto fields = fields_at(moments, std::saturating_sub(std::size_t{sampling.fields}, sizeof(sampling)));
+        const auto reach = known && !recalled && !maps.follows && sampling.fields == 0U ? reach_of(sampling, chains, request) : scheduling::everywhere;
         const auto present = [](Resource output) static { return output != Resource::none; };
         const auto traced = [&](const scheduling_pass& pass, std::span<const Resource> outputs, const auto& settings, std::uint32_t contents = 0U) {
             const auto read = [&] {
                 std::vector<Record> parameters{};
                 parameters.reserve(2UZ);
                 parameters.emplace_back(sampling, moments);
-                const auto fields = maps.fields | field_kinds(parameters.front().bytes, sampling.fields);
                 parameters.emplace_back(settings);
                 return scheduling::Reads{
                     .records = std::move(parameters),
                     .constants =
                         {constant(imaging_warp_constant_contents, contents),
                             constant(imaging_warp_constant_kinds, maps.kinds),
+                            constant(imaging_warp_constant_basis, maps.basis),
                             constant(imaging_warp_constant_followed, maps.follows),
-                            constant(field_kinds_constant, fields),
+                            fields.form(),
+                            constant(field_kinds_constant, maps.fields | fields.kinds().value),
                             constant(imaging_warp_constant_filter, sampling.sampling),
                             constant(imaging_warp_constant_sequence, sampling.frames > 1U),
                             constant(imaging_warp_constant_softened, sampling.softened.handle != 0U),

@@ -176,13 +176,13 @@ public static class Session {
     }
 
     private static readonly Lazy<JoinableTaskContext> s_threading = new(static () => new JoinableTaskContext());
+    private static readonly Lazy<ReentrantSemaphore> s_commandGate = new(static () => ReentrantSemaphore.Create(1, s_threading.Value, ReentrantSemaphore.ReentrancyMode.Freeform));
     private static readonly Lock s_gate = new();
     private static readonly List<SessionRegistration> s_registrations = [];
     private static readonly System.Threading.AsyncLocal<HostSession?> s_ambient = new();
     private static readonly System.Threading.AsyncLocal<ActiveRun?> s_active = new();
     private static readonly ThreadLocal<int> s_blockingDepth = new(static () => 0);
-    private static readonly AsyncSemaphore s_headlessGate = new(1);
-    private static readonly System.Threading.AsyncLocal<TaskCompletionSource?> s_headlessTurn = new();
+    private static readonly ReentrantSemaphore s_headlessGate = ReentrantSemaphore.Create(mode: ReentrantSemaphore.ReentrancyMode.Freeform);
 
     private static Option<HostSession> ResolvePrimary() {
         lock (s_gate) return s_ambient.Value is { } bound && IsExecuting(bound.Registration) ? Some(bound) : LiveLocked(Optional(s_ambient.Value));
@@ -390,12 +390,14 @@ public static class Session {
         => pending.IsValueFactoryCompleted ? IO.lift(scope => pending.GetValue(scope.Token)) : Waited(pending.GetValueAsync, operation);
 
     public static IO<T> Waited<T>(Func<CancellationToken, Task<T>> wait, [CallerMemberName] string operation = "")
+        => Waitable(operation) >> IO.liftAsync(environment => wait(environment.Token));
+
+    internal static IO<Unit> Waitable(string operation)
         => IO.lift(() => Fault.Unless(
                 !((s_blockingDepth.IsValueCreated && s_blockingDepth.Value > 0)
                     || (s_threading.IsValueCreated && s_threading.Value.IsMainThreadBlocked())),
                 RhinoReason.Unavailable,
-                operation))
-            .Bind(_ => IO.liftAsync(environment => wait(environment.Token)));
+                operation));
 
     public static IO<Task<Fin<T>>> Detached<T>(IO<T> work)
         => IO.lift(environment => OutcomeAsync(Begin(nameof(Detached), None, async held => {
@@ -419,20 +421,11 @@ public static class Session {
             return await RanAsync(Tracking(held, body), scope).ConfigureAwait(false);
         });
 
-    private static ValueTask<T> HeadlessAsync<T>(IO<T> work, EnvIO environment) {
-        return s_headlessTurn.Value is { Task.IsCompleted: false } ? work.RunAsync(environment) : EnteredAsync();
+    private static ValueTask<T> HeadlessAsync<T>(IO<T> work, EnvIO environment)
+        => s_headlessGate.ExecuteAsync(() => work.RunAsync(environment), environment.Token);
 
-        async ValueTask<T> EnteredAsync() {
-            using AsyncSemaphore.Releaser held = await s_headlessGate.EnterAsync(environment.Token).ConfigureAwait(false);
-            TaskCompletionSource turn = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            s_headlessTurn.Value = turn;
-            try {
-                return await work.RunAsync(environment).ConfigureAwait(false);
-            } finally {
-                turn.SetResult();
-            }
-        }
-    }
+    internal static IO<T> SerializedCommand<T>(IO<T> work)
+        => IO.liftVAsync(environment => s_commandGate.Value.ExecuteAsync(() => work.Bracket().RunAsync(environment), environment.Token)).OnMainThread;
 
     internal static Fin<T> Joined<T>(IO<T> work) => work.Blocking.RunSafe();
 

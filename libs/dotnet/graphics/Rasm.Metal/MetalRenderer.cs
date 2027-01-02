@@ -7,6 +7,7 @@ using System.Text.Json;
 using BitFaster.Caching;
 using Foundation;
 using Metal;
+using ObjCRuntime;
 using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Effects;
@@ -104,7 +105,7 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
     private static readonly Histogram<double> s_scheduleDuration = s_metrics.CreateHistogram<double>("metal.schedule.duration", "s");
     private static readonly Counter<long> s_gpuFailures = s_metrics.CreateCounter<long>("metal.gpu.failures");
 
-    private static readonly SingletonCache<ulong, SharedDevice> s_devices = new();
+    private static readonly SingletonCache<NativeHandle, SharedDevice> s_devices = new();
     private static readonly Lock s_opening = new();
 
     private readonly SharedDevice _shared;
@@ -156,7 +157,7 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
     private static IO<MetalRenderer> On(IMTLDevice device, WorkPace pace, PipelineFiles pipelines, Option<Func<IMTLDevice, Fin<IDenoiser>>> denoising)
         => IO.lift(() => GpuSupport.Of(device).Map(support => {
             lock (s_opening)
-                return new MetalRenderer(device, s_devices.Acquire(device.RegistryId, _ => new SharedDevice(device)), support, pace, pipelines, denoising);
+                return new MetalRenderer(device, s_devices.Acquire(device.Handle, _ => new SharedDevice(device)), support, pace, pipelines, denoising);
         }));
 
     public Fin<T> Opened<TKey, T>(TKey key, Func<IMTL4CommandQueue, Fin<T>> open) where TKey : notnull where T : class, IDisposable
@@ -220,7 +221,7 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
     private Fin<Unit> Lent(FrameOrder order, GraphItem root, IMTLCommandBuffer commands) {
         using NSAutoreleasePool pool = new();
         return (from ended in use(() => order, static held => IO.lift(held.Raised))
-                from matched in IO.lift(() => Fault.Unless(commands.Device.RegistryId == Device.RegistryId, MetalReason.Mismatch, commands.Device.Name))
+                from matched in IO.lift(() => Fault.Unless(commands.Device.Handle == Device.Handle, MetalReason.Mismatch, commands.Device.Name))
                 from open in IO.lift(() => Fault.Unless(commands.Status is MTLCommandBufferStatus.NotEnqueued or MTLCommandBufferStatus.Enqueued, MetalReason.Refused, commands.Status))
                 from retains in IO.lift(() => Fault.Unless(commands.RetainedReferences, MetalReason.Unsupported, nameof(commands.RetainedReferences)))
                 from unqueued in IO.lift(() => Fault.Unless(order.Queue.IsNone, MetalReason.Unsupported, nameof(order.Queue)))

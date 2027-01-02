@@ -143,12 +143,15 @@ public sealed class RingSection {
         };
     }
 
-    private static Seq<Course> Stacked(ArchRing ring) {
-        (Seq<ArchOrder> Orders, Seq<(int Headers, double Share)> Offsets)[] layers = [.. ring.Orders.AsEnumerable()
+    private static (Seq<ArchOrder> Orders, Seq<(int Headers, double Share)> Offsets)[] Layers(ArchRing ring)
+        => [.. ring.Orders.AsEnumerable()
             .Segment(static (order, previous, _) => previous.Depth.Exists(depth => -order.Kind.Projection >= depth))
             .Select(static layer => toSeq(layer).Strict())
             .Select(static orders => (orders, orders.Scan((Headers: 0, Share: 0d), static (sum, order)
                 => (sum.Headers + order.Headers, sum.Share + order.Headers * order.Thickness)).Strict()))];
+
+    private static Seq<Course> Stacked(ArchRing ring) {
+        (Seq<ArchOrder> Orders, Seq<(int Headers, double Share)> Offsets)[] layers = Layers(ring);
         (double crown, double foot) = (Header(ring.Crown), Header(ring.Foot));
         return toSeq(layers.SelectMany((layer, index) => layer.Orders.Zip(layer.Offsets, (order, before)
             => new Course(order, index, before.Headers, crown, toSeq(Range(0, order.Headers)).Map(header => (
@@ -490,10 +493,13 @@ public sealed class RingSection {
 
     public static (Option<double> Standing, Option<double> Central) LeastCrowns(ArchShape shape, ArchRing ring, ParameterSpan crowns,
         Option<WallLoad> wall = default, Option<Complex> gravity = default, CancellationToken token = default) {
-        double least = shape.Type.HasSkewback ? double.Max(crowns.Start, shape.Profile.Rise + 2d * ArchProfile.Tolerance) : crowns.Start;
+        double module = ring.Orders.Max(order => double.Max(2d * ArchProfile.Tolerance / order.Thickness,
+            order.Length.Map(length => (ring.Joint + ArchProfile.Tolerance) / length).IfNone(0d)));
+        double stack = Layers(ring).Select(static layer => layer.Offsets[^1]).Max(layer => (layer.Headers - 1) * ring.Joint + layer.Share * module);
+        double clearance = shape.Type.HasSkewback ? double.Abs(shape.Rise) + 2d * ArchProfile.Tolerance : 0d;
+        double least = double.Max(crowns.Start, double.Max(clearance, stack / double.Min(1d, ring.Taper)));
         double most = double.Min(crowns.End, shape.Profile.Thickest / double.Max(1d, ring.Taper));
-        Seq<ArchOrder> merged = ring.Merged;
-        Func<double, Fin<RigidBlockRing>> loaded = memoUnsafe((double crown) => Of(shape, ring with { Crown = crown, Orders = merged }).Bind(section => section.Loaded(wall, gravity)));
+        Func<double, Fin<RigidBlockRing>> loaded = memoUnsafe((double crown) => Of(shape, ring with { Crown = crown }).Bind(section => section.Loaded(wall, gravity)));
         Option<double> standing = Least(least, ThrustBand.Ring);
         return (standing, standing.Bind(low => Least(low, ThrustBand.MiddleThird)));
 

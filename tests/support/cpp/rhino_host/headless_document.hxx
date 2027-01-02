@@ -1,6 +1,5 @@
 #pragma once
 
-#include <memory>
 #include <optional>
 
 #import <Foundation/NSDictionary.h>
@@ -51,6 +50,6 @@ public:
     auto ready() const -> bool { return document().transform(&CRhinoDoc::IsHeadless).value_or(false); }
 };
 
-auto open_viewed_document(NSDictionary<NSString*, NSString*>* environment) -> std::shared_ptr<CRhinoDoc>;
+auto start_viewed_rhino(NSDictionary<NSString*, NSString*>* environment) -> bool;
 
 }

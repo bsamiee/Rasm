@@ -181,7 +181,7 @@ public static class Definitions {
                 (dress.ObjectId, dress.LayerIndex, dress.LinetypeIndex, dress.MaterialIndex, dress.SectionStyleIndex) = (Guid.Empty, 0, -1, -1, RhinoMath.UnsetIntIndex);
                 dress.RemoveFromAllGroups();
             })
-            select (member.Geometry.DataCRC(0u), ComponentContent.Hash(dress), references)).Bracket();
+            select (ComponentContent.GeometryCrc(member.Geometry), ComponentContent.Hash(dress), references)).Bracket();
 
     // --- [QUERIES]
 
@@ -246,7 +246,7 @@ public static class Definitions {
             => (left, right) switch {
                 (InstanceReferenceGeometry held, InstanceReferenceGeometry wanted) => held.ParentIdefId == wanted.ParentIdefId
                     && held.Xform.ToDoubleArray(rowDominant: true).Zip(wanted.Xform.ToDoubleArray(rowDominant: true)).All(pair => Math.Abs(pair.First - pair.Second) <= slack),
-                _ => GeometryBase.GeometryEquals(left, right),
+                _ => ComponentContent.SameGeometry(left, right),
             };
     }
 

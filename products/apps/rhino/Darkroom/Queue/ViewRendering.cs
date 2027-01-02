@@ -1,5 +1,4 @@
 using Darkroom.Looks;
-using Darkroom.Output;
 using Darkroom.Output.Delivery;
 using NodaTime;
 using Rasm.Processes;
@@ -44,13 +43,10 @@ internal sealed record ViewJob(QueuedJob Job, ViewWork Work, ViewFrames Kept) {
     internal HashMap<int, KeptGeneration> Committed
         => toHashMap(Job.Rendered.Choose(shot => Kept.Frames.Find(shot.Number.To()).Map(frame => (shot.Number.To(), frame))));
 
-    internal bool Renders(QueuedRender entry) => (Entry.RenderIdentity() with { Name = entry.Name, Active = entry.Active }) == entry.RenderIdentity();
-
-    internal bool Renders(DocumentStamp model, OutputCapture output)
-        => Work.Grade.IsSome && (Work with { Output = Work.Output.Delivers || output.Delivers ? output : Work.Output }).Key(model).Exists(key => Job.Key == Some(key));
+    internal bool CanResume(Option<string> key) => Unfinished && key.IsSome && Job.Key == key;
 
     internal Option<NodaTime.Duration> Time(QueuedRender entry)
-        => Renders(entry with { Look = Entry.Look, Grade = Entry.Grade })
+        => (entry.RenderIdentity() with { Name = Entry.Name, Active = Entry.Active, Look = Entry.Look, Grade = Entry.Grade }) == Entry.RenderIdentity()
             ? Job.Left.Map(left => Job.Spent + left) || Measured.Map(spent => FullyRendered ? spent : spent / Job.Saved * Job.Frames)
             : None;
 }
@@ -100,19 +96,16 @@ internal sealed partial class ViewRendering(RenderQueue source) {
 
     // --- [SUBMISSION]
 
-    internal static IO<Unit> Submit(RhinoDoc doc, RenderQueue queue, Seq<(ViewWork Work, double Weight)> views, int priority, Option<NodaTime.Duration> delay)
-        => from stamp in DocumentStamp.Of(doc)
-           from jobs in IO.lift(views.Traverse(view => from key in view.Work.Key(stamp)
-                                                       from job in Program.Job(view.Work.Entry.Label, view.Work.Entry.Frames, view.Work)
-                                                       select job with {
-                                                           Weight = view.Weight,
-                                                           Priority = priority,
-                                                           Key = Some(key),
-                                                           Delay = delay.IfNone(NodaTime.Duration.Zero),
-                                                       }).As())
-           from submitted in queue.Submit(doc, jobs)
-           from told in Signal
-           select unit;
+    internal static IO<Unit> Submit(RhinoDoc doc, RenderQueue queue, Seq<(ViewWork Work, double Weight, Option<string> Key)> views,
+        int priority, Option<NodaTime.Duration> delay, Option<ViewRun> retry)
+        => views.Map(view => (View: view, Prior: retry.Bind(run => run.Find(view.Work.Entry.Id)).Filter(job => job.CanResume(view.Key))))
+            .Partition(static row => row.Prior.IsSome).Map((continuing, fresh) =>
+                from jobs in IO.lift(fresh.Map(static row => row.View).Traverse(view => Program.Job(view.Work.Entry.Label, view.Work.Entry.Frames, view.Work)
+                    .Map(job => job with { Weight = view.Weight, Priority = priority, Key = view.Key, Delay = delay.IfNone(NodaTime.Duration.Zero) })).As())
+                from submitted in unless(jobs.IsEmpty, queue.Submit(doc, jobs).Map(unit)).As()
+                from resumed in continuing.Choose(static row => row.Prior).IterM(job => queue.Resume(job.Job.Id).Map(unit))
+                from told in Signal
+                select unit);
 
     internal static IO<Unit> Resume(Seq<ViewJob> jobs)
         => from settings in QueueSettings.Read

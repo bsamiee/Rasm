@@ -59,12 +59,9 @@ internal sealed record BoundFields(Seq<Field> Fields, HashMap<(KernelResource So
 
     internal static IO<BoundFields> Of(MetalRenderer renderer, Seq<SimulationShape> shapes, Seq<FollowedRow> rows, params Seq<Option<KernelResource>> volumes) {
         Seq<Field> fields = Field.Ordered(shapes.Choose(static shape => shape.Cut) + rows.Bind(static row => row.Numbers.Map(static number => number.Field)));
-        return (Pictures(fields).Map(static held => (Source: held, Type: MTLTextureType.k2D)) + volumes.Somes().Map(static held => (Source: held, Type: MTLTextureType.k3D))).Distinct().Strict()
+        return (Field.Resources(fields).Map(static held => (Source: held, Type: MTLTextureType.k2D)) + volumes.Somes().Map(static held => (Source: held, Type: MTLTextureType.k3D))).Distinct().Strict()
             .MapM(key => Textured(renderer, key.Source, key.Type).Map(texture => (key, texture))).Map(bound => new BoundFields(fields, toHashMap(bound), rows.Strict()));
     }
-
-    internal static Seq<KernelResource> Pictures(Seq<Field> fields)
-        => fields.Bind(static field => field.Parts.Choose(static part => part is FieldPart.Showing shown ? shown.Resource : None));
 
     // --- [TEXTURES]
 

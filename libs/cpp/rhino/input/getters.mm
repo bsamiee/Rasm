@@ -218,7 +218,8 @@ auto input_state(const CRhinoDoc& document) -> rhino_input_state_flags {
     const auto serial = document.RuntimeSerialNumber();
     const bool command = document.InCommand() > 0;
     const bool reading = document.InGet() != nullptr || document.InGetMeshes() != nullptr;
-    const bool prompted = serial == CRhinoDoc::TargetDocSerialNumber() && has_input_prompt(serial, command || reading);
+    const bool owns_prompt = command || (RhinoApp().InCommand() == 0 && serial == CRhinoDoc::TargetDocSerialNumber());
+    const bool prompted = owns_prompt && has_input_prompt(serial, command || reading);
     const auto tracked = widgets::focused_input(serial);
     const widgets::Focused_input focus = tracked ? *tracked : view_focus(serial);
     return values::held_flags(std::array{

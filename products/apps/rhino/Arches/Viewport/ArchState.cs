@@ -24,6 +24,7 @@ internal sealed record ArchesShown(Seq<(Guid Owner, Arch Arch)> All, double Metr
 internal sealed record ArchState(Arch Placed, Seq<(Key Id, Arch Bay)> Beside, double Metres) {
     private Option<Arch> Stored { get; init; }
     private Option<Arch> Edited { get; init; }
+    private bool IncludesAltered { get; init; }
     public Arch Arch { get => Edited.IfNone(Placed); init => Edited = value == Placed ? None : Some(value); }
     public Guid Owner { get; private init; }
     public Seq<Guid> Parts { get; private init; }
@@ -134,10 +135,13 @@ internal sealed record ArchState(Arch Placed, Seq<(Key Id, Arch Bay)> Beside, do
             commit => row.Write(new Commit<ArchState>(commit.Name, (target, state) => state.Touched ? state.Within(target, commit, [bay]) : state))) { Atomic = row.Atomic };
 
     public static StateSource<ArchState> EveryBay(StateSource<ArchState> row)
-        => row with {
+        => row.Displayed(static state => IO.pure(state with { IncludesAltered = state.Touched })) with {
             Write = commit => row.Write(new Commit<ArchState>(commit.Name, (target, state) => commit.Change(target, state)
                 .Bind(next => next.Touched ? next.Within(target, commit, next.Arch.Row.Altered) : next))),
         };
+
+    internal Seq<ArchState> EditableBays(Arch row)
+        => row.Stood.Choose((index, bay) => IncludesAltered || row.Row.OwnAt(index).IsNone ? Some(Bay(bay)) : None).Strict();
 
     private ArchState Bay(Arch one) => this with { Placed = one, Edited = None, Stored = None };
 

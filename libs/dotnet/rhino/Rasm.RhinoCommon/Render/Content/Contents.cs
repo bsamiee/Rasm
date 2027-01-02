@@ -106,7 +106,7 @@ public static class Contents {
 
     public static Seq<RenderMaterial> Materials(RhinoObject owner, Option<ComponentIndex> picked = default) {
         Seq<ComponentIndex> parts = picked.Match(Some: static part => Seq(part), None: () => ComponentIndex.Unset.Cons(Conversions.Rows(owner.SubobjectMaterialComponents)));
-        Option<RenderMaterial> back = picked.Exists(static part => part.IsSet) ? None : Optional(owner.GetRenderMaterial(frontMaterial: false));
+        Option<RenderMaterial> back = picked.Exists(static part => !part.IsUnset()) ? None : Optional(owner.GetRenderMaterial(frontMaterial: false));
         return toSeq((parts.Choose(part => Optional(owner.GetRenderMaterial(part))) + back.ToSeq()).DistinctBy(static material => material.Id));
     }
 
@@ -115,16 +115,25 @@ public static class Contents {
             .Bind(material => toSeq(doc.Materials).Find(row => !row.IsDeleted && row.RenderMaterialInstanceId == renderMaterialId).Match(
                 Some: static row => IO.pure(row.Index),
                 None: () => create
-                    ? Simulated(material).Bind(row => IO.lift(Conversions.Present(doc.Materials.Add(row)).ToFin(Fault.Of(RhinoReason.Declined, renderMaterialId)))).Bracket()
+                    ? Simulated(material).Bind(row => AddMaterial(doc, row)).Bracket()
                     : IO.fail<int>(Fault.Of(RhinoReason.Missing, renderMaterialId)))).OnMainThread;
 
-    internal static IO<Material> Simulated(RenderMaterial material, Material? row = null)
-        => use(() => row is null ? new Material() : new Material(row)).Bind(held => Scopes.Retained(held, IO.lift(() => {
+    internal static IO<int> AddMaterial(RhinoDoc doc, Material row)
+        => EditTransaction.Created(
+            IO.lift(() => Conversions.Present(doc.Materials.Add(row)).ToFin(Fault.Of(RhinoReason.Declined, row.RenderMaterialInstanceId))),
+            index => Calls.Accepted(() => doc.Materials.DeleteAt(index)));
+
+    internal static IO<Material> Simulated(RenderMaterial material)
+        => use(static () => new Material()).Bind(held => Scopes.Retained(held, IO.lift(() => {
             Material simulation = held;
             material.SimulateMaterial(ref simulation, RenderTexture.TextureGeneration.Allow);
             simulation.RenderMaterialInstanceId = material.Id;
             return simulation;
         })));
+
+    internal static unsafe IO<Unit> CopyChannels(Material source, Material target)
+        => IO.lift(() => Native.Value<Unit>(source.Id, _ => NativeMethods.rhino_material_channels_copy(
+            (ON_Material*)Native.ConstPointer(source), (ON_Material*)Native.NonConstPointer(target)), source, target));
 
     internal static Seq<Material> Assigned(RhinoDoc doc, Seq<Guid> materials) {
         FrozenSet<Guid> shown = (materials + Listed<RenderMaterial>(doc).Filter(held => held is IAppearanceContent { Follows: var followed } && followed.Exists(source => materials.Exists(id => id == source)))

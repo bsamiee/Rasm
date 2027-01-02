@@ -224,7 +224,8 @@ public sealed class DesignMaterial : BakedMaterial<DesignMaterial, MaterialFinis
     private readonly Atom<Option<(MaterialDesign Design, UnitsNet.Length Width, int Texels)>> _settled = Atom(Option<(MaterialDesign Design, UnitsNet.Length Width, int Texels)>.None);
 
     public static Fin<DesignForming> Forming
-        => s_host.Value.Bind(static host => host.Forming).Match(Some: static forming => forming, None: static () => MaterialLibrary.Default.RunSafe().Map(static _ => s_processor));
+        => s_host.Value.Bind(static host => host.Forming).Match(Some: static forming => forming,
+            None: static () => use(MaterialLibrary.Default).Map(s_processor).Bracket().RunSafe());
 
     public bool HasMaps => Shown.IsSome;
 
@@ -319,9 +320,7 @@ public sealed class DesignMaterial : BakedMaterial<DesignMaterial, MaterialFinis
                select design;
 
         Fin<MaterialDesign> Read(MaterialDesign design)
-            => string.Equals(design.To(), text, StringComparison.Ordinal) && design.Origin == origin ? design
-                : design.Library.Match(Succ: library => library.Design(text, origin),
-                    Fail: _ => MaterialDesign.From(text).Map(read => origin.Map(read.At).IfNone(read)));
+            => string.Equals(design.To(), text, StringComparison.Ordinal) && design.Origin == origin ? design : design.Read(text, origin);
     }
 
     public static string FindAsset(RhinoDoc doc, string original)

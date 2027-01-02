@@ -288,8 +288,7 @@ struct Warp_chain {
     template <size_t Sites, typename Strength>
     [[gnu::always_inline]] auto walked(metal::array<float2, Sites> starts, Strength strength) const -> Warp_walk<Sites>;
 
-    template <typename Strength>
-    [[gnu::always_inline]] auto traced(float2 start, Strength strength) const -> Warp_point;
+    [[gnu::always_inline]] auto traced(float2 start, float share) const -> Warp_point;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -511,13 +510,13 @@ static inline auto warp_moved(const imaging_warp_waves waves, const Warp_site si
     return site.moved(steps.count == 0U || (rings && reach >= waves.radius) ? float2(0.0F) : rippled());
 }
 
+template <typename Host>
 static inline auto warp_moved(const imaging_warp_turbulence& turbulence, const Warp_site site) -> Warp_point {
     const float2 offset = site.offset_from(float2(0.5F));
     const field_noise noise = turbulence.noise;
     const Surface_location place{float3(offset.x, -offset.y, 0.0F), float3(0.0F), float3(0.0F)};
-    const auto pair = [&](const uint draw) {
-        return lanes_of<2, float>([&](const int axis) { return noise_at(with<&field_noise::seed>(noise, branch(noise.seed, draw + uint(axis))), place, turbulence.time).value; });
-    };
+    const auto draw = [&](const uint index) __attribute__((noinline)) { return noise_at<Host>(with<&field_noise::seed>(noise, branch(noise.seed, index)), place, turbulence.time).value; };
+    const auto pair = [&](const uint first) { return float2(draw(first), draw(first + 1U)); };
     const float2 first = pair(0U);
     const float2 level = noise.swing() > 0.0F ? 2.0F * first - 1.0F : first - pair(2U);
     return site.moved(float2(turbulence.amount) * metal::clamp(level, -1.0F, 1.0F));
@@ -588,15 +587,18 @@ static inline auto warp_moved(const imaging_warp_rows rows, const device imaging
 // --- [CHAINS]
 
 template <typename Host>
-static inline auto warp_map_kinds(const thread Host&) -> uint {
-    return ~0U;
-}
-
-template <typename Host>
 inline auto Warp_chain<Host>::moved(const device uchar* const record, const imaging_warp_map_kind kind, const thread Field_answers<imaging_warp_most_answers>& answers, const float2 at) const
     -> Warp_point {
-    const auto uses = [&](const imaging_warp_map_kind code) __attribute__((always_inline)) { return (warp_map_kinds(host) & (1U << uint(code))) != 0U && kind == code; };
-    const auto by = [&](const auto plain, const auto... given) __attribute__((always_inline)) { return warp_moved(answers.stated(plain), given..., Warp_site{at, extent, period}); };
+    const auto uses = [&](const imaging_warp_map_kind code) __attribute__((always_inline)) { return (Host::kinds() & (1U << uint(code))) != 0U && kind == code; };
+    const auto by = [&]<typename Map>(const Map plain, const auto... given) __attribute__((always_inline)) {
+        const auto stated = Host::follows() ? answers.stated(plain) : plain;
+        const Warp_site site{at, extent, period};
+        if constexpr (metal::is_same_v<Map, imaging_warp_turbulence>) {
+            return warp_moved<Host>(stated, site);
+        } else {
+            return warp_moved(stated, given..., site);
+        }
+    };
 #define WARP_STATED(name) uses(imaging_warp_map_kind_##name) ? by(parameters_of<imaging_warp_##name>(record)):
 #define WARP_PICTURED(name) uses(imaging_warp_map_kind_##name) ? by(parameters_of<imaging_warp_##name>(record), host.plane(parameters_of<imaging_warp_##name>(record), record)):
 #define WARP_LISTED(name) \
@@ -616,7 +618,7 @@ template <size_t Sites>
     const bool whole = reads(imaging_warp_reading_offsets) && parameters_of<imaging_warp_picture>(record).sampling == shading_texture_filter_nearest;
     const auto reached = fold(Steps<uint(Sites)>(), held.sites, [&](const uint index, metal::array<Warp_point, Sites> sites) {
         const Warp_point still = sites[index];
-        const auto answers = host.answers(record + sizeof(parameter_step), map.fields, still.at, time);
+        const auto answers = Host::follows() && map.fields != 0U ? host.answers(record + sizeof(parameter_step), map, still.at, time) : Field_answers<imaging_warp_most_answers>{};
         const float share = answers.stated(map).share;
         const float2 beside = whole ? still.at - held.sites[0].at : float2(0.0F);
         const auto shifted = [&]() {
@@ -676,9 +678,7 @@ template <size_t Sites, typename Strength>
 }
 
 template <typename Host>
-template <typename Strength>
-[[gnu::always_inline]] inline auto Warp_chain<Host>::traced(const float2 start, const Strength strength) const -> Warp_point {
-    const float share = strength(start);
+[[gnu::always_inline]] inline auto Warp_chain<Host>::traced(const float2 start, const float share) const -> Warp_point {
     return share != 0.0F ? walked(metal::array<float2, 1>{{start}}, [share](const float2) { return share; }).sites[0] : Warp_point{start, 1.0F, 0.0F};
 }
 

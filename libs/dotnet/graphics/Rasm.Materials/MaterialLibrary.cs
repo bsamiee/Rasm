@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text;
+using BitFaster.Caching.Atomic;
 using CommunityToolkit.HighPerformance;
 using Rasm.ClangSharp;
 using Rasm.Imaging;
@@ -36,16 +37,15 @@ internal sealed unsafe record ShaderSources(Seq<material_source> Shaders, Materi
 }
 
 public abstract unsafe class MaterialLibrary : IDisposable {
-    private sealed class Processor(material_interface* table, NativeResource native, ShaderSources sources) : MaterialLibrary(table, native, sources);
+    private sealed class Processor(material_interface* table, NativeResource native, ShaderSources sources, bool retained = false) : MaterialLibrary(table, native, sources, retained);
 
     internal delegate (scheduling_status Status, T Value) LibraryCall<T>(material_library* library, void** error);
     internal delegate scheduling_status Creation<T>(material_library* library, T** made, void** error) where T : unmanaged;
 
-    private static readonly Lazy<nint> s_table = new(static () => Matched(NativeMethods.InterfaceDigest, NativeMethods.material_interface_verify, static () => (nint)NativeMethods.material_interface_read()));
-    internal static readonly Lazy<Fin<MaterialLibrary>> s_processor = new(static () => Try.lift(static Fin<MaterialLibrary> () => {
-        using PinnedMemory pins = new();
-        return Opened(pins, new ShaderSources([]));
-    }).Run().MapFail(Located));
+    private static readonly Lazy<nint> s_table = Matched(NativeMethods.InterfaceDigest, NativeMethods.material_interface_verify, static () => (nint)NativeMethods.material_interface_read());
+    private static readonly AtomicFactory<nint, MaterialLibrary> s_processor = new();
+    private readonly NativeResource _lifetime;
+    private bool _closed;
 
     internal material_interface* Table { get; }
     internal NativeResource Native { get; }
@@ -53,18 +53,30 @@ public abstract unsafe class MaterialLibrary : IDisposable {
     public Seq<string> ShaderLibraries { get; }
     public UInt128 Digest { get; }
 
-    private protected MaterialLibrary(material_interface* table, NativeResource native, ShaderSources sources) {
+    private protected MaterialLibrary(material_interface* table, NativeResource native, ShaderSources sources, bool retained) {
         Table = table;
         (Native, Listing, ShaderLibraries, Digest) = (native, sources.Listing, sources.Files, sources.Digest);
+        _lifetime = retained ? new NativeResource(native.DangerousGetHandle(), static _ => { }, native) : native;
     }
 
-    public bool IsClosed => Native.IsClosed;
+    public bool IsClosed => Volatile.Read(ref _closed);
+    internal Fin<Unit> Active => IsClosed ? Error.New(new ObjectDisposedException(GetType().Name)) : unit;
+
+    private protected ShaderSources Sources => new([], Listing, ShaderLibraries, Digest);
+    internal virtual MaterialLibrary Retained() => new Processor(Table, Native, Sources, retained: true);
 
     // --- [OPENING]
 
-    public static IO<MaterialLibrary> Default => IO.lift(static () => s_processor.Value);
+    internal static Fin<MaterialLibrary> BuiltIn
+        => Try.lift(static () => s_processor.GetValue(s_table.Value, static _ => {
+            using PinnedMemory pins = new();
+            return Opened(pins, new ShaderSources([])).ThrowIfFail();
+        }).Retained()).Run().MapFail(Located);
 
-    public static IO<MaterialLibrary> For(MaterialDesign design) => design.Library.Match(Succ: IO.pure, Fail: static _ => Default);
+    public static IO<MaterialLibrary> Default => IO.lift(static () => BuiltIn);
+
+    public static IO<MaterialLibrary> For(MaterialDesign design)
+        => IO.lift(() => design.Library.Match(Succ: static library => library.Retained(), Fail: static _ => BuiltIn));
 
     public static IO<MaterialLibrary> Open(Seq<string> shaderLibraries = default)
         => (from pins in use(static () => new PinnedMemory())
@@ -77,8 +89,9 @@ public abstract unsafe class MaterialLibrary : IDisposable {
         return Opened(table, queue: null, pins, sources, opening: null).Map<MaterialLibrary>(native => new Processor(table, native, sources));
     }
 
-    internal static nint Matched(ulong expected, Func<ulong, scheduling_status> verify, Func<nint> read)
-        => verify(expected) is scheduling_status.done ? read() : throw new InvalidOperationException($"{nameof(material_interface)} rejected headers 0x{expected:X16}");
+    internal static Lazy<nint> Matched(ulong expected, Func<ulong, scheduling_status> verify, Func<nint> read)
+        => new(() => verify(expected) is scheduling_status.done ? read() : throw new InvalidOperationException($"{nameof(material_interface)} rejected headers 0x{expected:X16}"),
+            LazyThreadSafetyMode.PublicationOnly);
 
     internal static Fin<NativeResource> Opened(material_interface* table, void* queue, PinnedMemory pins, ShaderSources sources, scheduling_opening* opening)
         => Answered(table, library: null, (_, error) => {
@@ -95,18 +108,18 @@ public abstract unsafe class MaterialLibrary : IDisposable {
     // --- [CALLS]
 
     public IO<(NodaTime.Duration Longest, NodaTime.Duration Total, ulong PeakBytes)> Usage
-        => IO.lift(() => Called((library, _) => {
+        => IO.lift(() => Active.Bind(_ => Called((library, _) => {
             scheduling_usage usage = Table->library_usage_read(library);
             return (scheduling_status.done, (NodaTime.Duration.FromSeconds(usage.longest), NodaTime.Duration.FromSeconds(usage.seconds), usage.peak));
-        }, nameof(Usage)));
+        }, nameof(Usage))));
 
-    internal Fin<T> Called<T>(LibraryCall<T> call, object subject) => Native.Retained(address => Answered(Table, (material_library*)address, call, subject));
+    internal Fin<T> Called<T>(LibraryCall<T> call, object subject) => Try.lift(() => Native.Retained(address => Answered(Table, (material_library*)address, call, subject))).Run();
 
     internal Fin<T> Created<TNative, T>(Creation<TNative> call, object subject, Func<nint, T> create) where TNative : unmanaged
-        => Native.Retained(address => Answered(Table, (material_library*)address, (library, error) => {
+        => Try.lift(() => Native.Retained(address => Answered(Table, (material_library*)address, (library, error) => {
             TNative* made = null;
             return (call(library, &made, error), (nint)made);
-        }, subject).Map(create));
+        }, subject).Map(create))).Run();
 
     internal static Vector3 Daylight(shading_surface_properties surface)
         => surface.fluorescence[3] > 0f ? ((material_interface*)s_table.Value)->daylight_read(&surface) : default;
@@ -149,16 +162,20 @@ public abstract unsafe class MaterialLibrary : IDisposable {
 
     // --- [MATERIALS]
 
-    public Fin<MaterialDesign> Design(string text, Option<string> origin = default) => MaterialDesign.Of(this, text, origin);
-    public IO<MaterialProgram> Compile(MaterialDesign design, Func<MaterialImage, IO<PixelFrame>>? opened = null) => MaterialProgram.Compiled(this, design, opened ?? (static image => image.Open()));
+    public Fin<MaterialDesign> Design(string text, Option<string> origin = default) => Active.Bind(_ => MaterialDesign.Of(this, text, origin));
+    public IO<MaterialProgram> Compile(MaterialDesign design, Func<MaterialImage, IO<PixelFrame>>? opened = null)
+        => MaterialProgram.Compiled(this, design, opened ?? (static image => image.Open()));
 
     // --- [TEXTURES]
 
     internal virtual int LargestSide => MetalInterface.imaging_pixel_maximum_texture_side;
 
     public IO<SurfaceTexture> Texture(PixelExtent extent, int lanes = 4, TextureScalar scalar = TextureScalar.Float32)
-        => IO.lift(() => Fault.Unless(lanes is >= 1 and <= 4, MaterialReason.Invalid, lanes).Bind(_ => Allocated(extent, lanes, scalar, mapped: true)));
-    public IO<SurfaceTexture> Texture(PixelFrame picture) => IO.lift(() => Filled(picture, picture.Content.Encoding.Map(static _ => ColorEncoding.LinearSrgb)));
+        => IO.lift(() => from active in Active
+                         from valid in Fault.Unless(lanes is >= 1 and <= 4, MaterialReason.Invalid, lanes)
+                         from texture in Allocated(extent, lanes, scalar, mapped: true)
+                         select texture);
+    public IO<SurfaceTexture> Texture(PixelFrame picture) => IO.lift(() => Active.Bind(_ => Filled(picture, picture.Content.Encoding.Map(static _ => ColorEncoding.LinearSrgb))));
 
     internal virtual Fin<SurfaceTexture> Allocated(PixelExtent extent, int lanes, TextureScalar scalar, bool mapped)
         => MemoryTexture.Of(extent, Width(lanes), scalar);
@@ -200,7 +217,7 @@ public abstract unsafe class MaterialLibrary : IDisposable {
     }
 
     protected virtual void Dispose(bool disposing) {
-        if (disposing)
-            Native.Dispose();
+        if (disposing && !Interlocked.Exchange(ref _closed, value: true))
+            _lifetime.Dispose();
     }
 }

@@ -109,6 +109,16 @@ extern "C" rhino_status rhino_content_refresh(const CRhRdkContent* content) noex
         values::main_thread_only([](const CRhRdkContent& target) static { return edit_content(target, [](CRhRdkContent&) static { return all<values::Rhino_error>(); }); }), borrowed(content));
 }
 
+extern "C" rhino_status rhino_material_channels_copy(const ON_Material* source, ON_Material* target) noexcept {
+    return values::boundary(
+        [](const ON_Material& prior, ON_Material& next) static {
+            next.m_material_channel = prior.m_material_channel;
+            return all<values::Rhino_error>();
+        },
+        borrowed(source),
+        borrowed(target));
+}
+
 // --- [USER_DATA]
 
 namespace {

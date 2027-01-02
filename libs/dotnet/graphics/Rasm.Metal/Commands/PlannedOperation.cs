@@ -122,7 +122,7 @@ internal sealed record PlannedOperation(object Name, nint Planner, Func<PinnedMe
 }
 
 internal sealed unsafe class SchedulingInterface(object subject, Func<scheduling_status> verify) {
-    private readonly Lazy<Fin<Unit>> _compatible = new(() => verify().Answered(error: null, subject));
+    private readonly Lazy<Fin<Unit>> _compatible = new(() => verify().Answered(error: null, subject), LazyThreadSafetyMode.PublicationOnly);
 
     internal Fin<T> Run<T>(Func<Fin<T>> call)
         => Try.lift(() => _compatible.Value.Bind(_ => call())).Run()

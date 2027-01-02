@@ -83,6 +83,19 @@ public sealed class ViewRunTests(Studio studio, Fixtures fixtures) {
     }
 
     [Fact]
+    public async Task ConflictingOverwriteNamesRefuseTheBatchEvenWithAnUnrelatedReadyView() {
+        (RhinoDoc doc, _) = await studio.ModelAsync();
+        (_, OutputCapture capture) = await studio.PlacedAsync(OutputTarget.Png);
+        ViewList views = new([Studio.Shot("Roof"), Studio.Shot("roof"), Studio.Shot("Court")], capture with { Delivers = true, Overwrite = true });
+
+        Seq<RenderFinding> found = await RhinoHost.RunOnMainThreadAsync(QueueChecks.Preflight(doc, views));
+        Seq<RenderFinding> conflicts = QueueChecks.Global(found).Filter(static finding => StorageReason.Taken.IsCauseOf(finding.Reason));
+
+        Assert.Equal([0, 1], QueueChecks.Refused(conflicts).Order());
+        Expect.FailedReason(RenderFinding.Accepted(conflicts), StorageReason.Taken);
+    }
+
+    [Fact]
     public async Task ADisabledQueueRefusesToStartAndLeavesNoPendingWork() {
         (Fin<Unit> start, RunReading refused) = await RhinoHost.InDocumentAsync(fixtures, static doc =>
             from listed in ViewList.Of(doc).Write(new Commit<ViewList>("Leave out", static queue => queue.Added(Studio.Shot("Off") with { Active = false })))

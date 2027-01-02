@@ -122,6 +122,7 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
         public void Dispose() => _resource.Dispose();
     }
 
+    private const string Empty = """{ "formed": [] }""";
     private readonly string _text;
 
     internal Fin<Held> Bound { get; }
@@ -144,7 +145,7 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
     // --- [OPENING]
 
     public static Fin<MaterialDesign> From(string value)
-        => MaterialLibrary.s_processor.Value.Match(Succ: library => library.Design(value), Fail: error => new MaterialDesign(value, error));
+        => MaterialLibrary.BuiltIn.Match(Succ: library => library.Design(value), Fail: error => new MaterialDesign(value, error));
 
     public string To() {
         MaterialDesign whole = Whole();
@@ -153,11 +154,14 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
 
     public static Fin<MaterialDesign> Of(string name, MaterialPreset preset, MaterialLibrary? library = null) => Of(MaterialEdit.Add(name, preset), library);
     public static Fin<MaterialDesign> Of<TStage>(string name, TStage record, MaterialLibrary? library = null) where TStage : unmanaged => Of(MaterialEdit.Add(name, record), library);
-    public static Fin<MaterialDesign> Of(MaterialEdit stages, MaterialLibrary? library = null) => Read("""{ "formed": [] }""", library).Bind(design => design.Edit(stages));
+    public static Fin<MaterialDesign> Of(MaterialEdit stages, MaterialLibrary? library = null) => Read(Empty, library).Bind(design => design.Edit(stages));
+
+    public Fin<MaterialDesign> Read(string text, Option<string> origin = default)
+        => Library.Match(Succ: library => Of(library, text, origin), Fail: _ => From(text).Map(read => origin.Map(read.At).IfNone(read)));
 
     internal static Fin<MaterialDesign> Read(string text, MaterialLibrary? library) => Optional(library).Match(Some: held => held.Design(text), None: () => From(text));
 
-    internal static unsafe Fin<MaterialDesign> Of(MaterialLibrary library, string text, Option<string> origin) {
+    internal static unsafe Fin<MaterialDesign> Of(MaterialLibrary library, string text = Empty, Option<string> origin = default) {
         using PinnedMemory pins = new();
         sbyte* bytes = pins.Text(text);
         nuint size = (nuint)Encoding.UTF8.GetByteCount(text);
@@ -165,7 +169,7 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
     }
 
     private static Fin<MaterialDesign> Made(MaterialLibrary library, MaterialLibrary.Creation<material_design> call, object subject, Option<string> origin, HashMap<string, PixelFrame> pictures)
-        => library.Created(call, subject, made => Try.lift(() => new MaterialDesign("", new Held(library, made)) { Origin = origin, Pictures = pictures }).Run()).Flatten();
+        => library.Created(call, subject, made => new MaterialDesign("", new Held(library, made)) { Origin = origin, Pictures = pictures });
 
     // --- [FILES]
 
@@ -306,7 +310,7 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
     internal Fin<MaterialDesign> Under(MaterialLibrary library) => Under(library, Origin);
 
     private Fin<MaterialDesign> Under(MaterialLibrary library, Option<string> origin)
-        => (Library.Exists(own => ReferenceEquals(own, library)) ? this : library.Design(To(), Origin).Map(read => read with { Pictures = Pictures })
+        => (Library.Exists(own => own.Native.DangerousGetHandle() == library.Native.DangerousGetHandle()) ? this : Of(library, To(), Origin).Map(read => read with { Pictures = Pictures })
                 .Bind(read => State.Match(Some: read.In, None: () => read)))
             .Bind(design => design.Origin == origin ? design : design.Placed(origin, identity));
 

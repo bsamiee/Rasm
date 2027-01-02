@@ -344,8 +344,7 @@ struct Crystal_lattice {
     const imaging_film_frame frame = film.unexposed != 0U ? with<&imaging_film_frame::stage>(grain.frame, imaging_film_stage_kind_print) : grain.frame;
     const float4 ceiling = film.ceiling;
     const float pixel = frame.pixel;
-    const float3 held = frame.density(unpremultiply(color).rgb);
-    const float4 image = metal::min(float4(held, 0.0F), ceiling);
+    const float4 image = metal::min(float4(frame.density(unpremultiply(color).rgb), 0.0F), ceiling);
     const Dye_clouds clouds = Dye_clouds::of(film.developed);
     const auto optical = [&](const int speed) { return clouds.attenuation(film.mass(speed), pixel); };
     const auto simulated_grain = [&] {
@@ -366,7 +365,9 @@ struct Crystal_lattice {
     const bool3 used = ceiling.xyz > 0.0F;
     const float3 shared = metal::dot(change, safe_normalize(float3(used)));
     const float3 own = metal::select(float3(change.x), change, used);
-    return frame.shown(color, held, held + metal::mix(shared, own, chroma));
+    const float slope = frame.stage == imaging_film_stage_kind_camera ? imaging_film_frame::contrast : -1.0F;
+    const float3 log_gain = M_LN10_F * slope * metal::mix(shared, own, chroma);
+    return float4(color.rgb * (1.0F + metal::precise::tanh(log_gain)), color.a);
 }
 
 #endif

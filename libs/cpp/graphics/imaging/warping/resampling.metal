@@ -2,6 +2,7 @@
 
 #include "graphics/shading/fields/evaluation.h"
 #include "graphics/shading/fields/field.h"
+#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/pictures.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/motion.h"
@@ -21,6 +22,7 @@ constant bool warp_softened [[function_constant(imaging_warp_constant_softened)]
 constant bool warp_exposure [[function_constant(imaging_warp_constant_exposure)]];
 constant uint warp_contents [[function_constant(imaging_warp_constant_contents)]];
 constant uint warp_kinds [[function_constant(imaging_warp_constant_kinds)]];
+constant uint warp_basis [[function_constant(imaging_warp_constant_basis)]];
 constant bool warp_followed [[function_constant(imaging_warp_constant_followed)]];
 
 namespace {
@@ -79,23 +81,28 @@ struct Table_host {
     float2 extent;
     float2 pixel;
 
+    static auto kinds() -> uint { return warp_kinds; }
+
+    static auto follows() -> bool { return warp_followed; }
+
+    static auto basis(const shading_noise_basis stated) -> shading_noise_basis { return warp_basis == 0U ? stated : static_cast<shading_noise_basis>(warp_basis - 1U); }
+
     auto plane(const imaging_warp_picture map, const device uchar* const) const -> shading_texture_table { return map.plane; }
 
     auto plane(const imaging_warp_motion map, const device uchar* const) const -> metal::texture2d<float> { return map.plane; }
 
-    [[gnu::always_inline]] auto answers(const device uchar* const record, const uint offset, const float2 at, const float time) const -> Field_answers<imaging_warp_most_answers> {
-        const float scale = 1.0F / metal::min(extent.x, extent.y);
-        const auto followed = [&]() __attribute__((always_inline)) {
-            const device uchar* const chain = record + offset;
-            const Field_textures textures = Field_textures::behind(chain, extent * scale);
+    [[gnu::always_inline]] auto fields(const device uchar* const chain, const float2 at, const float time) const -> Field_answers<imaging_warp_most_answers> {
+        return by_reference<true>([&]() __attribute__((always_inline)) {
+            const float scale = 1.0F / metal::min(extent.x, extent.y);
             const Field_site site(Surface_location{float3(at * scale, 0.0F), float3(pixel.x * scale, 0.0F, 0.0F), float3(0.0F, pixel.y * scale, 0.0F)}, time);
-            return fields_answered<imaging_warp_most_answers>(chain, shared_fields(), site, textures);
-        };
-        return warp_followed && offset != 0U ? by_reference<true>(followed) : Field_answers<imaging_warp_most_answers>{};
+            return fields_answered<imaging_warp_most_answers>(chain, shared_fields(), site, Field_textures::behind(chain, extent * scale));
+        });
+    }
+
+    [[gnu::always_inline]] auto answers(const device uchar* const record, const imaging_warp_map map, const float2 at, const float time) const -> Field_answers<imaging_warp_most_answers> {
+        return fields(record + map.fields, at, time);
     }
 };
-
-[[gnu::always_inline]] static inline auto warp_map_kinds(const thread Table_host&) -> uint { return warp_kinds; }
 
 struct Chains {
     const device uchar* buffer;
@@ -114,7 +121,9 @@ struct Chains {
 
     auto start(const uint2 at) const -> float2 { return (graphics::shading::sample_position(at) + float2(stated.origin.x, stated.origin.y)) * pixel; }
 
-    [[gnu::always_inline]] auto sampling(const float2 at) const -> imaging_warp_sampling { return Table_host{extent, pixel}.answers(buffer, stated.fields, at, stated.time).stated(stated); }
+    [[gnu::always_inline]] auto sampling(const float2 at) const -> imaging_warp_sampling {
+        return fields_form == field_chain_form_none ? stated : Table_host{extent, pixel}.fields(buffer + stated.fields, at, stated.time).stated(stated);
+    }
 
     auto first() const -> const device uchar* { return step_after<imaging_warp_sampling>(buffer); }
 
@@ -124,7 +133,7 @@ struct Chains {
 
     [[gnu::always_inline]] auto walk(const device uchar* const moment, const uint index, const float2 start, const float share) const -> Warp_walk<5> {
         return chain(moment, imaging_warp_moment(stated, index)).walked(warp_sites(start, pixel), [this, start, share](const float2 at) {
-            return warp_followed && stated.fields != 0U && metal::any(at != start) ? sampling(at).share : share;
+            return fields_form != field_chain_form_none && metal::any(at != start) ? sampling(at).share : share;
         });
     }
 };
@@ -164,7 +173,7 @@ auto content_of(const uint plane) -> imaging_warp_content { return static_cast<i
     const Warp_walk<5> walk = chains.walk(warp_moment_at(chains.first(), center), center, start, sampling.share);
     const Warp_place middle = warp_place(walk.sites, sampling.period(extent));
     const auto traced = [&](const device uchar* const moment, const float seconds)
-                            __attribute__((noinline)) { return warp_exposure ? chains.chain(moment, seconds).traced(start, [&](const float2) { return sampling.share; }) : walk.sites[0]; };
+                            __attribute__((noinline)) { return warp_exposure ? chains.chain(moment, seconds).traced(start, sampling.share) : walk.sites[0]; };
     const Warp_path path = by_reference<true>([&]() __attribute__((always_inline)) { return warp_path(sampling, chains.first(), start, extent, float2(1.0F), middle, traced); });
     const float frosted = metal::saturate(metal::abs(sampling.share));
     const auto exact = [&] {

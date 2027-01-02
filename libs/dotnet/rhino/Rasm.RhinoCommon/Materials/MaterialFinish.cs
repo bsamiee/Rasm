@@ -187,15 +187,15 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
            from forming in IO.lift(static () => DesignMaterial.Forming)
            from identity in design.Identity
            select new FinishMaps(ContentKeys.Of("Repeat", hash => hash.Integer(identity).Number(Formed.Meters.ToDouble())), (extent, properties) =>
-               forming.Library(design)
+               use(forming.Library(design))
                .Bind(library => (long)extent.Width * extent.Height > HeldTexels
                    ? IO.lift(static () => MaterialBake.Files).Bind(files => files.Maps(library, design, Tile(extent), properties))
-                   : use(library.Compile(design)).Bind(program => program.Bake(Tile(extent), properties)).Bracket()));
+                   : use(library.Compile(design)).Bind(program => program.Bake(Tile(extent), properties))).Bracket());
 
     public IO<Unit> Write(Stream stream, int texels, Option<RhinoDoc> document = default)
         => (from design in DesignMaterial.Resolve(Design, document)
             from forming in IO.lift(static () => DesignMaterial.Forming)
-            from library in forming.Library(design)
+            from library in use(forming.Library(design))
             from extent in IO.lift(PixelExtent.Validated(texels, texels))
             from program in use(library.Compile(design))
             from raster in use(program.Raster(Tile(extent)))

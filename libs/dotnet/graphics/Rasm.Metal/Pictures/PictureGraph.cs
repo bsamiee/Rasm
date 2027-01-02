@@ -44,7 +44,7 @@ internal closed record Work {
     public sealed record Output(UInt128 Producer, int Index, bool Textured) : Work;
 
     public sealed record Render(
-        Func<PictureDigest, Fin<(XxHash128 Digest, Seq<UInt128> Edges)>> Digest,
+        Func<PictureDigest, Fin<(XxHash128 Digest, Seq<GraphInput> Edges)>> Digest,
         Func<CommandScope, Node, IO<Made>> Encode,
         bool Stable = true, bool CacheOutput = true, bool Retain = false) : Work;
 
@@ -158,42 +158,36 @@ internal sealed class PictureGraph {
 
     private static Seq<GraphItem> Inputs(GraphItem item) {
         return item switch {
-            KernelRun run => Made(Read(run) + run.Outputs.Bind(static output => output switch {
-                KernelOutput.Updated updated => Seq(updated.Prior),
-                KernelOutput.Picture picture => picture.Like.Map(static like => (KernelResource)like).ToSeq(),
-                KernelOutput.Volume or KernelOutput.Rows => [],
-            })),
+            KernelRun { Reads: var reads } run => Made(reads + reads.Bind(Rowed) + (run.Work is PixelKernel { Record: var record } ? Handled(record) : [])
+                + run.Outputs.Bind(static output => output switch {
+                    KernelOutput.Updated updated => Seq(updated.Prior),
+                    KernelOutput.Picture picture => picture.Like.Map(static like => (KernelResource)like).ToSeq(),
+                    KernelOutput.Volume or KernelOutput.Rows => [],
+                })),
             Picture.Kernel kernel => [kernel.Run],
             Picture.Generated { Generator: VectorView } => [],
-            Picture.Pattern pattern => pattern.Field.Pictures.Map(static read => new GraphItem(read)),
             KernelRows.Written rows => [rows.Run],
             KernelVolume.Written volume => [volume.Run],
-            Picture pass => Made(Read(pass)),
+            Picture pass => Made(PictureDigest.Inputs(pass).Bind(static read => read.Cons(Rowed(read)))),
             KernelResource => [],
         };
 
         static Seq<GraphItem> Made(Seq<KernelResource> reads)
             => reads.Filter(static read => read is Picture or KernelRows.Written or KernelVolume.Written).Map(static read => new GraphItem(read));
+
+        static Seq<KernelResource> Rowed(KernelResource read) => read is KernelRows.Stated rows ? Handled(rows.Record) : [];
+        static Seq<KernelResource> Handled(BoundRecord record) => record.Handles.Map(static handle => handle.Source);
     }
-
-    private static Seq<KernelResource> Read(Picture pass) => PictureDigest.Inputs(pass).Bind(static read => read.Cons(Rowed(read)));
-
-    private static Seq<KernelResource> Read(KernelRun run)
-        => run.Reads + run.Reads.Bind(static read => Rowed(read)) + (run.Work is PixelKernel { Record: var record } ? Handled(record) : []);
-
-    private static Seq<KernelResource> Handled(BoundRecord record) => record.Handles.Map(static handle => handle.Source);
-    private static Seq<KernelResource> Rowed(KernelResource read) => read is KernelRows.Stated rows ? Handled(rows.Record) : [];
 
     private Fin<UInt128> Lower(GraphItem item, Work work)
         => HashWork(item, work).Map(hashed => {
             UInt128 key = hashed.Digest.GetCurrentHashAsUInt128();
-            Seq<UInt128> inputs = hashed.Edges.Distinct().Strict();
+            Seq<UInt128> inputs = hashed.Edges.Choose(static edge => edge is UInt128 digest ? Some(digest) : None).Distinct().Strict();
             Option<Seq<UInt128>> bound = work switch {
                 Work.Supplied => Some(Seq(key)),
-                Work.Render { Stable: false } or Work.Data { Source: PixelSource.Held { Resource.Version.IsNone: true } } => None,
-                Work.Render when item is Picture pass && Unversioned(Read(pass)) => None,
-                Work.Run { Stated: var run } when Unversioned(Read(run)) || run.Outputs.Exists(static output => output is KernelOutput.Updated { Prior: var prior } && Held(prior).IsSome) => None,
-                Work.Planned { Stated: var run, Plan.Version: var version } when version.IsNone || Unversioned(Read(run)) => None,
+                Work.Render { Stable: false } or Work.Planned { Plan.Version.IsNone: true } => None,
+                Work.Run { Stated: var run } when run.Outputs.Exists(static output => output is KernelOutput.Updated { Prior: KernelRows.Held or KernelVolume.Held or Picture.Image { Source: PixelSource.Held } }) => None,
+                _ when hashed.Edges.Exists(static edge => edge is IGpuResource { Version.IsNone: true } or PixelSource.Held { Resource.Version.IsNone: true }) => None,
                 Work.Data or Work.Cached or Work.FusedChain or Work.Layers or Work.Run or Work.Planned or Work.Output or Work.Render =>
                     inputs.Traverse(input => _lowered[input].Bound).As().Map(static dependencies => dependencies.Flatten().Distinct().Strict()),
             };
@@ -201,23 +195,13 @@ internal sealed class PictureGraph {
             return work is Work.Render { Retain: true } ? Retain(key) : key;
         });
 
-    private static bool Unversioned(Seq<KernelResource> reads) => reads.Choose(Held).Exists(static held => held.Version.IsNone);
-
-    private static Option<IGpuResource> Held(KernelResource read)
-        => read switch {
-            KernelRows.Held rows => Some(rows.Resource),
-            KernelVolume.Held volume => Some(volume.Resource),
-            Picture.Image { Source: PixelSource.Held image } => Some(image.Resource),
-            _ => None,
-        };
-
-    private Fin<(XxHash128 Digest, Seq<UInt128> Edges)> HashWork(GraphItem self, Work work)
+    private Fin<(XxHash128 Digest, Seq<GraphInput> Edges)> HashWork(GraphItem self, Work work)
         => work switch {
             Work.FusedChain chain => Walked(chain.Source).Bind(source =>
                 chain.Steps.FoldM((Digest: new XxHash128().Integer(1).Integer(source).Integer(chain.Steps.Count).Integer((int)chain.Given).Integer((int)chain.Taken).Optional(chain.Window, static (written, window) =>
-                    written.Integer(window.Extent.Width).Integer(window.Extent.Height).Integer(window.Origin.X).Integer(window.Origin.Y)), Edges: Seq(source)), HashStep).As()),
+                    written.Integer(window.Extent.Width).Integer(window.Extent.Height).Integer(window.Origin.X).Integer(window.Origin.Y)), Edges: Seq<GraphInput>(source)), HashStep).As()),
             Work.Layers layers => Walked(layers.Backdrop).Bind(backdrop =>
-                new PictureDigest(self.Identity, HashRead, Content).Appended((new XxHash128().Integer(3).Integer(backdrop), Seq(backdrop)), layers.Laid)),
+                new PictureDigest(self.Identity, HashRead, Content).Appended((new XxHash128().Integer(3).Integer(backdrop), [backdrop]), layers.Laid)),
             Work.Run run => HashRecord((new XxHash128().Integer(4).Integer(run.Stated.Reads.Count).Integer(run.Stated.Outputs.Count), []), run.Record)
                 .Bind(record => run.Stated.Reads.FoldM(record, HashRead).As())
                 .Bind(read => run.Stated.Outputs.FoldM(read, HashOutput).As()),
@@ -225,43 +209,43 @@ internal sealed class PictureGraph {
                     (Digest: new XxHash128().Integer(8).Integer(PictureDigest.s_library(plan.Library)).Optional(plan.ShaderResource, static (hash, name) => hash.Text(name))
                         .Integer((long)plan.Planner).Integer(plan.Size.Width).Integer(plan.Size.Height)
                         .Integer(plan.Version.IfNone(() => (UInt128)(uint)RuntimeHelpers.GetHashCode(plan)))
-                        .Rows(plan.Writes, static (written, role) => written.Integer(role)).Rows(plan.Mipmapped, static (written, role) => written.Integer(role)), Edges: Seq<UInt128>()),
+                        .Rows(plan.Writes, static (written, role) => written.Integer(role)).Rows(plan.Mipmapped, static (written, role) => written.Integer(role)), Edges: Seq<GraphInput>()),
                     (read, given) => HashRead((read.Digest.Integer(given.Role), read.Edges), given.Resource)).As()
                 .Bind(read => plan.Reached.FoldM(read, HashRead).As())
                 .Bind(read => run.Outputs.FoldM(read, HashOutput).As()),
-            Work.Output output => (new XxHash128().Integer(5).Integer(output.Producer).Integer(output.Index), Seq(output.Producer)),
+            Work.Output output => (new XxHash128().Integer(5).Integer(output.Producer).Integer(output.Index), Seq<GraphInput>(output.Producer)),
             Work.Render render => render.Digest(new PictureDigest(self.Identity, HashRead, Content)),
             Work.Supplied or Work.Data or Work.Cached => new PictureDigest(self.Identity, HashRead, Content).Appended((new XxHash128(), []), work),
         };
 
-    private Fin<(XxHash128 Digest, Seq<UInt128> Edges)> HashStep((XxHash128 Digest, Seq<UInt128> Edges) held, ColorStep step)
+    private Fin<(XxHash128 Digest, Seq<GraphInput> Edges)> HashStep((XxHash128 Digest, Seq<GraphInput> Edges) held, ColorStep step)
         => HashBound((held.Digest.Integer((int)step.Code).Optional(step.Brought, static (written, brought) =>
             written.Integer(PictureDigest.s_library(brought.Library)).Text(brought.Function).Integer((int)brought.Alpha)
                 .Rows(brought.Constants, static (digest, constant) => digest.Integer(constant.index).Integer((int)constant.type).Integer(constant.value))), held.Edges), step.Record);
 
-    private Fin<(XxHash128 Digest, Seq<UInt128> Edges)> HashRecord((XxHash128 Digest, Seq<UInt128> Edges) held, KernelRecord record)
+    private Fin<(XxHash128 Digest, Seq<GraphInput> Edges)> HashRecord((XxHash128 Digest, Seq<GraphInput> Edges) held, KernelRecord record)
         => record.Parameters.Fold(
             Fin.Succ((held.Digest.Integer(PictureDigest.s_library(record.Library)).Text(record.Function).Integer(record.GroupBytes)
                 .Rows(record.Constants, static (written, constant) => written.Integer(constant.Index).Integer(constant.Value))
                 .Optional(record.Grid, static (written, grid) => written.Integer(grid.Width).Integer(grid.Height).Integer(grid.Depth).Flag(grid.Grouped).Flag(grid.Tiled)), held.Edges)),
             (written, rows) => written.Bind(state => HashBound(state, rows)));
 
-    private Fin<(XxHash128 Digest, Seq<UInt128> Edges)> HashBound((XxHash128 Digest, Seq<UInt128> Edges) held, BoundRecord record)
+    private Fin<(XxHash128 Digest, Seq<GraphInput> Edges)> HashBound((XxHash128 Digest, Seq<GraphInput> Edges) held, BoundRecord record)
         => record.Handles.FoldM((Digest: held.Digest.Bytes(record.Bytes.Span).Integer(record.Handles.Count), held.Edges), (written, handle) => handle.Source is Picture or KernelVolume
             ? HashRead((written.Digest.Integer(handle.Offset), written.Edges), handle.Source) : Fault.Of(ImagingReason.Unsupported, handle.Source.GetType())).As();
 
-    private Fin<(XxHash128 Digest, Seq<UInt128> Edges)> HashRead((XxHash128 Digest, Seq<UInt128> Edges) held, KernelResource read)
+    private Fin<(XxHash128 Digest, Seq<GraphInput> Edges)> HashRead((XxHash128 Digest, Seq<GraphInput> Edges) held, KernelResource read)
         => read switch {
             Picture or KernelRows.Written or KernelVolume.Written => Walked(read).Map(edge => (held.Digest.Integer(0).Integer(edge), held.Edges.Add(edge))),
             KernelRows.Stated rows => HashBound((held.Digest.Integer(4).Integer(rows.Stride), held.Edges), rows.Record),
-            KernelRows.Held rows => (held.Digest.Integer(5).Integer(rows.Resource.Identity).Integer(rows.Offset).Integer(rows.Count).Integer(rows.Stride), held.Edges),
-            KernelVolume.Held volume => (held.Digest.Integer(6).Integer(volume.Resource.Identity), held.Edges),
+            KernelRows.Held rows => (held.Digest.Integer(5).Integer(rows.Resource.Identity).Integer(rows.Offset).Integer(rows.Count).Integer(rows.Stride), held.Edges.Add(new GraphInput(rows.Resource))),
+            KernelVolume.Held volume => (held.Digest.Integer(6).Integer(volume.Resource.Identity), held.Edges.Add(new GraphInput(volume.Resource))),
             KernelVolume.Deferred volume => (held.Digest.Integer(8).Integer(volume.Key), held.Edges),
             KernelRows.Deferred rows => (held.Digest.Integer(9).Integer(rows.Key).Integer(rows.Count).Integer(rows.Stride), held.Edges),
             _ => (held.Digest.Integer(7), held.Edges),
         };
 
-    private Fin<(XxHash128 Digest, Seq<UInt128> Edges)> HashOutput((XxHash128 Digest, Seq<UInt128> Edges) held, KernelOutput output)
+    private Fin<(XxHash128 Digest, Seq<GraphInput> Edges)> HashOutput((XxHash128 Digest, Seq<GraphInput> Edges) held, KernelOutput output)
         => output switch {
             KernelOutput.Picture picture => picture.Like.Fold(
                 Fin.Succ((Digest: held.Digest.Integer(0).Integer(picture.Channels).Optional(picture.Extent, static (written, extent) => written.Integer(extent.Width).Integer(extent.Height)), held.Edges)),

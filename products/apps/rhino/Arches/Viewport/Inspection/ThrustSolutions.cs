@@ -48,7 +48,7 @@ internal static class ThrustSolutions {
 
     private static readonly ParameterSpan s_crowns = ParameterSpan.Validated(0.004d, 0.5d).ThrowIfFail();
 
-    private static readonly Computations<Seq<Section>, Seq<Detent>> s_thinnest = new(new SemaphoreSlim(1), Thinnest);
+    private static readonly Computations<Seq<(Section Key, double Span)>, Seq<Detent>> s_thinnest = new(new SemaphoreSlim(1), Thinnest);
 
     // --- [SECTIONS]
 
@@ -163,31 +163,35 @@ internal static class ThrustSolutions {
     // --- [DETENTS]
 
     public static IO<Seq<Detent>> Places(ArchState state)
-        => Family(state).Map(s_thinnest.Load).IfNone(() => IO.pure(Seq<Detent>())).Map(marks => Sized(state, marks));
+        => Family(state).Map(s_thinnest.Load).IfNone(static () => IO.pure(Seq<Detent>()));
 
     public static Seq<Detent> KnownPlaces(ArchState state)
-        => Family(state).Bind(s_thinnest.Known).Map(marks => Sized(state, marks)).IfNone([]);
+        => Family(state).Bind(s_thinnest.Known).IfNone([]);
 
     public static Widget PreparePlaces(ArchState state)
         => Family(state).Map(static section => s_thinnest.Draw(section, static _ => Widget.Empty)).IfNone(Widget.Empty);
 
-    private static Seq<Detent> Sized(ArchState state, Seq<Detent> marks) => marks.Map(mark => mark with { At = mark.At * state.Span }).Strict();
+    private static Option<Seq<(Section Key, double Span)>> Family(ArchState state) {
+        return Sections(state.Arch).Filter(current => ReferenceEquals(state.Arch, state.Placed) || Sections(state.Placed).Exists(current.Equals));
 
-    private static Option<Seq<Section>> Family(ArchState state) {
-        ArchRing stone = state.Stone;
-        return Families(state.Arch, stone).Filter(current =>
-            ReferenceEquals(state.Arch, state.Placed) || Families(state.Placed, stone).Exists(current.Equals));
+        Option<Seq<(Section Key, double Span)>> Sections(Arch arch)
+            => Some(state.EditableBays(arch)).Filter(static bays => !bays.IsEmpty && bays.ForAll(static bay => !HasOutOfPlaneGravity(bay.Arch)
+                && !UnsupportedWall(bay.Arch) && Complex.Abs(Gravity(bay.Arch)) > ArchProfile.Tolerance))
+                .Map(static bays => toSeq(bays.GroupBy(Normalized).Select(static group => (group.Key, group.Max(static bay => bay.Span)))).Strict());
+
+        static Section Normalized(ArchState bay) {
+            double scale = 1d / bay.Span;
+            return Input(bay.Arch, bay.Stone.Facing().Scaled(scale, scale, scale) with { Crown = 1d });
+        }
     }
 
-    private static Option<Seq<Section>> Families(Arch arch, ArchRing stone)
-        => arch.Bays.ToOption().Filter(bays => bays.ForAll(bay => !HasOutOfPlaneGravity(bay) && !UnsupportedWall(bay)
-            && Complex.Abs(Gravity(bay)) > ArchProfile.Tolerance)).Map(bays => toSeq(bays.Map(bay => {
-                ArchRing ring = bay.Ring.IfNone(stone);
-                return Input(bay, ring.Facing() with { Crown = 1d, Joint = ring.Joint / bay.Length });
-            }).Distinct()).Strict());
+    private static Seq<Detent> Thinnest(Seq<(Section Key, double Span)> bays, CancellationToken token) {
+        Seq<(Option<double> Standing, Option<double> Central)> limits = bays.Map(bay => {
+            (Option<double> standing, Option<double> central) = RingSection.LeastCrowns(bay.Key.Shape, bay.Key.Ring, s_crowns, bay.Key.Wall, bay.Key.Gravity, token);
+            return (standing.Map(Size), central.Map(Size));
 
-    private static Seq<Detent> Thinnest(Seq<Section> bays, CancellationToken token) {
-        Seq<(Option<double> Standing, Option<double> Central)> limits = bays.Map(bay => RingSection.LeastCrowns(bay.Shape, bay.Ring, s_crowns, bay.Wall, bay.Gravity, token)).Strict();
+            double Size(double crown) => crown * bay.Span;
+        }).Strict();
         return (Shared(static bay => bay.Standing).Map(static crown => new Detent(crown, "Thinnest that stands")).ToSeq()
             + Shared(static bay => bay.Central).Map(static crown => new Detent(crown, "Middle third")).ToSeq()).Strict();
 

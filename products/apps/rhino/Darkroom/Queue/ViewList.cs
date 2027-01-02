@@ -177,19 +177,28 @@ internal sealed record ViewWork(Guid Run, QueuedRender Entry, Option<EncodedByte
     private static readonly StoreCodec<DocumentStamp> s_stamp = RhinoJson.Info<DocumentStamp>();
 
     internal static StoreCodec<EffectChain> Effects { get; } = EffectCatalog.Standard.Info;
+    internal static StoreCodec<CameraView> Cameras { get; } = RhinoJson.Info<CameraView>();
 
     public Option<FilePath> Document { get; init; }
     public Option<LocalDate> Date { get; init; }
 
     internal ViewSet Alone => new([Entry], Output) { Document = Document, Date = Date, Grades = toHashMap(Grade.Map(held => (Entry.Id, held)).ToSeq()) };
 
-    internal Fin<string> Key(DocumentStamp stamp)
-        => from work in s_codec.Encode(this with { Run = Guid.Empty, Entry = Entry.RenderIdentity(), Date = None })
+    internal static string Name(FileOutput file, Option<FilePath> document)
+        => file.Convention.IfNone(OutputConvention.Default).Join(file.Stem.Of(document).ToSeq() + file.Scope);
+
+    internal Fin<string> Key(DocumentStamp stamp, CameraView camera, Option<FileOutput> files, Seq<string> caption)
+        => from work in s_codec.Encode(this with {
+            Run = Guid.Empty,
+            Entry = Entry.RenderIdentity() with { Name = None },
+            Date = None,
+            Output = Output.Delivers ? Output : OutputCapture.Default,
+        })
            from model in s_stamp.Encode(stamp)
-           select ContentKeys.Of(nameof(ViewWork), hash => {
-               ContentKeys.Bytes(hash, work.Bytes.Span);
-               return ContentKeys.Bytes(hash, model.Bytes.Span);
-           }).Id.ToString("N");
+           from view in Cameras.Encode(camera)
+           select ContentKeys.Of(nameof(ViewWork), hash => hash.Bytes(work.Bytes.Span).Bytes(model.Bytes.Span).Bytes(view.Bytes.Span)
+               .Optional(files, (held, output) => held.Text(Name(output, Document)))
+               .Rows(Output.Delivers && Output.Proof.IsSome ? caption : [], static (held, text) => held.Text(text))).Id.ToString("N");
 }
 
 internal sealed record ViewFrames(HashMap<int, KeptGeneration> Frames) {

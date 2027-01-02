@@ -252,6 +252,23 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
 
     // --- [WALLS]
 
+    [Fact]
+    public Task OpeningAndClosingAWallEachUndoItsLinksAndItsGeometryTogether()
+        => RhinoHost.InDocumentAsync(fixtures, static doc =>
+            from cut in Opened(doc, Springings.Semicircle)
+            from closed in WallOpening.Cuts.Close(doc, cut.Wall)
+            from restored in UndoRecords.Move(doc, -1)
+            from linked in IO.lift(() => {
+                Assert.Equal(cut.Wall, Assert.Single(State(doc, cut.Arch).ThrowIfFail().Walls));
+                Assert.True(WallOpening.Cuts.Whole(ArchDocument.Live(doc, cut.Wall)).IsSome);
+            })
+            from undone in UndoRecords.Move(doc, -1)
+            from original in IO.lift(() => {
+                Assert.Empty(State(doc, cut.Arch).ThrowIfFail().Walls);
+                Assert.True(WallOpening.Cuts.Whole(ArchDocument.Live(doc, cut.Wall)).IsNone);
+            })
+            select original);
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

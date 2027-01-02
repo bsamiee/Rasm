@@ -42,12 +42,12 @@ public sealed class MetalDesignForming(TimeProvider clock) : DesignForming {
     public override IO<MaterialLibrary> Library(MaterialDesign design) => MetalMaterials.For(design).Map<MaterialLibrary>(static library => library);
 
     public override IO<MaterialLibrary> Open(Seq<string> shaderLibraries)
-        => MetalMaterials.Default.Bind(standard => MetalMaterials.Open(standard.Device, shaderLibraries: shaderLibraries)).Map<MaterialLibrary>(static library => library);
+        => IO.lift(static () => Optional(MTLDevice.SystemDefault)).Bind(device => MetalMaterials.Open(device, shaderLibraries: shaderLibraries)).Map<MaterialLibrary>(static library => library);
 
     public override Option<IO<ISurfacePainter>> Painter(RhinoDoc document) => Some(MaterialPainter.Open(document, clock, this));
 
     public override IO<PixelFrame> Picture(MaterialDesign design, DesignPicture asked)
-        => (from library in MetalMaterials.For(design)
+        => (from library in use(MetalMaterials.For(design))
             from scene in IO.lift(() => Scene(design, asked))
             let sampling = asked.Samples.Map(static samples => new SceneSampling { Samples = samples }).IfNone(static () => new SceneSampling())
             let shown = asked.Shown is { } show ? new Func<SceneFrame, IO<Unit>>(frame => frame.Pixels.Bind(show)) : null
@@ -184,7 +184,7 @@ internal sealed class MaterialPainter : ISurfacePainter {
     private IO<Unit> Painted(Subject subject, HashMap<Guid, ulong> views)
         => from forgotten in Forgotten(views)
            from former in Formed(subject)
-           from lit in MetalMaterials.For(subject.Design).Bind(Lit)
+           from lit in use(MetalMaterials.For(subject.Design)).Bind(Lit).Bracket()
            let visible = toSeq(views.Keys).Strict()
            from first in visible.Filter(view => !_shown.Value.Find(view).Exists(held => held.Subject == subject)).Strict().IterM(view => Present(view,
                _looks.Value.Find(view).Match(Some: static held => IO.pure(held.Value), None: () => Scopes.Replace(_looks, view, Looked(former, view, None)))
@@ -206,7 +206,7 @@ internal sealed class MaterialPainter : ISurfacePainter {
         => _former.Value.Map(static held => held.Value).Filter(held => held.Domain == subject.Domain).Match(
             Some: held => unless(held.Sampler.Design == subject.Design, held.Sampler.Edit(subject.Design)).As().Map(_ => held),
             None: () => Scopes.Replace(_former,
-                from library in MetalMaterials.For(subject.Design)
+                from library in use(MetalMaterials.For(subject.Design))
                 from device in IO.lift(library.Device.ToFin(Fault.Of(RhinoReason.Unavailable, nameof(library.Device))))
                 from renderer in use(MetalRenderer.For(device))
                 from program in use(library.Compile(subject.Design))

@@ -206,7 +206,7 @@ public sealed class MaterialPreview {
             RhinoObject owner = row.Placed.Object;
             Seq<ComponentIndex> assigned = Conversions.Rows(owner.SubobjectMaterialComponents);
             return SurfaceTarget.FacesOf(owner.Geometry).Filter(face => !row.Faces.Exists(face.Equals)).Strict().MapM(face =>
-                Calls.Of(() => assigned.Exists(face.Equals) ? owner.GetMaterial(face) : row.Wearer.GetMaterial(frontMaterial: true))
+                Calls.Of(() => assigned.Exists(face.Equals) ? owner.GetMaterial(face, Utilities.DefaultRenderPlugInId) : row.Wearer.GetMaterial(frontMaterial: true))
                     .Bind(material => use(() => new DisplayMaterial(material)))
                     .Map<Graphic>(material => Placed(row.Placed.Placement, row.Placed.Path, new Graphic.Geometry(material, owner.Geometry) { Faces = [face] })));
         }

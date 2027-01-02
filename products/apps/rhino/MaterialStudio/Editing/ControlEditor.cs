@@ -76,7 +76,7 @@ internal static class ControlEditor {
     private static IO<InfluenceProbe> Probe(RhinoDoc doc, MaterialFinish finish)
         => (from design in DesignMaterial.Resolve(finish.Design, Some(doc))
             from forming in IO.lift(static () => DesignMaterial.Forming)
-            from library in forming.Library(design)
+            from library in use(forming.Library(design))
             from extent in IO.lift(PixelExtent.Validated(Texels, Texels))
             from program in use(library.Compile(design))
             from raster in use(program.Raster(finish.Tile(extent)))

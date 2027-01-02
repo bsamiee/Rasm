@@ -36,7 +36,7 @@ internal sealed record LaidLine(LayoutZone Zone, Seq<LaidUnit> Units, double Ope
     // --- [READING]
 
     internal static Seq<LaidLine> Of(MasonryOpening opening, double joint)
-        => toSeq(opening.Units.GroupBy(static unit => (unit.Work, unit.Address.Layer, Side: unit.Kind.Is(UnitKind.Jamb) || (unit.Kind.Is(UnitKind.Mortar) && unit.Address.Course < 0) ? unit.Address.Place : 0)))
+        => toSeq(opening.Units.GroupBy(static unit => (unit.Work, unit.Address.Layer, Side: unit.Address.Course < 0 ? unit.Address.Place : 0)))
             .Choose(alike => (alike.Key.Side is 0 ? Ringing(toSeq(alike).Strict(), joint) : Standing(toSeq(alike).Strict(), alike.Key.Side, joint)).ToOption().Map(line => line with {
                 Zone = line.Zone with {
                     Name = LayoutEntry.Of(string.Create(CultureInfo.InvariantCulture, $"arch {alike.Key.Work:x8} {alike.Key.Layer} {alike.Key.Side}")),
@@ -73,10 +73,13 @@ internal sealed record LaidLine(LayoutZone Zone, Seq<LaidUnit> Units, double Ope
             && first.Exists(under => !under.Kind.Is(UnitKind.Key) && !next.Exists(stone => stone.Address.Place == under.Address.Place));
 
     private static (LayoutRing Ring, Seq<LaidUnit> Units) Ring(ArcChain soffit, Seq<MasonryUnit> own, Seq<MasonryUnit> stones, (int From, int End) courses, int ring, double beside) {
-        int places = stones[^1].Address.Place - stones[0].Address.Place + 1;
+        (int first, int last) = own.Filter(static unit => unit.Kind.Is(UnitKind.Springer))
+            .Fold((First: stones[0].Address.Place, Last: stones[^1].Address.Place), static (ends, unit) =>
+                (int.Min(ends.First, unit.Address.Place), int.Max(ends.Last, unit.Address.Place)));
+        int places = last - first + 1;
         (double from, double to) = (Along(stones[0].Beds[0].Intrados), Along(stones[^1].Beds[1].Intrados));
         int count = int.Max(places, to > from ? (int)double.Round(places / (to - from), MidpointRounding.ToEven) : places);
-        int start = stones[0].Address.Place - int.Min(count - places, (int)double.Round(from * count, MidpointRounding.ToEven));
+        int start = first - int.Min(count - places, (int)double.Round(from * count, MidpointRounding.ToEven));
         ILookup<int, MasonryUnit> placesInRing = own.ToLookup(static unit => unit.Address.Place);
         Seq<MasonryUnit> whole = stones.Filter(stone => !stone.Kind.Is(UnitKind.Key) && placesInRing[stone.Address.Place].All(static unit => unit.IsFullSize(Fit))).Strict();
         Seq<(double Bend, double Thick)> measured = (whole.IsEmpty ? stones : whole).Bind(Measured).Strict();
@@ -124,23 +127,24 @@ internal sealed record LaidLine(LayoutZone Zone, Seq<LaidUnit> Units, double Ope
     private static Fin<LaidLine> Standing(Seq<MasonryUnit> blocks, int side, double joint) {
         Seq<MasonryUnit> rows = toSeq(blocks.OrderBy(block => -side * block.Address.Course)).Strict();
         Seq<Bounds> boxes = rows.Map(static block => block.Face.Bounds).Strict();
-        double inner = side < 0 ? boxes.Map(static box => box.Max.X).Max(double.NegativeInfinity) + joint / 2d : boxes.Map(static box => box.Min.X).Min(double.PositiveInfinity) - joint / 2d;
-        (double low, double high) = (boxes.Map(static box => box.Min.Y).Min(double.PositiveInfinity), boxes.Map(static box => box.Max.Y).Max(double.NegativeInfinity));
+        double inner = side < 0 ? boxes.Max(static box => box.Max.X) + joint / 2d : boxes.Min(static box => box.Min.X) - joint / 2d;
+        (double low, double high) = (boxes.Min(static box => box.Min.Y), boxes.Max(static box => box.Max.Y));
         (Complex from, Complex to) = side < 0 ? (new Complex(inner, low), new Complex(inner, high)) : (new Complex(inner, high), new Complex(inner, low));
         return ArcChain.Validated([CircularArc.Between(from, to)], Fit).Map(face => new LaidLine(new LayoutZone(face, new LayoutRing {
-            Crown = Some(UnitsNet.Length.FromMeters(boxes.Map(static box => box.Size.X).Max(0d) + joint)), Voussoirs = Some(rows.Count), Mortar = rows[0].Kind.Is(UnitKind.Mortar),
+            Crown = Some(UnitsNet.Length.FromMeters(boxes.Max(static box => box.Size.X) + joint)), Voussoirs = Some(rows.Count), Mortar = rows[0].Kind.Is(UnitKind.Mortar),
         }), rows.Map(static (block, row) => new LaidUnit(block, 0, row, 0, 1)).Strict()));
     }
 
     // --- [CELLS]
 
-    internal Option<WallSetting> Around(Placed<MasonryOpening> opening, MasonryUnit stone, MasonryUnit shape, double joint)
+    internal Option<WallSetting> Around(Placed<MasonryOpening> opening, MasonryUnit stone, double joint, Func<MasonryUnit> measure)
         => Units.Find(unit => ReferenceEquals(unit.Unit, stone)).Map(unit => {
+            MasonryUnit shape = measure();
             LayoutRing own = Zone.Rings[unit.Ring];
             (int headers, int seen) = (own.Headers.IfNone(1), Vector3d.CrossProduct(opening.X, opening.Y) * opening.Z > 0d ? own.Voussoirs.IfNone(1) - 1 - unit.Voussoir : unit.Voussoir);
             bool alone = (unit.From is not 0 && int.IsOddInteger(unit.From - seen)) || unit.To != int.Min(unit.From + (unit.From is 0 && int.IsOddInteger(seen) ? 1 : 2), headers);
             LaidUnit held = alone ? unit with { From = 0, To = 1 } : unit;
-            LaidLine line = alone ? Ringed(static ring => ring with { Headers = None }) : this;
+            LaidLine line = alone ? Ringed(own with { Headers = None }) : this;
             (_, Complex direction, double across, double through) = line.Cell(held);
             (double front, double back) = stone.Through(opening.Value.Depth);
             double wide = double.Max(across, shape.Face.Area / shape.Size.Length + Open);
@@ -150,14 +154,13 @@ internal sealed record LaidLine(LayoutZone Zone, Seq<LaidUnit> Units, double Ope
                 Stone = Some(new WallStone(new Rhino.Geometry.Plane(At(shape.Middle), upward, Vector3d.CrossProduct(opening.Z, upward)), wide * opening.X.Length, Laid(double.Max(shape.Size.Length, back - front) + joint))),
             };
 
-            LaidLine Ringed(Func<LayoutRing, LayoutRing> change)
-                => this with { Zone = Zone with { Rings = Zone.Rings.Map((ring, index) => index == unit.Ring ? change(ring) : ring).Strict() } };
+            LaidLine Ringed(LayoutRing replacement)
+                => this with { Zone = Zone with { Rings = Zone.Rings.Map((ring, index) => index == unit.Ring ? replacement : ring).Strict() } };
 
             Placed<LayoutZone> Laid(double length) {
-                LaidLine laid = Ringed(ring => ring with {
-                    Headers = alone ? None : ring.Headers,
-                    Crown = ring.Crown.Map(thick => thick * (length / through)),
-                    Springing = ring.Springing.Map(thick => thick * (length / through)),
+                LaidLine laid = Ringed(line.Zone.Rings[unit.Ring] with {
+                    Crown = own.Crown.Map(thick => thick * (length / through)),
+                    Springing = own.Springing.Map(thick => thick * (length / through)),
                 });
                 (Complex middle, Complex outward, _, _) = laid.Cell(held);
                 Complex turn = wide / across * (shape.Along.Dot(outward) < 0d ? -shape.Along : shape.Along) / outward;
@@ -212,7 +215,7 @@ internal sealed record LaidStone(RhinoObject Wall, Placed<MasonryOpening> Openin
     private Rhino.Geometry.Plane Front => new(Opening.Origin, Opening.X, Opening.Y);
 
     internal Option<WallSetting> Setting(RhinoObject found, double joint, double tolerance)
-        => (Unit.Kind.Is(UnitKind.Mortar) ? Lip(joint) : Lines(joint).Choose(line => line.Around(Opening, Unit, Shape(found.Geometry), joint)).Head).Map(setting => setting with {
+        => (Unit.Kind.Is(UnitKind.Mortar) ? Lip(joint) : Lines(joint).Choose(line => line.Around(Opening, Unit, joint, () => Shape(found.Geometry))).Head).Map(setting => setting with {
             Wall = Some<PlacedObject>(Wall),
             Set = Some(Unit.Work),
             Sides = found.Geometry is Brep solid ? Seen(solid, tolerance) : [],

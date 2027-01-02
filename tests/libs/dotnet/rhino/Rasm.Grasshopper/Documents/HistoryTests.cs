@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Eto.Drawing;
+using Grasshopper2.Components;
 using Grasshopper2.Data;
 using Grasshopper2.Doc;
 using Grasshopper2.Parameters;
@@ -38,15 +39,21 @@ public sealed class HistoryTests {
 
     [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
-    public Task AnObjectAlreadyInAnotherDocumentCannotBeStolenByASecondPlacement()
+    public Task ASecondDocumentCannotPlaceAttachOrEditAForeignParameter()
         => RhinoHost.RunOnMainThreadAsync(
             from owner in RelayGraph.Of(1)
-            from other in GrasshopperHost.Inert
-            from failed in other.Edit(("Transfer", nameof(Relay)), DocumentEdit.Place(owner[0], PointF.Empty)).Try().Run().As()
+            from other in Definition.With<Subtraction>()
+            let input = Assert.IsType<IParameter<double>>(other.Component.Parameters.Input(0), exactMatch: false)
+            from failed in other.Document.Edit(("Transfer", nameof(Relay)), DocumentEdit.Place(owner[0], PointF.Empty)).Try().Run().As()
+            from inserted in other.Document.Edit(("Add", nameof(Relay)), DocumentEdit.AddParameter(other.Component, owner[0], Side.Input, 0)).Try().Run().As()
+            from changed in owner.Document.Edit(("Set", input.Nomen.Name), DocumentEdit.SetData(input, static before => before)).Try().Run().As()
             from observed in IO.lift(() => {
                 Assert.Equal(owner[0].InstanceId, Expect.FailedReason(failed, RhinoReason.Declined).Subject);
+                Assert.Equal(owner[0].InstanceId, Expect.FailedReason(inserted, RhinoReason.Declined).Subject);
+                _ = Expect.FailedReason(changed, RhinoReason.Invalid);
                 Assert.Same(owner[0], owner.Document.Objects.Find(owner[0].InstanceId));
-                Assert.Null(other.Objects.Find(owner[0].InstanceId));
+                Assert.Null(other.Document.Objects.Find(owner[0].InstanceId));
+                Assert.Same(input, other.Component.Parameters.Input(0));
             })
             select unit);
 

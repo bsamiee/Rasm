@@ -851,16 +851,14 @@ auto Object_display_attributes::append(const rhino_display_attribute& spec) -> s
 }
 
 auto lighting_of(const rhino_conduit& conduit) -> std::expected<std::optional<Lighting>, values::Rhino_error> {
-    return decode_optional(borrowed(conduit.lights), [&conduit](const auto&) {
-        return build_from(
-            [](const std::vector<std::reference_wrapper<const ON_Light>>& decoded, ELightingScheme scheme) {
-                ON_ObjectArray<ON_Light> held{decoded.size()};
-                std::ranges::for_each(decoded, [&held](const ON_Light& light) { held.Append(light); });
-                return Lighting{.lights = std::move(held), .scheme = scheme};
-            },
-            values::elements_of(conduit.lights, conduit.light_count).and_then(values::light_list_of),
-            values::enumerator_of(static_cast<ELightingScheme>(conduit.lighting)));
-    });
+    const auto decode = [&conduit](const auto& lights) {
+        return values::enumerator_of(static_cast<ELightingScheme>(conduit.lighting)).transform([&](ELightingScheme scheme) {
+            ON_ObjectArray<ON_Light> held{lights.size()};
+            std::ranges::for_each(lights, [&held](const ON_Light& light) { held.Append(light); });
+            return Lighting{.lights = std::move(held), .scheme = scheme};
+        });
+    };
+    return values::light_list_of(conduit).and_then([&](const auto& lights) { return decode_optional(lights, decode); });
 }
 
 auto space_of(rhino_active_space active_space) -> std::expected<ON::active_space, values::Rhino_error> {

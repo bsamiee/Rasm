@@ -641,7 +641,7 @@ auto push_frame(CRhinoDisplayPipeline& pipeline, const rhino_frame_projection& c
         all(values::flag_set_of(change.flags), require(!saves_depth || !clears_in_place, values::Rhino_error::invalid))
             .and_then([&] { return require(!saves_depth || pipeline.CanSaveDepthBuffer(), values::Rhino_error::unsupported); })
             .and_then([&] { return present(pipeline.Engine(), values::Rhino_error::declined); }),
-        decode_optional(borrowed(change.lights), [&change](const auto&) { return values::elements_of(change.lights, change.light_count).and_then(values::light_list_of); }),
+        values::light_list_of(change),
         decode_optional(borrowed(change.side), &Side::of),
         values::elements_of(change.stands_for_outermost_first, change.stands_for_count));
 }

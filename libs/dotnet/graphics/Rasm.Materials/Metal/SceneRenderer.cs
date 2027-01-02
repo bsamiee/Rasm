@@ -103,6 +103,8 @@ public sealed class SceneRenderer : IDisposable {
     private volatile bool _closed;
 
     public MetalMaterials Library { get; }
+    internal SceneRenderer? Shared { get; }
+    private MetalMaterials Source => Shared?.Library ?? Library;
 
     public SceneRenderer(MetalMaterials library, int subjects = 8, Func<MaterialImage, IO<PixelFrame>>? opened = null, int lightings = 4) {
         (Library, _opened) = (library, opened ?? (static image => image.Open()));
@@ -110,17 +112,20 @@ public sealed class SceneRenderer : IDisposable {
         _streams = new ConcurrentLruBuilder<object, SceneStream>().WithCapacity(int.Max(subjects, LeastKept)).AsScopedCache().WithAtomicGetOrAdd().Build();
     }
 
+    internal SceneRenderer(MetalMaterials library, SceneRenderer shared)
+        => (Library, Shared, _opened, _streams, _lightings) = (library, shared, shared._opened, shared._streams, shared._lightings);
+
     public unsafe bool Supported => Library.Native.Retained(static address => MetalMaterials.Interface->scene_supported((material_library*)address));
 
     // --- [DRAWING]
 
     public IO<SceneFrame> Draw(MaterialScene scene, SceneTarget target, SceneSampling? sampling = null, WorkPace? pace = null, Func<SceneFrame, IO<Unit>>? shown = null)
-        => Apart(Lit(scene.Light, (renderer, lighting) => use(() => new SceneStream(Library, _opened))
+        => Apart(Lit(scene.Light, (renderer, lighting) => use(() => new SceneStream(Source, _opened))
             .Bind(stream => stream.Follow(new(renderer, scene, target, sampling ?? new(), pace ?? WorkPace.Shared) { Lighting = Some(lighting), Shown = shown }, stream.Ask())).Bracket()))
             .Bind(static frame => IO.lift(frame.ToFin(Errors.Cancelled)));
 
     public IO<Option<SceneFrame>> Follow(object subject, MaterialScene scene, SceneTarget target, Func<SceneFrame, IO<Unit>>? shown = null, SceneSampling? sampling = null, WorkPace? pace = null, int steps = int.MaxValue)
-        => (from stream in use(IO.lift(() => Kept(_streams, subject, _ => new SceneStream(Library, _opened))))
+        => (from stream in use(IO.lift(() => Kept(_streams, subject, _ => new SceneStream(Source, _opened))))
             from asked in IO.lift(stream.Value.Ask)
             from frame in Apart(Library.Renderer.Bind(renderer => stream.Value.Follow(new(renderer, scene, target, sampling ?? SceneSampling.Moving, pace ?? WorkPace.Shared) { Shown = shown, Steps = steps }, asked)))
             select frame).Bracket();
@@ -134,14 +139,14 @@ public sealed class SceneRenderer : IDisposable {
 
     private IO<T> Lit<T>(SceneLighting light, Func<MetalRenderer, NativeLighting, IO<T>> body)
         => (from renderer in Library.Renderer
-            from lighting in use(IO.lift(() => Kept(_lightings, light, rig => NativeLighting.Of(Library, renderer, rig).RunSafe())))
+            from lighting in use(IO.lift(() => Kept(_lightings, light, rig => NativeLighting.Of(Source, renderer, rig).RunSafe())))
             from value in body(renderer, lighting.Value)
             select value).Bracket();
 
     private Fin<Lifetime<T>> Kept<TKey, T>(IScopedCache<TKey, T> cache, TKey key, Func<TKey, Fin<T>> open) where TKey : notnull where T : IDisposable
         => _closed ? Error.New(new ObjectDisposedException(nameof(SceneRenderer)))
             : Try.lift(() => cache.ScopedGetOrAdd(key, static (missing, make) => new Scoped<T>(make(missing).ThrowIfFail()), open)).Run().Map(held => {
-                ignore(_closed ? fun(cache.Clear)() : unit);
+                ignore(_closed && Shared is null ? fun(cache.Clear)() : unit);
                 return held;
             });
 
@@ -149,8 +154,10 @@ public sealed class SceneRenderer : IDisposable {
 
     public void Dispose() {
         _closed = true;
-        _streams.Clear();
-        _lightings.Clear();
+        if (Shared is null) {
+            _streams.Clear();
+            _lightings.Clear();
+        }
     }
 }
 

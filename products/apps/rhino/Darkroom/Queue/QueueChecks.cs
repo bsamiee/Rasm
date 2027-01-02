@@ -38,19 +38,19 @@ internal static class QueueChecks {
            let rows = plan.Refusals + separated.Second
            let passing = plan.Without(Refused(rows))
            from assets in Assets(passing, separated.First)
-           let available = passing.Without(Refused(assets))
-           let repeated = Repeated(available, set)
+           let conflicts = assets + Repeated(plan, set)
            from required in target is QueueTarget.JobFile ? IO.pure((Kept: 0L, Delivery: 0L, Refusals: Seq<RenderFinding>()))
-               : available.Without(Refused(repeated)).RequiredStorage(set, settings)
+               : passing.Without(Refused(conflicts)).RequiredStorage(set, settings)
            from kept in required.Kept > 0 ? KeptSpace(settings, required.Kept).Find(plan.Checked).OnMainThread : IO.pure(Seq<RenderFinding>())
            from delivery in required.Delivery > 0 ? RenderCheck.Space.Find(plan.Checked with { Reserve = settings.FreeSpace, Required = required.Delivery }).OnMainThread : IO.pure(Seq<RenderFinding>())
            let tight = (kept + delivery).Map(finding => finding with { Refuses = finding.Refuses && set.Entries.Count <= 1 })
-           select (rows + assets + repeated + required.Refusals + tight, long.CreateSaturating((Int128)required.Kept + required.Delivery));
+           select (rows + conflicts + required.Refusals + tight, long.CreateSaturating((Int128)required.Kept + required.Delivery));
 
     internal static HashSet<int> Refused(Seq<RenderFinding> findings)
         => toHashSet(findings.Filter(static finding => finding.Refuses).Bind(static finding => finding.Jobs));
 
-    internal static Seq<RenderFinding> Global(Seq<RenderFinding> findings) => findings.Filter(static finding => finding.Jobs.IsEmpty).Strict();
+    internal static Seq<RenderFinding> Global(Seq<RenderFinding> findings)
+        => findings.Filter(static finding => finding.Jobs.IsEmpty || StorageReason.Taken.IsCauseOf(finding.Reason)).Strict();
 
     internal static IO<Seq<RenderFinding>> Preflight(RhinoDoc doc, ViewList queue)
         => from settings in QueueSettings.Read
@@ -110,10 +110,10 @@ internal static class QueueChecks {
 
     private static Seq<RenderFinding> Repeated(QueuePlan plan, ViewSet set)
         => !set.Output.Overwrite ? [] : toSeq(plan.Entries
-            .Choose(row => row.Job.Output.Map(output => (Row: row, Name: string.Join(' ', (output.Stem.Of(set.Document).ToSeq() + output.Scope).Map(static part => part.To())))))
+            .Choose(row => row.Job.Output.Map(output => (Row: row, Name: ViewWork.Name(output, set.Document))))
             .GroupBy(static row => row.Name, static row => row.Row, StringComparer.OrdinalIgnoreCase))
             .Filter(static views => views.Skip(1).Any())
-            .Bind(views => toSeq(views).Map(row => Refusal(plan.Checked.Document, row.Entry, row.Index, Fault.Of(RhinoReason.Taken, views.Key)))).Strict();
+            .Bind(views => toSeq(views).Map(row => Refusal(plan.Checked.Document, row.Entry, row.Index, Fault.Of(StorageReason.Taken, views.Key)))).Strict();
 
     // --- [ASSETS]
 

@@ -13,13 +13,12 @@ namespace Rasm.Metal;
 
 public sealed unsafe class OpenImageDenoise : IDenoiser {
     private static readonly SchedulingInterface s_interface = new(nameof(OpenImageDenoise), static () => DenoisingNative.denoising_interface_verify(DenoisingNative.InterfaceDigest));
-    private static readonly Lazy<nint> s_functions = new(static () => (nint)DenoisingNative.denoising_interface_read());
 
     private readonly NativeResource _filter;
 
     private OpenImageDenoise(nint filter) => _filter = new(filter, static held => Functions->filter_destroy((denoising_filter*)held));
 
-    private static denoising_interface* Functions => (denoising_interface*)s_functions.Value;
+    private static denoising_interface* Functions => DenoisingNative.denoising_interface_read();
 
     public static Fin<IDenoiser> Open(IMTLDevice device)
         => s_interface.Run(() => {

@@ -149,6 +149,11 @@ public sealed record DocumentEvent<TArgs> : HostEvent<TArgs> {
 
     public DocumentEvent<TArgs> WithHeadless(HeadlessSources sources = HeadlessSources.All) => new(Label, Watch, Document, sources);
 
+    internal HostEvent<TArgs> Heard(HeadlessSources sources, Option<uint> wanted) => new(Label, deliver => Watch(sources, wanted, deliver));
+
+    internal DocumentEvent<TArgs> Posted() => new(Label, (sources, wanted, deliver) =>
+        Heard(sources, wanted).PerTurn().Choose(static batch => batch).Subscribe(deliver), Document);
+
     public HostEvent<uint> Marks() => Choose(Document);
 }
 

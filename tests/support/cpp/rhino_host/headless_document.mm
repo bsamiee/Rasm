@@ -2,16 +2,15 @@
 
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <format>
 #include <ranges>
 
-#import <AppKit/NSDocument.h>
-#import <AppKit/NSDocumentController.h>
+#import <Foundation/NSArray.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSPathUtilities.h>
+#import <Foundation/NSProcessInfo.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSUUID.h>
 #include <boost/scope/scope_exit.hpp>
@@ -25,6 +24,7 @@
 
 // --- [HOST]
 
+extern "C" auto RhinoMacLibrarySetCommandLine(NSArray<NSString*>* arguments) -> void;
 extern "C" auto RhinoMacLibraryStart(bool headless) -> void;
 
 namespace {
@@ -54,6 +54,7 @@ auto start(NSDictionary<NSString*, NSString*>* _Nullable environment) -> bool {
     NSString* const domain = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
     NSString* const alerts = [domain stringByAppendingPathExtension:@"log"];
     const auto launch = [headless = environment == nil] {
+        RhinoMacLibrarySetCommandLine(@[ NSProcessInfo.processInfo.arguments.firstObject, @"/netcore", @"/batchmode", @"/nosplash" ]);
         RhinoMacLibraryStart(headless);
         const auto refresh = [] static {
             background_license_progress_set(1);
@@ -67,8 +68,7 @@ auto start(NSDictionary<NSString*, NSString*>* _Nullable environment) -> bool {
                 ON_SetWorkerThreadTestCancel(nullptr);
             }
         };
-        return std::atexit(finish) == 0 && RhinoApp().IsHeadless() == headless
-               && (headless || RhinoApp().CanSave() || (refresh() && test::await_main_loop(std::chrono::steady_clock::now, [] static { return RhinoApp().CanSave(); })));
+        return std::atexit(finish) == 0 && RhinoApp().IsHeadless() == headless && RhinoApp().IsUnattended() && (headless || RhinoApp().CanSave() || refresh());
     };
     [[clang::no_destroy]] static const bool started =
         test::claim_rhino() && (environment == nil || seed_profile(environment)) && background_install(domain.fileSystemRepresentation, alerts.fileSystemRepresentation) && launch();
@@ -88,20 +88,7 @@ auto Headless_document::create() -> unsigned int {
     return RhinoApp().IsHeadless() || start(nil) ? CRhinoDoc::CreateDocument(nullptr, &options) : CRhinoDoc::NullRuntimeSerialNumber;
 }
 
-auto open_viewed_document(NSDictionary<NSString*, NSString*>* environment) -> std::shared_ptr<CRhinoDoc> {
-    NSError* error = nil;
-    NSDocument* const window =
-        pthread_main_np() != 0 && start(environment) && !RhinoApp().IsHeadless() ? [NSDocumentController.sharedDocumentController openUntitledDocumentAndDisplay:NO error:&error] : nil;
-    const auto documents = std::views::indices(window != nil ? MacRhinoApp().GetOpenDocumentCount() : 0);
-    const auto owned = std::ranges::find_if(documents, [window](int index) {
-        const auto* const doc = MacRhinoApp().GetOpenDocument(index);
-        return doc != nullptr && doc->GetMRDocument() == window;
-    });
-    return {owned == documents.end() ? nullptr : MacRhinoApp().GetOpenDocument(*owned), [window](CRhinoDoc*) noexcept {
-                [window updateChangeCount:NSChangeCleared];
-                [window close];
-            }};
-}
+auto start_viewed_rhino(NSDictionary<NSString*, NSString*>* environment) -> bool { return pthread_main_np() != 0 && start(environment) && !RhinoApp().IsHeadless(); }
 
 auto Headless_document::Close::operator()(unsigned int serial) noexcept -> void {
     const auto* const found = CRhinoDoc::FromRuntimeSerialNumber(serial);

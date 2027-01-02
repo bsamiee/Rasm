@@ -252,6 +252,22 @@ TEST_CASE_METHOD(Frame, "A failed depth transfer delivers nothing", "[rhino][vie
 
 // --- [SCOPES]
 
+TEST_CASE_METHOD(Frame, "Omitting lights preserves the rig and an empty replacement clears it only within the frame", "[rhino][viewport]") {
+    const bool replace = GENERATE(false, true);
+    change.lights = replace ? lights.data() : nullptr;
+    change.light_count = 0U;
+    auto prior = push(rhino_status_done);
+    CHECK(pipeline.driver.light_elevations() == (replace ? std::vector<double>{} : std::vector{prior_elevation}));
+    prior.reset();
+    CHECK(pipeline.driver.light_elevations() == std::vector{prior_elevation});
+}
+
+TEST_CASE_METHOD(Frame, "A nonempty light replacement needs storage before any buffer is saved", "[rhino][viewport]") {
+    change.lights = nullptr;
+    CHECK(push(rhino_status_invalid) == nullptr);
+    CHECK(pipeline.driver.calls == 0U);
+}
+
 TEST_CASE_METHOD(Frame, "Failure saving a frame unwinds only resources already acquired", "[rhino][viewport]") {
     auto& driver = pipeline.driver;
     driver.fault = GENERATE(Frame_fault::back_unsaved, Frame_fault::depth_unsavable, Frame_fault::depth_unsaved);

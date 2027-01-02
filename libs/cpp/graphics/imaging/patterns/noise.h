@@ -17,6 +17,7 @@ static inline float imaging_noise_rate(const field_noise noise) {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+template <typename Select = void>
 static inline auto noise_at(const field_noise& noise, const Surface_location& place, const float time) -> Dual<2> {
     const float seconds = noise.period > 0.0F ? coordinate_remainder(time, noise.period) : time;
     const auto returning = [&]() __attribute__((always_inline)) {
@@ -24,7 +25,7 @@ static inline auto noise_at(const field_noise& noise, const Surface_location& pl
         const float drift = safe_div(metal::sinpi(turn), M_PI_F * turn, 1.0F);
         return with<&field_noise::drift>(noise, packed_float3(drift * float3(noise.drift)));
     };
-    return (noise.period > 0.0F ? returning() : noise).share(Field_site(place, seconds));
+    return (noise.period > 0.0F ? returning() : noise).template share<Select>(Field_site(place, seconds));
 }
 
 #endif

@@ -105,7 +105,7 @@ public sealed record DocumentStamp(HashMap<Guid, ObjectFingerprint> Objects, Has
         (uint Crc, BoundingBox Bounds) Placed(RhinoObject item, HashSet<Guid> ancestors) {
             GeometryBase geometry = item.Geometry;
             ObjectAttributes style = item.Attributes;
-            uint crc = RhinoMath.CRC32(AttributesCrc(style, geometry.DataCRC(0u)), style.DrawColor(doc).ToArgb());
+            uint crc = RhinoMath.CRC32(AttributesCrc(style, ComponentContent.GeometryCrc(geometry)), style.DrawColor(doc).ToArgb());
             uint appearance = MaterialCrc(item, MaterialCrc(item, crc, front: true), front: false);
             return item switch {
                 InstanceObject { InstanceDefinition: { } definition } instance when !ancestors.Contains(definition.Id)

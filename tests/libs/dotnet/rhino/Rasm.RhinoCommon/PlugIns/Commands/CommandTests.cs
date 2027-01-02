@@ -125,6 +125,47 @@ public sealed class CommandTests(Fixtures fixtures) {
             select unit, RhinoProcess.Bound()).WaitAsync(TestContext.Current.CancellationToken);
     }
 
+    [Fact(Timeout = 30_000)]
+    public async Task ACompletedPointDoesNotHideAnUnknownWordLeftInTheScript() {
+        Macro draw = new(nameof(Point), [Point3d.Origin, MacroStep.Word(nameof(ACompletedPointDoesNotHideAnUnknownWordLeftInTheScript))]) { Scripted = true };
+        Fin<Unit> result = await RhinoHost.InDocumentAsync(fixtures, doc =>
+            from attempted in draw.Completed(doc).Try().Run().As()
+            from placed in IO.lift(() => Assert.Single(doc.Objects.GetObjectList(ObjectType.Point))).OnMainThread
+            select attempted, RhinoProcess.Bound()).WaitAsync(TestContext.Current.CancellationToken);
+
+        Expect.FailedReason(result, RhinoReason.Unknown);
+    }
+
+    [Fact(Timeout = 30_000)]
+    public async Task ABlockedCallerLeavesNoQueuedScriptForTheNextTurn() {
+        Macro point = new(nameof(Point), [new Point3d(2, 3, 5)]) { Entry = MacroEntry.Input, Scripted = true };
+        await RhinoHost.InDocumentAsync(fixtures, doc =>
+            from scripts in Recorded(CommandObservation.Dispatch.Choose(row => Conversions.Present(
+                row.DocumentSerialNumber == doc.RuntimeSerialNumber && row.Value is CommandLineScriptStateChangedEventArgs { State: CommandLineScriptState.Queued }, row)))
+            from refused in IO.lift(() => Expect.FailedReason(Session.Run(point.Completed(doc)), RhinoReason.Unavailable))
+            from resumed in MainLoop.Turn
+            from untouched in IO.lift(() => Assert.Empty(scripts.Value))
+            from drawn in point.Completed(doc)
+            from completed in IO.lift(() => {
+                Assert.Single(scripts.Value);
+                Assert.Single(doc.Objects.GetObjectList(ObjectType.Point));
+            }).OnMainThread
+            select unit, RhinoProcess.Bound()).WaitAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Fact(Timeout = 30_000)]
+    public async Task ACallbackFromAFinishedCommandWaitsForTheCurrentCommandWhileItsOwnNestedCallsRun() {
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        ExecutionContext prior = await RhinoHost.RunAsync(Session.SerializedCommand(IO.lift(static () => Assert.IsType<ExecutionContext>(ExecutionContext.Capture()))));
+        Task<Unit>? pending = null;
+        await RhinoHost.RunAsync(Session.SerializedCommand(Session.SerializedCommand(IO.lift(() => {
+            ExecutionContext.Run(prior, _ => pending = Session.SerializedCommand(unitIO).RunAsync(cancellation).AsTask(), state: null);
+            Assert.False(pending?.IsCompleted);
+        })))).WaitAsync(cancellation);
+        Assert.NotNull(pending);
+        await pending;
+    }
+
     [Fact]
     public async Task ANestedProxyFinishesInTheSameCommandAndPropagatesItsFailureToTheCaller() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);

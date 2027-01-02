@@ -9,6 +9,7 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/effects/effect.h"
+#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/textures.h"
 #endif
@@ -73,6 +74,12 @@ struct Layer_steps {
     const thread Layer_site<Layer>* at;
     const thread Effect_elements<effect_warp, Varied, Fields>* elements;
 
+    static auto kinds() -> uint { return ~0U; }
+
+    static auto follows() -> bool { return Varied; }
+
+    static auto basis(const shading_noise_basis stated) -> shading_noise_basis { return stated; }
+
     template <uint Most>
     [[gnu::always_inline]] auto numbers(const device void* const record, const uint size, const float2 point) const -> Field_answers<Most> {
         return elements->template rows<Most>(at->site.bounds.xy + point, uint(static_cast<const device uchar*>(record) - at->site.payload), size);
@@ -123,11 +130,9 @@ struct Layer_steps {
         }
     }
 
-    [[gnu::always_inline]] auto answers(const device uchar* const record, const uint followed, const float2 point, const float) const -> Field_answers<imaging_warp_most_answers> {
-        const bool pictured = reinterpret_cast<const device imaging_warp_map*>(record)->kind == imaging_warp_map_kind_picture;
-        const uint whole = uint(next_record(record - sizeof(parameter_step)) - record);
-        const auto found = [&]() __attribute__((always_inline)) { return numbers<uint(imaging_warp_most_answers)>(record, pictured ? uint(sizeof(imaging_warp_picture)) : whole, point); };
-        return Varied && followed != 0U ? by_reference<true>(found) : Field_answers<imaging_warp_most_answers>{};
+    [[gnu::always_inline]] auto answers(const device uchar* const record, const imaging_warp_map map, const float2 point, const float) const -> Field_answers<imaging_warp_most_answers> {
+        const uint size = map.kind == imaging_warp_map_kind_picture ? uint(sizeof(imaging_warp_picture)) : uint(next_record(record - sizeof(parameter_step)) - record);
+        return by_reference<true>([&]() __attribute__((always_inline)) { return numbers<uint(imaging_warp_most_answers)>(record, size, point); });
     }
 };
 
@@ -192,7 +197,7 @@ template <typename Layer, typename Chain, typename Strength>
         return traced();
     } else {
         constexpr float calm = 2.0F;
-        const Warp_point center = chain.traced(start, strength);
+        const Warp_point center = chain.traced(start, strength(start));
         const float2 across = metal::dfdx(start);
         const float2 down = metal::dfdy(start);
         const metal::float2x2 moved(nearest_way(metal::dfdx(center.at), chain.period), nearest_way(metal::dfdy(center.at), chain.period));
@@ -226,7 +231,7 @@ template <typename Layer, typename Read, bool Varied, typename Fields>
     const uint own = warp_middle(sampling, start / extent);
     const auto middle = chain(warp_moment_at(site.payload, own), imaging_warp_moment(sampling, own));
     const Warp_place place = layer_place<Layer>(middle, start, site.pitch, weight);
-    const auto traced = [&](const device uchar* const moment, const float seconds) __attribute__((noinline)) { return chain(moment, seconds).traced(start, [share](const float2) { return share; }); };
+    const auto traced = [&](const device uchar* const moment, const float seconds) __attribute__((noinline)) { return chain(moment, seconds).traced(start, share); };
     const Warp_path path = by_reference<true>([&]() __attribute__((always_inline)) { return warp_path(sampling, site.payload, start, extent, site.pitch, place, traced); });
     return site.shown(Layer_texels<Layer>{&at}.gathered(path, record.numbers == 0U));
 }

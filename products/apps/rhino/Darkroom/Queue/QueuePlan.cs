@@ -5,7 +5,6 @@ using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Display.Cameras;
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Imaging;
@@ -50,18 +49,12 @@ internal closed record QueueTarget {
 
 internal sealed class QueuePlan(RhinoDoc document, Seq<QueuePlan.PlannedView> entries, Seq<FileOutput> outputs, Seq<RenderFinding> refusals) {
     internal sealed record Retention(Guid Work, DocumentStamp Stamp, Func<KeptGeneration, IO<Unit>> Record, Func<SequenceNumber, Error, IO<Unit>> Omit) {
-        private static readonly StoreCodec<CameraView> s_camera = RhinoJson.Info<CameraView>();
-
         public Fin<Guid> Attempt(Guid entry, EncodedBytes grade, CameraView camera)
-            => s_camera.Encode(camera).Map(encoded => ContentKeys.Of(nameof(Retention), hash => {
-                ContentKeys.Id(hash, Work);
-                ContentKeys.Id(hash, entry);
-                ContentKeys.Bytes(hash, grade.Bytes.Span);
-                return ContentKeys.Bytes(hash, encoded.Bytes.Span);
-            }).Id);
+            => ViewWork.Cameras.Encode(camera).Map(encoded => ContentKeys.Of(nameof(Retention),
+                hash => hash.Id(Work).Id(entry).Bytes(grade.Bytes.Span).Bytes(encoded.Bytes.Span)).Id);
     }
 
-    internal sealed record PlannedView(int Index, QueuedRender Entry, EffectChain Grade, EncodedBytes FrozenGrade, JobPlan Job);
+    internal sealed record PlannedView(int Index, QueuedRender Entry, EffectChain Grade, EncodedBytes FrozenGrade, JobPlan Job, Seq<string> Caption);
 
     public Seq<PlannedView> Entries { get; } = entries;
     public Seq<RenderFinding> Refusals { get; } = refusals;
@@ -88,14 +81,14 @@ internal sealed class QueuePlan(RhinoDoc document, Seq<QueuePlan.PlannedView> en
            from planned in Reviewed(doc, views.Map(row => (row.Entry, row.Index,
                from resolved in IO.lift(graded[row.Look])
                from placed in IO.lift(naming.Traverse(name => name(row.Entry)).As())
-               from job in Opened(doc, settings.PreviewSide, row.Entry, resolved.Grade, resolved.Frozen, set.Output, placed, row.Entry.Caption(current.Looks, grade.ActiveLook, grade.Stack), retention)
-               select new PlannedView(row.Index, row.Entry, resolved.Grade, resolved.Frozen, job))))
+               let caption = row.Entry.Caption(current.Looks, grade.ActiveLook, grade.Stack)
+               from job in Opened(doc, settings.PreviewSide, row.Entry, resolved.Grade, resolved.Frozen, set.Output, placed, caption, retention)
+               select new PlannedView(row.Index, row.Entry, resolved.Grade, resolved.Frozen, job, caption))))
            select new QueuePlan(doc, planned.Ready, Conversions.Present(set.Output.Delivers, set.Output.Output).ToSeq(), planned.Refused);
 
     private static IO<(Seq<T> Ready, Seq<RenderFinding> Refused)> Reviewed<T>(RhinoDoc doc, Seq<(QueuedRender Entry, int Index, IO<T> Work)> rows)
         => rows.MapM(row => Recover(row.Work.Map(static value => Right<RenderFinding, T>(value)), error => QueueChecks.Refusal(doc, row.Entry, row.Index, error)))
-            .Map(static planned => (planned.Choose(static row => row.ToOption()).Strict(),
-                planned.Choose(static row => row.Match(Left: Some, Right: static _ => Option<RenderFinding>.None)).Strict()));
+            .Map(static planned => (planned.Choose(static row => row.ToOption()).Strict(), planned.Choose(static row => row.Swap().ToOption()).Strict()));
 
     private static IO<JobPlan> Opened(RhinoDoc doc, int side, QueuedRender entry, EffectChain stack, EncodedBytes frozen, OutputCapture output, Option<FileOutput> placed,
         Seq<string> caption, Retention? retention)
@@ -125,14 +118,18 @@ internal sealed class QueuePlan(RhinoDoc document, Seq<QueuePlan.PlannedView> en
     internal QueuePlan Without(HashSet<int> excluded)
         => excluded.IsEmpty ? this : new(Checked.Document, Entries.Filter(row => !excluded.Contains(row.Index)).Strict(), Checked.Outputs, Refusals);
 
-    internal IO<Seq<(ViewWork Work, double Weight)>> Works(Guid run, ViewSet set, HashSet<int> refused) {
+    internal IO<Seq<(ViewWork Work, double Weight, Option<string> Key)>> Works(Guid run, ViewSet set, HashSet<int> refused, DocumentStamp stamp) {
         HashMap<int, PlannedView> views = toHashMap(Entries.Map(static row => (row.Index, row)));
         (Seq<int> blocked, Seq<int> ready) = toSeq(Enumerable.Range(0, set.Entries.Count)).Partition(refused.Contains);
         return (ready + blocked).MapM(index => {
             Option<PlannedView> planned = views.Find(index);
             ViewWork work = new(run, set.Entries[index], planned.Map(static held => held.FrozenGrade), set.Output) { Document = set.Document, Date = set.Date };
-            return planned.Match(Some: held => Recover(Extent(held).Map(static size => (double)size.Width * size.Height), static _ => 1d), None: static () => IO.pure(1d))
-                .Map(weight => (work, weight));
+            return planned.Match(
+                Some: held => from weight in Recover(Extent(held).Map(static size => (double)size.Width * size.Height), static _ => 1d)
+                              from camera in Opening(Checked.Document, held.Entry, held.Job.Job)
+                              from key in IO.lift(camera.Traverse(view => work.Key(stamp, view, held.Job.Output, held.Caption)).As())
+                              select (work, weight, key),
+                None: () => IO.pure((work, 1d, Option<string>.None)));
         });
     }
 

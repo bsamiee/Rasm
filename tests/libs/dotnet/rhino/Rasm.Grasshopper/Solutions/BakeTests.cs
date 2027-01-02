@@ -5,6 +5,7 @@ using Grasshopper2.Parameters.Special;
 using Rasm.Grasshopper.Solutions;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Documents.Editing;
+using Rasm.RhinoCommon.Render.Materials;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.FileIO;
@@ -94,6 +95,30 @@ public sealed class BakeTests(Fixtures fixtures) {
             select unit));
 
     // --- [FILES]
+
+    [Fact]
+    public Task ClearingAFilePaletteLeavesTheEditedFaceAloneOnUpdate()
+        => RhinoHost.RunOnMainThreadAsync(
+            from file in use(static () => new File3dm())
+            from box in use(static () => Brep.CreateFromBox(new BoundingBox(0, 0, 0, 2, 3, 4)))
+            let process = Guid.NewGuid()
+            let part = new ModelPart(box) { Faces = [(box.Faces[0].ComponentIndex(), new PartMaterial("Glaze", new PhysicalMaterial { Roughness = 0.2 }))] }
+            let bake = new Bake("tile", process, Points(0)).Of<Point3d>((_, _) => [part])
+            from first in bake.Into(file)
+            let id = Assert.Single(first.Objects)
+            let tile = Found(file, id)
+            from palette in use(() => file.AllMaterials.FindFromAttributes(tile.Attributes))
+            from changed in IO.lift(() => {
+                int channel = Assert.IsType<Brep>(tile.Geometry).Faces[0].MaterialChannelIndex;
+                Assert.NotEqual(Guid.Empty, palette.MaterialChannelIdFromIndex(channel));
+                palette.ClearMaterialChannels();
+            })
+            from next in bake.Into(file)
+            from observed in IO.lift(() => {
+                Assert.Equal(id, Assert.Single(next.Edited));
+                Assert.Equal(id, Assert.Single(file.Objects).Id);
+            })
+            select unit);
 
     [Fact]
     public Task AFailureAtTheSecondFileReplacementLeavesTheWholePreviousBakeIntact()

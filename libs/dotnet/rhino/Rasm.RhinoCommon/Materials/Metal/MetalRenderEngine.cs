@@ -95,7 +95,7 @@ internal sealed class ModelScene {
     private static SceneSurroundings Dark => SceneSurroundings.Backdrop.Even(Vector3.Zero);
 
     internal static IO<RenderWork> Open(EngineStart start, SceneSampling sampling)
-        => from library in MetalMaterials.Default
+        => from library in use(MetalMaterials.Default)
            from able in IO.lift(() => Fault.Unless(library.Scenes.Supported, RhinoReason.Unsupported, nameof(MetalMaterials.Device)))
            from run in IO.env
            from tolerances in Tolerances.Read(start.Document)
@@ -562,6 +562,6 @@ internal sealed class ModelScene {
 
 [SupportedOSPlatform("macos")]
 public static class MetalRenderEngine {
-    public static RenderEngine Of(LocalizeStringPair caption, TimeProvider clock, Guid id, SceneSampling? sampling = null)
-        => new(caption, clock, start => ModelScene.Open(start, sampling ?? SceneSampling.Moving)) { Viewport = new ViewportMode(id) };
+    public static RenderEngine Of(LocalizeStringPair caption, TimeProvider clock, ViewportMode viewport, SceneSampling? sampling = null)
+        => new(caption, clock, start => ModelScene.Open(start, sampling ?? SceneSampling.Moving)) { Viewport = viewport };
 }

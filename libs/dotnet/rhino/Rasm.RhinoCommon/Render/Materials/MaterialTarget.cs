@@ -1,4 +1,5 @@
 using Rasm.Editing;
+using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Objects;
@@ -41,18 +42,15 @@ public readonly record struct SurfaceTarget(Guid Object, ComponentIndex Face) {
                     .Map(part => IsFace(part) ? new SurfaceTarget(owner.Id, part) : Whole(owner.Id)),
             }).Distinct().Strict()).OnMainThread;
 
-    internal ObjRef Reference(RhinoDoc doc) => Face.IsSet switch {
-        true => new ObjRef(doc, Object, Face),
-        false => new ObjRef(doc, Object),
-    };
+    internal ObjRef Reference(RhinoDoc doc) => Face.IsUnset() ? new ObjRef(doc, Object) : new ObjRef(doc, Object, Face);
 
     public Option<Plane> Frame(RhinoDoc doc) {
         using ObjRef reference = Reference(doc);
         return Conversions.Present(reference.Object() switch {
-            { Geometry: SubD subd } when Face.IsSet && subd.Faces.Find(Face.Index) is { } face => face.SurfaceCenterFrame,
-            { Geometry: Mesh mesh } when Face.IsSet && mesh.Faces.GetFaceVertices(Face.Index, out Point3f a, out Point3f b, out Point3f c, out Point3f d)
+            { Geometry: SubD subd } when !Face.IsUnset() && subd.Faces.Find(Face.Index) is { } face => face.SurfaceCenterFrame,
+            { Geometry: Mesh mesh } when !Face.IsUnset() && mesh.Faces.GetFaceVertices(Face.Index, out Point3f a, out Point3f b, out Point3f c, out Point3f d)
                 => new Plane(mesh.Faces.GetFaceCenter(Face.Index), Vector3d.CrossProduct(c - a, d - b)),
-            { } when Face.IsSet && (reference.Face() ?? reference.Surface()) is { } surface
+            { } when !Face.IsUnset() && (reference.Face() ?? reference.Surface()) is { } surface
                 && surface.ClosestPoint(surface.GetBoundingBox(accurate: false).Center, out double u, out double v)
                 && surface.FrameAt(u, v, out Plane frame) => frame,
             { } owner when owner.Geometry.GetBoundingBox(accurate: false) is { IsValid: true } bounds => owner.ObjectFrame() with { Origin = bounds.Center },
@@ -77,7 +75,7 @@ public readonly record struct SurfaceTarget(Guid Object, ComponentIndex Face) {
 
         IO<RenderMaterial> Simulated(RhinoObject owner)
             => Calls.Of(() => side switch {
-                BakeSide.Front => owner.GetMaterial(face),
+                BakeSide.Front => owner.GetMaterial(face, Utilities.DefaultRenderPlugInId),
                 BakeSide.Back => owner.GetMaterial(frontMaterial: false),
             }).Bind(basic => Scopes.Acquired(Calls.Of(() => RenderMaterial.FromMaterial(basic, doc))));
     }
@@ -124,7 +122,7 @@ public closed record MaterialTarget {
                 (owners.Contains(item.Id), item.Attributes.MaterialSource, item.Attributes.LayerIndex, item.Attributes.MaterialIndex));
             Func<RhinoObject, (Seq<ComponentIndex> Chosen, Seq<ComponentIndex> Kept)> faces = memoUnsafe((RhinoObject item) => {
                 Seq<ComponentIndex> own = Conversions.Rows(item.SubobjectMaterialComponents).Filter(SurfaceTarget.IsFace).Strict();
-                Seq<ComponentIndex> chosen = Faces.Find(item.Id).IfNone(() => Materials.Count is 0 ? [] : own.Filter(part => Materials.Contains(item.GetMaterial(part).Index)).Strict());
+                Seq<ComponentIndex> chosen = Faces.Find(item.Id).IfNone(() => Materials.Count is 0 ? [] : own.Filter(part => Materials.Contains(item.GetMaterial(part, Utilities.DefaultRenderPlugInId).Index)).Strict());
                 return (chosen, ClearsFaces && owners.Contains(item.Id) ? [] : own.Filter(part => !chosen.Exists(taken => taken == part)).Strict());
             });
             return placed => {
@@ -240,7 +238,7 @@ public closed record MaterialTarget {
                 bool whole = named.Contains(item.Id) || (item.Attributes.MaterialSource is ObjectMaterialSource.MaterialFromObject && change.Materials.Contains(item.Attributes.MaterialIndex));
                 Seq<ComponentIndex> chosen = change.Faces.Find(item.Id).IfNone([]);
                 Seq<ComponentIndex> faces = Conversions.Rows(item.SubobjectMaterialComponents).Filter(face => (whole && change.ClearsFaces)
-                    || chosen.Exists(part => part == face) || (change.Materials.Count > 0 && change.Materials.Contains(item.GetMaterial(face).Index))).Strict();
+                    || chosen.Exists(part => part == face) || (change.Materials.Count > 0 && change.Materials.Contains(item.GetMaterial(face, Utilities.DefaultRenderPlugInId).Index))).Strict();
                 return faces.Map(face => new SurfaceTarget(item.Id, face))
                     + Conversions.Present(whole && item.Attributes.MaterialSource is not ObjectMaterialSource.MaterialFromLayer, SurfaceTarget.Whole(item.Id)).ToSeq();
             }).Strict()
@@ -279,15 +277,13 @@ public closed record MaterialTarget {
 
         IO<Unit> ClearObject(RhinoObject owner, Guid source) {
             Guid id = owner.Id;
-            bool whole = targets[source].Any(static face => !face.IsSet);
-            Seq<ComponentIndex> faces = toSeq(targets[source]).Filter(static face => face.IsSet).Strict();
+            bool whole = targets[source].Any(static face => face.IsUnset());
+            Seq<ComponentIndex> faces = toSeq(targets[source]).Filter(static face => !face.IsUnset()).Strict();
             Seq<ComponentIndex> kept = Conversions.Rows(owner.SubobjectMaterialComponents).Filter(face => !faces.Exists(part => part == face)).Strict();
             ObjectTarget.Ids target = new([id]);
             IO<Unit> layer = ObjectEdits.Attributes(doc, target, _ => [inherit], Some(ObjectModes.Ignored)).Map(unit);
             return (whole, faces.IsEmpty, owner.Geometry) switch {
-                (false, _, Brep) => ObjectEdits.Edit<Brep>(doc, target, item => [Step.Write<Brep>(copy => IO.lift(() => {
-                    _ = faces.Iter(face => copy.Faces[face.Index].ClearMaterialChannelIndex());
-                }))], Some(ObjectModes.Ignored)).Map(unit),
+                (_, _, Brep) => (whole ? kept.IsEmpty ? layer : Inherited() : unitIO) >> ClearedFaces(doc, id, faces),
                 (true, true, _) when kept.IsEmpty => layer,
                 _ => from saved in kept.MapM(face => new SurfaceTarget(id, face).Material(doc).Map(material => (Face: face, Material: material)))
                      from baseMaterial in SurfaceTarget.Whole(id).Material(doc)
@@ -296,11 +292,20 @@ public closed record MaterialTarget {
                      from painted in saved.IterM(row => new Surfaces(new SurfaceTarget(id, row.Face)).Assign(doc, row.Material).Map(unit))
                      select painted,
             };
+
+            IO<Unit> Inherited()
+                => from attributes in use(Calls.Of(owner.Attributes.Duplicate))
+                   from inherited in new ObjectMaterial(ObjectMaterialSource.MaterialFromLayer).Apply(doc, attributes)
+                   from basis in Calls.Of(() => owner.GetMaterial(ComponentIndex.Unset, Utilities.DefaultRenderPlugInId, attributes))
+                   from palette in use(() => new Material(basis))
+                   from retained in Preserved(owner.GetMaterial(ComponentIndex.Unset, Utilities.DefaultRenderPlugInId), palette, [owner])
+                   from applied in Applied(doc, id, palette)
+                   select applied;
         }
 
         IO<Unit> Members(InstanceDefinition block)
             => from members in IO.lift(() => Conversions.Rows(block.GetObjects()).Strict())
-               from copies in members.Filter(item => targets[item.Id].Any(static face => face.IsSet)).Strict().MapM(item =>
+               from copies in members.Filter(item => targets.Contains(item.Id) && (item.HasSubobjectMaterials || targets[item.Id].Any(static face => !face.IsUnset()))).Strict().MapM(item =>
                    from attributes in use(Calls.Of(item.Attributes.Duplicate))
                    from fresh in IO.lift(() => { attributes.ObjectId = Guid.Empty; attributes.Mode = ObjectMode.Normal; })
                    from added in ObjectEdits.Add(doc, [new GeometryPair(item.Geometry, Some(attributes))])
@@ -320,25 +325,61 @@ public closed record MaterialTarget {
     private static IO<Unit> Grounded(RhinoDoc doc, Guid material)
         => RenderSettingsSource.Edit(doc, RenderSettingsSource.Part(static settings => settings.GroundPlane, Step.Set(static (GroundPlane ground) => ground.MaterialInstanceId, material)));
 
+    private static IO<Unit> ClearedFaces(RhinoDoc doc, Guid id, Seq<ComponentIndex> faces)
+        => unless(faces.IsEmpty, ObjectEdits.Edit<Brep>(doc, new ObjectTarget.Ids([id]), _ => [
+            Step.Write<Brep>(copy => IO.lift(() => faces.Iter(face => copy.Faces[face.Index].ClearMaterialChannelIndex()))),
+        ], Some(ObjectModes.Ignored)).Map(unit)).As();
+
+    private static IO<Unit> Applied(RhinoDoc doc, Guid id, Material row)
+        => from cleared in IO.lift(() => { row.ClearId(); row.ClearIndex(); })
+           from index in Contents.AddMaterial(doc, row)
+           from assigned in ObjectEdits.Attributes(doc, new ObjectTarget.Ids([id]), _ => [AttributeSteps.Material(doc, new ComponentRef<Material>(index))], Some(ObjectModes.Ignored))
+           select unit;
+
+    private static Seq<(int Channel, Guid Id, Guid Render, Seq<ComponentIndex> Faces)> Channels(RhinoObject item)
+        => toSeq(ComponentContent.FaceChannels(item.Geometry).GroupBy(static row => row.Channel).Select(parts => {
+            Material material = item.GetMaterial(parts.First().Face, Utilities.DefaultRenderPlugInId);
+            return (parts.Key, material.Id, material.RenderMaterialInstanceId, toSeq(parts.Select(static row => row.Face)).Strict());
+        })).Strict();
+
+    private static IO<Unit> Preserved(Material source, Material target, Seq<RhinoObject> owners)
+        => Native.Available ? Contents.CopyChannels(source, target) : IO.lift(() => {
+            target.ClearMaterialChannels();
+            return toSeq(owners.Bind(Channels).DistinctBy(static row => row.Channel).OrderBy(static row => row.Channel))
+                .Traverse(row => Fault.Unless(target.MaterialChannelIndexFromId(row.Id, bAddIdIfNotPresent: true) == row.Channel, RhinoReason.Declined, row.Id)).As().Map(static _ => unit);
+        });
+
     private IO<Unit> Worn(RhinoDoc doc, Change change, RenderMaterial material) {
         return this switch {
             Surfaces surfaces => Assigned(change, surfaces),
             Pieces => Instances.Edit(doc, change.Placed, _ => [AttributeSteps.Material(doc, material.Id)]),
             ByLayer { Rows: var layers } => layers.IterM(row => Layers.Table.Put(doc, row, [LayerSteps.Material(doc, Some(material.Id))]).Map(unit)),
             Ground => Grounded(doc, material.Id),
-            Uses => toSeq(change.Materials).IterM(index => Contents.Simulated(material, doc.Materials[index])
-                    .Bind(row => Calls.Accepted(() => doc.Materials.Modify(row, index, quiet: true))).Bracket())
-                >> when(change.Grounded, Grounded(doc, material.Id)).As(),
+            Uses => from owners in Native.Available ? IO.pure(Seq<RhinoObject>()) : ObjectTarget.All.Every(SurfaceTarget.Shapes).In(doc)
+                    let painted = owners.Filter(static item => item.HasSubobjectMaterials).ToLookup(static item => item.GetMaterial(ComponentIndex.Unset, Utilities.DefaultRenderPlugInId).Index)
+                    from modified in toSeq(change.Materials).IterM(index => Replaced(index, toSeq(painted[index])).Bracket())
+                    from grounded in when(change.Grounded, Grounded(doc, material.Id)).As()
+                    select grounded,
         };
+
+        IO<Unit> Replaced(int index, Seq<RhinoObject> owners) {
+            IO<Unit> Write(Material row) => Calls.Accepted(() => doc.Materials.Modify(row, index, quiet: true));
+
+            return from row in Contents.Simulated(material)
+                   from held in Preserved(doc.Materials[index], row, owners)
+                   from replaced in EditTransaction.Recorded(Scopes.Acquired(IO.lift(() => new Material(doc.Materials[index]))), Write(row), (prior, _) => Write(prior))
+                   select replaced;
+        }
 
         IO<Unit> Assigned(Change taken, Surfaces surfaces) {
             bool asks = surfaces.Faces is RenderMaterial.AssignToSubFaceChoices.Ask || surfaces.Blocks is RenderMaterial.AssignToBlockChoices.Ask;
             (Seq<RhinoObject> parted, Seq<RhinoObject> plain) = taken.Objects.Partition(item => item.HasSubobjectMaterials
-                && (item.IsInstanceDefinitionGeometry || (taken.ClearsFaces && item.Geometry is Brep)));
-            return Referred(plain.Map(static item => new ObjRef(item)), surfaces.Faces, surfaces.Blocks is RenderMaterial.AssignToBlockChoices.Ask ? surfaces.Blocks : RenderMaterial.AssignToBlockChoices.Never, asks)
+                && (item.IsInstanceDefinitionGeometry || (surfaces.Faces is not RenderMaterial.AssignToSubFaceChoices.Ask && item.Geometry is Brep)));
+            return EditTransaction.Keep(doc, plain.Map(static item => item.Id).Strict() + toSeq(taken.Faces.Keys))
+                >> Referred(plain.Map(static item => new ObjRef(item)), surfaces.Faces, surfaces.Blocks is RenderMaterial.AssignToBlockChoices.Ask ? surfaces.Blocks : RenderMaterial.AssignToBlockChoices.Never, asks)
                 >> parted.IterM(item => Repainted(item, keeps: !taken.ClearsFaces).Bracket())
                 >> toSeq(taken.Faces.AsIterable()).IterM(row => Calls.Of(() => doc.Objects.FindId(row.Key)).Bind(item =>
-                    item.HasSubobjectMaterials && item.Geometry is Brep brep
+                    item.Geometry is Brep brep
                         ? PaintedFaces(item, brep, row.Value).Bracket()
                         : Referred(row.Value.Map(face => new ObjRef(doc, row.Key, face)), RenderMaterial.AssignToSubFaceChoices.Keep, RenderMaterial.AssignToBlockChoices.Never, asks: false)));
         }
@@ -346,39 +387,35 @@ public closed record MaterialTarget {
         IO<Unit> Referred(Seq<ObjRef> references, RenderMaterial.AssignToSubFaceChoices faces, RenderMaterial.AssignToBlockChoices blocks, bool asks)
             => Scopes.Acquired(IO.lift(references.Strict)).Bind(rows => unless(rows.IsEmpty, Calls.Accepted(() => material.AssignTo(rows, faces, blocks, asks))).As()).Bracket();
 
+        IO<Unit> PaintedFaces(RhinoObject item, Brep brep, Seq<ComponentIndex> faces) {
+            Guid id = item.Id;
+            return from channels in IO.lift(() => Channels(item))
+                   from copy in use(Calls.Copied(brep))
+                   from assigned in channels.Find(row => row.Render == material.Id).Match(
+                       Some: row => Paint(copy, faces, row.Channel),
+                       None: () => from palette in use(() => new Material(item.GetMaterial(ComponentIndex.Unset, Utilities.DefaultRenderPlugInId)))
+                                   from cleared in IO.lift(palette.ClearMaterialChannels)
+                                   let kept = channels.Map(row => (row.Id, Faces: toSeq(row.Faces.Except(faces)).Strict())).Filter(static row => !row.Faces.IsEmpty)
+                                   from index in Contents.MaterialIndex(doc, material.Id)
+                                   from mapped in kept.Add((doc.Materials[index].Id, faces)).IterM(row =>
+                                       Paint(copy, row.Faces, palette.MaterialChannelIndexFromId(row.Id, bAddIdIfNotPresent: true)))
+                                   from applied in Applied(doc, id, palette)
+                                   select applied)
+                   from painted in EditTransaction.Rewriting(doc, [id], Calls.Accepted(() => ObjectEdits.Swapped(doc, id, copy, ignoreModes: true)))
+                   select painted;
+
+            static IO<Unit> Paint(Brep shape, Seq<ComponentIndex> parts, int channel)
+                => IO.lift(() => Fault.Unless(channel is > 0 and <= ushort.MaxValue, RhinoReason.OutOfRange, channel)
+                    .Map(_ => parts.Iter(part => shape.Faces[part.Index].MaterialChannelIndex = channel)));
+        }
+
         IO<Unit> Repainted(RhinoObject piece, bool keeps)
-            => from row in Contents.Simulated(material, keeps ? doc.Materials[piece.Attributes.MaterialIndex] : null)
+            => from row in Contents.Simulated(material)
                let id = piece.Id
-               from cleared in !keeps && !piece.IsInstanceDefinitionGeometry && piece.Geometry is Brep brep
-                   ? ChangedFaces(id, brep, Conversions.Rows(piece.SubobjectMaterialComponents), 0)
-                   : unitIO
-               from written in Applied(id, row)
-               select written;
-
-        IO<Unit> PaintedFaces(RhinoObject item, Brep brep, Seq<ComponentIndex> faces)
-            => from original in Calls.Of(() => item.GetMaterial(frontMaterial: true))
-               let id = item.Id
-               from row in use(() => new Material(original))
-               from index in Contents.MaterialIndex(doc, material.Id)
-               let paint = doc.Materials[index].Id
-               let channel = row.MaterialChannelIndexFromId(paint, bAddIdIfNotPresent: true)
-               from added in IO.lift(Fault.Unless(channel > 0, RhinoReason.Declined, paint))
-               from edited in ChangedFaces(id, brep, faces, channel)
-               from written in Applied(id, row)
-               select written;
-
-        IO<Unit> ChangedFaces(Guid id, Brep brep, Seq<ComponentIndex> faces, int channel)
-            => use(Calls.Copied(brep, copy => faces.Iter(face => copy.Faces[face.Index].MaterialChannelIndex = channel)))
-                .Bind(copy => ObjectEdits.Replace(doc, id, copy, ObjectModes.Ignored)).Map(unit);
-
-        IO<Unit> Applied(Guid id, Material row)
-            => from index in IO.lift(() => Conversions.Present(doc.Materials.Add(row)).ToFin(Fault.Of(RhinoReason.Declined, material.Id)))
-               from item in Calls.Of(() => doc.Objects.FindId(id))
-               from held in use(Calls.Of(item.Attributes.Duplicate))
-               from written in Calls.Accepted(() => {
-                   (held.MaterialSource, held.MaterialIndex) = (ObjectMaterialSource.MaterialFromObject, index);
-                   return doc.Objects.ModifyAttributes(item, held, quiet: true);
-               })
+               from prepared in keeps
+                   ? Preserved(piece.GetMaterial(ComponentIndex.Unset, Utilities.DefaultRenderPlugInId), row, [piece])
+                   : piece.IsInstanceDefinitionGeometry ? unitIO : ClearedFaces(doc, id, Conversions.Rows(piece.SubobjectMaterialComponents))
+               from written in Applied(doc, id, row)
                select written;
     }
 }

@@ -47,9 +47,10 @@ public sealed record FrameLayers {
            from size in source.Size
            from window in IO.lift(RenderRegion.Within(size, view.Window))
            from read in IO.lift(Requested(held))
-           from normals in IO.lift(Registered(view.Frame.View, view.Camera with { Pixels = size }, read))
+           let camera = view.Camera with { Pixels = size }
+           from normals in IO.lift(Registered(view.Frame.View, camera, read))
            from owners in RenderOwnerId.Of(source.Owners, Some(view.Document), Mattes.Filter(matte => read.Exists(channel => channel.Channel == matte)).Strict())
-           from layers in read.MapM(channel => Layered(source, view.Document, channel, window, view.Camera with { Pixels = size }, normals, owners.Filter(row => row.Channel == channel.Channel).Strict()))
+           from layers in read.MapM(channel => Layered(source, view.Document, channel, window, camera, normals, owners.Filter(row => row.Channel == channel.Channel).Strict()))
            select layers.Flatten();
 
     private Fin<Seq<RenderChannel.Standard>> Requested(FrameChannels frame) {
@@ -76,8 +77,8 @@ public sealed record FrameLayers {
 
     private IO<Seq<FrameLayer>> Layered(IRenderedFrame frame, RhinoDoc doc, RenderChannel.Standard channel, Rectangle window, CameraView full, Option<Camera> normals, Seq<RenderOwnerId> owners) {
         Gamut working = frame.Working.IfNone(Working);
-        PixelContent content = channel.Wireframe || channel == RenderGuide.Albedo.Channel ? FrameImaging.Light(working) : new PixelContent.Values();
         Option<PlaneRole> role = toSeq(RenderGuide.Items).Find(guide => guide.Channel == channel).Map(static guide => guide.Plane);
+        PixelContent content = channel.Wireframe || role.Exists(static guide => guide.IsColor) ? FrameImaging.Light(working) : new PixelContent.Values();
         float meters = (float)LengthUnit.Scale(full.Unit, in LengthUnit.Meters);
         bool depth = channel == RenderGuide.Depth.Channel;
         return from stream in frame.Stream(channel, content)
@@ -105,7 +106,7 @@ public sealed record FrameLayers {
             .IfNone(() => new ExrLayer<Picture>(channel.Channel.ToString(), input, channel.Wireframe ? ExrChannels.Rgba : ExrChannels.V));
 
         Fin<FrameLayer> Streamed<T>(PixelReader plane, FrameLayerKind kind, ExrLayer<T> layer, Func<PixelFrame, Fin<Picture>> picture) where T : notnull {
-            PixelContent output = layer.Pixels is Picture pass ? pass.Content.Encoded(ColorEncoding.Linear(working)) : new PixelContent.Values();
+            PixelContent output = kind is FrameLayerKind.Matte ? FrameImaging.Light(working) : plane.Content;
             PixelReader drawn = layer.Pixels is Picture.Frame ? plane : plane with {
                 Content = output,
                 Read = region => (from part in plane.Read(region)

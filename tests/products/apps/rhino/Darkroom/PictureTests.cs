@@ -136,6 +136,29 @@ public sealed class PictureTests(Studio studio, Fixtures fixtures) {
 
     [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
+    public async Task ClosingThePictureCacheReleasesReadersBeforeAnUninterruptibleRenderReturns() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        TaskCompletionSource<Unit> started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource<TextureLease> render = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        PictureKey picture = new(Guid.NewGuid(), 1, new PictureKind.Graded(EffectChain.Empty), UnitRect.Unit, s_extent);
+        Task<Fin<TextureLease>> reading;
+        using (PictureCache cache = new()) {
+            reading = RhinoHost.RunSafeAsync(cache.GetOrRender(picture, () => IO.liftAsync(() => {
+                started.SetResult(unit);
+                return render.Task.WaitAsync(token);
+            })));
+            await started.Task.WaitAsync(token);
+        }
+
+        try {
+            Assert.True((await reading.WaitAsync(token)).RequireFailure().IsCancellation);
+        } finally {
+            render.SetCanceled(token);
+        }
+    }
+
+    [Fact]
+    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     public async Task ReturningFromAnOrbitRestoresTheOffCenterTargetAndCameraThatMadeTheKeptPrint() {
         (RhinoDoc doc, _, Seq<KeptGeneration> kept) = await studio.PhotographAsync(Studio.Shot("Bay"));
 

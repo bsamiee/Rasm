@@ -11,6 +11,12 @@ namespace Rasm.RhinoCommon.Documents.Editing;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class EditTransaction {
+    private enum Stage {
+        Open,
+        Settling,
+        Closed,
+    }
+
     private readonly record struct Restoration(Option<(Guid Id, Option<Prior> Prior)> Object, bool Recorded, bool Created, IO<Unit> Run, Seq<IO<Unit>> Commit = default);
 
     private sealed class Prior(RhinoObject found, Option<ObjectAttributes> attributes) {
@@ -42,18 +48,20 @@ public sealed class EditTransaction {
     private readonly bool _undoable;
     private readonly EnvIO _scope;
     private Seq<IO<Unit>> _unsettled = [];
-    private bool _closed;
+    private Stage _stage;
     private int _covers;
 
     private EditTransaction(EnvIO scope, Option<(uint Document, bool Undoable)> edited) {
-        _outer = Optional(s_running.Value);
+        _outer = Active;
         Option<DocumentWrites> above = _outer.Bind(static outer => outer._writes);
         _writes = edited.Map(row => above.Filter(held => held.Document == row.Document).IfNone(() => new DocumentWrites(row.Document))) || above;
         _undoable = edited.Exists(static row => row.Undoable);
         _scope = _outer.Map(static outer => outer._scope).IfNone(scope);
     }
 
-    internal static bool OwnsRecord => Optional(s_running.Value).Exists(static edit => edit._undoable);
+    private static Option<EditTransaction> Active => Optional(s_running.Value).Filter(static edit => edit._stage is not Stage.Closed);
+    private static Option<EditTransaction> Current => Active.Filter(static edit => edit._stage is Stage.Open);
+    internal static bool OwnsRecord => Current.Exists(static edit => edit._undoable);
 
     private IO<Unit> Settled => Reselected.Ensuring(_ => _unsettled.RunEvery());
 
@@ -63,7 +71,7 @@ public sealed class EditTransaction {
                 .Choose(static row => row.Value.Filter(static prior => prior.Selection.On || prior.Grips is not GripSet.Off).Map(prior => (Id: row.Key, Prior: prior))).Strict()
                 .IterM(row => Reselect(doc, row.Id, row.Prior))).As()).Map(unit);
 
-    private static Option<EditTransaction> Restoring() => Optional(s_running.Value).Filter(static edit => edit._writes.IsSome && !edit._closed);
+    private static Option<EditTransaction> Restoring() => Current.Filter(static edit => edit._writes.IsSome);
 
     // --- [RUNS]
 
@@ -86,17 +94,18 @@ public sealed class EditTransaction {
             select value).Bracket()).OnMainThread;
 
     private IO<T> Executed<T>(IO<T> body)
-        => body.Ensuring(outcome => outcome.IsSucc && (_undoable || !_outer.Exists(static outer => !outer._closed))
+        => body.Ensuring(outcome => outcome.IsSucc && (_undoable || !_outer.Exists(static outer => outer._stage is Stage.Open))
                 ? IO.lift(() => toSeq(_restorations).Bind(static row => row.Commit).Strict()).Bind(static jobs => jobs.IterM(identity)).OnMainThread
                 : unitIO)
-            .Ensuring(outcome => IO.lift(() => Closed(outcome.IsFail)).Bind(static rest => rest.RunEvery()).OnMainThread)
+            .Ensuring(outcome => IO.lift(() => Finish(outcome.IsFail)).Bind(static rest => rest.RunEvery())
+                .Ensuring(IO.lift(() => { _stage = Stage.Closed; })).OnMainThread)
             .Holding(s_running, this);
 
-    private Seq<IO<Unit>> Closed(bool failed) {
-        _closed = true;
+    private Seq<IO<Unit>> Finish(bool failed) {
+        _stage = Stage.Settling;
         Seq<Restoration> held = toSeq(_restorations).Strict();
         _restorations.Clear();
-        _ = _outer.Filter(outer => !failed && !outer._closed).Iter(outer => outer.Adopt(_undoable ? held.Filter(static row => row.Commit.IsEmpty) : held));
+        _ = _outer.Filter(outer => !failed && outer._stage is Stage.Open).Iter(outer => outer.Adopt(_undoable ? held.Filter(static row => row.Commit.IsEmpty) : held));
         bool undone = _undoable && !_writes.Exists(static writes => writes.Shared);
         return failed
             ? toSeq(held.Filter(row => !(undone && row.Recorded)).OrderBy(static row => row.Created))
@@ -134,7 +143,7 @@ public sealed class EditTransaction {
             None: () => Scopes.Restoring(move >> delete, restore)));
 
     public static IO<T> Held<T>(IO<DocumentHold> hold, IO<T> write, bool coversObjects = false)
-        => IO.lift(static () => Optional(s_running.Value).Filter(static edit => !edit._closed)).Bind(running => running.Match(
+        => IO.lift(static () => Current).Bind(running => running.Match(
             Some: edit =>
                 from held in Scopes.Acquired(hold, static held => held.Disposal).Scoped(Some(edit._scope))
                 let guarded = write.Ensuring(outcome => outcome.IsFail ? held.Revert : unitIO)
@@ -151,7 +160,7 @@ public sealed class EditTransaction {
             None: () => write));
 
     private IO<T> Applied<TPrior, T>(IO<TPrior> prior, IO<T> write, Func<TPrior, T, IO<Unit>> restore, bool recorded, bool created, Seq<IO<Unit>> commit = default)
-        => (from open in IO.lift(() => Fault.Unless(!_closed, RhinoReason.Unavailable, nameof(EditTransaction)))
+        => (from open in IO.lift(() => Fault.Unless(_stage is Stage.Open, RhinoReason.Unavailable, nameof(EditTransaction)))
             from held in prior.Scoped(Some(_scope))
             from written in write
             from registered in IO.lift(() => _restorations.Push(new(None, recorded, created, IO.lift(() => restore(held, written)).Flatten(), commit)))
@@ -182,8 +191,8 @@ public sealed class EditTransaction {
                     Some((ObjectId: args.RhinoObject.Id, Left: Option<uint>.None, Prior: Optional(args.RhinoObject), Attributes: Optional(args.OldAttributes)))))
             .Subscribe(row => Running(writes).Match(
                 Some: edit => {
-                    if (!edit._closed) edit.Touch(doc, row.ObjectId, row.Prior, row.Attributes, leaving: row.Left.IsSome);
-                    row.Left.Filter(_ => !edit._closed || writes.Revisions.GetValueOrDefault(row.ObjectId) == row.Prior.Map(static held => held.RuntimeSerialNumber).IfNone(0u))
+                    if (edit._stage is Stage.Open) edit.Touch(doc, row.ObjectId, row.Prior, row.Attributes, leaving: row.Left.IsSome);
+                    row.Left.Filter(_ => edit._stage is Stage.Open || writes.Revisions.GetValueOrDefault(row.ObjectId) == row.Prior.Map(static held => held.RuntimeSerialNumber).IfNone(0u))
                         .Iter(serial => writes.Revisions[row.ObjectId] = serial);
                 },
                 None: () => {
@@ -196,7 +205,7 @@ public sealed class EditTransaction {
                 + DocumentEvents.GroupsChanged.In(doc).Signal() + DocumentEvents.BlocksChanged.In(doc).Signal())
             .Subscribe(_ => writes.Share(Running(writes).IsNone));
 
-    private static Option<EditTransaction> Running(DocumentWrites writes) => Optional(s_running.Value).Filter(edit => edit.Within(writes));
+    private static Option<EditTransaction> Running(DocumentWrites writes) => Active.Filter(edit => edit.Within(writes));
     private bool Within(DocumentWrites writes) => _writes == Some(writes) || _outer.Exists(outer => outer.Within(writes));
 
     private void Touch(RhinoDoc doc, Guid id, Option<RhinoObject> found, Option<ObjectAttributes> attributes, bool leaving)

@@ -13,6 +13,18 @@ namespace Rasm.Metal.Tests.Commands;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class HostCommandsTests(TestHost host) {
+    [Fact]
+    public void AMissingInterfaceCanLoadLaterAndStaysAvailable() {
+        int attempts = 0;
+        SchedulingInterface native = new(host.Device, () => ++attempts is 1 ? throw new DllNotFoundException() : scheduling_status.done);
+
+        _ = Expect.FailedReason(Read(), MetalReason.Missing);
+        Assert.Equal(2, Read().ThrowIfFail());
+        Assert.Equal(2, Read().ThrowIfFail());
+
+        Fin<int> Read() => native.Run(() => Fin.Succ(attempts));
+    }
+
     [Fact(Timeout = 15000)]
     public async Task AStepNobodyPreparedIsRefusedAndItsHostCommitsTheBufferAllTheSame() {
         CancellationToken token = TestContext.Current.CancellationToken;

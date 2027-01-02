@@ -17,6 +17,7 @@
 
 #import <Foundation/NSData.h>
 #import <Metal/Metal.h>
+#include <dispatch/dispatch.h>
 #import <objc/objc.h>
 
 #include "data/outcomes/overloaded.hxx"
@@ -110,6 +111,7 @@ private:
         -> std::expected<MTL4PipelineDescriptor*, Failure>;
     auto describe_pipeline(const Kernel& kernel) const -> std::expected<MTL4PipelineDescriptor*, Failure>;
     auto archived(const Kernel& kernel, MTL4PipelineDescriptor* descriptor) -> std::optional<Pipeline_state>;
+    auto flush() -> std::expected<void, Failure>;
     auto publish_archive() -> std::expected<void, Failure>;
     auto publish_script() -> std::expected<void, Failure>;
 
@@ -126,7 +128,7 @@ private:
     std::optional<std::filesystem::path> pending_archive_{};
     NSData* _Nullable pending_script_{};
     mutable std::mutex lock_{};
-    std::mutex saving_{};
+    dispatch_queue_t recording_{dispatch_queue_create(nullptr, DISPATCH_QUEUE_SERIAL)};
     std::chrono::steady_clock::time_point (*now_)() noexcept {std::chrono::steady_clock::now};
 };
 

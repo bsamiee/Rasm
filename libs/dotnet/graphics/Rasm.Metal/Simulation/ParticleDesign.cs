@@ -150,7 +150,7 @@ public sealed record ParticleView(Camera Camera) {
         Seq<(simulation_particle_look Record, Seq<FieldPart.Following> Follows)> looks = styles.Map(look => look.Stated(working)).Strict();
         Seq<Field> fields = Field.Ordered(looks.Bind(static look => look.Follows.Map(static part => part.Field)));
         Func<Field, uint> number = fields.Numbered();
-        Seq<KernelResource> sources = BoundFields.Pictures(fields).Distinct().Strict();
+        Seq<KernelResource> sources = Field.Resources(fields).Distinct().Strict();
         HashMap<KernelResource, int> places = toHashMap(sources.Map(static (source, index) => (source, index + 1)));
         return from planner in IO.lift(static () => SimulationLibrary.Export(nameof(SimulationNative.simulation_particle_sprites_plan)))
                from bound in sources.MapM(source => source is Picture { Content: PixelContent.Values { Whole: true } } image

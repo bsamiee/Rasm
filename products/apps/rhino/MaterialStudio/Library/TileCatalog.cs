@@ -59,12 +59,12 @@ internal sealed class TileCatalog {
     private TileCatalog(MaterialCatalog materials, Seq<MaterialTile> own) => (_materials, _tiles) = (materials, toHashMap((own + MaterialTile.Stock).Map(static tile => (tile.Key, tile))));
 
     internal static IO<TileCatalog> Of(Seq<MaterialTile> own)
-        => from library in MaterialLibrary.Default
-           from materials in IO.lift(() => MaterialCatalog.Of(library, own.Map(static tile => new ListedMaterial(tile.Key.Identifier, tile.Name) {
-               Terms = tile.Terms.Filter(static term => term.Length > 0).Strict(),
-               Design = tile.Design.ToOption().Map(static design => design.To()),
-           }).Strict()))
-           select new TileCatalog(materials, own);
+        => (from library in use(MaterialLibrary.Default)
+            from materials in IO.lift(() => MaterialCatalog.Of(library, own.Map(static tile => new ListedMaterial(tile.Key.Identifier, tile.Name) {
+                Terms = tile.Terms.Filter(static term => term.Length > 0).Strict(),
+                Design = tile.Design.ToOption().Map(static design => design.To()),
+            }).Strict()))
+            select new TileCatalog(materials, own)).Bracket();
 
     // --- [SEARCH]
 

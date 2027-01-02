@@ -10,7 +10,6 @@
 #include <cstdlib>
 #include <expected>
 #include <functional>
-#include <limits>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -152,6 +151,7 @@ private:
 
     ON_3dmView view_;
     CDisplayPipelineAttributes style_;
+    CDisplayPipelineAttributes opening_;
     rhino_uuid viewport_;
     std::uint32_t document_;
     int samples_;
@@ -192,13 +192,14 @@ auto Offscreen::draw(CRhinoDoc& document, const CRhinoViewport& source, const Of
     const auto& [camera, attributes, host, subjects, sections, focus, mask, context, scale, conduits, before_frame, in_frame, destination] = shot;
     auto& bitmap = destination ? *destination : bitmap_;
     const auto size = camera.get().ScreenPortSize();
+    const bool starting = host && !pipeline_;
     const auto render = [&](const ON_ClassId& requested) {
         auto style = scaled_style(attributes.get(), source, scale);
         style.m_contextDrawToDC = context;
         style.m_bDisableConduits = !conduits && !before_frame && !in_frame;
         style.m_bIgnoreHighlights = !subjects || style.m_bIgnoreHighlights;
         CRhinoViewport posed;
-        posed.CopyFrom(source, true, false);
+        posed.CopyFrom(host ? *host->GetRhinoVP() : source, true, false);
         const auto arrange = [&] {
             ON_3dmView view = posed.View();
             std::ranges::for_each(focus, [&view](const ON_3dmView& stated) {
@@ -255,6 +256,13 @@ auto Offscreen::draw(CRhinoDoc& document, const CRhinoViewport& source, const Of
                         return mask ? draw_mask(drawing, bitmap, style, size, *mask)
                                     : require(bitmap.ReuseDib(size.cx, size.cy, color_depth, false) && drawing.DrawToDib(bitmap, size.cx, size.cy, style), values::Rhino_error::declined);
                     };
+                    const auto observed_frame = [&] {
+                        Frame_capture observed{drawing, shot};
+                        observed.Enable(document.RuntimeSerialNumber());
+                        return require(drawing.DrawFrameBuffer(style, target_.VP(), true) && drawing.CopyBackBufferTo(bitmap), values::Rhino_error::declined).and_then([&] {
+                            return observed.outcome();
+                        });
+                    };
                     const auto record = [&] {
                         const auto resume = boost::scope::make_scope_exit([&drawing, saves = CRhinoDisplayPipeline::FrameBufferCaptureEnabled(), prints = drawing.IsPrinting()] noexcept {
                             CRhinoDisplayPipeline::EnableFrameBufferCapture(saves);
@@ -262,13 +270,9 @@ auto Offscreen::draw(CRhinoDoc& document, const CRhinoViewport& source, const Of
                         });
                         CRhinoDisplayPipeline::EnableFrameBufferCapture(false);
                         drawing.SetPrintingMode(context == CDisplayPipelineAttributes::ContextsForDrawToDC::kUnset);
-                        Frame_capture observed{drawing, shot};
-                        observed.Enable(document.RuntimeSerialNumber());
-                        return require(drawing.DrawFrameBuffer(style, target_.VP(), true) && drawing.CopyBackBufferTo(bitmap), values::Rhino_error::declined).and_then([&] {
-                            return observed.outcome();
-                        });
+                        return starting ? require(drawing.DrawFrameBuffer(attributes.get(), target_.VP(), true), values::Rhino_error::declined) : observed_frame();
                     };
-                    return before_frame || in_frame ? record() : paint_frame();
+                    return starting || before_frame || in_frame ? record() : paint_frame();
                 });
         };
         return (sections.empty() && !focus ? all<values::Rhino_error>() : arrange())
@@ -375,11 +379,20 @@ constexpr auto light_in = [](ON_2iSize size, void* _Nullable data) static -> rhi
 View_render::View_render(const ON_3dmView& view, const CDisplayPipelineAttributes& style, const rhino_view_capture& request)
     : view_{view},
       style_{style},
+      opening_{style},
       viewport_{request.viewport},
       document_{request.document},
       samples_{request.samples > 0 ? request.samples : style.RealtimeRenderPasses()},
       scale_{scale_of(request)},
       conduits_{request.conduits} {
+    const auto engine = ON_UuidIsNil(style.RealtimeDisplayId()) ? style.Id() : style.RealtimeDisplayId();
+    opening_.SetRealtimeDisplayId(engine);
+    opening_.m_contextDrawToDC = CDisplayPipelineAttributes::ContextsForDrawToDC::kUnset;
+    opening_.m_bDisableConduits = false;
+    opening_.SetShowRealtimeRenderProgressBar(false);
+    style_.SetRealtimeDisplayId(engine);
+    style_.m_bDisableConduits = false;
+    style_.m_bIgnoreHighlights = true;
     style_.SetRealtimeRenderPasses(samples_);
     style_.SetShowRealtimeRenderProgressBar(samples_ > 0);
 }
@@ -411,22 +424,17 @@ auto View_render::start(const ON_3dmView& view, const CDisplayPipelineAttributes
 }
 
 auto View_render::begin(CDisplayPipelineAttributes::ContextsForDrawToDC context) -> std::expected<void, values::Rhino_error> {
-    CDisplayPipelineAttributes unshared{style_};
-    unshared.SetRealtimeRenderPasses(std::numeric_limits<int>::max());
-    const auto state_samples = [samples = samples_](CRhinoDisplayPipeline& drawn) {
-        return present(drawn.m_pDisplayAttrs, values::Rhino_error::missing).transform([samples](CDisplayPipelineAttributes& used) { used.SetRealtimeRenderPasses(samples); });
-    };
     const auto draw = [&](CRhinoDoc& document, const CRhinoViewport& source) {
         return host(document, source).and_then([&] { return require(!closed_.load(std::memory_order_acquire), values::Rhino_error::missing); }).and_then([&] {
-            return target_.draw(document,
-                source,
-                {.camera = view_.m_vp, .attributes = unshared, .parent = borrowed(root_.get()), .focus = view_, .context = context, .scale = scale_, .conduits = true, .before_frame = state_samples});
+            style_ = scaled_style(style_, source, scale_);
+            style_.m_contextDrawToDC = context;
+            return target_.draw(document, source, {.camera = view_.m_vp, .attributes = style_, .parent = borrowed(root_.get()), .focus = view_, .context = context, .scale = scale_, .conduits = true});
         });
     };
     return with_viewport(document_, viewport_, draw).and_then([this](const CRhinoDib&) { return values::open_document(document_); }).and_then([this](const CRhinoDoc&) {
         const auto renderer = target_.renderer();
-        return require(renderer != nullptr && renderer->Parent() != nullptr && renderer->Parent()->PipelineRuntimeSerialNumber() == root_->RuntimeSerialNumber() && renderer->IsRendererStarted(),
-            values::Rhino_error::failed);
+        return require(renderer != nullptr && renderer->Parent() != nullptr && renderer->Parent()->PipelineRuntimeSerialNumber() == root_->RuntimeSerialNumber(), values::Rhino_error::mismatched)
+            .and_then([&] { return require(renderer->IsRendererStarted(), values::Rhino_error::failed); });
     });
 }
 
@@ -450,23 +458,23 @@ auto View_render::read(rhino_view_layer layer, const rhino_rows& receiver) -> st
 }
 
 auto View_render::host(CRhinoDoc& document, const CRhinoViewport& source) -> std::expected<void, values::Rhino_error> {
-    parent_.CopyFrom(source, source.View().m_view_type == ON::nested_view_type, false);
-    root_.reset(style_.NewDisplayPipeline());
-    return present(root_.get(), values::Rhino_error::missing).and_then([&](CRhinoDisplayPipeline& pipeline) {
+    parent_.CopyFrom(source, source.View().m_view_type == ON::nested_view_type, true);
+    ON_3dmView parent_view = parent_.View();
+    parent_view.m_display_mode_id = opening_.Id();
+    parent_.SetView(parent_view);
+    const auto size = parent_.VP().ScreenPortSize();
+    parent_.SetScreenSize(size == view_.m_vp.ScreenPortSize() ? size.cx + 1 : size.cx, size.cy);
+    root_.reset(opening_.NewDisplayPipeline());
+    return present(root_.get(), values::Rhino_error::unsupported).and_then([&](CRhinoDisplayPipeline& pipeline) {
         return require(bind_window(pipeline, document, source) && parent_.AttachPipeline(&pipeline) == nullptr && pipeline.GetRhinoVP() == &parent_, values::Rhino_error::mismatched)
             .and_then([&] {
                 std::ranges::for_each(borrowed(source.DisplayPipeline()), [&](const CRhinoDisplayPipeline& shown) { pipeline.CopyBindingsFrom(shown); });
                 pipeline.SetGeometrySource(&document);
-                CDisplayPipelineAttributes opening{style_};
-                opening.m_contextDrawToDC = CDisplayPipelineAttributes::ContextsForDrawToDC::kUnset;
-                opening.m_bDisableConduits = false;
-                opening.SetRealtimeRenderPasses(1);
-                opening.SetShowRealtimeRenderProgressBar(false);
-                return require(pipeline.DrawFrameBuffer(opening, parent_.VP(), true, false), values::Rhino_error::declined);
+                return require(pipeline.DrawFrameBuffer(opening_, parent_.VP(), true, false), values::Rhino_error::declined);
             })
             .and_then([&] {
                 const auto renderer = pipeline.RealtimeDisplayMode();
-                return require(renderer != nullptr && (ON_UuidIsNil(style_.RealtimeDisplayId()) || renderer->ClassId() == style_.RealtimeDisplayId()), values::Rhino_error::missing);
+                return require(renderer != nullptr && renderer->ClassId() == opening_.RealtimeDisplayId(), values::Rhino_error::unsupported);
             });
     });
 }
@@ -513,10 +521,10 @@ auto View_render::read_light(RhRdk::Realtime::DisplayMode& drawn, const rhino_ro
     return values::product_of(std::array{static_cast<std::size_t>(size.cx), static_cast<std::size_t>(size.cy)}).and_then([&](std::size_t count) {
         std::vector<std::array<float, 4>> radiance(count);
         const auto light = light_in(size, radiance.data());
-        const auto lit = [](const std::array<float, 4>& pixel) static { return std::ranges::any_of(pixel, [](float sample) static { return sample > 0.0F; }); };
         return present(drawn.RenderWindow(), values::Rhino_error::unsupported)
-            .and_then([&](IRhRdkRenderWindow& window) { return render::read_channel(window, IRhRdkRenderWindow::chanRGBA, light); })
-            .and_then([&] { return require(std::ranges::any_of(radiance, lit), values::Rhino_error::failed); })
+            .and_then([&](IRhRdkRenderWindow& window) {
+                return require(window.Size() == size, values::Rhino_error::mismatched).and_then([&] { return render::read_channel(window, IRhRdkRenderWindow::chanRGBA, light); });
+            })
             .and_then([&] { return answer(receiver, light, false); });
     });
 }

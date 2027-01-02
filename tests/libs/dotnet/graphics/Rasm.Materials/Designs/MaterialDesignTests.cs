@@ -8,6 +8,7 @@ using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using Rasm.Materials.Designs;
+using Rasm.Materials.Forming;
 using Rasm.Testing;
 using Xunit;
 
@@ -39,6 +40,40 @@ public sealed class MaterialDesignTests(Fixtures fixtures, MaterialSheets sheets
             .Bind(design => design.Edit(MaterialEdit.Set($"print.{Measured}", measured))).ThrowIfFail();
 
     private static MaterialStep Print(MaterialDesign design) => design.Step("print").IfNone(static () => throw new InvalidOperationException());
+
+    [Fact]
+    public async Task ClosingTheDefaultLeavesOtherOwnersAndTheirDesignsUsable() {
+        using MaterialLibrary first = await MaterialLibrary.Default.RunTestAsync();
+        using MaterialLibrary second = await MaterialLibrary.Default.RunTestAsync();
+
+        first.Dispose();
+
+        MaterialDesign design = MaterialDesign.Of("sheet", sheets.Texture, second).ThrowIfFail();
+        using MaterialLibrary sibling = await MaterialLibrary.For(design).RunTestAsync();
+        second.Dispose();
+        Assert.True(second.IsClosed);
+        string text = design.To();
+        Assert.All([first, second], closed => Assert.True(closed.Design(text).RequireFailure().HasException<ObjectDisposedException>()));
+        using MaterialLibrary retained = await MaterialLibrary.For(design).RunTestAsync();
+        Assert.All([sibling, retained, sheets.Library], library => Assert.Equal(design, library.Design(text).ThrowIfFail()));
+    }
+
+    [Fact]
+    public async Task ClosedLibrariesRefuseNewCallsWhileTheirDesignsAndProgramsAcceptForeignStages() {
+        using MaterialLibrary owner = await MaterialLibrary.Open().RunTestAsync();
+        MaterialDesign sheet = MaterialDesign.Of("sheet", sheets.Texture, owner).ThrowIfFail();
+        MaterialDesign coat = MaterialDesign.Of("coat", sheets.Texture with { roughness = 0.75f }, sheets.Library).ThrowIfFail();
+        IO<MaterialProgram> compile = owner.Compile(sheet);
+        using MaterialProgram program = await compile.RunTestAsync();
+
+        owner.Dispose();
+
+        Assert.True((await compile.RequireFailureAsync()).HasException<ObjectDisposedException>());
+        Assert.True((await owner.Texture(PixelExtent.Validated(1, 1).ThrowIfFail()).RequireFailureAsync()).HasException<ObjectDisposedException>());
+        Assert.True(sheet.Lifted(["sheet"]).ThrowIfFail().With(coat).ThrowIfFail().Step("coat").IsSome);
+        using MaterialProgram revised = await program.With(coat).RunTestAsync();
+        Assert.Equal(coat, revised.Design);
+    }
 
     // --- [CONTROLS]
 

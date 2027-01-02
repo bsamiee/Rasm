@@ -53,14 +53,16 @@ public sealed unsafe class MaterialProgram : IDisposable {
         Native = new NativeResource(program, address => {
             library.Table->program_destroy((material_program*)address);
             pictures.Dispose();
+            library.Dispose();
         }, library.Native);
         Width = UnitsNet.Length.FromMeters(Usual.placement.texel);
     }
 
     // --- [COMPILATION]
 
-    internal static IO<MaterialProgram> Compiled(MaterialLibrary library, MaterialDesign design, Func<MaterialImage, IO<PixelFrame>> opened, params Seq<DesignTextures> known)
-        => (from own in IO.lift(design.Under(library))
+    internal static IO<MaterialProgram> Compiled(MaterialLibrary source, MaterialDesign design, Func<MaterialImage, IO<PixelFrame>> opened, params Seq<DesignTextures> known)
+        => (from library in use(IO.lift(() => source.Active.Map(_ => source.Retained())))
+            from own in IO.lift(design.Under(library))
             from held in IO.lift(own.Bound)
             from pictures in use(DesignTextures.Of(own, library, opened, known))
             from program in MaterialLibrary.Apart(_ => held.Retained(() => library.Created<material_program, MaterialProgram>((_, made, error) => {
