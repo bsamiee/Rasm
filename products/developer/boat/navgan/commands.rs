@@ -35,17 +35,19 @@ pub(crate) fn dispatch(ctx: &Context, command: Command) -> Result<u8, AppError> 
         Command::Status => status::run(ctx),
         Command::Release => rm::release(ctx),
         Command::Rm(args) => rm::run(ctx, &args),
-        Command::Helper { task, project, revision } => {
+        Command::Helper { task } => {
             (process::getpid() != process::getpgrp()).then(process::setsid).transpose().map_err(std::io::Error::from).map_err(crate::transport::TransferError::io("detaching a helper"))?;
+            let name = task.into_str();
             match task {
-                Task::Base => base::refresh::run(ctx, &project),
-                Task::Supply => supply(ctx, &project, revision.as_deref()),
+                Task::Base { project } => base::refresh::run(ctx, &project),
+                Task::Supply { project, revision } => supply(ctx, name, &project, revision.as_deref()),
+                Task::Prune { project, ids } => rm::prune(ctx, &project, &ids),
             }
         }
     }
 }
 
-fn supply(ctx: &Context, project: &str, revision: Option<&str>) -> Result<u8, AppError> {
+fn supply(ctx: &Context, name: &str, project: &str, revision: Option<&str>) -> Result<u8, AppError> {
     let store = Store::new(&ctx.paths, project);
     let refused = |error: AppError, requirements| {
         let refusal = Refusal { at: system::now_ms(), message: error.message.clone(), requirements };
@@ -61,7 +63,7 @@ fn supply(ctx: &Context, project: &str, revision: Option<&str>) -> Result<u8, Ap
             .transpose()
             .map(drop)
     };
-    store.try_lock(Task::Supply.into_str())?.map(run).transpose().map(|_| 0)
+    store.try_lock(name)?.map(run).transpose().map(|_| 0)
 }
 
 fn supplied(pool: &Pool<'_>, alone: std::fs::File) -> Result<(), AppError> {

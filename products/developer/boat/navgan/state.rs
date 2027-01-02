@@ -89,6 +89,24 @@ impl ProjectState {
         (1_usize..).map(|index| format!("{prefix}{index}")).filter(|name| !used.contains(name.as_str())).take(count).collect()
     }
 
+    pub(crate) fn release(&mut self, workspace: &str) -> Vec<Member> {
+        let clear = |member: &mut Member| {
+            member.affinity.take_if(|owner| owner == workspace);
+            member.last_workspace.take_if(|owner| owner == workspace);
+            member.drop_dead_leases();
+            member.clone()
+        };
+        self.members.iter_mut().filter(|member| member.role == Role::Pool && member.assigned(workspace)).map(clear).collect()
+    }
+
+    pub(crate) fn retire(&mut self, ids: impl IntoIterator<Item = String>, now: u64) -> impl Iterator<Item = (Member, Removal)> {
+        ids.into_iter().filter_map(move |id| {
+            let member = self.find_mut(&id)?;
+            member.begin_deletion(now);
+            Some((member.clone(), Removal::Unneeded))
+        })
+    }
+
     pub(crate) fn drop_own_leases(&mut self) {
         let pid = std::process::id();
         self.members.iter_mut().for_each(|member| member.leases.retain(|lease| lease.pid != pid));
@@ -192,7 +210,7 @@ impl Member {
         self.leases.iter().filter(move |lease| runs_since(lease.pid, lease.started_at))
     }
 
-    pub(crate) fn leased_to(&self, workspace: &str) -> bool { self.live_leases().any(|lease| lease.workspace.as_deref() == Some(workspace)) }
+    fn assigned(&self, workspace: &str) -> bool { self.affinity.as_deref() == Some(workspace) || self.last_workspace.as_deref() == Some(workspace) }
 
     pub(crate) fn same_claim(&self, original: &Self) -> bool {
         let generation = |member: &Self| member.bringing_up.as_ref().map(|claim| (claim.pid, claim.started_at));
@@ -231,6 +249,8 @@ impl Member {
     pub(crate) fn running(&self, now: u64) -> bool { self.id.is_some() && self.auto_stop.is_none_or(|stop| stop.at_ms > now) }
 
     pub(crate) fn is_overloaded(&self) -> bool { self.cpu_steal_percent.is_some_and(|percent| percent >= OVERLOADED_PERCENT) }
+
+    pub(crate) fn released(&self) -> bool { self.affinity.is_none() && self.last_workspace.is_none() && !self.busy() && !self.deleting() }
 
     pub(crate) fn is_idle(&self, now: u64) -> bool { self.running(now) && self.broken.is_none() && !self.deleting() && !self.busy() }
 

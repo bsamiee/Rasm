@@ -15,7 +15,7 @@ use tokio::task::JoinSet;
 use tokio::time::Instant;
 
 use super::{Pool, PoolError, lease, millis, supply, wait};
-use crate::state::{Lease, LeaseKind, Member, ProjectState, Request, Role, StateError};
+use crate::state::{Lease, LeaseKind, Member, ProjectState, Request, StateError};
 use crate::transport::TransferError;
 use crate::{output, system, transport};
 
@@ -307,26 +307,6 @@ pub(crate) fn check_idle(member: &Member, action: &'static str) -> Result<(), Po
         holders if holders.is_empty() => Ok(()),
         holders => Err(PoolError::MemberInUse { action, name: member.name.clone(), holders }),
     }
-}
-
-pub(crate) fn release_workspace(pool: &mut ProjectState, workspace: &str) -> Result<(bool, Option<Member>), PoolError> {
-    pool.pool().find(|member| member.leased_to(workspace)).map(|member| check_idle(member, "release")).transpose()?;
-    let own = pool.members.iter_mut().find(|member| member.role == Role::Pool && member.affinity.as_deref() == Some(workspace));
-    let released = own
-        .map(|member| {
-            check_idle(member, "release")?;
-            member.affinity = None;
-            member.drop_dead_leases();
-            Ok::<_, PoolError>(member.clone())
-        })
-        .transpose()?;
-    let forgotten = pool
-        .members
-        .iter_mut()
-        .filter(|member| member.role == Role::Pool && member.last_workspace.as_deref() == Some(workspace) && !member.busy())
-        .filter_map(|member| member.last_workspace.take())
-        .count();
-    Ok((released.is_some() || forgotten != 0, released))
 }
 
 fn check_owner(member: &Member, workspace: &str) -> Result<(), PoolError> {

@@ -120,6 +120,8 @@ pub(crate) struct Step {
     name: String,
     #[serde(default)]
     pub key_files: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key_env: Option<Vec<String>>,
     #[serde(default)]
     pub key_checkout: bool,
     check: Option<String>,

@@ -34,20 +34,19 @@ pub(crate) struct Store {
 impl Store {
     pub(crate) fn new(paths: &Paths, project: &str) -> Self { Self { document: paths.state.join(project).join("state.json") } }
 
-    pub(crate) fn affiliated(paths: &Paths, workspace: &str) -> Result<Vec<(String, Self)>, StateError> {
+    pub(crate) fn affiliated(paths: &Paths, workspace: &str) -> Result<impl Iterator<Item = Result<(String, Self), StateError>>, StateError> {
         let entries = optional(fs_err::read_dir(&paths.state)).map_err(StateError::at(&paths.state))?;
-        let held = |member: &Member| member.affinity.as_deref() == Some(workspace) || member.last_workspace.as_deref() == Some(workspace) && !member.busy() || member.leased_to(workspace);
-        let attached = |project: String| {
+        let attached = move |project: String| {
             let store = Self::new(paths, &project);
-            let owns = store.load()?.pool().any(held);
+            let owns = store.load()?.pool().any(|member| member.assigned(workspace));
             Ok(owns.then_some((project, store)))
         };
-        let select = |entry: io::Result<fs_err::DirEntry>| {
+        let select = move |entry: io::Result<fs_err::DirEntry>| {
             let entry = entry.map_err(StateError::at(&paths.state))?;
             let directory = entry.file_type().map_err(StateError::at(&entry.path()))?.is_dir();
             entry.file_name().into_string().ok().filter(|_| directory).map(attached).transpose().map(Option::flatten)
         };
-        entries.into_iter().flatten().map(select).filter_map(Result::transpose).collect()
+        Ok(entries.into_iter().flatten().map(select).filter_map(Result::transpose))
     }
 
     pub(crate) fn load(&self) -> Result<ProjectState, StateError> { self.read().map(|(state, _)| state) }

@@ -73,7 +73,7 @@ pub(in crate::commands) fn start(pool: &Pool<'_>) -> Result<(), AppError> {
     let state = pool.store.load()?;
     let now = system::now_ms();
     let active = state.requesting(&pool.requirements, now) > 0 || supply::active(&state, &pool.project, now).contains(pool.workspace.key().as_str());
-    (active && due(pool, &state, now)?.is_some()).then(|| detach(Task::Base, &pool.project));
+    (active && due(pool, &state, now)?.is_some()).then(|| detach(Task::Base { project: pool.project.name.clone() }));
     Ok(())
 }
 

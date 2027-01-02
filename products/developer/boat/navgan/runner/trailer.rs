@@ -46,11 +46,12 @@ impl Trailer {
             code => {
                 let exit_code = u8::from_ascii_bytes(code).inspect_err(|error| tracing::debug!(error = %Report::new(error), "invalid runner exit status")).ok()?;
                 let tree = str::from_utf8(fields.next()?).inspect_err(|error| tracing::debug!(error = %Report::new(error), "invalid runner tree")).ok()?.to_owned();
-                let [patch, steal, peak, total, kills, free, cpu] = core::array::from_fn(|_| measure(fields.next()?));
+                let patch_bytes = measure(fields.next()?)?;
+                let [steal, peak, total, kills, free, cpu] = core::array::from_fn(|_| measure(fields.next()?));
                 Some(Self::Done(Finished {
                     exit_code,
                     tree,
-                    patch_bytes: patch.unwrap_or(0),
+                    patch_bytes,
                     resources: Resources { memory_peak_bytes: peak, memory_total_bytes: total, oom_kills: kills, disk_free_bytes: free, cpu_usage_usec: cpu },
                     cpu_steal_percent: steal.and_then(|percent| u8::try_from(percent).ok()),
                 }))

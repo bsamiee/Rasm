@@ -14,7 +14,7 @@ Navgan runs commands from a Git checkout on Boat. It transfers the working tree,
 |  [06]   | Other systems             | [Forge run-on](https://github.com/bsamiee/Parametric_Forge/blob/main/modules/dev/run-on.nix)                               |
 |  [07]   | Runner labels             | [Delivery workflows](Workflows.md) read `CI_RUNNERS` from Forge's inventory                                                |
 
-Forge installs `navgan` and links selected programs to it. Navgan can run in any Git checkout. A development shell supplies its toolchains and preparation steps. Machine settings live in `~/.config/navgan/account.toml`.
+Forge installs `navgan` and links selected programs to it. The packaged `navgan --version` includes the source revision. Navgan can run in any Git checkout. A development shell supplies its toolchains and preparation steps. Machine settings live in `~/.config/navgan/account.toml`.
 
 ## [02]-[COMMANDS]
 
@@ -41,7 +41,7 @@ Build with `nx build navgan --configuration=release`. The `dist_fat_lto` profile
 - A serve without a command prints links for `--expose` and `--desktop`. It waits while holding local or reverse forwards.
 - A serve holds one lease and opens its own SSH connection for forwarding. Use `run` to send edits to its checkout. A serve command stops after `--max-minutes`, which defaults to 120. Zero disables the cap.
 - `fetch` resolves relative paths inside the sandbox checkout, follows symlinks and defaults to copying into the current directory. Pass `--merge` to merge into an existing copy. `--member` or `NAVGAN_MEMBER` selects the sandbox when the checkout ran on a different one.
-- `start` reserves a sandbox. `release` finds the checkout’s assignments in local state, including those recorded under earlier project names. Active commands retain their leases. Releasing an unassigned checkout does nothing.
+- `start` reserves a sandbox. `release` finds the checkout’s assignments in local state, including those recorded under earlier project names. Active commands retain their leases. Releasing an unassigned checkout does nothing. An independent helper can remove idle workers after the worktree disappears. It leaves newly assigned workers, pending demand and start limits alone. A successful release reports the local change, while Boat confirms any deletion separately.
 
 ### [02.1]-[LINKED_PROGRAMS]
 
@@ -58,11 +58,11 @@ Forge puts links before the real tools on `PATH`. Linked programs use Boat when 
 - When a linked command starts listening on a TCP port, the engine attempts to forward it to the caller's loopback address and shares the sandbox with compatible calls.
 - Sandboxes serve linked builds and suites. Commands selecting local execution run in the caller's checkout under its own shell and limits.
 - Both Ogden and the Mac use the project account for linked commands. Macs keep local toolchain drivers (`devSandbox.drivers = false`) and route `nx`, `vitest` and `docker` to Boat sandboxes where `devSandbox.docker = true` provides Docker, handing Darwin-only targets back through `CALLER_PLATFORM=darwin`.
-- Keep a short related sequence on one warm checkout. When the work is complete, fetch any ignored outputs from the member that produced them. Run `navgan release` before removing the worktree. Forge can also release the checkout when its last T3 thread settles.
+- Keep related commands on one warm checkout. Fetch ignored outputs from the member that produced them before release.
 
 ### [02.2]-[WORKTREES]
 
-[Forge](https://github.com/bsamiee/Parametric_Forge/blob/main/modules/dev/envs/flakenv.nix) sets T3’s project scripts. A new Mac worktree runs `dev-setup` in the default shell. On Ogden the first linked command acquires a worker. T3 runs `navgan release` when the last thread using that checkout settles. Release before removing a worktree by hand.
+[Forge](https://github.com/bsamiee/Parametric_Forge/blob/main/modules/dev/t3.nix) sets T3’s project scripts. A new Mac worktree runs `dev-setup` in the default shell. On Ogden the first linked command acquires a worker. T3 runs `navgan release` when the last thread using that checkout settles. Release before removing a worktree by hand.
 
 Shell entry selects tools for the current directory. A setup terminal cannot export its environment to the agent. Plain `python` runs on the caller, even when linked `uv` and `dev-setup` run on Boat. Moving to a temporary directory can leave the project shell entirely.
 
@@ -116,12 +116,12 @@ Names start with a lowercase ASCII letter or digit and contain up to 60 lowercas
 
 | [INDEX] | [NEED]                            | [KEYS]                                                       |
 | :-----: | :-------------------------------- | :----------------------------------------------------------- |
-|  [01]   | Size or provider environment      | `[sandbox] machine`, `environment`                           |
+|  [01]   | Size or provider environment      | `[sandbox] machine`, `oom_machine`, `environment`                           |
 |  [02]   | Git ancestors and refs            | `[sync] remote` and `history = "full"` (default `"head"`)          |
 |  [03]   | Command wrapper and environment   | `[run] script`, `pass_env`, `github_token` and `[run.env]`      |
 |  [04]   | Linked command prefixes           | `[run] local`, `own`, and the `[run.shards]` table             |
 |  [05]   | Boot preparation                  | `[[setup]] name, run, check, timeout_seconds`                |
-|  [06]   | Input-dependent preparation       | `[[ensure]]` adds `key_files` and `key_checkout` to a step     |
+|  [06]   | Input-dependent preparation       | `[[ensure]]` adds `key_files`, `key_env` and `key_checkout`     |
 |  [07]   | Background process                | `[[service]] name, start, check`                             |
 |  [08]   | Saved base                        | `[base] environment`, `warm`, `max_age_hours`, `stale_inputs` |
 
@@ -130,11 +130,12 @@ Names start with a lowercase ASCII letter or digit and contain up to 60 lowercas
 - `[sync] remote` selects a Git remote by name. Git’s sole remote or `origin` supplies the default. Full transfers include tags and the selected remote’s default branch, preserving its symbolic reference.
 - Setup runs in file order when the boot or the setup definition changes. A passing optional `check` skips that step. The default step timeout is 600 seconds. Changes to step settings or the fixed preparation environment invalidate the corresponding stamps.
 - Navgan matches each step’s `key_files` together against the synchronized Git index. The key includes the step definition and the matched paths, modes and object IDs. Exclusions apply to the whole set. Ignored local files contribute nothing.
+- A step depends on all configured `run.env` values by default. Set `key_env` to the names the step reads to keep unrelated environment changes from invalidating it. File inputs and the step definition always contribute to the key.
 - A key change or a failed check reruns the step. `key_checkout = true` includes the caller’s checkout identity, even on a spare. Base builders skip these steps. With no file keys, a passing check can record an initial ensure stamp without running the command.
 - The runner starts services whose readiness checks fail and waits for them to pass. `status` can report running and ready states for services in the last recorded command specification.
 - `[run.env]` sets variables for preparation and commands. `pass_env` forwards named caller variables or names matching a trailing `*` to commands. Navgan reserves `BOAT_` and `NAVGAN` variables. Caller values stay out of preparation keys.
 
-In a Forge flake, set `perSystem.devSandbox.enable = true` to use the shell’s toolchains and defaults. A nonempty `devSandbox.definition` enables that profile automatically. In Rasm, edit [the shell declaration](../.config/nix/shells.nix). Flakenv links the immutable profile under `.cache/navgan/profile.toml` at shell entry. Run `flakenv exec --current -- navgan status` to refresh it after a pin change.
+In a Forge flake, set `perSystem.devSandbox.enable = true` to use the shell’s toolchains and defaults. A nonempty `devSandbox.definition` enables that profile automatically. In Rasm, [one shell declaration](../.config/nix/shells.nix) supplies the project settings, tools and preparation steps. Flakenv links the immutable profile under `.cache/navgan/profile.toml` at shell entry. Run `flakenv exec --current -- navgan status` to refresh it after a pin change.
 
 Navgan overlays the optional root file on that profile. Tables merge by key and arrays replace the earlier array. For `--commit`, a root file in the selected commit takes precedence over the live file. The helper keeps the selected commit in either case.
 
@@ -161,7 +162,7 @@ The default account file is `~/.config/navgan/account.toml`. State lives under `
 
 Forge writes the account file from the host's `sandboxes` row and derives the harness wait from `acquire_wait_seconds` plus `startSeconds`. Edit that row on managed hosts.
 
-Set `sandboxes.account.defaults.max_sandboxes` in the host row to size each project pool. Count occupied workers, workers starting and idle spares against the same ceiling. Navgan starts workers only for outstanding requests that ready and incoming workers cannot cover. Adaptive shards share that capacity with other checkouts. Boat applies its running and start limits across the account.
+Set `sandboxes.defaults.max_sandboxes` in the host row to size each project pool. Count occupied workers, workers starting and idle spares against the same ceiling. Navgan starts workers only for outstanding requests that ready and incoming workers cannot cover. Adaptive shards share that capacity with other checkouts. Boat applies its running and start limits across the account.
 
 ## [04]-[SANDBOXES]
 

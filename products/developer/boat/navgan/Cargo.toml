@@ -2,7 +2,7 @@
 
 [package]
 name                 = "navgan"
-version              = "0.9.4"
+version              = "0.10.0"
 edition.workspace    = true
 repository.workspace = true
 publish              = false
@@ -28,7 +28,7 @@ bstr                                         = { workspace = true, features = ["
 bytes.workspace                              = true
 bytesize.workspace                           = true
 camino.workspace                             = true
-clap.workspace                               = true
+clap                                         = { workspace = true, features = ["string"] }
 clap_lex.workspace                           = true
 data-encoding.workspace                      = true
 derive_more                                  = { workspace = true, features = ["is_variant"] }

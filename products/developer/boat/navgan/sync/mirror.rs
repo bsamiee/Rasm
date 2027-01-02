@@ -268,7 +268,11 @@ pub(crate) fn fetch_patch(host: &Host<'_>, nonce: Uuid, patch_bytes: u64, file: 
             fetch(None).unwrap_or_else(|error| crate::output::note(format_args!("could not remove the downloaded patch from the sandbox: {error}")));
             Ok((PackRoute::SignedUrl, None))
         }
-        refused => fetch(Some(file.path())).map(|()| (PackRoute::Ssh, refused.and_then(Result::err))),
+        refused => {
+            fetch(Some(file.path()))?;
+            let received = file.as_file().metadata().map_err(TransferError::io("reading the patch size"))?.len();
+            (received == patch_bytes).then_some((PackRoute::Ssh, refused.and_then(Result::err))).ok_or_else(|| TransferError::Incomplete { received, expected: patch_bytes }.into())
+        }
     }
 }
 
