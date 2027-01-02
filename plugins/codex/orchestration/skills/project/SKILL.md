@@ -1,6 +1,6 @@
 ---
 name: project
-description: "Use when creating, deepening, or rebuilding a project by path or capability, covering research, SDK design, architecture, parallel implementation, and adversarial rebuilds"
+description: "Use when creating, deepening, or rebuilding a project by path or capability"
 ---
 
 # [ORCHESTRATION_PROJECT]

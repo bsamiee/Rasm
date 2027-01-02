@@ -1,6 +1,6 @@
 ---
 name: codex
-description: "Use when work needs OpenAI's agent: its own review of a diff, a precise second reader, an exhaustive defect hunt, a 3D scene or formal proof, or a cheap bounded task run beside this session, covering headless `codex exec` runs, the choice between Sol and Astra, briefs, and structured results"
+description: "Use when work needs OpenAI's agent for a diff review, a second reader, a defect hunt, a 3D scene, a formal proof, or a bounded task beside this session"
 argument-hint: "[task]"
 ---
 

@@ -1,6 +1,6 @@
 ---
 name: audit
-description: "Use when the owner asks for a debug or quality pass over paths, or work depends on the state of code this session has not read, covering shares of paths, headless readers on Neon, Sol, Astra, and Claude, one findings schema, overlap between providers, and triage"
+description: "Use when the owner asks for a debug or quality pass over paths, or work depends on the state of code this session has not read"
 argument-hint: "[readers] [paths]"
 ---
 

@@ -1,6 +1,6 @@
 ---
 name: mod-ui
-description: "Use when building, changing, or reviewing a Claude Code mod's interface on @rasm/claude-mods, covering where each site draws, who reads it, how rows, panes, asks, tools, and themes compose, templates, and the preview of every surface"
+description: "Use when building, changing, or reviewing a Claude Code mod's interface on @rasm/claude-mods"
 ---
 
 # [SAZANDEH_MOD_UI]

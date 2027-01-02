@@ -1,6 +1,6 @@
 ---
 name: ask
-description: "Use before asking the owner anything: a choice, permission for an action, review of content, a diff or commits, or file changes in a git tree, covering specs, host layouts, previews, answers, and the commands approving answers run"
+description: "Use before asking the owner anything: a choice, permission, or a review of content, commits, or file changes"
 allowed-tools: Bash(uv run --no-config --locked --script ${CLAUDE_SKILL_DIR}/scripts/ask.py *)
 ---
 

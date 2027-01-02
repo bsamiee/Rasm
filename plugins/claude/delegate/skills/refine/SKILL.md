@@ -1,6 +1,6 @@
 ---
 name: refine
-description: "Use when the owner asks to refine guidance (a doc, skill, or memory) from code rebuilt against it, for a language, a principle, or a package, covering guidance sets, focus, files, base commits, concurrent rounds, outside edits, and results"
+description: "Use when the owner asks to refine guidance from code rebuilt against it"
 argument-hint: "[guidance] [focus]"
 ---
 

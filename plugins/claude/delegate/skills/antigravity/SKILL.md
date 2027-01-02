@@ -1,6 +1,6 @@
 ---
 name: antigravity
-description: "Use when work needs what Google's agent does natively and this one does not: watching video or hearing audio, judging or generating images, reading scanned or long PDFs by sight, Google-grounded web research, cheap bulk passes over many files, a long build left running on Google's quota, or a second implementer, reviewer, or prose writer from another model family, covering headless `agy` runs, model choice, briefs, and structured results"
+description: "Use when work needs Google's agent for video, audio, images, scanned PDFs, grounded web research, bulk passes, or a second model family"
 ---
 
 # [DELEGATE_ANTIGRAVITY]

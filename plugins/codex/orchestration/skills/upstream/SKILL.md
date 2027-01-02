@@ -1,6 +1,6 @@
 ---
 name: upstream
-description: "Use when integrating supplied upstream repositories into a codebase, covering source mapping, overlapping capabilities, focused tests, and consumer adoption"
+description: "Use when integrating supplied upstream repositories into a codebase"
 argument-hint: "<repository-url> [<repository-url> ...]"
 ---
 

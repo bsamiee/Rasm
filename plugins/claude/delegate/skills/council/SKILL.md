@@ -1,6 +1,6 @@
 ---
 name: council
-description: "Use when the owner says council, or asks for a scored review of a change by one model per provider, covering preparation, members, runs, rounds, scores, and the pull request table"
+description: "Use when the owner says council, or asks for a scored review of a change by one model per provider"
 ---
 
 # [DELEGATE_COUNCIL]
