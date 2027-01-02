@@ -3,7 +3,7 @@ import doppler from '@pulumi/doppler';
 import github from '@pulumi/github';
 import { type Input, jsonStringify, type Output } from '@pulumi/pulumi';
 import { runProcess } from '@rasm/process/run';
-import { Array, Cause, Config, Effect, Record, Schema, UndefinedOr } from 'effect';
+import { Array, Cause, Config, Effect, Record, Schema, Struct, UndefinedOr } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import type { Inventory } from '#/inventory';
 
@@ -11,11 +11,6 @@ import type { Inventory } from '#/inventory';
 
 const main = { policy: { branchPattern: 'main' }, secrets: [] };
 const pins = { ...main, secrets: ['PINS_APP_CLIENT_ID', 'PINS_APP_PRIVATE_KEY'] };
-const secretsByConfig = {
-    dev: ['AUTHELIA_OWNER_PASSWORD_HASH', 'AUTHELIA_SESSION_SECRET', 'AUTHELIA_STORAGE_ENCRYPTION_KEY', 'CLOUDFLARE_API_TOKEN', 'DOCKERHUB_TOKEN', 'DOCKERHUB_USERNAME'],
-    release: ['APPLE_DEVELOPMENT_P12', 'APPLE_DEVELOPMENT_P12_PASSWORD', 'ASC_API_ISSUER_ID', 'ASC_API_KEY_ID', 'ASC_API_KEY_P8', 'BLENDER_EXTENSIONS_TOKEN', 'DEVELOPER_ID_P12', 'DEVELOPER_ID_P12_PASSWORD', 'SPARKLE_ED_PRIVATE_KEY', 'YAK_TOKEN'],
-    deploy: ['CLOUDFLARE_API_TOKEN', 'DOPPLER_IAC_TOKEN', 'GITHUB_TOKEN', 'OP_SERVICE_ACCOUNT_TOKEN', 'PULUMI_ACCESS_TOKEN', 'TAILSCALE_OAUTH_CLIENT_ID', 'TAILSCALE_OAUTH_CLIENT_SECRET'],
-};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -42,11 +37,11 @@ const createRepositories = Effect.fnUntraced(function* (inventory: Inventory, { 
     const { stdout } = yield* runProcess(['op', 'item', 'list', '--vault', inventory.onePasswordVault, '--format', 'json'], { env: { OP_SERVICE_ACCOUNT_TOKEN } });
     const items = yield* decodeItems(stdout);
     const itemsByTitle = Map.groupBy(items, ({ title }) => title);
-    const values = new Map<string, Output<string>>();
-    const secretValue = (title: string) =>
-        values.getOrInsertComputed(title, () => {
+    const values = new Map<string, Map<string, Output<string>>>();
+    const secretValue = (title: string, field = 'token') =>
+        values.getOrInsertComputed(title, () => new Map()).getOrInsertComputed(field, () => {
             const { id, version, vault } = UndefinedOr.getOrThrowWith(itemsByTitle.get(title)?.[0], () => new Cause.NoSuchElementError(`1Password item ${title} is missing`));
-            return new local.Command(title, { create: `op read --no-newline op://${vault.id}/${id}/token`, logging: local.Logging.None, triggers: [version] }, { additionalSecretOutputs: ['stdout'] }).stdout;
+            return new local.Command(field === 'token' ? title : `${title}-${field}`, { create: `op read --no-newline op://${vault.id}/${id}/${field}`, logging: local.Logging.None, triggers: [version] }, { additionalSecretOutputs: ['stdout'] }).stdout;
         });
     const resourceOptions = { provider: new github.Provider(owner, { owner }) };
     const descriptionOptions = (settings: Pick<github.RepositoryArgs, 'description'>) => ({ protect: true, ignoreChanges: settings.description === undefined ? ['description'] : [] });
@@ -93,15 +88,15 @@ const createRepositories = Effect.fnUntraced(function* (inventory: Inventory, { 
 
     // --- [DOPPLER]
 
-    const createProject = <K extends string>(slug: string, projectConfigs: Record.ReadonlyRecord<K, readonly string[]>, settings: { readonly description?: string } = {}) => {
-        const { name: dopplerProject } = new doppler.Project(slug, { name: slug, ...settings }, descriptionOptions(settings));
+    const createProject = (slug: string, settings: { readonly description?: string } = {}) => {
+        const created = new doppler.Project(slug, { name: slug, ...settings }, descriptionOptions(settings)).name;
         return {
-            dopplerProject,
-            configs: Record.map(projectConfigs, (secrets, environment) => {
+            dopplerProject: created,
+            createConfig: <K extends string>(environment: string, secrets: Record.ReadonlyRecord<K, { readonly item?: string; readonly field?: string }>) => {
                 const resource = `${slug}-${environment}`;
-                const config = new doppler.Environment(resource, { project: dopplerProject, slug: environment, name: environment }).slug;
-                return { config, secrets: secrets.map((secretName) => new doppler.Secret(`${resource}-${secretName}`, { project: dopplerProject, config, name: secretName, value: secretValue(secretName) })) };
-            }),
+                const config = new doppler.Environment(resource, { project: created, slug: environment, name: environment }).slug;
+                return { config, secrets: Record.map(secrets, ({ item, field }, secretName) => new doppler.Secret(`${resource}-${secretName}`, { project: created, config, name: secretName, value: secretValue(item ?? secretName, field) })) };
+            },
         };
     };
 
@@ -120,16 +115,24 @@ const createRepositories = Effect.fnUntraced(function* (inventory: Inventory, { 
     );
     const projects = Record.collect(inventory.repositories, (key, { doppler: dopplerConfig }) =>
         Array.fromNullishOr(key === name ? null : dopplerConfig).map(({ project: slug, config }) => {
-            const { dopplerProject, configs } = createProject(slug, { dev: [] });
-            return config in configs ? configs : new doppler.Config(`${slug}-${config}`, { project: dopplerProject, environment: configs.dev.config, name: config }, { protect: true });
+            const repo = createProject(slug);
+            const dev = repo.createConfig('dev', {});
+            return config === 'dev' ? dev : new doppler.Config(`${slug}-${config}`, { project: repo.dopplerProject, environment: dev.config, name: config }, { protect: true });
         }),
     );
     const primary = createRepository(name, { environments: { release: main, deploy: { ...main, secrets: ['NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN'] } }, variables: { ...variables, NX_SELF_HOSTED_REMOTE_CACHE_SERVER: inventory.nxCacheUrl }, description });
-    const secretsProject = createProject(project, secretsByConfig, { description });
+    const { dopplerProject, createConfig } = createProject(project, { description });
+    const configs = {
+        dev: createConfig('dev', Struct.Record(['AUTHELIA_OWNER_PASSWORD_HASH', 'AUTHELIA_SESSION_SECRET', 'AUTHELIA_STORAGE_ENCRYPTION_KEY', 'CLOUDFLARE_API_TOKEN', 'DOCKERHUB_TOKEN', 'DOCKERHUB_USERNAME'], {})),
+        release: createConfig('release', Struct.Record(['APPLE_DEVELOPMENT_P12', 'APPLE_DEVELOPMENT_P12_PASSWORD', 'ASC_API_ISSUER_ID', 'ASC_API_KEY_ID', 'ASC_API_KEY_P8', 'BLENDER_EXTENSIONS_TOKEN', 'DEVELOPER_ID_P12', 'DEVELOPER_ID_P12_PASSWORD', 'SPARKLE_ED_PRIVATE_KEY', 'YAK_TOKEN'], {})),
+        deploy: createConfig('deploy', Struct.Record(['CLOUDFLARE_API_TOKEN', 'DOPPLER_IAC_TOKEN', 'GITHUB_TOKEN', 'OP_SERVICE_ACCOUNT_TOKEN', 'PULUMI_ACCESS_TOKEN', 'TAILSCALE_OAUTH_CLIENT_ID', 'TAILSCALE_OAUTH_CLIENT_SECRET'], {})),
+        sandbox: createConfig('sandbox', { ...Struct.Record(['DOCKER_AUTH_CONFIG', 'NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN', 'RHINO_TOKEN'], {}), AGENT_INSTRUCTIONS: { field: 'notesPlain' }, SCCACHE_WEBDAV_PASSWORD: { item: 'NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN' } }),
+    };
     return {
         vault: Array.headNonEmpty(items).vault.id,
         ...primary,
-        ...secretsProject,
+        dopplerProject,
+        configs,
         project,
         repositories,
         projects,
@@ -138,8 +141,8 @@ const createRepositories = Effect.fnUntraced(function* (inventory: Inventory, { 
             integration: integration.slug,
             syncTarget: 'repo',
             deleteBehavior: 'delete_from_target',
-            project: secretsProject.dopplerProject,
-            config: secretsProject.configs.release.config,
+            project: dopplerProject,
+            config: configs.release.config,
             repoName: primary.repository.name,
             environmentName: primary.environments.release.environment,
         }),
