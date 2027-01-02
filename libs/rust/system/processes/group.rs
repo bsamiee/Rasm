@@ -1,6 +1,8 @@
 use core::num::NonZero;
 use core::ops::{Deref, DerefMut};
-use core::pin::{Pin, pin};
+#[cfg(unix)]
+use core::pin::Pin;
+use core::pin::pin;
 #[cfg(unix)]
 use core::str;
 use core::time::Duration;
