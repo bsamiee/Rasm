@@ -1,8 +1,7 @@
 import { platform } from 'node:process';
 import { executor } from '@rasm/nx/executor';
 import { runProcess } from '@rasm/process/run';
-import { Cause, Config, Console, Effect, FileSystem, Function, Option, Path, Schema } from 'effect';
-import which from 'which';
+import { Cause, Config, Console, Effect, FileSystem, Option, Path, Schema } from 'effect';
 import { restoreExecutor } from '#/executors/restore/executor';
 import { MsbuildAnalyzer } from '#/msbuild-analyzer';
 
@@ -12,12 +11,11 @@ const testExecutor = executor(
     Schema.Struct({
         project: Schema.NonEmptyString.annotate({ description: 'Project file, relative to the workspace root' }),
         configuration: Schema.NonEmptyString.annotate({ description: 'MSBuild configuration to test' }),
-        windows: Schema.optionalKey(Schema.Literals(['auto', 'only', 'off'])).annotate({ description: 'Run the Windows suite after the local suite when the guest runs, alone, or never' }),
         resultsDirectory: Schema.NonEmptyString.annotate({ description: 'Crash and hang dump directory of this configuration, relative to the workspace root' }),
     }).annotate({ description: "Runs the project's Microsoft.Testing.Platform suites seeded from the task, replacing the dumps of the previous run" }),
-    function* ({ configuration, project, resultsDirectory, windows, __unparsed__ }, context) {
+    function* ({ configuration, project, resultsDirectory, __unparsed__ }, context) {
         const { root } = context;
-        yield* windows === 'only' ? Effect.void : restoreExecutor.prepare(context);
+        yield* restoreExecutor.prepare(context);
         const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
         const projectFile = path.resolve(root, project);
         const reports = yield* Effect.fromOption(
@@ -36,23 +34,10 @@ const testExecutor = executor(
             Effect.andThen(fs.glob('**/*.dmp', { root: reports })),
             Effect.tap((dumps) => Effect.forEach(dumps, (dump) => Console.log(`dump: ${path.join(resultsDirectory, dump)}`), { discard: true })),
         );
-        const options = (mode: string, results: string) => ['--configuration', mode, '--results-directory', results, '--results-directory-layout', 'per-module', ...__unparsed__];
-        const local = MsbuildAnalyzer.sdk(root).pipe(
-            Effect.flatMap(({ cli }) => runProcess([...cli, 'test', '--project', projectFile, '--no-build', ...options(configuration, stagedResults)], { cwd: path.dirname(projectFile), env: { TESTINGPLATFORM_PIPE_DIRECTORY: sockets }, stdout: 'inherit', stderr: 'inherit' })),
-            Effect.asVoid,
+        yield* MsbuildAnalyzer.sdk(root).pipe(
+            Effect.flatMap(({ cli }) => runProcess([...cli, 'test', '--project', projectFile, '--no-build', '--configuration', configuration, '--results-directory', stagedResults, '--results-directory-layout', 'per-module', ...__unparsed__], { cwd: path.dirname(projectFile), env: { TESTINGPLATFORM_PIPE_DIRECTORY: sockets }, stdout: 'inherit', stderr: 'inherit' })),
+            Effect.onExit(() => publish),
         );
-        const guest = Effect.gen(function* () {
-            const available = windows === 'only' || ((yield* Effect.promise(() => which('windows', { nothrow: true }))) !== null && (yield* runProcess(['windows', 'status'], { cwd: root })).stdout.trim() === 'running');
-            const results = path.join(stagedResults, 'windows');
-            const artifacts = path.join(root, '.artifacts', 'dotnet-windows');
-            yield* available
-                ? fs
-                      .makeDirectory(artifacts, { recursive: true })
-                      .pipe(Effect.andThen(fs.makeDirectory(results)), Effect.andThen(runProcess(['windows', 'run', root, 'dotnet', 'test', '--project', project, '--artifacts-path', artifacts, ...options('Headless', results)], { cwd: root, stdout: 'inherit', stderr: 'inherit' })))
-                : Effect.void;
-        });
-        const suites = { only: [guest], auto: [local, guest], off: [local] }[windows ?? 'off'];
-        yield* Effect.validate(suites, Function.identity, { discard: true }).pipe(Effect.onExit(() => publish));
     },
 );
 
